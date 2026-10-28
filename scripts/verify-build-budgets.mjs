@@ -7,7 +7,8 @@ export const DEFAULT_BUILD_BUDGETS = Object.freeze({
   // Private media signing and authorized Realtime add 9,904 raw / 3,553 gzip
   // bytes on the same source, with no new eager vendor chunk. Allow that
   // measured security cost; keep all individual JavaScript/lazy/deploy caps.
-  initialRawBytes: 1_271_000,
+  // The DM window race fix adds 1,299 raw / 486 gzip bytes; retain gzip caps.
+  initialRawBytes: 1_272_000,
   initialGzipBytes: 345_000,
   eagerJavaScriptRawBytes: 525_000,
   eagerJavaScriptGzipBytes: 160_000,
