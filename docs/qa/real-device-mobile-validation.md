@@ -483,3 +483,26 @@ thread targets, and reduced motion. Preserve legitimate history navigation.
 
 Final receipt: `output/tasks/ios-loading-resume/revision3/release/build31-testflight-availability.json`.
 Resumable handoff: `output/tasks/ios-loading-resume/HANDOFF.md`.
+
+### Loading redesign phone review - November 15, 2026
+
+TestFlight1.0.1(32) is available, rebuild source b1fecabf. Apple readback at
+22:39:25 UTC confirms VALID / IN_BETA_TESTING in ShadoChat Internal Beta.
+This is the gold-ripple/full-layout redesign, not build31's existing loading fix.
+
+Install build32 from ShadoChat Internal Beta and check:
+
+1. Cold launch: new gold-ring composition, readable headline and bottom status;
+   no content behind the notch/home indicator, and no artificial startup delay.
+2. Reopen after2-5seconds,30-60seconds and several minutes; repeat five times.
+   When recovery needs a loader, the fill stays attached to the left and moves
+   forward with real work. Ready apps should return immediately without a forced
+   loading performance.
+3. Turn on Reduce Motion and reopen; decorative rings remain still and startup
+   completes normally. Check enlarged system text and landscape: content remains
+   readable/reachable without clipped status.
+4. Confirm normal community handoff, first messages, sends and clipboard media.
+
+Browser and unit tests cover relevant presentation/lifecycle behavior; physical
+phone acceptance remains with the user. No public App Store release authorized.
+Evidence: isolated loading-redesign checkout output/loading-redesign/DELIVERY.md.

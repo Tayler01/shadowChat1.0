@@ -1318,3 +1318,20 @@ thread targets, and reduced motion. Preserve legitimate history navigation.
 
 Final receipt: `output/tasks/ios-loading-resume/revision3/release/build31-testflight-availability.json`.
 Resumable handoff: `output/tasks/ios-loading-resume/HANDOFF.md`.
+
+### Loading redesign QA - November 15, 2026
+
+Candidate1.0.1(32), native commit b1fecabfaa692e48e2103a5d087020c428929e4f.
+117 native tests, native/root lint and types, root build and iOS export passed.
+16 visual/progress cases span390x844,320x568,844x390,768x1024 in WebKit/Chromium;
+decorative pause/resume frames, reduced/no motion, compact and error controls
+passed. Native component uses React Native Web/Reanimated in the visual harness;
+this is browser evidence, not a native simulator or physical-device result.
+Current hosted member/demo sign-in handoff passed with the native CSS/script
+injected into isolated signed-out contexts. No test account or content writes.
+
+Source archive retains clipboard Swift sources and new aura, excludes unrelated
+application files and secret-named files. Built IPA retains clipboard module and
+notification extension. Gitleaks task commit0 findings; dependencies unchanged.
+Physical-device checklist is in real-device-mobile-validation.md. Artifacts:
+C:/Users/tayle/.codex/worktrees/loading-redesign/chat2.0/output/loading-redesign/.

@@ -1795,3 +1795,29 @@ thread targets, and reduced motion. Preserve legitimate history navigation.
 
 Final receipt: `output/tasks/ios-loading-resume/revision3/release/build31-testflight-availability.json`.
 Resumable handoff: `output/tasks/ios-loading-resume/HANDOFF.md`.
+
+### Loading experience rebuild - November 15, 2026
+
+Native review candidate1.0.1(32), source b1fecabfaa692e48e2103a5d087020c428929e4f,
+adds a new gold signal-ring composition, responsive brand/headline layout and
+separate status/progress area. Claude Opus5.5 implemented the visual design and
+lifecycle revision; Codex integrated and verified it. Magic UI Ripple was adapted
+under MIT with its notice retained, using existing Reanimated; no new production
+dependencies. Actual startup-work/readiness/auth behavior remains unchanged.
+
+Root lint/typecheck/build and native lint/typecheck/iOS export passed;117 native
+tests passed.16 WebKit/Chromium viewport cases plus decorative pause/resume checks
+passed. Native screenshots use the actual component through React Native Web and
+Reanimated; they do not prove physical iOS rendering. Injected-design checks on
+current member/demo sites passed signed-out startup in both engines. No hosted
+site or public App Store publication occurred. Existing Expo patch recommendations
+and one moderate transitive node-forge advisory remain; package locks unchanged.
+
+EAS build e3ed14ec-0cfb-463e-90bf-425f26240c13 FINISHED; IPA identity, new design
+and lifecycle code, notification extension and original clipboard module verified.
+Apple readback at22:39:25 UTC confirms1.0.1(32) VALID / IN_BETA_TESTING in
+ShadoChat Internal Beta; Apple build bff60ddb-2659-4d72-9085-76b4b20c8d72.
+Existing tester/prior builds preserved. Public App Store1.0/build26 unchanged.
+Submission: ac893d71-22ea-4080-81f6-c6ea3b553ce5.
+Evidence: isolated checkout output/loading-redesign/DELIVERY.md and source-receipt.json.
+Task handoff: C:/repos/chat2.0/output/tasks/loading-redesign/HANDOFF.md.
