@@ -506,3 +506,24 @@ Install build32 from ShadoChat Internal Beta and check:
 Browser and unit tests cover relevant presentation/lifecycle behavior; physical
 phone acceptance remains with the user. No public App Store release authorized.
 Evidence: isolated loading-redesign checkout output/loading-redesign/DELIVERY.md.
+### Fable loading comparison phone review - November 15, 2026
+
+Tayler tested and liked Opus build32; this is user-reported design acceptance,
+not confirmation that every technical checklist item was exercised. He then
+reviewed the replacement Fable preview and preferred it over its rejected arch
+draft. Preserve build31(original),32(Opus) and33(Fable) for comparison.
+
+After build33 availability is confirmed, install1.0.1(33) and check the larger
+unframed mark, soft glow and small dot pulse. Cold launch, reopen after2-5seconds,
+30-60seconds and several minutes, and repeat five cycles. The fill must remain
+left-attached and advance with real work. Ready apps must return immediately.
+Check Reduce Motion, enlarged text, landscape, notch/home-indicator clearance,
+normal community handoff, sends and clipboard media. Confirm the native gold
+shadow/glow renders on iOS; browser screenshots use CSS shadows and are not proof
+of the native shadow renderer. No public App Store release is authorized.
+Final availability/evidence: isolated loading-fable checkout output/loading-fable/DELIVERY.md.
+
+Apple readback 2026-11-15T23:16:59.017Z: 1.0.1 (33) VALID / IN_BETA_TESTING in ShadoChat Internal Beta. Apple build db2e9595-2a2e-4e70-a518-2e268f4ad101. Existing tester and comparison builds31,32,33 preserved. Public App Store1.0/build26 unchanged. EAS114d62f4-e453-4795-85c5-c7676f1635a4 and submission2b5aa1c6-ceeb-407d-a48a-3aac4538d575 both FINISHED.
+Final receipts: output/loading-fable/build33-testflight-availability.json and
+build33-ipa-verification.json in the isolated loading-fable checkout. Phone review
+of build33 remains pending with Tayler.

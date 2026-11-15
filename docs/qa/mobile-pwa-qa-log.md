@@ -1335,3 +1335,24 @@ application files and secret-named files. Built IPA retains clipboard module and
 notification extension. Gitleaks task commit0 findings; dependencies unchanged.
 Physical-device checklist is in real-device-mobile-validation.md. Artifacts:
 C:/Users/tayle/.codex/worktrees/loading-redesign/chat2.0/output/loading-redesign/.
+### Fable loading comparison QA - November 15, 2026
+
+Final source819b2687:118 native tests, native/root lint and types, root build and
+iOS export passed. Both halo and dot-wave tests cover reduced-motion cold start,
+background pause, foreground restart and cleanup. Native fill logic is unchanged.
+16 Chromium/WebKit viewport cases plus6 safe-area/doubled-rendered-text cases
+passed. Actual native components use RN Web/Reanimated in the browser harness;
+this does not prove native iOS shadows or Dynamic Type. Hosted motion lifecycle
+and four current member/demo signed-out handoffs passed with native CSS injected
+only in isolated test contexts. Native halo was re-rendered after review hardening.
+
+The126-file EAS archive matches final source, preserves clipboard Swift/podspec
+and excludes secret-named files/unrelated app source. Gitleaks task range0 findings.
+Existing Expo Doctor patch recommendations and one moderate transitive node-forge
+advisory remain; no package or lockfile changes. Physical phone review is pending.
+Artifacts: C:/Users/tayle/.codex/worktrees/loading-fable/chat2.0/output/loading-fable/.
+
+Apple readback 2026-11-15T23:16:59.017Z: 1.0.1 (33) VALID / IN_BETA_TESTING in ShadoChat Internal Beta. Apple build db2e9595-2a2e-4e70-a518-2e268f4ad101. Existing tester and comparison builds31,32,33 preserved. Public App Store1.0/build26 unchanged. EAS114d62f4-e453-4795-85c5-c7676f1635a4 and submission2b5aa1c6-ceeb-407d-a48a-3aac4538d575 both FINISHED.
+Final receipts: output/loading-fable/build33-testflight-availability.json and
+build33-ipa-verification.json in the isolated loading-fable checkout. Phone review
+of build33 remains pending with Tayler.

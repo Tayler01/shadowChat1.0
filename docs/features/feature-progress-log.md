@@ -1821,3 +1821,24 @@ Existing tester/prior builds preserved. Public App Store1.0/build26 unchanged.
 Submission: ac893d71-22ea-4080-81f6-c6ea3b553ce5.
 Evidence: isolated checkout output/loading-redesign/DELIVERY.md and source-receipt.json.
 Task handoff: C:/repos/chat2.0/output/tasks/loading-redesign/HANDOFF.md.
+### Fable loading comparison candidate - November 15, 2026
+
+User tested and liked Opus TestFlight32. The new Fable5.2 candidate uses an
+unframed approved logo, soft breathing gold light, grouped identity/progress and
+small pulsing dots. User reviewed this replacement preview and said it is much
+better. Actual-work NativeLoadingFill, readiness and auth remain unchanged.
+Beautiful UI LoadingState Dots was adapted under MIT to existing Reanimated;
+no new dependencies. Exact Fable model and ownership were verified in both runs.
+Codex owns testing and delivery. Source:819b2687b9df6ded47b36417ae4ec9bf4df911b8.
+
+The earlier arch/tombstone draft was rejected and never built/uploaded. Its source
+and renders are retained separately; the user explicitly allowed pulsing dots.
+Approved Opus32 remains preserved. Release target is internal TestFlight1.0.1(33),
+EAS114d62f4-e453-4795-85c5-c7676f1635a4. Apple availability is recorded below.
+No public App Store, hosted-site or GitHub publication is part of this task.
+Evidence: isolated loading-fable checkout output/loading-fable/DELIVERY.md.
+
+Apple readback 2026-11-15T23:16:59.017Z: 1.0.1 (33) VALID / IN_BETA_TESTING in ShadoChat Internal Beta. Apple build db2e9595-2a2e-4e70-a518-2e268f4ad101. Existing tester and comparison builds31,32,33 preserved. Public App Store1.0/build26 unchanged. EAS114d62f4-e453-4795-85c5-c7676f1635a4 and submission2b5aa1c6-ceeb-407d-a48a-3aac4538d575 both FINISHED.
+Final receipts: output/loading-fable/build33-testflight-availability.json and
+build33-ipa-verification.json in the isolated loading-fable checkout. Phone review
+of build33 remains pending with Tayler.
