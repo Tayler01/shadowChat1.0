@@ -1,17 +1,26 @@
 /*
- * Decorative gold signal rings behind the native loading mark.
+ * Decorative motion for the native loading lockup, in two variants:
  *
- * Adapted from the Magic UI "Ripple" component (web/Tailwind source,
- * https://magicui.design/docs/components/ripple). This React Native version
- * keeps its idea of concentric circles that breathe inward with a small
- * per-ring stagger. It uses fewer rings, ShadoChat gold hairlines and
- * Reanimated instead of CSS keyframes. Motion stops while the app is
- * inactive/backgrounded and never starts when the OS requests reduced motion;
- * the rings then remain as a still composition.
+ * "halo" (default) is a soft gold light field behind the unframed mark. It has
+ * no outline or enclosing shape; a tight glow breathes slowly over a wider
+ * still one.
+ *
+ * "wave" is the small pulsing dot grid beside the stage text. It is adapted
+ * from the Beautiful UI "LoadingState" pixel-grid loader, "Dots" variant
+ * (web/Tailwind source, https://www.beautifului.dev/r/loading-state.json).
+ * This React Native version keeps its 3x3 grid of round cells crossed by a
+ * chevron wavefront driving right, where each cell's pulse is delayed by its
+ * distance from the front's origin. It is slowed, drawn as ShadoChat gold dots
+ * and driven by one Reanimated clock instead of per-cell CSS keyframes. The
+ * upstream elapsed timer, label shimmer and video variant are not used.
+ *
+ * Motion stops while the app is inactive/backgrounded and never starts when
+ * the OS requests reduced motion; the halo then rests as a still glow and the
+ * grid as a still chevron.
  *
  * MIT License
  *
- * Copyright (c) Magic UI
+ * Copyright (c) 2026 Shane Levine
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal
@@ -35,72 +44,132 @@ import { useEffect, useState } from 'react';
 import { AppState, StyleSheet, View, type AppStateStatus } from 'react-native';
 import Animated, {
   cancelAnimation, Easing, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue,
-  withDelay, withRepeat, withTiming,
+  withRepeat, withTiming, type SharedValue,
 } from 'react-native-reanimated';
 
-// Diameter as a fraction of the aura, border alpha and faint inner wash.
-const RINGS = [
-  { scale: 0.5, border: 0.42, wash: 0.06 },
-  { scale: 0.7, border: 0.24, wash: 0.03 },
-  { scale: 0.88, border: 0.13, wash: 0.015 },
-  { scale: 1, border: 0.06, wash: 0 },
-] as const;
-const BREATH_MS = 2600;
-const STAGGER_MS = 140;
+const BREATH_MS = 3200;
+// Glow disc diameter as a fraction of the mark; it stays hidden behind the mark.
+const CORE = 0.8;
+
+const CELLS = 3;
+const CYCLE_MS = 1600;
+// Fractions of one cycle: delay per chevron step, and how long a dot stays lit.
+const STEP = 0.12;
+const PULSE = 0.5;
+// Clock position shown while still; it freezes the front mid-grid.
+const REST = 0.37;
+const DIM = 0.2;
+const LIT = 0.8;
+
+// The front starts at the middle of the left edge and spreads right and outward.
+const GRID = Array.from({ length: CELLS }, (_, row) =>
+  Array.from({ length: CELLS }, (_, column) =>
+    (column + Math.abs(row - (CELLS - 1) / 2)) * STEP));
 
 // "unknown" can be reported before the first native lifecycle event at cold start.
 const visible = (state: AppStateStatus) => state !== 'background' && state !== 'inactive';
 
-export function NativeLoadingAura({ size }: { size: number }) {
+function useDecorativeMotion() {
   const reduceMotion = useReducedMotion();
   const [foreground, setForeground] = useState(() => visible(AppState.currentState));
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => setForeground(visible(state)));
     return () => subscription.remove();
   }, []);
-  const running = foreground && !reduceMotion;
+  return foreground && !reduceMotion;
+}
+
+export function NativeLoadingAura({ size, variant = 'halo' }: { size: number; variant?: 'halo' | 'wave' }) {
+  return variant === 'wave' ? <DotWave size={size} /> : <Halo size={size} />;
+}
+
+function Halo({ size }: { size: number }) {
+  const running = useDecorativeMotion();
+  const breath = useSharedValue(0);
+  useEffect(() => {
+    if (!running) return;
+    breath.value = withRepeat(
+      withTiming(1, { duration: BREATH_MS, easing: Easing.inOut(Easing.sin), reduceMotion: ReduceMotion.System }),
+      -1, true, undefined, ReduceMotion.System,
+    );
+    return () => { cancelAnimation(breath); breath.value = 0; };
+  }, [breath, running]);
+  const style = useAnimatedStyle(() => ({
+    opacity: 0.6 + breath.value * 0.4,
+    transform: [{ scale: 1 + breath.value * 0.05 }],
+  }));
+  const core = Math.round(size * CORE);
+  const disc = { width: core, height: core, borderRadius: core / 2 };
   return (
     <View
       pointerEvents="none"
       accessible={false}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      style={[styles.aura, { width: size, height: size }]}
+      style={[styles.halo, { width: size, height: size }]}
     >
-      {RINGS.map((ring, index) => (
-        <AuraRing key={index} index={index} diameter={Math.round(size * ring.scale)} border={ring.border} wash={ring.wash} running={running} />
+      <View
+        style={[styles.glow, disc, {
+          boxShadow: `0 0 ${Math.round(size * 1.1)}px ${Math.round(size * 0.25)}px rgba(233, 199, 102, 0.08)`,
+        }]}
+      />
+      <Animated.View
+        style={[styles.glow, disc, {
+          boxShadow: `0 0 ${Math.round(size * 0.35)}px ${Math.round(size * 0.04)}px rgba(233, 199, 102, 0.22)`,
+        }, style]}
+      />
+    </View>
+  );
+}
+
+function DotWave({ size }: { size: number }) {
+  const running = useDecorativeMotion();
+  const clock = useSharedValue(REST);
+  useEffect(() => {
+    if (!running) return;
+    clock.value = withRepeat(
+      withTiming(REST + 1, { duration: CYCLE_MS, easing: Easing.linear, reduceMotion: ReduceMotion.System }),
+      -1, false, undefined, ReduceMotion.System,
+    );
+    return () => { cancelAnimation(clock); clock.value = REST; };
+  }, [clock, running]);
+  const dot = Math.max(2, Math.round(size / 4.6));
+  return (
+    <View
+      pointerEvents="none"
+      accessible={false}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={{ width: size, height: size }}
+    >
+      {GRID.map((offsets, row) => (
+        <View key={row} style={styles.row}>
+          {offsets.map((offset, column) => (
+            <View key={column} style={styles.cell}>
+              <WaveDot clock={clock} offset={offset} size={dot} />
+            </View>
+          ))}
+        </View>
       ))}
     </View>
   );
 }
 
-function AuraRing({ index, diameter, border, wash, running }: {
-  index: number; diameter: number; border: number; wash: number; running: boolean;
-}) {
-  const breath = useSharedValue(0);
-  useEffect(() => {
-    if (!running) return;
-    breath.value = withDelay(index * STAGGER_MS, withRepeat(
-      withTiming(1, { duration: BREATH_MS, easing: Easing.inOut(Easing.sin), reduceMotion: ReduceMotion.System }),
-      -1, true, undefined, ReduceMotion.System,
-    ), ReduceMotion.System);
-    return () => { cancelAnimation(breath); breath.value = 0; };
-  }, [breath, index, running]);
-  const style = useAnimatedStyle(() => ({
-    opacity: 1 - breath.value * 0.25,
-    transform: [{ scale: 1 - breath.value * 0.06 }],
-  }));
-  return (
-    <Animated.View
-      style={[styles.ring, {
-        width: diameter, height: diameter, borderRadius: diameter / 2,
-        borderColor: `rgba(233, 199, 102, ${border})`, backgroundColor: `rgba(233, 199, 102, ${wash})`,
-      }, style]}
-    />
-  );
+function WaveDot({ clock, offset, size }: { clock: SharedValue<number>; offset: number; size: number }) {
+  const style = useAnimatedStyle(() => {
+    const phase = (((clock.value - offset) % 1) + 1) % 1;
+    const lift = phase < PULSE ? Math.sin((phase / PULSE) * Math.PI) : 0;
+    return { opacity: DIM + LIT * lift * lift };
+  });
+  return <Animated.View style={[styles.dot, { width: size, height: size, borderRadius: size / 2 }, style]} />;
 }
 
 const styles = StyleSheet.create({
-  aura: { position: 'absolute', top: 0, left: 0, alignItems: 'center', justifyContent: 'center' },
-  ring: { position: 'absolute', borderWidth: 1 },
+  halo: { position: 'absolute', top: 0, left: 0, alignItems: 'center', justifyContent: 'center' },
+  // Panel-colored and covered by the mark, so the shadow never depends on a
+  // transparent view casting one.
+  glow: { position: 'absolute', backgroundColor: '#0d0f10' },
+  row: { flex: 1, flexDirection: 'row' },
+  cell: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  dot: { backgroundColor: '#E9C766' },
 });
