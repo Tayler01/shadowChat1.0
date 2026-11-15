@@ -1842,3 +1842,7 @@ Apple readback 2026-11-15T23:16:59.017Z: 1.0.1 (33) VALID / IN_BETA_TESTING in S
 Final receipts: output/loading-fable/build33-testflight-availability.json and
 build33-ipa-verification.json in the isolated loading-fable checkout. Phone review
 of build33 remains pending with Tayler.
+
+### Loading design selected - November 15, 2026
+
+Tayler selected TestFlight 1.0.1 (33), the revised Fable loading design, as the version to keep on November 15, 2026. Use source819b2687b9df6ded47b36417ae4ec9bf4df911b8 as the approved loading-design baseline. Earlier builds remain preserved. This records design acceptance; it does not assert completion of every device checklist item or authorize public publication.
