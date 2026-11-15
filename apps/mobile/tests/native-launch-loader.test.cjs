@@ -10,7 +10,9 @@ const moduleStub = { exports: {} };
 const imports = {
   'react/jsx-runtime': require('react/jsx-runtime'),
   './NativeLoadingFill': { NativeLoadingFill: 'NativeLoadingFill' },
-  'react-native': { Image: 'Image', Text: 'Text', View: 'View', StyleSheet: { create: value => value }, useWindowDimensions: () => ({ height: 844, fontScale: 1 }) },
+  './NativeLoadingAura': { NativeLoadingAura: 'NativeLoadingAura' },
+  'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 0, right: 0 }) },
+  'react-native': { Image: 'Image', ScrollView: 'ScrollView', Text: 'Text', View: 'View', StyleSheet: { create: value => value }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) },
   '../../assets/images/shado-round-mark.png': 'approved-bundled-mark',
 };
 vm.runInNewContext(ts.transpileModule(source, {

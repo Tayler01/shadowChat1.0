@@ -58,7 +58,9 @@ test('real React StrictMode mounts, retries startup and remounts a selected comm
       '../lib/nativeLaunch': load('src/lib/nativeLaunch.ts', {}),
       '../components/NativeLaunchLoader': load('src/components/NativeLaunchLoader.tsx',{
         'react/jsx-runtime':require('react/jsx-runtime'),
-        'react-native':{View:primitive('div'),Text:primitive('span'),Image:()=>React.createElement('img',{alt:'Shado brand mark'}),StyleSheet:{create:value=>value},useWindowDimensions:()=>({height:844,fontScale:1})},
+        'react-native':{View:primitive('div'),ScrollView:primitive('div'),Text:primitive('span'),Image:()=>React.createElement('img',{alt:'Shado brand mark'}),StyleSheet:{create:value=>value},useWindowDimensions:()=>({width:390,height:844,fontScale:1})},
+        'react-native-safe-area-context':{useSafeAreaInsets:()=>({top:59,bottom:34,left:0,right:0})},
+        './NativeLoadingAura':{NativeLoadingAura:()=>null},
         '../../assets/images/shado-round-mark.png':'bundled-mark',
         './NativeLoadingFill':{NativeLoadingFill:()=>React.createElement('div')},
       }),
