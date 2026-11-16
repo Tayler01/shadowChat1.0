@@ -29,6 +29,11 @@ const fetchDmReplyParents = async (conversationId: string, ids: string[]) => {
   return ((data ?? []) as unknown as DMMessage[]).filter(parent => parent.conversation_id === conversationId)
 }
 
+// The same read for one parent: validates a restored reply draft's target.
+export const fetchInlineDmReplyParent = async (conversationId: string, id: string) => (
+  (await fetchDmReplyParents(conversationId, [id]))[0] ?? null
+)
+
 const noReplyMappings = async () => []
 
 // DM replies quote a parent outside the loaded window the same way General

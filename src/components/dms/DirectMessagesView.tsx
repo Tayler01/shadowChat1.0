@@ -34,11 +34,14 @@ import { MobileAppHeader } from '../layout/MobileAppHeader'
 import { FileAttachment } from '../chat/FileAttachment'
 import { VideoAttachment } from '../chat/VideoAttachment'
 import { MessageRichText } from '../chat/MessageRichText'
-import { ChatMessageActionsMenu, type ChatMessageAction } from '../chat/ChatMessageActionsMenu'
+import type { ChatMessageAction } from '../chat/ChatMessageActionsMenu'
+import { MessageFocus } from '../chat/MessageFocus'
+import { MessageReactions } from '../chat/MessageReactions'
+import { buildMessageFocusPreview, MESSAGE_FOCUS_QUICK_REACTIONS } from '../chat/messageFocusModel'
+import { focusMessageComposer, useMessageFocusGestures } from '../chat/useMessageFocus'
 import { UserRoleBadge } from '../ui/UserRoleBadge'
 import { UserPresenceBadge } from '../ui/UserPresenceBadge'
 import { UserAchievementBadges } from '../ui/UserAchievementBadges'
-import { NewsReactionSummaryStrip } from '../news/NewsReactionBar'
 import { formatTime, shouldGroupMessage, getReadableTextColor, cn } from '../../lib/utils'
 import { useIsDesktop } from '../../hooks/useIsDesktop'
 import { LoadingSpinner } from '../ui/LoadingSpinner'
@@ -48,15 +51,14 @@ import { getSavedMessageScrollAnchor, scrollMessageWithinContainer } from '../..
 import { useUnreadScroll } from '../../hooks/useUnreadScroll'
 import { useAllUsers } from '../../hooks/useAllUsers'
 import toast from 'react-hot-toast'
+import { getWorkingClient } from '../../lib/supabase'
 import type { BasicUser, ChatMessageType, DMMessage, User } from '../../lib/supabase'
+import { useReplyDraft } from '../../hooks/useReplyDraft'
 import { UnreadDivider } from '../chat/UnreadDivider'
-import type { EmojiClickData } from '../../types'
 import type { AppView } from '../../types/navigation'
 import type { DMRouteAction, InnerCircleRouteAction } from '../../lib/appRouting'
 import { saveMessageToLibrary } from '../../lib/messageLibrary'
-import { EmojiPickerOverlay } from '../chat/EmojiPickerOverlay'
 import { ImageModal } from '../ui/ImageModal'
-import { QuickReactionRail } from '../chat/QuickReactionRail'
 import { ChatImageRadialHeart } from '../chat/ChatImageRadialHeart'
 import { BlockedConversationNotice } from './BlockedConversationNotice'
 import { useBlockedUsers } from '../../hooks/useBlockedUsers'
@@ -70,9 +72,10 @@ import {
   getImageMessageDisplaySrc,
   getMessagePreviewText,
   getMessageCaption,
-  messageToReplyTarget,
-  type ReplyTarget,
+  type MessagePreviewSource,
 } from '../chat/messageDisplay'
+import { InlineReplyQuote } from '../../streamlined/InlineReplyQuote'
+import { buildInlineReplyQuote } from '../../streamlined/inlineReplyModel'
 import { useModerationReport } from '../../features/moderation/useModerationReport'
 import { MEMBER_REPORTING_FEATURE_ENABLED } from '../../config/featureFlags'
 import { useConnectionSummary } from '../../features/connections/useConnectionSummary'
@@ -93,6 +96,25 @@ interface DirectMessagesViewProps {
 const HISTORY_LOAD_SCROLL_THRESHOLD = 180
 const HISTORY_LOAD_COOLDOWN_MS = 1800
 const HEART_REACTION = '\u2764\uFE0F'
+
+type DmReplyDraftParent = MessagePreviewSource & { sender_id: string }
+
+// A normal caller-authorised read, pinned to the open conversation: row
+// security decides what comes back. It validates a restored reply draft whose
+// parent is outside the loaded window.
+const fetchDmReplyDraftParent = async (conversationId: string, id: string): Promise<DmReplyDraftParent | null> => {
+  const workingClient = await getWorkingClient()
+  const { data, error } = await workingClient
+    .from('dm_messages')
+    .select('*')
+    .eq('conversation_id', conversationId)
+    .eq('id', id)
+    .maybeSingle()
+
+  if (error) throw error
+  const parent = data as unknown as (DmReplyDraftParent & { conversation_id: string }) | null
+  return parent && parent.conversation_id === conversationId ? parent : null
+}
 
 const normalizeEmojiValue = (emoji: string) => {
   const value = emoji.trim()
@@ -133,7 +155,6 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
   onDiscardFailed,
   onJumpToMessage,
   onOpenProfile,
-  containerRef,
   avatarLoading = 'lazy',
   avatarFetchPriority,
 }: {
@@ -156,13 +177,12 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
   const { openReport } = useModerationReport()
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(message.content)
-  const [showReactionPicker, setShowReactionPicker] = useState(false)
-  const [showQuickReactions, setShowQuickReactions] = useState(false)
   const [showImageModal, setShowImageModal] = useState(false)
   const [showShadowPinShare, setShowShadowPinShare] = useState(false)
   const [retryingFailedMessage, setRetryingFailedMessage] = useState(false)
   const bubbleShellRef = useRef<HTMLDivElement>(null)
-  const reactionTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+  const focusKey = `dm:${message.id}`
+  const focusGestures = useMessageFocusGestures(focusKey, { disabled: editing })
   const isGrouped = shouldGroupMessage(message, previousMessage)
   const isOwn = message.sender_id === currentUserId
   const isIncoming = !isOwn
@@ -175,10 +195,7 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
   const isLocalDelivery = message.optimistic || message.delivery_status === 'sending' || message.delivery_status === 'failed'
   const isFailedLocalMessage = isOwn && message.delivery_status === 'failed'
   const showIncomingAvatar = !isGrouped && !isOwn
-  const parentPreview = parentMessage ? getMessagePreviewText(parentMessage) : ''
-  const parentPreviewImageSrc = parentMessage?.message_type === 'image'
-    ? getImageMessageDisplaySrc(parentMessage.file_url, parentMessage.thumbnail_url)
-    : ''
+  const parentQuote = useMemo(() => (parentMessage ? buildInlineReplyQuote(parentMessage) : null), [parentMessage])
   const imageHeartReaction = message.reactions?.[HEART_REACTION] || message.reactions?.['\u2764']
   const imageHeartCount = Number(imageHeartReaction?.count ?? 0)
   const currentUserImageHearted = Boolean(currentUserId && imageHeartReaction?.users?.includes(currentUserId))
@@ -219,32 +236,6 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
     } catch {
       toast.error('Failed to update reaction')
     }
-  }
-
-  const handleMouseEnterReactions = () => {
-    if (reactionTimeoutRef.current) {
-      clearTimeout(reactionTimeoutRef.current)
-    }
-    setShowQuickReactions(true)
-  }
-
-  const handleMouseLeaveReactions = () => {
-    reactionTimeoutRef.current = setTimeout(() => {
-      setShowQuickReactions(false)
-    }, 300)
-  }
-
-  useEffect(() => {
-    return () => {
-      if (reactionTimeoutRef.current) {
-        clearTimeout(reactionTimeoutRef.current)
-      }
-    }
-  }, [])
-
-  const handleReactionSelect = (emojiData: EmojiClickData) => {
-    void reactToMessage(emojiData.emoji)
-    setShowReactionPicker(false)
   }
 
   const retryFailedMessage = async () => {
@@ -323,13 +314,6 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
       }),
     },
     {
-      id: 'reaction',
-      label: 'Add Reaction',
-      icon: Plus,
-      hidden: isLocalDelivery || isImageMessage,
-      onSelect: () => setShowReactionPicker(true),
-    },
-    {
       id: 'share-shadow-pin',
       label: 'Add to Shado Pin',
       icon: ImagePlus,
@@ -362,6 +346,19 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
       onSelect: deleteMessage,
     },
   ]
+
+  // The full picker and quick reactions live on the Message Focus rail.
+  // Images keep hearts on their radial gesture, as before.
+  const canReact = !isLocalDelivery && !isImageMessage
+  const currentUserReactions = currentUserId
+    ? Object.entries(message.reactions ?? {})
+        .filter(([, data]) => data?.users?.includes(currentUserId))
+        .map(([emoji]) => emoji)
+    : []
+  const focusPreview = buildMessageFocusPreview(message, {
+    imageSrc: isImageMessage ? imageMessageSrc : undefined,
+    caption: mediaCaption,
+  })
 
   return (
     <div
@@ -419,7 +416,8 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
 
         <div
           ref={bubbleShellRef}
-          className={`relative w-fit max-w-full rounded-2xl ${showIncomingAvatar ? 'ml-8' : ''} ${
+          {...focusGestures}
+          className={`message-focus-holdable relative w-fit max-w-full rounded-2xl ${showIncomingAvatar ? 'ml-8' : ''} ${
             isFloatingMediaMessage ? 'bg-transparent px-0 py-0 shadow-none' : 'px-4 py-2'
           } ${
             bubbleStyle
@@ -431,52 +429,38 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
                 : 'border border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-primary)] shadow-[var(--shadow-panel)]'
           }`}
           style={bubbleStyle}
-          onMouseEnter={handleMouseEnterReactions}
-          onMouseLeave={handleMouseLeaveReactions}
         >
+          {/* One coordinated owner for actions, quick reactions, the full
+              picker and reply focus; see MessageFocus. */}
           {!editing && (
-            <ChatMessageActionsMenu
+            <MessageFocus
+              focusKey={focusKey}
+              anchorRef={bubbleShellRef}
+              authorName={message.sender?.display_name || message.sender?.username || (isOwn ? 'you' : 'this member')}
+              align={isOwn ? 'end' : 'start'}
+              preview={focusPreview}
               actions={actions}
-              containerRef={containerRef}
-              className={`absolute top-0 ${isOwn ? '-left-10' : '-right-10'} opacity-80 md:opacity-0 md:group-hover:opacity-80`}
+              reactions={canReact ? MESSAGE_FOCUS_QUICK_REACTIONS : undefined}
+              selectedReactions={currentUserReactions}
+              onReact={emoji => void reactToMessage(emoji)}
+              normalizeEmoji={normalizeEmojiValue}
+              replyFocus
+              pickerAriaLabel="DM reaction emoji picker"
+              className={`absolute top-0 ${isOwn ? '-left-11' : '-right-11'}`}
+              buttonClassName="opacity-80 md:opacity-0 md:group-hover:opacity-80"
             />
           )}
 
-          {parentMessage && !editing && (
-            <div className="mb-1 flex min-w-0 items-start gap-2 rounded-[var(--radius-sm)] border border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.035)] px-2.5 py-1.5 text-xs text-[var(--text-muted)]">
-              {parentPreviewImageSrc && (
-                <button
-                  type="button"
-                  onClick={() => onJumpToMessage?.(parentMessage.id)}
-                  className="shrink-0 rounded-[var(--radius-xs)] focus:outline-none focus:ring-2 focus:ring-[rgba(215,170,70,0.32)]"
-                  aria-label="View replied image"
-                >
-                  <PrivateMediaImage
-                    src={parentPreviewImageSrc}
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                    draggable={false}
-                    className="h-11 w-11 rounded-[var(--radius-xs)] object-cover"
-                  />
-                </button>
-              )}
-              <div className="min-w-0 flex-1">
-                <button
-                  type="button"
-                  onClick={() => onJumpToMessage?.(parentMessage.id)}
-                  className="mb-0.5 inline-flex max-w-full min-w-0 items-center gap-1 text-left font-semibold text-[var(--theme-accent-readable)] transition-colors hover:underline"
-                  aria-label="View parent message"
-                >
-                  <span className="truncate">
-                    Replying to {parentMessage.sender?.display_name || 'Unknown'}
-                  </span>
-                </button>
-                <div className="min-w-0 whitespace-pre-wrap break-words text-[var(--text-secondary)]">
-                  {parentPreview}
-                </div>
-              </div>
-            </div>
+          {parentQuote && !editing && (
+            // The same unboxed quote row the streamlined edition uses: a light
+            // gray connector, a reserved thumbnail and "Name excerpt". It jumps
+            // to the parent in this conversation.
+            <InlineReplyQuote
+              quote={parentQuote}
+              onJump={onJumpToMessage}
+              align={isOwn ? 'end' : 'start'}
+              className="mb-0.5"
+            />
           )}
 
           {editing ? (
@@ -508,6 +492,7 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
           ) : isImageMessage ? (
             <ChatImageRadialHeart
               className="mt-1"
+              data-message-focus-ignore="true"
               hearted={currentUserImageHearted}
               heartCount={imageHeartCount}
               disabled={isLocalDelivery}
@@ -529,7 +514,9 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
               />
             </ChatImageRadialHeart>
           ) : isVideoMessage ? (
-            <VideoAttachment url={videoMessageUrl} meta={message.content} />
+            <div data-message-focus-ignore="true">
+              <VideoAttachment url={videoMessageUrl} meta={message.content} />
+            </div>
           ) : message.message_type === 'file' && message.file_url ? (
             <FileAttachment url={message.file_url} meta={message.content} />
           ) : (
@@ -542,13 +529,6 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
 
           {!editing && (
             <>
-              {!isImageMessage && (
-                <NewsReactionSummaryStrip
-                  reactions={message.reactions}
-                  onReact={reactToMessage}
-                  className="mt-1.5"
-                />
-              )}
               <p className={`mt-1 text-xs ${isOwn ? 'text-[var(--theme-accent-readable)]/85' : 'text-[var(--text-muted)]'}`}>
                 <time dateTime={message.created_at}>
                 {formatTime(message.created_at)}
@@ -588,43 +568,17 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
               )}
             </>
           )}
-          {!editing && (
-            !isImageMessage && (
-              <>
-                <div
-                  className="absolute -top-12 -left-2 -right-2 hidden h-16 group-hover:block"
-                  onMouseEnter={handleMouseEnterReactions}
-                  onMouseLeave={handleMouseLeaveReactions}
-                  onPointerDown={event => {
-                    if (event.pointerType !== 'mouse') {
-                      handleMouseEnterReactions()
-                    }
-                  }}
-                />
-                <QuickReactionRail
-                  open={showQuickReactions && !showReactionPicker && !isLocalDelivery}
-                  anchorRef={bubbleShellRef}
-                  reactions={['\u{1F44D}', '\u2764\uFE0F', '\u{1F602}', '\u{1F389}', '\u{1F64F}']}
-                  onReact={reactToMessage}
-                  onAddReaction={() => setShowReactionPicker(true)}
-                  onClose={() => setShowQuickReactions(false)}
-                  onPointerEnter={handleMouseEnterReactions}
-                  onPointerLeave={handleMouseLeaveReactions}
-                  normalizeEmoji={normalizeEmojiValue}
-                />
-              </>
-            )
-          )}
         </div>
 
-        <EmojiPickerOverlay
-          open={showReactionPicker}
-          title="Add reaction"
-          ariaLabel="DM reaction emoji picker"
-          onClose={() => setShowReactionPicker(false)}
-          onEmojiClick={handleReactionSelect}
-          desktopClassName="fixed left-1/2 top-16 z-[90] max-w-[calc(100vw-1rem)] -translate-x-1/2 overflow-hidden rounded-[var(--radius-md)] sm:absolute sm:bottom-full sm:left-1/2 sm:top-auto sm:mb-2"
-        />
+        {!editing && !isImageMessage && (
+          <MessageReactions
+            reactions={message.reactions ?? undefined}
+            currentUserId={currentUserId ?? undefined}
+            onReact={reactToMessage}
+            align={isOwn ? 'end' : 'start'}
+            className={showIncomingAvatar ? 'ml-8' : undefined}
+          />
+        )}
       </div>
       <ImageModal
         open={showImageModal}
@@ -881,7 +835,25 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
   }
   const threadBackButtonRef = useRef<HTMLButtonElement>(null)
   const [uploading, setUploading] = useState(false)
-  const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null)
+  // The reply target is remembered with the draft (parent id only, per account
+  // and conversation) and shown again only from a row this account can read.
+  const otherUser = currentConv?.other_user
+  const fetchReplyDraftParent = useCallback(async (id: string) => {
+    if (!currentConversation) return null
+    const parent = await fetchDmReplyDraftParent(currentConversation, id)
+    if (!parent || parent.sender) return parent
+    const sender = parent.sender_id === profile?.id ? profile : parent.sender_id === otherUser?.id ? otherUser : null
+    return sender ? { ...parent, sender: { display_name: sender.display_name, username: sender.username } } : parent
+  }, [currentConversation, otherUser, profile])
+  const replyDraft = useReplyDraft<DmReplyDraftParent>({
+    scopeKey: currentConversation ? `dm-${currentConversation}` : null,
+    identityKey: profile?.id ?? null,
+    findLoadedParent: id => (selectedThreadLoaded ? messages.find(message => message.id === id) : undefined),
+    loadedReady: selectedThreadLoaded && !messagesLoading,
+    fetchParent: fetchReplyDraftParent,
+    isParentHidden: () => Boolean(currentConv?.is_blocked),
+  })
+  const { setReply, clearIf: clearSentReply } = replyDraft
   const [profileUser, setProfileUser] = useState<User | null>(null)
   const [targetAnnouncement, setTargetAnnouncement] = useState('')
   const { typingUsers } = useTyping(currentConversation ? `dm-${currentConversation}` : 'none')
@@ -899,7 +871,6 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
 
   useEffect(() => {
     initialTargetJumpDoneRef.current = null
-    setReplyTo(null)
     setPositionPresented(false)
     setTargetUnavailable(false)
     setIgnoreInitialTarget(false)
@@ -1128,15 +1099,16 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
   ) => {
     try {
       let queued = false
+      // Names the conversation the reply was sent in, so a send that settles
+      // after a switch ends that conversation's association, not this one's.
+      const sentScopeKey = currentConversation ? `dm-${currentConversation}` : null
       const acknowledgeQueue = () => {
         queued = true
-        if (activeConversationRef.current === currentConversation) setReplyTo(current => current?.id === replyToId ? null : current)
+        clearSentReply(replyToId, sentScopeKey)
         onQueued?.()
       }
       const sent = await sendMessage(content, type, fileUrl, replyToId, thumbnailUrl, { clientMessageId, onQueued: acknowledgeQueue })
-      if (sent && !queued && activeConversationRef.current === currentConversation) {
-        setReplyTo(current => current?.id === replyToId ? null : current)
-      }
+      if (sent && !queued) clearSentReply(replyToId, sentScopeKey)
       return sent
     } catch (error) {
       if (isContentPolicyRejection(error)) throw error
@@ -1144,11 +1116,13 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
       toast.error('Failed to send message')
       return null
     }
-  }, [currentConversation, sendMessage])
+  }, [clearSentReply, currentConversation, sendMessage])
 
   const handleReply = useCallback((message: DMMessage) => {
-    setReplyTo(messageToReplyTarget(message))
-  }, [])
+    setReply(message)
+    // Inside the Reply tap, so iOS raises the keyboard on the real composer.
+    if (currentConversation) focusMessageComposer(`dm-${currentConversation}`)
+  }, [currentConversation, setReply])
 
   const getUnreadDMMessages = useCallback(
     (items: DMMessage[]) => {
@@ -1690,7 +1664,6 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
                     onDiscardFailed={discardFailedMessage}
                     onJumpToMessage={jumpToDMMessage}
                     onOpenProfile={setProfileUser}
-                    containerRef={messagesRef}
                     avatarLoading={eagerDMAvatarMessageIds.has(message.id) ? 'eager' : 'lazy'}
                     avatarFetchPriority={eagerDMAvatarMessageIds.has(message.id) ? 'high' : undefined}
                   />
@@ -1747,46 +1720,32 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
               </div>
             </div>
 
-            <div className="hidden md:block">
-              <div className="mx-auto w-full max-w-4xl">
-                {currentConv.is_blocked ? (
-                  <BlockedConversationNotice blockedByMe={currentConv.blocked_by_me} />
-                ) : (
-                  <MessageInput
-              identityKey={profile?.id ?? null}
-                    onSendMessage={handleSendMessage}
-                    placeholder="Message..."
-                    disabled={uploading}
-                    cacheKey={`dm-${currentConversation}`}
-                    onUploadStatusChange={setUploading}
-                    messages={messages}
-                    replyingTo={replyTo || undefined}
-                    onCancelReply={() => setReplyTo(null)}
-                    typingChannel={`dm-${currentConversation}`}
-                    enableGifPicker
-                  />
-                )}
-              </div>
-            </div>
-
+            {/* The conversation's one real composer. It stays mounted at every
+                width, so its draft, reply target, staged attachments and
+                uploads survive a breakpoint change; the footer only changes
+                layout. */}
             <MobileChatFooter
               currentView={currentView}
               onViewChange={onViewChange}
+              desktopInline
+              desktopContentClassName="md:mx-auto md:w-full md:max-w-4xl"
             >
               {currentConv.is_blocked ? (
                 <BlockedConversationNotice blockedByMe={currentConv.blocked_by_me} />
               ) : (
                 <MessageInput
-              identityKey={profile?.id ?? null}
+                  identityKey={profile?.id ?? null}
                   onSendMessage={handleSendMessage}
                   placeholder="Message..."
                   disabled={uploading}
-                  className="border-t border-[var(--border-panel)]"
+                  className="border-t border-[var(--border-panel)] md:border-t-0"
                   cacheKey={`dm-${currentConversation}`}
                   onUploadStatusChange={setUploading}
                   messages={messages}
-                  replyingTo={replyTo || undefined}
-                  onCancelReply={() => setReplyTo(null)}
+                  replyingTo={replyDraft.replyTarget || undefined}
+                  replyNotice={replyDraft.notice}
+                  onRetryReply={replyDraft.retry}
+                  onCancelReply={replyDraft.cancel}
                   typingChannel={`dm-${currentConversation}`}
                   enableGifPicker
                 />

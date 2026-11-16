@@ -144,6 +144,19 @@ export const notifyInlineReplyParentChange = (surface: InlineReplySurface, chang
   parentChangeListeners.forEach(listener => listener(surface, change))
 }
 
+// For one remembered parent (a reply draft's target): reports the changed id,
+// or nothing when any fetched parent may have changed.
+export const subscribeInlineReplyParentChanges = (
+  surface: InlineReplySurface,
+  onChange: (parentId?: string) => void
+) => {
+  const listener = (changedSurface: InlineReplySurface, change: InlineReplyParentChange) => {
+    if (changedSurface === surface) onChange(change.type === 'message' ? change.id : undefined)
+  }
+  parentChangeListeners.add(listener)
+  return () => { parentChangeListeners.delete(listener) }
+}
+
 export const bindInlineReplyResolverRecovery = (
   resolver: Pick<InlineReplyResolver<{ id: string }>, 'invalidateParent' | 'invalidateParents' | 'revalidateParents' | 'retryFailed'>,
   surface: InlineReplySurface

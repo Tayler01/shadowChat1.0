@@ -1,0 +1,518 @@
+/* Message Focus: one composition of reaction rail, selected message and
+   actions, plus the shared reaction chips and reply connector. Positions are
+   written by MessageFocusOverlay from measured layout; this file owns look,
+   sizing tokens and Comfort variants only. */
+
+.message-focus-layer {
+  --message-focus-target: max(2.75rem, var(--comfort-control-min-size, 0px));
+  --message-focus-row: max(3rem, var(--comfort-control-min-size, 0px));
+  position: fixed;
+  inset: 0;
+  z-index: 118;
+  /* Read back as the safe-area insets for layout. */
+  padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
+  overscroll-behavior: contain;
+}
+
+.message-focus-layer:not([data-ready='true']) > :not(.message-focus-scrim),
+.message-focus-layer:not([data-ready='true']) .message-focus-dialog > * {
+  visibility: hidden;
+}
+
+.message-focus-layer--reply {
+  bottom: auto;
+  overflow: hidden;
+}
+
+.message-focus-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(4, 5, 6, 0.62);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  /* Only the backdrop refuses gestures; a capped copy or menu above it keeps
+     native scrolling. touch-action on an ancestor could not be undone there. */
+  touch-action: none;
+  animation: message-focus-fade 180ms var(--ease-premium, ease-out) both;
+}
+
+.message-focus-dialog {
+  position: absolute;
+  inset: 0;
+  outline: none;
+  pointer-events: none;
+}
+
+.message-focus-dialog > * {
+  pointer-events: auto;
+}
+
+.message-focus-rail,
+.message-focus-preview,
+.message-focus-menu,
+.message-focus-close {
+  position: fixed;
+  top: 0;
+  left: 0;
+}
+
+.message-focus-rail {
+  display: flex;
+  max-width: calc(100vw - 1.5rem);
+  align-items: center;
+  gap: 0.125rem;
+  padding: 0.25rem;
+  border-radius: 9999px;
+  touch-action: manipulation;
+  animation: message-focus-rise 180ms var(--ease-premium, ease-out) both;
+}
+
+/* Compact fallback (keyboard up, landscape): the rail is the first row of the
+   scrolling menu instead of a separate block. */
+.message-focus-rail--inline {
+  position: static;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+  animation: none;
+  scrollbar-width: none;
+}
+
+.message-focus-rail__button {
+  display: inline-flex;
+  width: var(--message-focus-target);
+  height: var(--message-focus-target);
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  color: var(--text-secondary);
+  font-size: 1.5rem;
+  line-height: 1;
+  transition: transform var(--dur-fast, 140ms) var(--ease-press, ease), background-color var(--dur-fast, 140ms) ease;
+}
+
+.message-focus-rail__button:hover {
+  background: var(--theme-surface-hover, rgba(255, 255, 255, 0.06));
+}
+
+.message-focus-rail__button:active {
+  transform: scale(0.9);
+}
+
+.message-focus-rail__button--selected {
+  background: var(--theme-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--theme-accent-border-soft);
+}
+
+.message-focus-rail__button--more:hover {
+  color: var(--theme-accent-readable);
+}
+
+.message-focus-preview {
+  max-width: calc(100vw - 1.5rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  border-radius: var(--radius-md);
+  animation: message-focus-fade 180ms var(--ease-premium, ease-out) both;
+}
+
+.message-focus-copy {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel-strong, var(--bg-panel));
+  color: var(--text-primary);
+  box-shadow: var(--shadow-panel-strong);
+  padding: 0.5rem 0.75rem;
+}
+
+.message-focus-copy--image {
+  overflow: hidden;
+  padding: 0;
+}
+
+.message-focus-copy__image {
+  display: block;
+  width: 100%;
+  min-width: 6rem;
+  max-height: 36vh;
+  object-fit: cover;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.message-focus-copy__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.message-focus-copy__text {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.message-focus-copy--image .message-focus-copy__text {
+  padding: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+}
+
+.message-focus-copy__chip + .message-focus-copy__text {
+  margin-top: 0.25rem;
+  font-size: 0.875rem;
+}
+
+.message-focus-menu {
+  min-width: 13.5rem;
+  max-width: calc(100vw - 1.5rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  padding: 0.25rem 0;
+  border-radius: var(--radius-md);
+  animation: message-focus-rise 180ms var(--ease-premium, ease-out) both;
+}
+
+.message-focus-menu__separator {
+  height: 1px;
+  margin: 0.25rem 0;
+  background: var(--border-subtle);
+}
+
+.message-focus-menu__item {
+  display: flex;
+  width: 100%;
+  min-height: var(--message-focus-row);
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.5rem 0.875rem;
+  color: var(--text-primary);
+  font-size: 0.9375rem;
+  text-align: left;
+  transition: background-color var(--dur-fast, 140ms) ease;
+}
+
+.message-focus-menu__item:hover,
+.message-focus-menu__item:focus-visible {
+  background: var(--theme-surface-hover, rgba(255, 255, 255, 0.06));
+}
+
+.message-focus-menu__item--danger {
+  color: #fca5a5;
+}
+
+.message-focus-menu__item:disabled {
+  opacity: 0.5;
+}
+
+.message-focus-rail__button:focus-visible,
+.message-focus-menu__item:focus-visible,
+.message-focus-close:focus-visible,
+.message-focus-trigger:focus-visible,
+.message-reaction-chip:focus-visible {
+  outline: 2px solid var(--theme-focus-ring, rgba(215, 170, 70, 0.5));
+  outline-offset: -2px;
+}
+
+.message-focus-close {
+  display: inline-flex;
+  width: var(--message-focus-target);
+  height: var(--message-focus-target);
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 9999px;
+  background: var(--bg-panel-strong, var(--bg-panel));
+  color: var(--text-primary);
+}
+
+.message-focus-picker {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  max-width: calc(100vw - 1rem);
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  transform: translate(-50%, -50%);
+  box-shadow: var(--shadow-panel-strong);
+}
+
+/* The visible action target on every message. */
+.message-focus-trigger {
+  display: inline-flex;
+  width: max(2.75rem, var(--comfort-control-min-size, 0px));
+  height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  color: var(--text-muted);
+  transition: color var(--dur-fast, 140ms) ease, opacity var(--dur-fast, 140ms) ease;
+}
+
+.message-focus-trigger__dot {
+  display: inline-flex;
+  width: 2rem;
+  height: 2rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  transition: background-color var(--dur-fast, 140ms) ease;
+}
+
+.message-focus-trigger:hover,
+.message-focus-trigger[aria-expanded='true'] {
+  color: var(--text-gold, var(--theme-accent-readable));
+  opacity: 1;
+}
+
+.message-focus-trigger:hover .message-focus-trigger__dot,
+.message-focus-trigger[aria-expanded='true'] .message-focus-trigger__dot {
+  background: var(--theme-surface-hover, rgba(255, 255, 255, 0.06));
+}
+
+.message-focus-trigger:focus-visible {
+  opacity: 1;
+}
+
+/* Long-hold opens Message Focus on touch; the system text callout would race it. */
+@media (pointer: coarse) {
+  .message-focus-holdable {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+
+/* Reaction chips: 28px faces inside 44px hit areas that do not add row height. */
+.message-reactions {
+  display: flex;
+  max-width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  margin-top: 0.25rem;
+}
+
+.message-reactions--end {
+  justify-content: flex-end;
+}
+
+.message-reaction-chip {
+  display: inline-flex;
+  min-width: 2.75rem;
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  align-items: center;
+  justify-content: center;
+  margin-block: calc((1.75rem - max(2.75rem, var(--comfort-control-min-size, 0px))) / 2);
+  border-radius: 9999px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.message-reaction-chip__face {
+  display: inline-flex;
+  min-width: 2.75rem;
+  height: 1.75rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9999px;
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+  transition:
+    transform var(--dur-fast, 140ms) var(--ease-press, ease),
+    background-color var(--dur-fast, 140ms) ease,
+    border-color var(--dur-fast, 140ms) ease;
+}
+
+.message-reaction-chip__emoji {
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.message-reaction-chip__count {
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.message-reaction-chip:hover .message-reaction-chip__face {
+  border-color: var(--border-strong);
+}
+
+.message-reaction-chip:active .message-reaction-chip__face {
+  transform: scale(0.92);
+}
+
+.message-reaction-chip[aria-pressed='true'] .message-reaction-chip__face {
+  border-color: var(--theme-accent-border, var(--theme-accent-border-soft));
+  background: var(--theme-accent-soft);
+  color: var(--theme-accent-readable);
+}
+
+.message-reaction-chip[aria-busy='true'] .message-reaction-chip__face {
+  opacity: 0.7;
+}
+
+/* Subtle light gray line from the quoted parent down to its reply. */
+.message-reply-connector {
+  flex: none;
+  align-self: flex-end;
+  width: 1rem;
+  height: 1.375rem;
+  margin-bottom: -0.25rem;
+  border-top: 2px solid var(--message-reply-connector-color, rgba(190, 194, 202, 0.42));
+  border-left: 2px solid var(--message-reply-connector-color, rgba(190, 194, 202, 0.42));
+  border-top-left-radius: 0.75rem;
+}
+
+.message-reply-connector--end {
+  border-left: 0;
+  border-right: 2px solid var(--message-reply-connector-color, rgba(190, 194, 202, 0.42));
+  border-top-left-radius: 0;
+  border-top-right-radius: 0.75rem;
+}
+
+/* Inline linked replies: one unboxed quote row shared by group chat and DMs
+   in both editions. The row keeps a 44px hit area while the text stays one or
+   two small lines. */
+.streamlined-reply-quote {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.125rem 0.375rem 0.125rem 0.5rem;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  text-align: left;
+}
+
+.streamlined-reply-quote--end {
+  flex-direction: row-reverse;
+  margin-left: auto;
+  padding: 0.125rem 0.5rem 0.125rem 0.375rem;
+}
+
+button.streamlined-reply-quote:hover .streamlined-reply-quote__author {
+  color: var(--theme-accent-readable);
+}
+
+button.streamlined-reply-quote:focus-visible {
+  outline: 2px solid var(--theme-focus-ring);
+  outline-offset: 2px;
+}
+
+/* Subtle light gray curve from the quoted parent down into its reply. */
+.streamlined-reply-quote__connector {
+  flex: none;
+  align-self: flex-end;
+  width: 1rem;
+  height: 1.375rem;
+  margin-bottom: -0.125rem;
+  border-top: 2px solid var(--message-reply-connector-color, rgba(190, 194, 202, 0.42));
+  border-left: 2px solid var(--message-reply-connector-color, rgba(190, 194, 202, 0.42));
+  border-top-left-radius: 0.75rem;
+}
+
+.streamlined-reply-quote--end .streamlined-reply-quote__connector {
+  border-left: 0;
+  border-right: 2px solid var(--message-reply-connector-color, rgba(190, 194, 202, 0.42));
+  border-top-left-radius: 0;
+  border-top-right-radius: 0.75rem;
+}
+
+/* Space is held before the image is near the viewport, and while its
+   authorized URL resolves and decodes. */
+.streamlined-reply-quote__thumb-box {
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  overflow: hidden;
+  border-radius: var(--radius-xs);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.streamlined-reply-quote__thumb {
+  display: block;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: var(--radius-xs);
+  object-fit: cover;
+}
+
+.streamlined-reply-quote__thumb:not([src]) {
+  visibility: hidden;
+}
+
+.streamlined-reply-quote__text {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.streamlined-reply-quote__author {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+:root[data-theme-mode='light'] {
+  --message-reply-connector-color: rgba(96, 102, 112, 0.42);
+}
+
+html[data-comfort-contrast='high'] {
+  --message-reply-connector-color: var(--text-muted);
+}
+
+@keyframes message-focus-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes message-focus-rise {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+html[data-comfort-transparency='solid'] .message-focus-scrim {
+  background: rgba(4, 5, 6, 0.88);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html[data-comfort-contrast='high'] .message-focus-copy,
+html[data-comfort-contrast='high'] .message-reaction-chip__face {
+  border-color: var(--border-strong);
+}
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .message-focus-scrim,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .message-focus-rail,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .message-focus-preview,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .message-focus-menu {
+  animation: none;
+}
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .message-reaction-chip__face,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .message-focus-rail__button {
+  transition: none;
+  transform: none;
+}

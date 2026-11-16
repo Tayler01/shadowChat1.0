@@ -1743,9 +1743,8 @@ describe('DirectMessagesView user search', () => {
 
     const composers = screen.getAllByPlaceholderText('Message...') as HTMLTextAreaElement[];
 
-    expect(composers).toHaveLength(2);
+    expect(composers).toHaveLength(1);
     expect(composers[0]).not.toBeDisabled();
-    expect(composers[1]).not.toBeDisabled();
   });
 
   test('mobile stale selected conversation stays recoverable after resume', async () => {

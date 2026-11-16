@@ -1,3 +1,9 @@
+## November 16 message-interaction checkpoint: build35 preparation
+
+Codex resumes completion and private TestFlight delivery at Tayler's explicit request; Fable and roadmap groups2-6 stay paused. Group1 coordinates message actions/quick reactions, focused inline replies, stable composer ownership, scoped ID-only reply draft recovery with bounded parent-access checks, compact gray quote connectors and first-image-hold lifecycle handling. Both editions receive compatible shared/DM improvements; full web keeps its purposeful thread feature. New chat images receive actual small cached previews when provider transformations are disabled; older images retain their fallback.
+
+Independent review also closes delayed Back ownership, stale parent-read completion, and attachment/voice authorization during uploads. Definitely-unsent original/preview/voice objects are cleaned or queued; ambiguous sends retain their objects. Tests cover expiry, account/conversation changes, microphone grant, retry and removal. No schema or dependency changes. Release evidence is under output/release35; delivery is pending until Apple confirms the new build. This checkpoint does not include Hype or creation redesigns.
+
 ## November 16 inline-reply TestFlight34 delivery
 
 - User authorizes delivery of the existing reply foundation while all further

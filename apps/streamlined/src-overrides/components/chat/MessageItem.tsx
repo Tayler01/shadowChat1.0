@@ -8,7 +8,6 @@ import {
   Edit3,
   Trash2,
   Reply,
-  Plus,
   Copy,
   Check,
   RefreshCw,
@@ -23,7 +22,10 @@ import { Button } from '../../../../../src/components/ui/Button'
 import { FileAttachment } from './FileAttachment'
 import { VideoAttachment } from './VideoAttachment'
 import { MessageRichText } from './MessageRichText'
-import { ChatMessageActionsMenu, type ChatMessageAction } from '../../../../../src/components/chat/ChatMessageActionsMenu'
+import type { ChatMessageAction } from '../../../../../src/components/chat/ChatMessageActionsMenu'
+import { MessageFocus } from '../../../../../src/components/chat/MessageFocus'
+import { buildMessageFocusPreview, MESSAGE_FOCUS_QUICK_REACTIONS } from '../../../../../src/components/chat/messageFocusModel'
+import { useMessageFocusGestures } from '../../../../../src/components/chat/useMessageFocus'
 import { UserRoleBadge } from '../../../../../src/components/ui/UserRoleBadge'
 import { UserPresenceBadge } from '../../../../../src/components/ui/UserPresenceBadge'
 import { UserAchievementBadges } from '../../../../../src/components/ui/UserAchievementBadges'
@@ -32,13 +34,10 @@ import type { Message, User } from '../../lib/supabase'
 import { useAuth } from '../../hooks/useAuth'
 import { useAdminAccess } from '../../../../../src/hooks/useAdminAccess'
 import toast from 'react-hot-toast'
-import type { EmojiClickData } from '../../../../../src/types'
 import { useToneAnalysis } from '../../../../../src/hooks/useToneAnalysis'
 import { useToneAnalysisEnabled } from '../../../../../src/hooks/useToneAnalysisEnabled'
 import { getBlockedActionMessage, type ChannelBanScope } from '../../../../../src/lib/moderation'
 import { showActionErrorToast } from '../../../../../src/lib/toastNotifications'
-import { EmojiPickerOverlay } from '../../../../../src/components/chat/EmojiPickerOverlay'
-import { QuickReactionRail } from '../../../../../src/components/chat/QuickReactionRail'
 import { MessageReactions } from '../../../../../src/components/chat/MessageReactions'
 import { ChatImageRadialHeart } from '../../../../../src/components/chat/ChatImageRadialHeart'
 import { useOptionalHype } from '../../../../../src/hooks/useHype'
@@ -86,6 +85,9 @@ interface MessageItemProps {
   avatarFetchPriority?: 'high' | 'low' | 'auto'
   moderationScope?: ChannelBanScope
   messageActionsPortalClassName?: string
+  // Reply keeps the message lifted above the surface's one real composer.
+  // Turn off where the surface has no reply-aware composer.
+  replyFocus?: boolean
 }
 
 const ImageModal = lazy(() => import('../ui/ImageModal').then(module => ({ default: module.ImageModal })))
@@ -129,11 +131,11 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
     onDiscardFailed,
     onJumpToMessage,
     onRetryReplyQuote,
-    containerRef,
     avatarLoading = 'lazy',
     avatarFetchPriority,
     moderationScope = 'general_chat',
     messageActionsPortalClassName,
+    replyFocus = true,
   }) => {
     const { profile } = useAuth()
     const { isOperator } = useAdminAccess({ includeUsers: false })
@@ -141,16 +143,14 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
     const { openReport } = useModerationReport()
     const [isEditing, setIsEditing] = useState(false)
     const [editContent, setEditContent] = useState(message.content)
-    const [showReactionPicker, setShowReactionPicker] = useState(false)
     const [showImageModal, setShowImageModal] = useState(false)
     const [showShadowPinShare, setShowShadowPinShare] = useState(false)
     const [retryingFailedMessage, setRetryingFailedMessage] = useState(false)
-    const bubbleShellRef = useRef<HTMLDivElement>(null)
-    const [showQuickReactions, setShowQuickReactions] = useState(false)
-    const [messageActionsOpen, setMessageActionsOpen] = useState(false)
+    const bubbleRef = useRef<HTMLDivElement>(null)
     const [profileUser, setProfileUser] = useState<User | null>(null)
     const [imageOrientation, setImageOrientation] = useState<ChatMediaOrientation>('portrait')
-    const reactionTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+    const focusKey = `${domIdPrefix}:${message.id}`
+    const focusGestures = useMessageFocusGestures(focusKey, { disabled: isEditing })
     const { enabled: toneEnabled } = useToneAnalysisEnabled()
     const analyzeTone = useToneAnalysis(toneEnabled)
 
@@ -189,27 +189,6 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
       : undefined
     const { tone } = toneEnabled ? analyzeTone(message.content) : { tone: 'neutral' }
 
-    const handleMouseEnterReactions = () => {
-      if (reactionTimeoutRef.current) {
-        clearTimeout(reactionTimeoutRef.current)
-      }
-      setShowQuickReactions(true)
-    }
-
-    const handleMouseLeaveReactions = () => {
-      reactionTimeoutRef.current = setTimeout(() => {
-        setShowQuickReactions(false)
-      }, 300) // 300ms delay
-    }
-
-    useEffect(() => {
-      return () => {
-        if (reactionTimeoutRef.current) {
-          clearTimeout(reactionTimeoutRef.current)
-        }
-      }
-    }, [])
-
     useEffect(() => {
       setImageOrientation('portrait')
     }, [imageMessageSrc])
@@ -227,12 +206,6 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
         const notice = await getBlockedActionMessage(moderationScope, error, 'Failed to update reaction')
         showActionErrorToast(notice)
       }
-    }
-
-    const handleReactionSelect = (emojiData: EmojiClickData) => {
-      const emoji = emojiData.emoji
-      handleReaction(emoji)
-      setShowReactionPicker(false)
     }
 
     const handleCopyMessage = async () => {
@@ -343,13 +316,6 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
         }),
       },
       {
-        id: 'reaction',
-        label: 'Add Reaction',
-        icon: Plus,
-        hidden: isLocalDelivery || isImageMessage,
-        onSelect: () => setShowReactionPicker(true),
-      },
-      {
         id: 'share-shadow-pin',
         label: 'Add to Shado Pin',
         icon: ImagePlus,
@@ -396,6 +362,19 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
         onSelect: handlePinToggle,
       },
     ]
+
+    // The full picker and quick reactions live on the Message Focus rail.
+    // Images keep hearts on their radial gesture, as before.
+    const canReact = !isLocalDelivery && !isImageMessage
+    const currentUserReactions = profile?.id
+      ? Object.entries(message.reactions ?? {})
+          .filter(([, data]) => data?.users?.includes(profile.id))
+          .map(([emoji]) => emoji)
+      : []
+    const focusPreview = buildMessageFocusPreview(message, {
+      imageSrc: isImageMessage ? imageMessageSrc : undefined,
+      caption: mediaCaption,
+    })
 
     return (
       <>
@@ -490,22 +469,22 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
           ) : (
             <>
               <div
-                ref={bubbleShellRef}
                 className={cn(
                   'relative inline-block max-w-[calc(100%-3rem)] group/message md:max-w-full',
                   usesBubbleHypeFrame && 'hype-message-shell'
                 )}
                 data-hype-tier={hypeTier || undefined}
                 data-testid="message-bubble-shell"
-                onMouseEnter={handleMouseEnterReactions}
-                onMouseLeave={handleMouseLeaveReactions}
               >
                 {inlineReplyQuote && (
                   <InlineReplyQuote quote={inlineReplyQuote} onJump={onJumpToMessage} onRetry={onRetryReplyQuote} />
                 )}
+                <div className="relative">
                 <div
+                  ref={bubbleRef}
+                  {...focusGestures}
                   className={cn(
-                    'relative peer space-y-1 break-words rounded-[var(--radius-md)]',
+                    'message-focus-holdable relative peer space-y-1 break-words rounded-[var(--radius-md)]',
                     usesBubbleHypeFrame && 'hype-message-bubble',
                     isFloatingMediaMessage
                       ? 'bg-transparent px-0 py-0 text-[var(--text-primary)] shadow-none'
@@ -521,15 +500,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                   style={bubbleStyle}
                 >
                   {!isFloatingMediaMessage && (
-                    <>
-                      <MessageHypeBadge count={hypeCount} users={hypeUsers} className="float-right ml-2" />
-                      <MessageReactions
-                        message={message}
-                        currentUserId={profile?.id}
-                        onReact={handleReaction}
-                        className="text-[0.65rem]"
-                      />
-                    </>
+                    <MessageHypeBadge count={hypeCount} users={hypeUsers} className="float-right ml-2" />
                   )}
                   {unavailableKlipySource ? (
                     <PrivateMediaImage src={unavailableKlipySource} alt="" className="mt-1 max-w-xs" />
@@ -538,6 +509,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                   ) : isImageMessage ? (
                     <ChatImageRadialHeart
                       data-chat-media-frame="true"
+                      data-message-focus-ignore="true"
                       data-hype-tier={usesMediaHypeFrame ? hypeTier : undefined}
                       className={cn(
                         'chat-media-frame relative mt-1 inline-block max-w-full rounded-[var(--radius-md)] align-top',
@@ -579,6 +551,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                   ) : isVideoMessage ? (
                     <div
                       data-chat-media-frame="true"
+                      data-message-focus-ignore="true"
                       data-hype-tier={usesMediaHypeFrame ? hypeTier : undefined}
                       className={cn(
                         'chat-media-frame relative mt-1 inline-block max-w-full rounded-[var(--radius-md)] align-top',
@@ -589,12 +562,6 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                       <div className="chat-media-frame__hype pointer-events-none absolute left-1.5 right-1.5 top-1.5 z-10 flex justify-end">
                         <MessageHypeBadge count={hypeCount} users={hypeUsers} className="pointer-events-auto" />
                       </div>
-                      <MessageReactions
-                        message={message}
-                        currentUserId={profile?.id}
-                        onReact={handleReaction}
-                        className="chat-media-frame__reactions pointer-events-auto absolute bottom-1.5 right-1.5 z-10 w-auto max-w-[calc(100%-0.75rem)] justify-end text-[0.65rem]"
-                      />
                     </div>
                   ) : message.message_type === 'file' && message.file_url ? (
                     <FileAttachment url={message.file_url} meta={message.content} />
@@ -617,51 +584,31 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                     />
                   )}
                 </div>
-                {/* Actions */}
-                <ChatMessageActionsMenu
+                {/* One coordinated owner for actions, quick reactions, the full
+                    picker and reply focus; see MessageFocus. */}
+                <MessageFocus
+                  focusKey={focusKey}
+                  anchorRef={bubbleRef}
+                  authorName={message.user?.display_name || message.user?.username || 'Unknown User'}
+                  preview={focusPreview}
                   actions={messageActions}
-                  onOpenChange={setMessageActionsOpen}
-                  containerRef={containerRef}
-                  className="absolute -right-12 -top-2"
+                  reactions={canReact ? MESSAGE_FOCUS_QUICK_REACTIONS : undefined}
+                  selectedReactions={currentUserReactions}
+                  onReact={emoji => void handleReaction(emoji)}
+                  normalizeEmoji={normalizeEmojiValue}
+                  replyFocus={replyFocus}
+                  className="absolute -right-12 top-0"
                   buttonClassName="md:opacity-0 md:group-hover/message:opacity-70"
                   portalClassName={messageActionsPortalClassName}
                 />
-
-                {/* Invisible hover area to trigger reactions */}
+                </div>
                 {!isImageMessage && (
-                  <>
-                    <div
-                      className="absolute -top-12 -left-2 -right-2 h-16 group-hover/message:block hidden"
-                      style={inlineReplyQuote ? { pointerEvents: 'none' } : undefined}
-                      onMouseEnter={handleMouseEnterReactions}
-                      onMouseLeave={handleMouseLeaveReactions}
-                      onPointerDown={event => {
-                        if (event.pointerType !== 'mouse') {
-                          handleMouseEnterReactions()
-                        }
-                      }}
-                    />
-                    <QuickReactionRail
-                      open={showQuickReactions && !messageActionsOpen && !showReactionPicker}
-                      anchorRef={bubbleShellRef}
-                      reactions={['\u{1F44D}', '\u2764\uFE0F', '\u{1F602}', '\u{1F389}', '\u{1F64F}']}
-                      onReact={handleReaction}
-                      onAddReaction={() => setShowReactionPicker(true)}
-                      onClose={() => setShowQuickReactions(false)}
-                      onPointerEnter={handleMouseEnterReactions}
-                      onPointerLeave={handleMouseLeaveReactions}
-                      normalizeEmoji={normalizeEmojiValue}
-                    />
-                  </>
+                  <MessageReactions
+                    message={message}
+                    currentUserId={profile?.id}
+                    onReact={handleReaction}
+                  />
                 )}
-                <EmojiPickerOverlay
-                  open={showReactionPicker}
-                  title="Add reaction"
-                  ariaLabel="Reaction emoji picker"
-                  onClose={() => setShowReactionPicker(false)}
-                  onEmojiClick={handleReactionSelect}
-                  desktopClassName="fixed left-1/2 top-16 z-[90] max-w-[calc(100vw-1rem)] -translate-x-1/2 overflow-hidden rounded-[var(--radius-md)] sm:absolute sm:bottom-full sm:left-1/2 sm:top-auto sm:mb-2"
-                />
               </div>
               {isFailedLocalMessage && (
                 <div className="mt-1.5 flex flex-wrap items-center gap-2 pl-1 text-xs text-red-300">

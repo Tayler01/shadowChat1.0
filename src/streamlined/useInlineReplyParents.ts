@@ -33,6 +33,9 @@ const fetchReplyParents = async (ids: string[]) => {
   return (data ?? []) as unknown as Message[]
 }
 
+// The same read for one parent: validates a restored reply draft's target.
+export const fetchInlineReplyParent = async (id: string) => (await fetchReplyParents([id]))[0] ?? null
+
 const isPersistedMessage = (message: Message) => (
   !message.optimistic &&
   message.delivery_status !== 'sending' &&

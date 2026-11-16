@@ -1,5 +1,9 @@
 # Full Codebase Audit Next Steps - 2026-06-01
 
+## November 16 message-interaction private release review
+
+Group1 Codex completion is explicitly authorized for TestFlight while Fable remains paused. Independent review found and repaired delayed-history ownership, stale access-check completion, voice scope/authorization across upload and definitely-unsent attachment cleanup. No schema/dependency changes or public rollout. Final verification/cleanup/candidate/Apple receipts are in output/release35. Existing activation literal-layout and SQL migration-catalog tests are baseline failures already reproduced before this batch; production dependency audit reports zero vulnerabilities, with existing dev-tool moderate advisories tracked separately. Physical native keyboard/push acceptance remains pending.
+
 ## November 16 inline-reply checkpoint review
 
 Streamlined reply foundation is locally implemented and authorized for a

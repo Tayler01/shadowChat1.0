@@ -8,6 +8,8 @@ export type ImageOptimizeOptions = {
   outputType?: 'image/webp' | 'image/jpeg'
   fileNamePrefix?: string
   maxInputPixels?: number
+  /** A separate static preview may use the first frame; originals stay animated. */
+  allowAnimatedPreview?: boolean
 }
 
 const DEFAULT_MIN_BYTES = 220 * 1024
@@ -58,7 +60,7 @@ export const optimizeImageFile = async (
   options: ImageOptimizeOptions
 ): Promise<File> => {
   const mimeType = resolveUploadMimeType(file)
-  if (!mimeType.startsWith('image/') || SKIPPED_IMAGE_TYPES.has(mimeType)) {
+  if (!mimeType.startsWith('image/') || (SKIPPED_IMAGE_TYPES.has(mimeType) && !(mimeType === 'image/gif' && options.allowAnimatedPreview))) {
     return file
   }
 

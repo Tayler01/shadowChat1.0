@@ -1,5 +1,7 @@
 import { PrivateMediaImage } from '../components/ui/PrivateMediaImage'
+import { useNearViewport } from '../components/chat/messageDisplay'
 import { cn } from '../lib/utils'
+import '../components/chat/message-focus.css'
 import {
   FAILED_REPLY_PARENT_LABEL,
   PENDING_REPLY_PARENT_LABEL,
@@ -20,6 +22,7 @@ interface InlineReplyQuoteProps {
 export function InlineReplyQuote({ quote, onJump, onRetry, align = 'start', className }: InlineReplyQuoteProps) {
   const rowClassName = cn('streamlined-reply-quote', align === 'end' && 'streamlined-reply-quote--end', className)
   const connector = <span aria-hidden="true" className="streamlined-reply-quote__connector" />
+  const [thumbRef, thumbNear] = useNearViewport<HTMLSpanElement>()
 
   // The parent read kept failing: the row itself is the retry control.
   if (quote.status === 'error' && onRetry) {
@@ -71,14 +74,24 @@ export function InlineReplyQuote({ quote, onJump, onRetry, align = 'start', clas
     >
       {connector}
       {quote.thumbnailSrc && (
-        <PrivateMediaImage
-          src={quote.thumbnailSrc}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          draggable={false}
-          className="streamlined-reply-quote__thumb"
-        />
+        // The 28px box is always reserved. The image is mounted, and its
+        // authorized URL signed, only once the quote is on screen or close to
+        // it, so quotes far up in history cost nothing until scrolled to. It
+        // is the same display URL the feed image uses, so a parent that was
+        // already shown is served from the existing signing and image caches.
+        <span ref={thumbRef} className="streamlined-reply-quote__thumb-box" data-testid="reply-quote-thumb" aria-hidden="true">
+          {thumbNear && (
+            <PrivateMediaImage
+              src={quote.thumbnailSrc}
+              alt=""
+              width={28}
+              height={28}
+              decoding="async"
+              draggable={false}
+              className="streamlined-reply-quote__thumb"
+            />
+          )}
+        </span>
       )}
       <span className="streamlined-reply-quote__text" data-testid="reply-parent-preview">
         <span className="streamlined-reply-quote__author">{quote.authorName}</span>

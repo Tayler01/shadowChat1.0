@@ -51,6 +51,66 @@ beforeEach(() => {
   uploadVoiceMessage.mockResolvedValue('https://example.com/voice.webm')
 })
 
+test.each(['scope', 'target', 'expiry'] as const)('a voice upload invalidated by %s is never offered to the old send', async reason => {
+  const trackStop = jest.fn()
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true,
+    value: { getUserMedia: jest.fn().mockResolvedValue({ getTracks: () => [{ stop: trackStop }] }) },
+  })
+  class MockRecorder {
+    static latest: MockRecorder
+    state = 'inactive'
+    mimeType = 'audio/webm'
+    ondataavailable: ((event: BlobEvent) => void) | null = null
+    onstop: (() => void) | null = null
+    constructor() { MockRecorder.latest = this }
+    start() { this.state = 'recording' }
+    stop() { this.state = 'inactive'; this.onstop?.() }
+  }
+  Object.defineProperty(global, 'MediaRecorder', { configurable: true, value: MockRecorder })
+  let finishUpload!: () => void
+  uploadVoiceMessage.mockImplementation(async (_blob, _mime, isCurrent) => {
+    await new Promise<void>(resolve => { finishUpload = resolve })
+    if (!isCurrent()) throw new DOMException('Recording canceled', 'AbortError')
+    return 'voice-url'
+  })
+  const onSendMessage = jest.fn()
+  const props = { onSendMessage, cacheKey: 'dm-one', identityKey: 'member', replyingTo: { id: 'parent-one', content: 'Parent', authorizedUntil: Date.now() + 120000 } }
+  const { rerender, unmount } = render(<MessageInput {...props} />)
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: /record audio/i })); await Promise.resolve() })
+  await act(async () => { MockRecorder.latest.stop(); await Promise.resolve() })
+  expect(uploadVoiceMessage).toHaveBeenCalledTimes(1)
+  const next = reason === 'scope' ? { ...props, cacheKey: 'dm-two' }
+    : { ...props, replyingTo: { ...props.replyingTo, ...(reason === 'target' ? { id: 'parent-two' } : { authorizedUntil: 1 }) } }
+  rerender(<MessageInput {...next} />)
+  const finishOldUpload = finishUpload
+  let newerStop: jest.SpyInstance | undefined
+  if (reason === 'scope') {
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /record audio/i })); await Promise.resolve() })
+    newerStop = jest.spyOn(MockRecorder.latest, 'stop')
+  }
+  const error = jest.spyOn(console, 'error').mockImplementation(() => {})
+  await act(async () => { finishOldUpload(); await Promise.resolve(); await Promise.resolve() })
+  error.mockRestore()
+  expect(onSendMessage).not.toHaveBeenCalled()
+  unmount()
+  if (newerStop) expect(newerStop).toHaveBeenCalledTimes(1)
+})
+
+test('a late microphone grant is released after switching conversations', async () => {
+  let grant!: (stream: MediaStream) => void
+  const trackStop = jest.fn()
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true,
+    value: { getUserMedia: jest.fn().mockImplementation(() => new Promise(resolve => { grant = resolve })) },
+  })
+  const props = { onSendMessage: jest.fn(), cacheKey: 'dm-one' }
+  const { rerender } = render(<MessageInput {...props} />)
+  fireEvent.click(screen.getByRole('button', { name: /record audio/i }))
+  rerender(<MessageInput {...props} cacheKey="dm-two" />)
+  await act(async () => { grant({ getTracks: () => [{ stop: trackStop }] } as unknown as MediaStream) })
+  expect(trackStop).toHaveBeenCalledTimes(1)
+  expect(uploadVoiceMessage).not.toHaveBeenCalled()
+})
+
 test('shows toast and resets when microphone access denied', async () => {
   jest.spyOn(console, 'error').mockImplementation(() => {})
   Object.defineProperty(navigator, 'mediaDevices', {
@@ -117,7 +177,7 @@ test('stops and sends a voice recording at the two-minute limit', async () => {
 
   expect(MockRecorder.latest?.stop).toHaveBeenCalledTimes(1)
   expect(trackStop).toHaveBeenCalledTimes(1)
-  expect(uploadVoiceMessage).toHaveBeenCalledWith(expect.any(Blob), 'audio/webm')
+  expect(uploadVoiceMessage).toHaveBeenCalledWith(expect.any(Blob), 'audio/webm', expect.any(Function))
   expect(onSendMessage).toHaveBeenCalledWith(
     'https://example.com/voice.webm',
     'audio',

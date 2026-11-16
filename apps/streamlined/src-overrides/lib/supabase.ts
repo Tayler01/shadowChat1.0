@@ -1,3 +1,4 @@
+import { uploadUnsentVoice } from '../../../../src/lib/voiceUpload'
 import { createClient } from '@supabase/supabase-js'
 import { invokeEdgeFunctionWithRetry } from '../../../../src/lib/edgeFunctionRetry'
 import {
@@ -8,6 +9,7 @@ import {
 import { configurePrivateRealtimeChannels } from '../../../../src/lib/privateRealtimeChannels'
 import { optimizeImageFile } from '../../../../src/lib/imageOptimization'
 import { createStoredImageAsset, type MediaThumbnailProfile } from '../../../../src/lib/mediaAssets'
+import { getChatUploadCleanupPaths, uploadChatImageWithPreview } from '../../../../src/lib/chatImagePreview'
 import { getResumableStorageEndpoint } from '../../../../src/lib/resumableStorageEndpoint'
 import {
   CHAT_FILE_UPLOAD_RULE,
@@ -747,7 +749,7 @@ const SHADO_TV_ARTWORK_UPLOAD_CONFIG: Record<ShadoTvArtworkTarget, {
   'video-thumbnail': { maxWidth: 1600, maxHeight: 900, quality: 0.82, prefix: 'shado-tv-thumbnail' },
 }
 
-export const uploadVoiceMessage = async (blob: Blob, mimeType = 'audio/webm') => {
+export const uploadVoiceMessage = async (blob: Blob, mimeType = 'audio/webm', isCurrent: () => boolean = () => true) => {
   const contentType = validateUpload(
     { size: blob.size, type: mimeType },
     VOICE_UPLOAD_RULE
@@ -758,12 +760,18 @@ export const uploadVoiceMessage = async (blob: Blob, mimeType = 'audio/webm') =>
   const ext = contentType === 'audio/mpeg'
     ? 'mp3'
     : contentType.split('/')[1] || 'webm'
-  const filePath = `${user.id}/${Date.now()}.${ext}`
-  const { error } = await workingClient.storage.from(VOICE_BUCKET).upload(filePath, blob, {
-    contentType,
-    cacheControl: '31536000',
+  const filePath = `${user.id}/${Date.now()}-${crypto.randomUUID()}.${ext}`
+  await uploadUnsentVoice({ ownerId: user.id, path: filePath, isCurrent,
+    upload: async () => {
+      const { error } = await workingClient.storage.from(VOICE_BUCKET).upload(filePath, blob, { contentType, cacheControl: '31536000' })
+      if (error) throw error
+    },
+    remove: async path => {
+      if (!path.startsWith(`${user.id}/`) || path.split('/').includes('..')) throw new Error('Invalid recording path')
+      const { error } = await workingClient.storage.from(VOICE_BUCKET).remove([path])
+      if (error) throw error
+    },
   })
-  if (error) throw error
   const { data } = workingClient.storage.from(VOICE_BUCKET).getPublicUrl(filePath)
   return data.publicUrl
 }
@@ -837,6 +845,26 @@ export const uploadChatImageAsset = async (
   const safeName = sanitizeUploadFileName(uploadFile.name, 'chat-image')
   const filePath = `${user.id}/${Date.now()}_${crypto.randomUUID()}_${safeName}`
   if (options.signal?.aborted) throw new DOMException('Upload canceled', 'AbortError')
+  if (thumbnailProfile === 'chat') {
+    const storage = workingClient.storage.from(UPLOADS_BUCKET)
+    return uploadChatImageWithPreview({
+      file: uploadFile, path: filePath, ownerId: user.id, signal: options.signal,
+      uploadOriginal: async () => {
+        if (options.onProgress || options.signal || uploadFile.size > RESUMABLE_UPLOAD_THRESHOLD_BYTES) {
+          await uploadResumableStorageObject(workingClient, UPLOADS_BUCKET, filePath, uploadFile, contentType, options)
+        } else {
+          const { error } = await storage.upload(filePath, uploadFile, { contentType, cacheControl: '31536000' })
+          if (error) throw error
+        }
+      },
+      uploadPreview: async (path, preview) => {
+        const { error } = await storage.upload(path, preview, { contentType: preview.type, cacheControl: '31536000' })
+        if (error) throw error
+      },
+      remove: async paths => { const { error } = await storage.remove(paths); if (error) throw error },
+      publicUrl: path => storage.getPublicUrl(path).data.publicUrl,
+    })
+  }
   if (options.onProgress || options.signal || uploadFile.size > RESUMABLE_UPLOAD_THRESHOLD_BYTES) {
     await uploadResumableStorageObject(workingClient, UPLOADS_BUCKET, filePath, uploadFile, contentType, options)
   } else {
@@ -853,8 +881,8 @@ export const uploadChatImageAsset = async (
 export const removeUnusedChatUploadAsset = async (path: string) => {
   const workingClient = await getWorkingClient()
   const { data: { user } } = await workingClient.auth.getUser()
-  if (!user || !path.startsWith(`${user.id}/`)) throw new Error('Cannot remove this upload')
-  const { error } = await workingClient.storage.from(UPLOADS_BUCKET).remove([path])
+  if (!user || !path.startsWith(`${user.id}/`) || path.split('/').includes('..')) throw new Error('Cannot remove this upload')
+  const { error } = await workingClient.storage.from(UPLOADS_BUCKET).remove(getChatUploadCleanupPaths(path))
   if (error) throw error
 }
 

@@ -1,4 +1,5 @@
 import React, { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import { useAuth } from '../../hooks/useAuth'
 import { useMessages } from '../../hooks/useMessages'
 import { MessageList } from './MessageList'
@@ -22,6 +23,22 @@ const LazyGeneralChatRoomTools = lazy(() => import('./GeneralChatRoomTools').the
 const LazyGeneralChatThreadSheet = lazy(() => import('../../features/general-chat-threads').then(module => ({
   default: module.GeneralChatThreadSheet,
 })))
+
+// Where the composer's host element currently sits in the layout.
+function ComposerHostSlot({ host, className }: { host: HTMLElement; className?: string }) {
+  const slotRef = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const slot = slotRef.current
+    if (!slot) return
+    slot.appendChild(host)
+    return () => {
+      if (host.parentNode === slot) slot.removeChild(host)
+    }
+  }, [host])
+
+  return <div ref={slotRef} className={className} />
+}
 
 interface ChatViewProps {
   currentView: AppView
@@ -50,6 +67,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   } = useMessages()
 
   const [uploading, setUploading] = useState(false)
+  const [composerHost] = useState(() => document.createElement('div'))
   const [localThreadId, setLocalThreadId] = useState<string | null>(initialThreadId ?? null)
   const activeThreadId = initialThreadId ?? localThreadId
   const loungeScrollTopRef = useRef<MessageScrollAnchor | null>(null)
@@ -155,44 +173,37 @@ export const ChatView: React.FC<ChatViewProps> = ({
         initialMessageId={initialMessageId}
       />
 
-      {/* Desktop Message Input */}
-      <div
-        className={`hidden md:block ${activeThreadId ? 'invisible pointer-events-none' : ''}`}
-        aria-hidden={activeThreadId ? 'true' : undefined}
-      >
-        <div className="mx-auto w-full max-w-6xl">
-          <MessageInput
-              identityKey={profile?.id ?? null}
-            onSendMessage={handleSendMessage}
-            placeholder='Try "@ai" to ask AI anything'
-            disabled={uploading}
-            cacheKey="general"
-            onUploadStatusChange={setUploading}
-            messages={messages}
-            enableGifPicker
-          />
+      {/* The room's one real composer. It is rendered once into a host element
+          that outlives the footer, so its draft, staged attachments and
+          uploads survive a breakpoint change (the footer only changes layout)
+          and an open thread (the thread owns the phone footer meanwhile). */}
+      {createPortal(
+        <MessageInput
+          identityKey={profile?.id ?? null}
+          onSendMessage={handleSendMessage}
+          placeholder='Try "@ai" to ask AI anything'
+          disabled={uploading}
+          cacheKey="general"
+          onUploadStatusChange={setUploading}
+          messages={messages}
+          enableGifPicker
+        />,
+        composerHost
+      )}
+      {activeThreadId ? (
+        <div className="invisible pointer-events-none hidden md:block" aria-hidden="true">
+          <ComposerHostSlot host={composerHost} className="mx-auto w-full max-w-6xl" />
         </div>
-      </div>
-
-      {/* Mobile Message Input with Navigation */}
-      {!activeThreadId && <div>
+      ) : (
         <MobileChatFooter
           currentView={currentView}
           onViewChange={onViewChange}
+          desktopInline
+          desktopContentClassName="md:mx-auto md:w-full md:max-w-6xl"
         >
-          <MessageInput
-              identityKey={profile?.id ?? null}
-            onSendMessage={handleSendMessage}
-            placeholder='Try "@ai" to ask AI anything'
-            disabled={uploading}
-            className="border-t border-[var(--border-panel)]"
-            cacheKey="general"
-            onUploadStatusChange={setUploading}
-            messages={messages}
-            enableGifPicker
-          />
+          <ComposerHostSlot host={composerHost} />
         </MobileChatFooter>
-      </div>}
+      )}
 
       {activeThreadId && (
         <Suspense fallback={null}>

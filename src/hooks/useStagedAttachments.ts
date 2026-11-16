@@ -29,6 +29,8 @@ export interface StagedAttachmentOptions<TUploaded> {
   validate: (file: File) => void
   upload: (file: File, options: { signal: AbortSignal; onProgress: (percent: number) => void }) => Promise<TUploaded>
   send: (uploaded: TUploaded, file: File, clientMessageId: string) => Promise<boolean>
+  // A synchronous authorization check before an upload is offered to a send.
+  canSend?: (clientMessageId: string) => boolean
   cleanup?: (uploaded: TUploaded) => Promise<void>
   cleanupPath?: (uploaded: TUploaded) => string
   cleanupScopeKey?: string
@@ -142,6 +144,10 @@ export function useStagedAttachments<TUploaded>(options: StagedAttachmentOptions
         update(current => current.map(item => item.id === id ? { ...item, uploaded: completedUpload } : item))
       }
       if (scope !== scopeRef.current || controller.signal.aborted) return false
+      if (config.canSend && !config.canSend(initial.clientMessageId)) {
+        update(current => current.map(item => item.id === id ? { ...item, status: 'failed', error: 'Message was not sent. Try again.' } : item))
+        return false
+      }
       update(current => current.map(item => item.id === id ? { ...item, status: 'sending', progress: 100, error: null } : item))
       update(current => current.map(item => item.id === id ? { ...item, sendAttempted: true } : item))
       const sent = await (send ?? config.send)(uploaded, initial.file, initial.clientMessageId)

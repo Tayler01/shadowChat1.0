@@ -11,12 +11,14 @@ import { uploadVoiceMessage, uploadChatFileAsset, uploadChatImageAsset, removeUn
 import type { EmojiClickData } from '../../types'
 import { RecordingIndicator } from '../ui/RecordingIndicator'
 import { useDraft } from '../../hooks/useDraft'
+import { REPLY_DRAFT_NOTICE_TEXT, REPLY_DRAFT_SEND_BLOCKED_TEXT, type ReplyDraftNotice } from '../../hooks/useReplyDraft'
 import { useSuggestedReplies, useSuggestionsEnabled } from '../../hooks/useSuggestedReplies'
 import type { GifResult } from '../../lib/gifs'
 import toast from 'react-hot-toast'
 import { askQuestion } from '../../lib/ai'
 import { EmojiPickerOverlay } from './EmojiPickerOverlay'
 import { getImageMessageDisplaySrc, type ReplyTarget } from './messageDisplay'
+import { useComposerReplyFocus } from './useMessageFocus'
 import { MessageHypeBadge } from './MessageHypeBadge'
 import { getHypeTier } from '../../lib/hypePresentation'
 import { useOptionalHype } from '../../hooks/useHype'
@@ -55,6 +57,7 @@ type AttachmentMessageIntent = {
   scopeGeneration: number
   caption: string
   replyId?: string
+  authorizedUntil?: number
   onQueued: () => void
 }
 
@@ -77,6 +80,10 @@ interface MessageInputProps {
   messages?: ChatMessage[]
   replyingTo?: ReplyTarget
   onCancelReply?: () => void
+  // The draft still replies to a message that cannot be shown right now (being
+  // checked, unavailable, or the check failed). Nothing is sent meanwhile.
+  replyNotice?: ReplyDraftNotice
+  onRetryReply?: () => void
   typingChannel?: string
   enableGifPicker?: boolean
 }
@@ -92,9 +99,27 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   messages = [],
   replyingTo,
   onCancelReply,
+  replyNotice,
+  onRetryReply,
   typingChannel = 'general',
   enableGifPicker = false,
 }) => {
+  const replyNoticeStatus = replyingTo ? undefined : replyNotice?.status
+  const replyNoticeStatusRef = useRef(replyNoticeStatus)
+  replyNoticeStatusRef.current = replyNoticeStatus
+  const replyAuthorizedUntilRef = useRef(replyingTo?.authorizedUntil)
+  replyAuthorizedUntilRef.current = replyingTo?.authorizedUntil
+  // A draft whose reply target is unresolved is never sent as something else
+  // behind the person's back; they cancel the reply or retry first. A target
+  // whose check has run out counts as unresolved until it is checked again.
+  const isReplyUnresolved = useCallback(() => {
+    const authorizedUntil = replyAuthorizedUntilRef.current
+    const status = replyNoticeStatusRef.current
+      ?? (authorizedUntil !== undefined && Date.now() >= authorizedUntil ? 'checking' : undefined)
+    if (!status) return false
+    toast.error(REPLY_DRAFT_SEND_BLOCKED_TEXT[status])
+    return true
+  }, [])
   const composerScopeKey = `${identityKey ?? ''}:${cacheKey}`
   const { draft, setDraft, clear } = useDraft(cacheKey, identityKey)
   const [composerState, setComposerState] = useState(() => ({ key: composerScopeKey, message: draft }))
@@ -166,9 +191,26 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         ? uploadChatImageAsset(file, 'chat', options)
         : uploadChatFileAsset(file, options)
     },
-    send: async (uploaded, file, clientMessageId) => {
+    canSend: clientMessageId => {
       const intent = attachmentIntentsRef.current.get(clientMessageId)
       if (!intent || intent.scopeGeneration !== scopeRef.current.generation) return false
+      // Uploading may outlive the authorization that existed when Send was
+      // tapped. Keep its original reply association and fail safely on expiry.
+      if (intent.replyId) {
+        if (isReplyUnresolved()) return false
+        const expiresAt = intent.replyId === replyIdRef.current
+          ? replyAuthorizedUntilRef.current ?? intent.authorizedUntil
+          : intent.authorizedUntil
+        if (expiresAt !== undefined && Date.now() >= expiresAt) {
+          toast.error(REPLY_DRAFT_SEND_BLOCKED_TEXT.checking)
+          return false
+        }
+      }
+      return true
+    },
+    send: async (uploaded, file, clientMessageId) => {
+      const intent = attachmentIntentsRef.current.get(clientMessageId)
+      if (!intent) return false
       const { kind } = classifyComposerFile(file)
       const sent = await onSendMessage(
         buildAttachmentMessageContent(file, intent.caption),
@@ -359,6 +401,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     if (disabled || staged.busy || attachmentBatchRef.current || submittingRef.current) return
     const selected = id ? staged.items.filter(item => item.id === id) : staged.items
     if (selected.length === 0) return
+    if (isReplyUnresolved()) return
     const scopeGeneration = scopeRef.current.generation
     const focusIntent = keyboard.focusIntentRef.current
     const editVersion = composerEditVersionRef.current
@@ -393,6 +436,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
           scopeGeneration,
           caption: index === 0 ? currentMessage : '',
           replyId,
+          authorizedUntil: replyAuthorizedUntilRef.current,
           onQueued: index === 0 ? completeQueued : () => {},
         })
       }
@@ -434,7 +478,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         restoreComposerFocus(() => stillInScope() && keyboard.focusIntentRef.current === focusIntent)
       }
     }
-  }, [clear, disabled, keyboard.focusIntentRef, onCancelReply, onSendMessage, replyingTo?.id, restoreComposerFocus, setMessage, staged, stopTyping])
+  }, [clear, disabled, isReplyUnresolved, keyboard.focusIntentRef, onCancelReply, onSendMessage, replyingTo?.id, restoreComposerFocus, setMessage, staged, stopTyping])
 
   const sendCurrentMessage = useCallback(async () => {
     if (staged.items.length > 0) {
@@ -446,6 +490,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     if (!currentMessage || disabled || submittingRef.current) {
       return
     }
+    if (isReplyUnresolved()) return
 
     submittingRef.current = true
     const submissionId = ++submissionIdRef.current
@@ -533,6 +578,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   }, [
     clear,
     disabled,
+    isReplyUnresolved,
     message,
     messages,
     onCancelReply,
@@ -678,6 +724,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     if (disabled || submittingRef.current) {
       return
     }
+    if (isReplyUnresolved()) return
 
     submittingRef.current = true
     const submissionId = ++submissionIdRef.current
@@ -787,9 +834,23 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     setRecording(false)
   }, [clearRecordingLimitTimeout, releaseRecordingStream])
 
+  const recordingRequestRef = useRef<symbol | null>(null)
   const startRecording = async () => {
+    if (recordingRequestRef.current || isReplyUnresolved()) return
+    const recordingRequest = Symbol()
+    recordingRequestRef.current = recordingRequest
+    const recordingScope = scopeRef.current.generation
+    const recordingReplyId = replyIdRef.current
+    const recordingExpiresAt = replyAuthorizedUntilRef.current
+    const canSendRecording = () => {
+      if (scopeRef.current.generation !== recordingScope || replyIdRef.current !== recordingReplyId) return false
+      if (isReplyUnresolved()) return false
+      const expiresAt = replyAuthorizedUntilRef.current ?? recordingExpiresAt
+      return expiresAt === undefined || Date.now() < expiresAt
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      if (!canSendRecording()) { stream.getTracks().forEach(track => track.stop()); return }
       mediaStreamRef.current = stream
       const recorder = new MediaRecorder(stream)
       audioChunksRef.current = []
@@ -829,19 +890,22 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
         try {
           onUploadStatusChange(true)
-          const url = await uploadVoiceMessage(blob, mimeType)
-          const sent = await onSendMessage(url, 'audio', undefined, replyingTo?.id)
+          if (!canSendRecording()) return
+          const url = await uploadVoiceMessage(blob, mimeType, canSendRecording)
+          const sent = await onSendMessage(url, 'audio', undefined, recordingReplyId)
           if (sent === null) {
             toast.error('Failed to send voice message')
             return
           }
-          onCancelReply?.()
+          if (canSendRecording()) onCancelReply?.()
         } catch (err) {
           console.error(err)
           toast.error(getUploadErrorMessage(err, 'Failed to send voice message'))
         } finally {
-          onUploadStatusChange(false)
-          mediaRecorderRef.current = null
+          if (mediaRecorderRef.current === recorder) {
+            onUploadStatusChange(false)
+            mediaRecorderRef.current = null
+          }
         }
       }
       mediaRecorderRef.current = recorder
@@ -858,10 +922,16 @@ export const MessageInput: React.FC<MessageInputProps> = ({
       mediaRecorderRef.current = null
       toast.error('Microphone access was denied')
       setRecording(false)
+    } finally {
+      if (recordingRequestRef.current === recordingRequest) recordingRequestRef.current = null
     }
   }
 
-  useEffect(() => () => {
+  useEffect(() => {
+    setRecording(false)
+    return () => {
+    scopeRef.current = { ...scopeRef.current, generation: scopeRef.current.generation + 1 }
+    recordingRequestRef.current = null
     clearRecordingLimitTimeout()
     if (recordingIntervalRef.current) {
       clearInterval(recordingIntervalRef.current)
@@ -879,7 +949,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     audioChunksRef.current = []
     recordedAudioBytesRef.current = 0
     discardRecordingRef.current = false
-  }, [clearRecordingLimitTimeout, releaseRecordingStream])
+    }
+  }, [composerScopeKey, clearRecordingLimitTimeout, releaseRecordingStream])
 
   const handleRecordClick = async () => {
     if (recording) {
@@ -889,14 +960,24 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     }
   }
 
+  // While the replied-to message is lifted directly above this composer the
+  // strip below would only repeat it; it returns once that focus is dismissed.
+  const replyFocusActive = useComposerReplyFocus({
+    replyId: replyingTo?.id,
+    fieldRef: textareaRef,
+    isDraftEmpty: () => !message.trim() && staged.items.length === 0,
+    onCancelReply,
+  })
+
   return (
     <div
       data-message-composer-surface="true"
+      data-reply-focus={replyFocusActive ? 'true' : undefined}
       onDragOver={handleDragOver}
       onDrop={handleDrop}
       className={`theme-composer-surface relative border-t border-[var(--border-panel)] px-3 py-2.5 md:p-3 ${className}`}
     >
-      {replyingTo && (
+      {replyingTo && !replyFocusActive && (
         <div
           className={`mb-2 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 py-1.5 text-xs text-[var(--text-secondary)] shadow-[var(--shadow-panel)] ${replyHypeTier > 0 ? 'hype-message-shell hype-message-bubble' : ''}`}
           data-hype-tier={replyHypeTier || undefined}
@@ -908,10 +989,11 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                 <PrivateMediaImage
                   src={getImageMessageDisplaySrc(replyingTo.fileUrl, replyingTo.thumbnailUrl)}
                   alt=""
-                  loading="lazy"
+                  width={44}
+                  height={44}
                   decoding="async"
                   draggable={false}
-                  className="h-11 w-11 shrink-0 rounded-[var(--radius-xs)] object-cover"
+                  className="h-11 w-11 shrink-0 rounded-[var(--radius-xs)] bg-[rgba(255,255,255,0.06)] object-cover"
                 />
               )}
               <div className="min-w-0 flex-1">
@@ -926,8 +1008,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                 </div>
               </div>
             </div>
-            <button type="button" onClick={onCancelReply} aria-label="Cancel reply" className="mt-0.5 shrink-0 rounded-full p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]">
-              <X className="w-3 h-3" />
+            <button type="button" onClick={onCancelReply} aria-label="Cancel reply" className="-m-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)]">
+              <X className="h-4 w-4" />
             </button>
           </div>
           {shouldCollapseReplyPreview(replyingTo.content) && (
@@ -940,6 +1022,24 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               {replyPreviewExpanded ? 'Show less' : 'Show full message'}
             </button>
           )}
+        </div>
+      )}
+      {replyNoticeStatus && (
+        <div
+          role="status"
+          data-testid="composer-reply-notice"
+          data-reply-status={replyNoticeStatus}
+          className="mb-2 flex items-center gap-2 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 py-1.5 text-xs text-[var(--text-secondary)] shadow-[var(--shadow-panel)]"
+        >
+          <span className="min-w-0 flex-1">{REPLY_DRAFT_NOTICE_TEXT[replyNoticeStatus]}</span>
+          {replyNoticeStatus === 'error' && onRetryReply && (
+            <button type="button" onClick={onRetryReply} className="inline-flex min-h-11 shrink-0 items-center px-2 font-semibold text-[var(--theme-accent-readable)]">
+              Retry
+            </button>
+          )}
+          <button type="button" onClick={onCancelReply} aria-label="Cancel reply" className="-my-2 -mr-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)]">
+            <X className="h-4 w-4" />
+          </button>
         </div>
       )}
       {recording && (
@@ -1148,7 +1248,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             onChange={handleInputChange}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
-            placeholder={placeholder}
+            placeholder={replyFocusActive && replyingTo ? `Reply to ${replyingTo.authorName || 'this message'}` : placeholder}
             disabled={disabled}
             autoComplete="off"
             autoCorrect="on"

@@ -869,6 +869,34 @@ test.each(['text/plain', 'text/html', 'text/uri-list', 'image/png'])('native rec
   }
 })
 
+test('an attachment upload spanning reply authorization expiry is retained for retry and never becomes a root message', async () => {
+  let now = 1000
+  const clock = jest.spyOn(Date, 'now').mockImplementation(() => now)
+  let uploaded!: (value: object) => void
+  uploadChatImageAsset.mockImplementation(() => new Promise(resolve => { uploaded = resolve }))
+  const send = jest.fn().mockResolvedValue({ id: 'sent' })
+  const cancel = jest.fn()
+  try {
+    const props = { onSendMessage: send, onCancelReply: cancel, replyingTo: { id: 'original', content: 'Parent', authorizedUntil: 2000 } }
+    const { container, rerender } = render(<MessageInput {...props} />)
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Caption' } })
+    fireEvent.change(container.querySelector('input[data-upload-kind="image"]')!, {
+      target: { files: [new File(['image'], 'photo.png', { type: 'image/png' })] },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+    await waitFor(() => expect(uploadChatImageAsset).toHaveBeenCalled())
+    now = 3000
+    await act(async () => uploaded({ path: 'photo.png', publicUrl: 'https://example.com/photo.png' }))
+    const retry = await screen.findByRole('button', { name: 'Retry photo.png' })
+    expect(send).not.toHaveBeenCalled(); expect(cancel).not.toHaveBeenCalled()
+    rerender(<MessageInput {...props} replyingTo={{ ...props.replyingTo, authorizedUntil: 5000 }} />)
+    fireEvent.click(retry)
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    expect(send.mock.calls[0][3]).toBe('original')
+    expect(uploadChatImageAsset).toHaveBeenCalledTimes(1)
+  } finally { clock.mockRestore() }
+})
+
 test('retry preserves attachment caption, reply and message ID while sending new text as a separate intent', async () => {
   uploadChatImageAsset.mockResolvedValue({ path: 'photo.png', publicUrl: 'https://example.com/photo.png' })
   const onSendMessage = jest.fn().mockResolvedValueOnce(null).mockResolvedValue({ id: 'sent' })

@@ -1,3 +1,7 @@
+## November 16 message-interaction checkpoint: build35 candidate
+
+Codex is finishing group1 under explicit TestFlight authorization with Fable paused. Frozen-source and candidate receipts belong in output/release35 and output/ui-rebuild/checks-stage2. Initial two-account WebKit and installed-Chrome phone emulation verified group/nested replies, quote jump/return, restored exact routes and DMs; actual Chrome upload proof verified a separate small image preview, staged draft/image through rotation, linked image quote/connector and live reaction toggle. Exact test messages/assets and owned auth sessions were removed/revoked after each attempt, including selector-only failed QA attempts. Final candidate QA and Apple delivery remain separate gates. Browser emulation does not prove iPhone native keyboard/caret, physical long-hold feel, push display or installation. Public hosts remain unchanged.
+
 ## November 16 inline-reply foundation TestFlight34 delivery
 
 Apple confirmed1.0.1(34) installable in the existing internal beta group at

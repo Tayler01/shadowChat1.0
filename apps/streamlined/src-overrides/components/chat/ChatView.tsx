@@ -1,5 +1,5 @@
 import { startupWork } from '../../../../../src/streamlined/loading/startupWork'
-import React, { useEffect, useRef, useState, useCallback } from 'react'
+import React, { useMemo, useRef, useState, useCallback } from 'react'
 import { useMessages } from '../../hooks/useMessages'
 import { useAuth } from '../../hooks/useAuth'
 import { MessageList } from './MessageList'
@@ -14,7 +14,15 @@ import type { ChatMessageType } from '../../lib/supabase'
 import type { AppView } from '../../../../../src/types/navigation'
 import type { Message } from '../../lib/supabase'
 import { useIsDesktop } from '../../../../../src/hooks/useIsDesktop'
-import { messageToReplyTarget, type ReplyTarget } from '../../../../../src/components/chat/messageDisplay'
+import { useBlockedUsers } from '../../../../../src/hooks/useBlockedUsers'
+import { useReplyDraft } from '../../../../../src/hooks/useReplyDraft'
+import { focusMessageComposer } from '../../../../../src/components/chat/useMessageFocus'
+import { subscribeInlineReplyParentChanges } from '../../../../../src/streamlined/inlineReplyModel'
+import { fetchInlineReplyParent } from '../../../../../src/streamlined/useInlineReplyParents'
+
+const subscribeGeneralParentChanges = (onChange: (parentId?: string) => void) => (
+  subscribeInlineReplyParentChanges('general', onChange)
+)
 
 interface ChatViewProps {
   currentView: AppView
@@ -37,14 +45,27 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const { profile } = useAuth()
   const {
     messages,
+    loading: messagesLoading,
     sendMessage,
     sending,
     retryFailedMessage,
     discardFailedMessage,
   } = useMessages()
+  const { blockedUserIds } = useBlockedUsers()
 
   const [uploading, setUploading] = useState(false)
-  const [replyTarget, setReplyTarget] = useState<ReplyTarget | null>(null)
+  // The reply target is remembered with the draft (parent id only) and shown
+  // again only from a row this account can still read.
+  const messagesById = useMemo(() => new Map(messages.map(message => [message.id, message])), [messages])
+  const replyDraft = useReplyDraft<Message>({
+    scopeKey: 'general',
+    identityKey: profile?.id ?? null,
+    findLoadedParent: id => messagesById.get(id),
+    loadedReady: !messagesLoading,
+    fetchParent: fetchInlineReplyParent,
+    isParentHidden: parent => parent.user_id !== profile?.id && blockedUserIds.has(parent.user_id),
+    subscribeParentChanges: subscribeGeneralParentChanges,
+  })
   const rootRef = useRef<HTMLDivElement>(null)
   const [searchVisible, setSearchVisible] = useState(false)
   const searchRef = useRef<HTMLDivElement>(null)
@@ -116,28 +137,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
     gesture.travel = advanceSearchGesture(gesture.travel, -event.deltaY * unit)
   }
 
-  const focusComposer = useCallback(() => {
-    const composers = Array.from(rootRef.current?.querySelectorAll<HTMLTextAreaElement>('textarea') ?? [])
-      .filter(textarea => !textarea.closest('[data-testid="message-scroll"]'))
-    const composer = composers.find(textarea => textarea.offsetParent !== null) ?? composers[composers.length - 1]
-    if (composer && document.activeElement !== composer) composer.focus()
-  }, [])
-
   // Reply stays in the room: it sets the composer's reply target, exactly as
-  // DMs do. Focus is requested inside the tap so the phone keyboard can open.
+  // DMs do. The one real composer is focused inside the tap so the phone
+  // keyboard can open; nothing refocuses it afterwards.
+  const { setReply } = replyDraft
   const handleReply = useCallback((message: Message) => {
-    setReplyTarget(messageToReplyTarget(message))
-    focusComposer()
-  }, [focusComposer])
-
-  const cancelReply = useCallback(() => setReplyTarget(null), [])
-
-  useEffect(() => {
-    if (!replyTarget) return
-    // The action menu returns focus to its trigger when it closes.
-    const frame = window.requestAnimationFrame(focusComposer)
-    return () => window.cancelAnimationFrame(frame)
-  }, [focusComposer, replyTarget])
+    setReply(message)
+    focusMessageComposer('general', rootRef.current ?? document)
+  }, [setReply])
 
   const handleSendMessage = async (
     content: string,
@@ -189,49 +196,32 @@ export const ChatView: React.FC<ChatViewProps> = ({
         initialMessageId={initialMessageId}
       />
 
-      {/* Desktop Message Input */}
-      <div className="hidden md:block">
-        <div className="mx-auto w-full max-w-6xl">
-          <MessageInput
-              identityKey={profile?.id ?? null}
-            onSendMessage={handleSendMessage}
-            placeholder='Try "@ai" to ask AI anything'
-            disabled={uploading}
-            cacheKey="general"
-            aiReplyDestination="general-chat"
-            senderId={user?.id}
-            onUploadStatusChange={setUploading}
-            messages={messages}
-            replyingTo={replyTarget || undefined}
-            onCancelReply={cancelReply}
-            enableGifPicker
-          />
-        </div>
-      </div>
-
-      {/* Mobile Message Input with Navigation */}
-      <div>
-        <MobileChatFooter
-          currentView={currentView}
-          onViewChange={onViewChange}
-        >
-          <MessageInput
-              identityKey={profile?.id ?? null}
-            onSendMessage={handleSendMessage}
-            placeholder='Try "@ai" to ask AI anything'
-            disabled={uploading}
-            className="border-t border-[var(--border-panel)]"
-            cacheKey="general"
-            aiReplyDestination="general-chat"
-            senderId={user?.id}
-            onUploadStatusChange={setUploading}
-            messages={messages}
-            replyingTo={replyTarget || undefined}
-            onCancelReply={cancelReply}
-            enableGifPicker
-          />
-        </MobileChatFooter>
-      </div>
+      {/* The room's one real composer. It stays mounted at every width, so its
+          draft, reply target, staged attachments and uploads survive a
+          breakpoint change; the footer only changes layout. */}
+      <MobileChatFooter
+        currentView={currentView}
+        onViewChange={onViewChange}
+        desktopInline
+        desktopContentClassName="md:mx-auto md:w-full md:max-w-6xl"
+      >
+        <MessageInput
+          identityKey={profile?.id ?? null}
+          onSendMessage={handleSendMessage}
+          placeholder='Try "@ai" to ask AI anything'
+          disabled={uploading}
+          cacheKey="general"
+          aiReplyDestination="general-chat"
+          senderId={user?.id}
+          onUploadStatusChange={setUploading}
+          messages={messages}
+          replyingTo={replyDraft.replyTarget || undefined}
+          replyNotice={replyDraft.notice}
+          onRetryReply={replyDraft.retry}
+          onCancelReply={replyDraft.cancel}
+          enableGifPicker
+        />
+      </MobileChatFooter>
     </div>
   )
 }

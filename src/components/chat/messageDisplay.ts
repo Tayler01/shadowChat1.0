@@ -1,5 +1,34 @@
+import { useCallback, useEffect, useState } from 'react'
 import type { ChatMessageType, HypeUserSummary } from '../../lib/supabase'
 import { getSupabaseImageTransformUrl } from '../../lib/storageImageTransforms'
+
+// How far outside the viewport a quote thumbnail starts loading, so it is
+// ready before it scrolls in while distant history stays idle.
+const NEAR_VIEWPORT_MARGIN = '600px 0px'
+
+// True once the element is on screen or close to it, and from then on. Media
+// that signs its URL on mount is mounted behind this, inside a box that
+// already reserves its size. Without IntersectionObserver it loads at once.
+export function useNearViewport<T extends Element>(): [(element: T | null) => void, boolean] {
+  const [element, setElement] = useState<T | null>(null)
+  const [near, setNear] = useState(() => typeof IntersectionObserver === 'undefined')
+  const ref = useCallback((next: T | null) => setElement(next), [])
+
+  useEffect(() => {
+    if (near || !element) return
+    if (typeof IntersectionObserver === 'undefined') {
+      setNear(true)
+      return
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) setNear(true)
+    }, { rootMargin: NEAR_VIEWPORT_MARGIN })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [element, near])
+
+  return [ref, near]
+}
 
 export type ChatMediaOrientation = 'portrait' | 'square' | 'landscape'
 
@@ -12,6 +41,9 @@ export type ReplyTarget = {
   authorName?: string | null
   hypeCount?: number
   hypeUsers?: HypeUserSummary[]
+  // When set, the time (epoch ms) after which this target must be checked
+  // again before a reply is sent against it.
+  authorizedUntil?: number
 }
 
 export type MessagePreviewSource = {

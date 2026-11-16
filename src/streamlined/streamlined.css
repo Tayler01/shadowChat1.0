@@ -3,17 +3,8 @@
 /* Keep messages behind the fixed composer from showing through its controls. */
 .streamlined-shell [data-mobile-chat-footer='true'] { background: var(--bg-shell); }
 .streamlined-desktop-nav { display: none; }
-/* Inline linked replies: one unboxed quote row shared by group chat and DMs.
-   The row keeps a 44px hit area while the text stays one or two small lines. */
-.streamlined-reply-quote { display: flex; width: fit-content; max-width: 100%; min-width: 0; min-height: 2.75rem; align-items: center; gap: .375rem; padding: .125rem .375rem .125rem .5rem; border-radius: var(--radius-sm); color: var(--text-muted); font-size: .8125rem; line-height: 1.3; text-align: left; }
-.streamlined-reply-quote--end { flex-direction: row-reverse; margin-left: auto; padding: .125rem .5rem .125rem .375rem; }
-button.streamlined-reply-quote:hover .streamlined-reply-quote__author { color: var(--theme-accent-readable); }
-button.streamlined-reply-quote:focus-visible { outline: 2px solid var(--theme-focus-ring); outline-offset: 2px; }
-.streamlined-reply-quote__connector { flex: none; align-self: flex-end; width: .75rem; height: 1.25rem; border-top: 1.5px solid var(--theme-accent-border-soft); border-left: 1.5px solid var(--theme-accent-border-soft); border-top-left-radius: .5rem; }
-.streamlined-reply-quote--end .streamlined-reply-quote__connector { border-left: 0; border-right: 1.5px solid var(--theme-accent-border-soft); border-top-left-radius: 0; border-top-right-radius: .5rem; }
-.streamlined-reply-quote__thumb { flex: none; width: 1.75rem; height: 1.75rem; border-radius: var(--radius-xs); object-fit: cover; }
-.streamlined-reply-quote__text { display: -webkit-box; min-width: 0; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.streamlined-reply-quote__author { font-weight: 600; color: var(--text-secondary); }
+/* The inline linked-reply quote row is styled in components/chat/message-focus.css,
+   which InlineReplyQuote imports, so both editions load it. */
 /* Parent located from a quote or an old routed link. */
 .streamlined-reply-target { border-radius: var(--radius-md); animation: streamlined-reply-target-pulse 1.2s ease-out 1; }
 @keyframes streamlined-reply-target-pulse {

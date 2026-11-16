@@ -1,5 +1,5 @@
 import React from 'react'
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ChatView } from '../apps/streamlined/src-overrides/components/chat/ChatView'
 import { MobileNav } from '../src/streamlined/components/StreamlinedMobileNav'
 import { normalizeContentPolicyError } from '../src/lib/contentPolicy'
@@ -20,12 +20,13 @@ jest.mock('../apps/streamlined/src-overrides/hooks/useMessages', () => ({ useMes
 jest.mock('../apps/streamlined/src-overrides/hooks/MessagesContext', () => ({ useOptionalMessages: () => ({ messages: [mockPinned], togglePin: mockTogglePin, toggleReaction: mockToggleReaction }) }))
 jest.mock('../apps/streamlined/src-overrides/lib/supabase', () => ({ resolveGeneralChatThreadId: jest.fn() }))
 jest.mock('../src/hooks/useIsDesktop', () => ({ useIsDesktop: () => mockDesktop }))
+jest.mock('../src/hooks/useBlockedUsers', () => ({ useBlockedUsers: () => ({ blockedUserIds: new Set() }) }))
 jest.mock('../src/lib/moderation', () => ({ getBlockedActionMessage: jest.fn() }))
 jest.mock('../src/lib/toastNotifications', () => ({ showActionErrorToast: jest.fn() }))
 jest.mock('../apps/streamlined/src-overrides/components/chat/MessageInput', () => ({ MessageInput: (props: { onSendMessage: (content: string) => Promise<unknown>; replyingTo?: { id: string; content: string; authorName?: string | null }; onCancelReply?: () => void }) => {
   mockComposerSend = props.onSendMessage
   mockComposerProps.push(props)
-  return <textarea aria-label="Message" data-replying-to={props.replyingTo?.id ?? ''} />
+  return <textarea name="message-composer-general" aria-label="Message" data-replying-to={props.replyingTo?.id ?? ''} />
 } }))
 jest.mock('../apps/streamlined/src-overrides/components/layout/MobileChatFooter', () => ({ MobileChatFooter: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }))
 // The streamlined chat now renders its own edition list (inline replies), not the shared root-only list.
@@ -42,9 +43,9 @@ jest.mock('../src/hooks/ClientResetContext', () => ({ useOptionalClientReset: ()
 jest.mock('../src/hooks/usePresence', () => ({ useActiveUsers: () => [{ id: 'member-1' }, { id: 'member-2' }] }))
 jest.mock('../src/components/ui/ClientResetIndicator', () => ({ ClientResetIndicator: () => <span data-testid="connection-indicator" /> }))
 
-beforeEach(() => { jest.clearAllMocks(); mockDesktop = false; mockSendMessage.mockReset(); mockComposerSend = undefined; mockComposerProps = []; mockListProps = {} })
+beforeEach(() => { localStorage.clear(); jest.clearAllMocks(); mockDesktop = false; mockSendMessage.mockReset(); mockComposerSend = undefined; mockComposerProps = []; mockListProps = {} })
 
-test('Reply sets an inline composer target and focuses the composer without opening a thread surface', () => {
+test('Reply sets an inline composer target and focuses the composer without opening a thread surface', async () => {
   render(<ChatView currentView="chat" onViewChange={jest.fn()} onSearch={jest.fn()} initialMessageId="reply-1" />)
   expect(mockListProps.initialMessageId).toBe('reply-1')
   expect(mockListProps.onOpenThread).toBeUndefined()
@@ -55,10 +56,10 @@ test('Reply sets an inline composer target and focuses the composer without open
     (mockListProps.onReply as (message: unknown) => void)({ id: 'root-1', content: 'Harbor plans', message_type: 'text', user: { display_name: 'Avery' } })
   })
   const composers = screen.getAllByRole('textbox', { name: 'Message' })
-  expect(composers).toHaveLength(2)
+  expect(composers).toHaveLength(1)
   composers.forEach(composer => expect(composer).toHaveAttribute('data-replying-to', 'root-1'))
   expect(mockComposerProps[mockComposerProps.length - 1].replyingTo).toMatchObject({ id: 'root-1', content: 'Harbor plans', authorName: 'Avery' })
-  expect(composers).toContain(document.activeElement)
+  await waitFor(() => expect(composers).toContain(document.activeElement))
   expect(screen.getByTestId('message-scroll')).toBeInTheDocument()
 
   act(() => { mockComposerProps[mockComposerProps.length - 1].onCancelReply?.() })

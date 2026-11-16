@@ -627,27 +627,13 @@ test('renders audio file preview', () => {
   expect(audio).toHaveAttribute('src', audioFile.file_url)
 })
 
-test('icon buttons have aria-labels', () => {
-  const textMessage = { ...baseMessage, message_type: 'text', content: 'labels' } as Message
-
-  render(
-    <MessageItem
-      message={textMessage}
-      onEdit={async () => {}}
-      onDelete={async () => {}}
-      onTogglePin={async () => {}}
-      onToggleReaction={async () => {}}
-      onJumpToMessage={() => {}}
-      containerRef={React.createRef()}
-    />
-  )
-
-  act(() => {
-    fireEvent.mouseEnter(screen.getByTestId('message-bubble-shell'))
-  })
-
-  const addReaction = screen.getByRole('button', { name: /add reaction/i })
-  expect(addReaction).toBeInTheDocument()
+test('message actions and the coordinated reaction picker have accessible labels', async () => {
+  render(<MessageItem message={{ ...baseMessage, message_type: 'text', content: 'Focus message' } as Message}
+    onEdit={async () => {}} onDelete={async () => {}} onTogglePin={async () => {}}
+    onToggleReaction={async () => {}} onJumpToMessage={() => {}} containerRef={React.createRef()}  />)
+  fireEvent.click(screen.getByRole('button', { name: 'Message actions' }))
+  expect(await screen.findByRole('button', { name: 'Add reaction' })).toBeInTheDocument()
+  expect(screen.getByRole('dialog', { name: /Message from/ })).toBeInTheDocument()
 })
 
 test('applies user color to the avatar', () => {
@@ -819,24 +805,14 @@ test('prevents the message actions button from stealing composer focus', () => {
   expect(fireEvent.mouseDown(actionsButton)).toBe(false)
 })
 
-test('shows quick reactions when hovering a group message bubble', async () => {
-  render(
-    <MessageItem
-      message={{ ...baseMessage, message_type: 'text', content: 'reaction hover' } as Message}
-      onEdit={async () => {}}
-      onDelete={async () => {}}
-      onTogglePin={async () => {}}
-      onToggleReaction={async () => {}}
-      onJumpToMessage={() => {}}
-      containerRef={React.createRef()}
-    />
-  )
-
-  act(() => {
-    fireEvent.mouseEnter(screen.getByTestId('message-bubble-shell'))
-  })
-
-  expect(screen.getByRole('button', { name: `React with ${String.fromCodePoint(0x1F44D)}` })).toBeInTheDocument()
+test('hover alone never opens a competing quick-reaction rail', async () => {
+  render(<MessageItem message={{ ...baseMessage, message_type: 'text', content: 'Focus message' } as Message}
+    onEdit={async () => {}} onDelete={async () => {}} onTogglePin={async () => {}}
+    onToggleReaction={async () => {}} onJumpToMessage={() => {}} containerRef={React.createRef()}  />)
+  fireEvent.mouseEnter(screen.getByTestId('message-bubble-shell'))
+  expect(screen.queryByRole('toolbar', { name: 'Quick reactions' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Message actions' }))
+  expect(await screen.findByRole('toolbar', { name: 'Quick reactions' })).toBeInTheDocument()
 })
 
 test('clicking reply preview triggers jump callback', async () => {
@@ -895,96 +871,16 @@ test('reply preview expands long parent messages in place', async () => {
   expect(screen.getByText(/fourth line that should start hidden/i)).toBeInTheDocument()
 })
 
-test('keeps quick reactions near a bottom message when keyboard footer geometry is stale', async () => {
-  const footer = document.createElement('div')
-  footer.setAttribute('data-mobile-chat-footer', 'true')
-  document.body.appendChild(footer)
-  const rectSpy = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
-  const originalInnerWidth = window.innerWidth
-  const originalInnerHeight = window.innerHeight
-  const originalVisualViewport = window.visualViewport
-
-  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
-  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 })
-  Object.defineProperty(window, 'visualViewport', {
-    configurable: true,
-    value: { offsetTop: 0, offsetLeft: 0, width: 390, height: 580 },
-  })
-
-  rectSpy.mockImplementation(function getMockRect(this: HTMLElement) {
-    if (this === footer) {
-      return {
-        x: 0,
-        y: 32,
-        top: 32,
-        right: 390,
-        bottom: 844,
-        left: 0,
-        width: 390,
-        height: 812,
-        toJSON: () => {},
-      } as DOMRect
-    }
-
-    if (this.getAttribute?.('data-testid') === 'message-bubble-shell') {
-      return {
-        x: 48,
-        y: 500,
-        top: 500,
-        right: 300,
-        bottom: 548,
-        left: 48,
-        width: 252,
-        height: 48,
-        toJSON: () => {},
-      } as DOMRect
-    }
-
-    return {
-      x: 0,
-      y: 0,
-      top: 0,
-      right: 0,
-      bottom: 0,
-      left: 0,
-      width: 0,
-      height: 0,
-      toJSON: () => {},
-    } as DOMRect
-  })
-
-  try {
-    render(
-      <MessageItem
-        message={{ ...baseMessage, message_type: 'text', content: 'bottom quick reaction' } as Message}
-        onEdit={async () => {}}
-        onDelete={async () => {}}
-        onTogglePin={async () => {}}
-        onToggleReaction={async () => {}}
-        onJumpToMessage={() => {}}
-        containerRef={React.createRef()}
-      />
-    )
-
-    act(() => {
-      fireEvent.mouseEnter(screen.getByTestId('message-bubble-shell'))
-    })
-
-    await waitFor(() => {
-      const rail = screen.getByRole('toolbar', { name: /quick reactions/i })
-      expect(Number.parseFloat(rail.style.top)).toBeGreaterThan(430)
-      expect(Number.parseFloat(rail.style.top)).toBeLessThan(510)
-    })
-  } finally {
-    footer.remove()
-    rectSpy.mockRestore()
-    Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth })
-    Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalInnerHeight })
-    Object.defineProperty(window, 'visualViewport', {
-      configurable: true,
-      value: originalVisualViewport,
-    })
-  }
+test('reactions dispatch once to the selected message and close its composition', async () => {
+  const onReact = jest.fn()
+  render(<MessageItem message={{ ...baseMessage, message_type: 'text', content: 'Focus message' } as Message}
+    onEdit={async () => {}} onDelete={async () => {}} onTogglePin={async () => {}}
+    onJumpToMessage={() => {}} containerRef={React.createRef()} onToggleReaction={onReact} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Message actions' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'React with 👍' }))
+  expect(onReact).toHaveBeenCalledTimes(1)
+  expect(onReact).toHaveBeenCalledWith('m1', '👍')
+  expect(screen.queryByRole('dialog', { name: /Message from/ })).toBeNull()
 })
 
 test('renders Hype system events as lightweight non-reactable rows', () => {
@@ -1073,376 +969,51 @@ test('shows Hype count and tap list on celebrated messages', async () => {
   expect(screen.getByText('Maya')).toBeInTheDocument()
 })
 
-test('keeps quick reactions anchored when the mobile footer is mid keyboard transition', async () => {
-  const footer = document.createElement('div')
-  footer.setAttribute('data-mobile-chat-footer', 'true')
-  document.body.appendChild(footer)
-  const rectSpy = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
-  const originalInnerWidth = window.innerWidth
-  const originalInnerHeight = window.innerHeight
-  const originalVisualViewport = window.visualViewport
-
-  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
-  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 })
-  Object.defineProperty(window, 'visualViewport', {
-    configurable: true,
-    value: { offsetTop: 0, offsetLeft: 0, width: 390, height: 580 },
-  })
-
-  rectSpy.mockImplementation(function getMockRect(this: HTMLElement) {
-    if (this === footer) {
-      return {
-        x: 0,
-        y: 84,
-        top: 84,
-        right: 390,
-        bottom: 844,
-        left: 0,
-        width: 390,
-        height: 760,
-        toJSON: () => {},
-      } as DOMRect
-    }
-
-    if (this.getAttribute?.('data-testid') === 'message-bubble-shell') {
-      return {
-        x: 48,
-        y: 500,
-        top: 500,
-        right: 300,
-        bottom: 548,
-        left: 48,
-        width: 252,
-        height: 48,
-        toJSON: () => {},
-      } as DOMRect
-    }
-
-    return {
-      x: 0,
-      y: 0,
-      top: 0,
-      right: 0,
-      bottom: 0,
-      left: 0,
-      width: 0,
-      height: 0,
-      toJSON: () => {},
-    } as DOMRect
-  })
-
-  try {
-    render(
-      <MessageItem
-        message={{ ...baseMessage, message_type: 'text', content: 'transition quick reaction' } as Message}
-        onEdit={async () => {}}
-        onDelete={async () => {}}
-        onTogglePin={async () => {}}
-        onToggleReaction={async () => {}}
-        onJumpToMessage={() => {}}
-        containerRef={React.createRef()}
-      />
-    )
-
-    act(() => {
-      fireEvent.mouseEnter(screen.getByTestId('message-bubble-shell'))
-    })
-
-    await waitFor(() => {
-      const rail = screen.getByRole('toolbar', { name: /quick reactions/i })
-      expect(Number.parseFloat(rail.style.top)).toBeCloseTo(452, 0)
-    })
-  } finally {
-    footer.remove()
-    rectSpy.mockRestore()
-    Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth })
-    Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalInnerHeight })
-    Object.defineProperty(window, 'visualViewport', {
-      configurable: true,
-      value: originalVisualViewport,
-    })
-  }
+test('Escape dismisses the coordinated overlay and returns to its message trigger', async () => {
+  render(<MessageItem message={{ ...baseMessage, message_type: 'text', content: 'Focus message' } as Message}
+    onEdit={async () => {}} onDelete={async () => {}} onTogglePin={async () => {}}
+    onToggleReaction={async () => {}} onJumpToMessage={() => {}} containerRef={React.createRef()}  />)
+  const trigger = screen.getByRole('button', { name: 'Message actions' })
+  fireEvent.click(trigger)
+  await screen.findByRole('dialog', { name: /Message from/ })
+  fireEvent.keyDown(document, { key: 'Escape' })
+  expect(screen.queryByRole('dialog', { name: /Message from/ })).toBeNull()
+  expect(document.activeElement).toBe(trigger)
 })
 
-test('does not steal composer focus when quick reactions are tapped on touch', async () => {
-  const composer = document.createElement('textarea')
-  document.body.appendChild(composer)
-  const onToggleReaction = jest.fn()
-
+test('touch reaction activation preserves an existing unsent composer value', async () => {
+  const composer = document.createElement('textarea'); composer.value = 'Unsent draft'; document.body.appendChild(composer)
   try {
-    composer.focus()
-
-    render(
-      <MessageItem
-        message={{ ...baseMessage, message_type: 'text', content: 'touch quick reaction' } as Message}
-        onEdit={async () => {}}
-        onDelete={async () => {}}
-        onTogglePin={async () => {}}
-        onToggleReaction={onToggleReaction}
-        onJumpToMessage={() => {}}
-        containerRef={React.createRef()}
-      />
-    )
-
-    act(() => {
-      fireEvent.mouseEnter(screen.getByTestId('message-bubble-shell'))
-    })
-
-    const quickReaction = screen.getByRole('button', {
-      name: `React with ${String.fromCodePoint(0x1F44D)}`,
-    })
-    expect(document.activeElement).toBe(composer)
-    expect(fireEvent.pointerDown(quickReaction, { pointerType: 'touch' })).toBe(false)
-    expect(document.activeElement).toBe(composer)
-
-    await act(async () => {
-      fireEvent.click(quickReaction)
-    })
-
-    expect(onToggleReaction).toHaveBeenCalledWith('m1', String.fromCodePoint(0x1F44D))
-  } finally {
-    composer.remove()
-  }
+    render(<MessageItem message={{ ...baseMessage, message_type: 'text', content: 'Focus message' } as Message}
+    onEdit={async () => {}} onDelete={async () => {}} onTogglePin={async () => {}}
+    onToggleReaction={async () => {}} onJumpToMessage={() => {}} containerRef={React.createRef()}  />)
+    fireEvent.click(screen.getByRole('button', { name: 'Message actions' }))
+    const reaction = await screen.findByRole('button', { name: 'React with 👍' })
+    fireEvent.pointerDown(reaction, { pointerType: 'touch' }); fireEvent.click(reaction)
+    expect(composer.value).toBe('Unsent draft')
+    expect(screen.queryByRole('dialog', { name: /Message from/ })).toBeNull()
+  } finally { composer.remove() }
 })
 
-test('opens the message actions menu upward near the mobile viewport bottom', async () => {
-  const container = document.createElement('div')
-  const containerRef = { current: container }
-  const rectSpy = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
-  const originalInnerWidth = window.innerWidth
-  const originalInnerHeight = window.innerHeight
-  const originalVisualViewport = window.visualViewport
-  const originalScrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight')
-  const originalOffsetWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')
-  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
-  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 })
-  Object.defineProperty(window, 'visualViewport', {
-    configurable: true,
-    value: { offsetTop: 0, offsetLeft: 0, width: 390, height: 844 },
-  })
-  Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
-    configurable: true,
-    get() {
-      return this.getAttribute('role') === 'menu' ? 260 : 0
-    },
-  })
-  Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
-    configurable: true,
-    get() {
-      return this.getAttribute('role') === 'menu' ? 176 : 36
-    },
-  })
-
-  rectSpy.mockImplementation(function getMockRect(this: HTMLElement) {
-    if (this === container) {
-      return {
-        x: 0,
-        y: 72,
-        top: 72,
-        right: 390,
-        bottom: 560,
-        left: 0,
-        width: 390,
-        height: 488,
-        toJSON: () => {},
-      } as DOMRect
-    }
-
-    if (this.querySelector?.('[aria-label="Message actions"]')) {
-      return {
-        x: 320,
-        y: 522,
-        top: 522,
-        right: 356,
-        bottom: 558,
-        left: 320,
-        width: 36,
-        height: 36,
-        toJSON: () => {},
-      } as DOMRect
-    }
-
-    return {
-      x: 0,
-      y: 0,
-      top: 0,
-      right: 0,
-      bottom: 0,
-      left: 0,
-      width: 0,
-      height: 0,
-      toJSON: () => {},
-    } as DOMRect
-  })
-
-  try {
-    render(
-      <MessageItem
-        message={{ ...baseMessage, message_type: 'text', content: 'bottom edge message' } as Message}
-        onEdit={async () => {}}
-        onDelete={async () => {}}
-        onTogglePin={async () => {}}
-        onToggleReaction={async () => {}}
-        onJumpToMessage={() => {}}
-        containerRef={containerRef}
-      />
-    )
-
-    await act(async () => {
-      await userEvent.click(screen.getByRole('button', { name: /message actions/i }))
-    })
-
-    await waitFor(() => {
-      const menu = screen.getByRole('menu', { name: /message options/i })
-      expect(menu).toHaveClass('fixed')
-      expect(Number.parseFloat(menu.style.top)).toBeCloseTo(250, 0)
-      expect(Number.parseFloat(menu.style.top)).toBeLessThan(522)
-      expect(Number.parseFloat(menu.style.left)).toBeCloseTo(180, 0)
-    })
-    act(() => { fireEvent.keyDown(document, { key: 'Escape' }) })
-  } finally {
-    rectSpy.mockRestore()
-    Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth })
-    Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalInnerHeight })
-    Object.defineProperty(window, 'visualViewport', {
-      configurable: true,
-      value: originalVisualViewport,
-    })
-    if (originalScrollHeight) {
-      Object.defineProperty(HTMLElement.prototype, 'scrollHeight', originalScrollHeight)
-    }
-    if (originalOffsetWidth) {
-      Object.defineProperty(HTMLElement.prototype, 'offsetWidth', originalOffsetWidth)
-    }
-  }
+test('the selected message, reactions and permission-aware menu share one composition', async () => {
+  render(<MessageItem message={{ ...baseMessage, message_type: 'text', content: 'Focus message' } as Message}
+    onEdit={async () => {}} onDelete={async () => {}} onTogglePin={async () => {}}
+    onToggleReaction={async () => {}} onJumpToMessage={() => {}} containerRef={React.createRef()}  />)
+  fireEvent.click(screen.getByRole('button', { name: 'Message actions' }))
+  const dialog = await screen.findByRole('dialog', { name: /Message from/ })
+  expect(within(dialog).getByRole('toolbar', { name: 'Quick reactions' })).toBeInTheDocument()
+  expect(within(dialog).getByRole('menu')).toBeInTheDocument()
+  expect(screen.getAllByTestId('message-focus-layer')).toHaveLength(1)
+  expect(screen.getByTestId('message-focus-preview')).toBeInTheDocument()
 })
 
-test('keeps the mobile message actions menu above the fixed composer footer', async () => {
-  const container = document.createElement('div')
-  const footer = document.createElement('div')
-  footer.setAttribute('data-mobile-chat-footer', 'true')
-  document.body.appendChild(footer)
-  const containerRef = { current: container }
-  const rectSpy = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
-  const originalInnerWidth = window.innerWidth
-  const originalInnerHeight = window.innerHeight
-  const originalVisualViewport = window.visualViewport
-  const originalScrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight')
-  const originalOffsetWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')
-  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
-  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 })
-  Object.defineProperty(window, 'visualViewport', {
-    configurable: true,
-    value: { offsetTop: 0, offsetLeft: 0, width: 390, height: 844 },
-  })
-  Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
-    configurable: true,
-    get() {
-      return this.getAttribute('role') === 'menu' ? 260 : 0
-    },
-  })
-  Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
-    configurable: true,
-    get() {
-      return this.getAttribute('role') === 'menu' ? 176 : 36
-    },
-  })
-
-  rectSpy.mockImplementation(function getMockRect(this: HTMLElement) {
-    if (this === container) {
-      return {
-        x: 0,
-        y: 72,
-        top: 72,
-        right: 390,
-        bottom: 844,
-        left: 0,
-        width: 390,
-        height: 772,
-        toJSON: () => {},
-      } as DOMRect
-    }
-
-    if (this === footer) {
-      return {
-        x: 0,
-        y: 612,
-        top: 612,
-        right: 390,
-        bottom: 844,
-        left: 0,
-        width: 390,
-        height: 232,
-        toJSON: () => {},
-      } as DOMRect
-    }
-
-    if (this.querySelector?.('[aria-label="Message actions"]')) {
-      return {
-        x: 320,
-        y: 568,
-        top: 568,
-        right: 356,
-        bottom: 604,
-        left: 320,
-        width: 36,
-        height: 36,
-        toJSON: () => {},
-      } as DOMRect
-    }
-
-    return {
-      x: 0,
-      y: 0,
-      top: 0,
-      right: 0,
-      bottom: 0,
-      left: 0,
-      width: 0,
-      height: 0,
-      toJSON: () => {},
-    } as DOMRect
-  })
-
-  try {
-    render(
-      <MessageItem
-        message={{ ...baseMessage, message_type: 'text', content: 'footer edge message' } as Message}
-        onEdit={async () => {}}
-        onDelete={async () => {}}
-        onTogglePin={async () => {}}
-        onToggleReaction={async () => {}}
-        onJumpToMessage={() => {}}
-        containerRef={containerRef}
-      />
-    )
-
-    await act(async () => {
-      await userEvent.click(screen.getByRole('button', { name: /message actions/i }))
-    })
-
-    await waitFor(() => {
-      const menu = screen.getByRole('menu', { name: /message options/i })
-      expect(menu).toHaveClass('fixed')
-      expect(Number.parseFloat(menu.style.top)).toBeCloseTo(296, 0)
-      expect(Number.parseFloat(menu.style.top)).toBeLessThan(568)
-      expect(Number.parseFloat(menu.style.left)).toBeCloseTo(180, 0)
-    })
-    act(() => { fireEvent.keyDown(document, { key: 'Escape' }) })
-  } finally {
-    footer.remove()
-    rectSpy.mockRestore()
-    Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth })
-    Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalInnerHeight })
-    Object.defineProperty(window, 'visualViewport', {
-      configurable: true,
-      value: originalVisualViewport,
-    })
-    if (originalScrollHeight) {
-      Object.defineProperty(HTMLElement.prototype, 'scrollHeight', originalScrollHeight)
-    }
-    if (originalOffsetWidth) {
-      Object.defineProperty(HTMLElement.prototype, 'offsetWidth', originalOffsetWidth)
-    }
-  }
+test('the full emoji picker replaces the action composition instead of stacking menus', async () => {
+  render(<MessageItem message={{ ...baseMessage, message_type: 'text', content: 'Focus message' } as Message}
+    onEdit={async () => {}} onDelete={async () => {}} onTogglePin={async () => {}}
+    onToggleReaction={async () => {}} onJumpToMessage={() => {}} containerRef={React.createRef()}  />)
+  fireEvent.click(screen.getByRole('button', { name: 'Message actions' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Add reaction' }))
+  expect(screen.queryByRole('menu')).toBeNull()
+  expect(screen.getAllByTestId('message-focus-layer')).toHaveLength(1)
+  expect(screen.getByTestId('message-focus-layer')).toHaveAttribute('data-message-focus-mode', 'picker')
 })
