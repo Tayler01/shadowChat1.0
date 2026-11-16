@@ -11,10 +11,20 @@ export function normalizeStreamlinedUrl(input: URL): URL {
     url.searchParams.set('view', 'chat')
     routeKeys.forEach(key => url.searchParams.delete(key))
   }
-  // Preserve auth callbacks and message/thread/pin deep links; unrelated game
+  // Preserve auth callbacks and message/pin deep links; unrelated game
   // destinations never cause the full application to load in this edition.
   url.searchParams.delete('experience')
   url.searchParams.delete('item')
+  // Replies are shown inline here, so an old routed thread link
+  // (?view=chat&thread=<root>&message=<id>) targets the exact message in the
+  // feed. The thread parameter is dropped during normalisation (a history
+  // replace), so no thread layer or extra Back step is ever created.
+  const thread = url.searchParams.get('thread')?.trim()
+  const view = url.searchParams.get('view')
+  if (thread && !url.searchParams.get('message') && (!view || view === 'chat')) {
+    url.searchParams.set('message', thread)
+  }
+  url.searchParams.delete('thread')
   return url
 }
 

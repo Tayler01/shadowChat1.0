@@ -58,12 +58,18 @@ import {
   getMessageCaption,
   type ChatMediaOrientation,
 } from '../../../../../src/components/chat/messageDisplay'
+import { InlineReplyQuote } from '../../../../../src/streamlined/InlineReplyQuote'
+import { buildInlineReplyQuote, type InlineReplyQuoteModel } from '../../../../../src/streamlined/inlineReplyModel'
 
 interface MessageItemProps {
   message: Message
   previousMessage?: Message
   parentMessage?: Message
+  // Resolved by the feed (loaded, fetched or unavailable parent); takes
+  // precedence over parentMessage.
+  replyQuote?: InlineReplyQuoteModel | null
   onReply?: (message: Message) => void
+  // Accepted for shared callers; this edition has no separate thread surface.
   onOpenThread?: (message: Message) => void
   allowPin?: boolean
   domIdPrefix?: string
@@ -74,6 +80,7 @@ interface MessageItemProps {
   onRetryFailed?: (messageId: string) => Promise<Message | null>
   onDiscardFailed?: (messageId: string) => void
   onJumpToMessage?: (messageId: string) => void
+  onRetryReplyQuote?: () => void
   containerRef?: React.RefObject<HTMLDivElement>
   avatarLoading?: 'eager' | 'lazy'
   avatarFetchPriority?: 'high' | 'low' | 'auto'
@@ -103,103 +110,15 @@ const normalizeEmojiValue = (emoji: string) => {
   return value
 }
 
-const shouldCollapseReplyPreview = (content: string) =>
-  content.length > 160 || content.split(/\r?\n/).length > 3
-
 const HEART_REACTION = '\u2764\uFE0F'
-
-function ReplyContextPreview({
-  parentMessage,
-  content,
-  onJumpToMessage,
-}: {
-  parentMessage: Message
-  content: string
-  onJumpToMessage?: (messageId: string) => void
-}) {
-  const [expanded, setExpanded] = useState(false)
-  const collapsible = shouldCollapseReplyPreview(content)
-  const hypeCount = parentMessage.hype_count ?? 0
-  const hypeTier = getHypeTier(hypeCount)
-  const previewImageSrc = parentMessage.message_type === 'image'
-    ? getImageMessageDisplaySrc(parentMessage.file_url, parentMessage.thumbnail_url)
-    : ''
-
-  return (
-    <div className="mb-1 flex min-w-0 items-start gap-2 pl-1 text-xs text-[var(--text-muted)]">
-      <span
-        aria-hidden="true"
-        className="mt-0.5 h-5 w-4 shrink-0 rounded-bl-[0.45rem] border-b border-l border-[var(--theme-accent-border-soft)]"
-      />
-      <div
-        className={cn(
-          'min-w-0 flex-1 rounded-[var(--radius-sm)] border border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.035)] px-2.5 py-1.5',
-          hypeTier > 0 && 'hype-message-shell hype-message-bubble'
-        )}
-        data-hype-tier={hypeTier || undefined}
-      >
-        <MessageHypeBadge count={hypeCount} users={parentMessage.hype_users ?? []} className="float-right ml-2" />
-        <button
-          type="button"
-          onClick={() => onJumpToMessage?.(parentMessage.id)}
-          className="mb-1 inline-flex max-w-full min-w-0 items-center gap-1 text-left transition-colors hover:text-[var(--theme-accent-readable)] hover:underline"
-          aria-label="View parent message"
-        >
-          <span className="truncate">Replying to {parentMessage.user?.display_name || 'Unknown'}</span>
-          <UserRoleBadge role={parentMessage.user?.admin_role} className="shrink-0" />
-          <UserAchievementBadges user={parentMessage.user} className="shrink-0" />
-          <UserPresenceBadge userId={parentMessage.user?.id} presenceVisibility={parentMessage.user?.presence_visibility} className="shrink-0" />
-        </button>
-        <div className="flex min-w-0 items-start gap-2">
-          {previewImageSrc && (
-            <button
-              type="button"
-              onClick={() => onJumpToMessage?.(parentMessage.id)}
-              className="shrink-0 rounded-[var(--radius-xs)] focus:outline-none focus:ring-2 focus:ring-[rgba(215,170,70,0.32)]"
-              aria-label="View replied image"
-            >
-              <PrivateMediaImage
-                src={previewImageSrc}
-                alt=""
-                loading="lazy"
-                decoding="async"
-                draggable={false}
-                className="h-12 w-12 rounded-[var(--radius-xs)] object-cover"
-              />
-            </button>
-          )}
-          <div
-            className={cn(
-              'min-w-0 flex-1 whitespace-pre-wrap break-words text-[var(--text-secondary)]',
-              collapsible && !expanded && 'line-clamp-3'
-            )}
-            data-testid="reply-parent-preview"
-          >
-            {content}
-          </div>
-        </div>
-        {collapsible && (
-          <button
-            type="button"
-            onClick={() => setExpanded(current => !current)}
-            className="mt-1 text-[0.7rem] font-semibold text-[var(--theme-accent-readable)]"
-            aria-expanded={expanded}
-          >
-            {expanded ? 'Show less' : 'Show full message'}
-          </button>
-        )}
-      </div>
-    </div>
-  )
-}
 
 export const MessageItem: React.FC<MessageItemProps> = React.memo(
   ({
     message,
     previousMessage,
     parentMessage,
+    replyQuote,
     onReply,
-    onOpenThread,
     allowPin = true,
     domIdPrefix = 'message',
     onEdit,
@@ -209,6 +128,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
     onRetryFailed,
     onDiscardFailed,
     onJumpToMessage,
+    onRetryReplyQuote,
     containerRef,
     avatarLoading = 'lazy',
     avatarFetchPriority,
@@ -248,13 +168,10 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
     const isFloatingMediaMessage = isImageMessage || isVideoMessage
     const videoMessageUrl = isVideoMessage ? message.file_url || '' : ''
     const imageMessageSrc = getImageMessageDisplaySrc(message.file_url, message.thumbnail_url)
-    const parentPreview = parentMessage
-      ? getMessagePreviewText(parentMessage)
-      : ''
+    const inlineReplyQuote = replyQuote ?? (parentMessage ? buildInlineReplyQuote(parentMessage) : null)
     const hypeCount = message.hype_count ?? 0
     const hypeTier = getHypeTier(hypeCount)
     const hypeUsers = message.hype_users ?? []
-    const threadSummary = message.thread_summary
     const hasCurrentUserHyped = hypeUsers.some(user => user.user_id === profile?.id)
     const imageHeartReaction = message.reactions?.[HEART_REACTION] || message.reactions?.['\u2764']
     const imageHeartCount = Number(imageHeartReaction?.count ?? 0)
@@ -582,12 +499,8 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                 onMouseEnter={handleMouseEnterReactions}
                 onMouseLeave={handleMouseLeaveReactions}
               >
-                {parentMessage && (
-                  <ReplyContextPreview
-                    parentMessage={parentMessage}
-                    content={parentPreview}
-                    onJumpToMessage={onJumpToMessage}
-                  />
+                {inlineReplyQuote && (
+                  <InlineReplyQuote quote={inlineReplyQuote} onJump={onJumpToMessage} onRetry={onRetryReplyQuote} />
                 )}
                 <div
                   className={cn(
@@ -747,41 +660,6 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                   desktopClassName="fixed left-1/2 top-16 z-[90] max-w-[calc(100vw-1rem)] -translate-x-1/2 overflow-hidden rounded-[var(--radius-md)] sm:absolute sm:bottom-full sm:left-1/2 sm:top-auto sm:mb-2"
                 />
               </div>
-              {threadSummary && threadSummary.reply_count > 0 && onOpenThread && (
-                <button
-                  type="button"
-                  onClick={() => onOpenThread(message)}
-                  className="mt-1.5 flex min-h-11 max-w-full items-center gap-2 rounded-[var(--radius-md)] border border-[var(--theme-accent-border-soft)] bg-[var(--theme-accent-softer)] px-3 py-2 text-left text-xs text-[var(--text-secondary)] transition-colors hover:border-[var(--theme-accent-border)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent-border)]"
-                  aria-label={`Open thread with ${threadSummary.reply_count} ${threadSummary.reply_count === 1 ? 'reply' : 'replies'}${threadSummary.unread_count > 0 ? `, ${threadSummary.unread_count} new` : ''}`}
-                  data-testid="open-message-thread"
-                >
-                  <span className="font-semibold text-[var(--theme-accent-readable)]">
-                    View thread
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    {threadSummary.reply_count} {threadSummary.reply_count === 1 ? 'reply' : 'replies'}
-                  </span>
-                  {threadSummary.unread_count > 0 && (
-                    <span className="rounded-full border border-[var(--theme-accent-border)] px-1.5 py-0.5 font-semibold text-[var(--theme-accent-readable)]">
-                      {threadSummary.unread_count} new
-                    </span>
-                  )}
-                  {threadSummary.participants && threadSummary.participants.length > 0 && (
-                    <span className="ml-auto flex -space-x-1.5" aria-hidden="true">
-                      {threadSummary.participants.slice(0, 3).map(participant => (
-                        <Avatar
-                          key={participant.id}
-                          src={participant.avatar_thumbnail_url || participant.avatar_url}
-                          alt=""
-                          size="sm"
-                          color={participant.color}
-                        />
-                      ))}
-                    </span>
-                  )}
-                </button>
-              )}
               {isFailedLocalMessage && (
                 <div className="mt-1.5 flex flex-wrap items-center gap-2 pl-1 text-xs text-red-300">
                   <span>Failed to send</span>

@@ -35,6 +35,92 @@ release gate.
 - Thread message action menus render above the sheet layer, so the three-dot
   controls remain visible and usable instead of opening behind the thread.
 
+## Streamlined Edition: Inline Linked Replies
+
+The streamlined edition (`apps/streamlined`) is a deliberate presentation
+exception, approved in the build 33 UI rework. It applies only to that edition;
+everything else in this document, including the Product Contract above, still
+describes the full app. The canonical data, server functions, projection,
+push routes and security rules below are unchanged and shared by both editions.
+
+- **Presentation.** Replies appear chronologically in the main General Chat
+  feed with one compact quote of their direct parent (`InlineReplyQuote`, also
+  used by DMs). There is no Thread sheet, drawer or `View thread` summary, and
+  a reply to a reply quotes only its direct parent, so nesting never grows.
+- **Reading.** The edition's `useMessages` and `MessageList` overrides read
+  `public.messages` as a flat stream for latest, older, newer, pinned, exact
+  target and read-cursor windows. They do not call the root-only
+  `get_general_chat_threaded_window`, thread summaries, or subscribe to
+  `general_chat_thread_replies`. Realtime reply inserts, the local window cache
+  and the outbox treat replies like any other message.
+- **Replying.** Reply sets the normal composer's reply target. Sending still
+  inserts `reply_to`, so the server trigger maintains the projection and the
+  full app and older installed clients keep showing the reply in its thread.
+- **Parent quotes and privacy.** A parent outside the loaded window is fetched
+  by id through an ordinary caller-authorised `messages` read, coalesced into
+  batches of at most 100 and held in a bounded cache. A parent the server does
+  not return, or whose author is blocked, shows `Original message unavailable`
+  with no name, text or thumbnail. Parent deletion clears `reply_to`
+  (`ON DELETE SET NULL`); the edition then reads the caller-visible projection
+  row for the surviving reply purely as an unavailable-parent marker. It never
+  rebuilds content from `parent_message_id`, cached rows or notification
+  payloads, and it never writes the projection.
+- **Parent cache freshness.** An earlier successful read is not kept as
+  authority. A realtime `UPDATE` or `DELETE` for a cached parent, including one
+  outside the loaded window, drops that entry at once and re-reads it. A change
+  to the viewer's block list or account drops every entry. Realtime recovery
+  (reconnect, foreground, resubscribe) re-reads every entry: the cached row is
+  shown only until that answer arrives and is dropped if the read fails. A
+  block made by the other member reaches this client as no event, so it is
+  picked up by the next recovery refresh or by the two-minute timed
+  revalidation, whichever comes first. An answer that started before an
+  invalidation is discarded.
+- **Failed parent reads.** A failed read keeps `Loading original message…`
+  while it retries on a timer with backoff (10s, 20s, 40s, 60s). After that it
+  shows `Couldn’t load original message. Tap to retry`; tapping, coming back
+  online or realtime recovery retries immediately, and the timed revalidation
+  retries on its own.
+- **DM replies.** DMs use the same quote row. A parent outside the loaded DM
+  window is read from `dm_messages` with the same resolver, filtered to the
+  open conversation and kept per viewer and conversation, so another
+  conversation's row is never requested, kept or shown. A blocked
+  conversation shows no quotes and clears the cache. `dm_messages.reply_to` is
+  also `ON DELETE SET NULL` (`20260529143000_dm_message_replies.sql`) and DMs
+  have no reply projection, so once a DM parent is deleted the surviving reply
+  carries no trace of having been a reply. It is shown as an ordinary message;
+  nothing is reconstructed from cached rows.
+- **Routes.** `?view=chat&thread=<root>&message=<id>` and
+  `?view=chat&message=<id>` both open the exact message inline and highlight
+  it. URL normalisation drops `thread` with a history replace (a thread-only
+  link targets the root), so there is no thread history layer or extra Back
+  step. `send-push` keeps emitting the thread route for older clients.
+- **Read state.** The server accepts a reply as the `general_chat` cursor. The
+  edition still anchors that cursor only on non-reply messages as a
+  compatibility choice, because the full app and the launcher badge read it
+  against the root-only feed: reading a reply advances it to the latest
+  non-reply at or before that reply. A device-local marker remembers replies
+  read after the cursor anchor so they do not return under the unread divider.
+- **Reply notification clearing.** Each newly read reply thread is cleared
+  with the existing `mark_general_notification_events_read_through(reply,
+  thread)` call plus a best-effort `general_chat_thread` cursor update. Every
+  thread read is queued, one entry per thread (`inlineReplyReadQueue.ts`);
+  there is no per-read cap. The queue sends six threads at a time with a short
+  gap, skips threads it already cleared through the same reply, and stores
+  uncleared entries per reader on the device so a reload does not lose them.
+  A failed call stays queued and is retried on a timer with backoff (5s up to
+  60s) without needing a new message; after eight failures an entry waits for
+  the next reconnect or return to the foreground. Nothing is sent while
+  offline. Changing account or leaving General Chat pauses the queue and
+  ignores calls still in flight; that reader's entries resume when they
+  return. Only replies at or before the read point are ever queued.
+- **Known gaps.** The device-local marker and the queue are not synchronised
+  across devices, so a reply read on one device can sit below the unread
+  divider on another until a newer non-reply message is read. A reply's thread
+  is known only after its projection lookup settles; a reply read before that
+  is queued as soon as it does, but not if the app is closed first. An
+  additive "clear inline" server function would remove both limits; it is a
+  shared-backend change and was not made.
+
 ## Canonical Data And Compatibility
 
 `public.messages` remains the only canonical General Chat content table.

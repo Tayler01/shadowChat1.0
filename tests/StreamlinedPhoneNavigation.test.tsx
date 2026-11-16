@@ -1,5 +1,5 @@
 import React from 'react'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { ChatView } from '../apps/streamlined/src-overrides/components/chat/ChatView'
 import { MobileNav } from '../src/streamlined/components/StreamlinedMobileNav'
 import { normalizeContentPolicyError } from '../src/lib/contentPolicy'
@@ -12,6 +12,8 @@ const mockPinned = { id: 'pin-1', pinned: true, content: 'Saved message' }
 let mockDesktop = false
 const mockSendMessage = jest.fn()
 let mockComposerSend: ((content: string) => Promise<unknown>) | undefined
+let mockComposerProps: { replyingTo?: { id: string; content: string; authorName?: string | null }; onCancelReply?: () => void }[] = []
+let mockListProps: Record<string, unknown> = {}
 
 jest.mock('../apps/streamlined/src-overrides/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'member-1' }, profile: { id: 'member-1' } }) }))
 jest.mock('../apps/streamlined/src-overrides/hooks/useMessages', () => ({ useMessages: () => ({ messages: [mockPinned], sendMessage: mockSendMessage, sending: false }) }))
@@ -20,12 +22,17 @@ jest.mock('../apps/streamlined/src-overrides/lib/supabase', () => ({ resolveGene
 jest.mock('../src/hooks/useIsDesktop', () => ({ useIsDesktop: () => mockDesktop }))
 jest.mock('../src/lib/moderation', () => ({ getBlockedActionMessage: jest.fn() }))
 jest.mock('../src/lib/toastNotifications', () => ({ showActionErrorToast: jest.fn() }))
-jest.mock('../apps/streamlined/src-overrides/components/chat/MessageInput', () => ({ MessageInput: ({ onSendMessage }: { onSendMessage: (content: string) => Promise<unknown> }) => {
-  mockComposerSend = onSendMessage
-  return <textarea aria-label="Message" />
+jest.mock('../apps/streamlined/src-overrides/components/chat/MessageInput', () => ({ MessageInput: (props: { onSendMessage: (content: string) => Promise<unknown>; replyingTo?: { id: string; content: string; authorName?: string | null }; onCancelReply?: () => void }) => {
+  mockComposerSend = props.onSendMessage
+  mockComposerProps.push(props)
+  return <textarea aria-label="Message" data-replying-to={props.replyingTo?.id ?? ''} />
 } }))
 jest.mock('../apps/streamlined/src-overrides/components/layout/MobileChatFooter', () => ({ MobileChatFooter: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }))
-jest.mock('../src/components/chat/MessageList', () => ({ MessageList: () => <div data-testid="message-scroll">Chat messages<div data-testid="nested-message-scroll" style={{ overflowY: 'auto' }}>Scrollable attachment</div></div> }))
+// The streamlined chat now renders its own edition list (inline replies), not the shared root-only list.
+jest.mock('../apps/streamlined/src-overrides/components/chat/MessageList', () => ({ MessageList: (props: Record<string, unknown>) => {
+  mockListProps = props
+  return <div data-testid="message-scroll">Chat messages<div data-testid="nested-message-scroll" style={{ overflowY: 'auto' }}>Scrollable attachment</div></div>
+} }))
 jest.mock('../src/components/chat/PinnedMessagesButton', () => ({
   PinnedMessagesButton: ({ messages, onUnpin, onToggleReaction }: { messages: { id: string }[]; onUnpin: (id: string) => void; onToggleReaction: (id: string, emoji: string) => void }) => <div><button onClick={() => onUnpin(messages[0].id)}>Unpin saved message</button><button onClick={() => onToggleReaction(messages[0].id, 'heart')}>React to saved message</button></div>,
 }))
@@ -35,7 +42,36 @@ jest.mock('../src/hooks/ClientResetContext', () => ({ useOptionalClientReset: ()
 jest.mock('../src/hooks/usePresence', () => ({ useActiveUsers: () => [{ id: 'member-1' }, { id: 'member-2' }] }))
 jest.mock('../src/components/ui/ClientResetIndicator', () => ({ ClientResetIndicator: () => <span data-testid="connection-indicator" /> }))
 
-beforeEach(() => { jest.clearAllMocks(); mockDesktop = false; mockSendMessage.mockReset(); mockComposerSend = undefined })
+beforeEach(() => { jest.clearAllMocks(); mockDesktop = false; mockSendMessage.mockReset(); mockComposerSend = undefined; mockComposerProps = []; mockListProps = {} })
+
+test('Reply sets an inline composer target and focuses the composer without opening a thread surface', () => {
+  render(<ChatView currentView="chat" onViewChange={jest.fn()} onSearch={jest.fn()} initialMessageId="reply-1" />)
+  expect(mockListProps.initialMessageId).toBe('reply-1')
+  expect(mockListProps.onOpenThread).toBeUndefined()
+  expect(mockListProps.active).toBeUndefined()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+  act(() => {
+    (mockListProps.onReply as (message: unknown) => void)({ id: 'root-1', content: 'Harbor plans', message_type: 'text', user: { display_name: 'Avery' } })
+  })
+  const composers = screen.getAllByRole('textbox', { name: 'Message' })
+  expect(composers).toHaveLength(2)
+  composers.forEach(composer => expect(composer).toHaveAttribute('data-replying-to', 'root-1'))
+  expect(mockComposerProps[mockComposerProps.length - 1].replyingTo).toMatchObject({ id: 'root-1', content: 'Harbor plans', authorName: 'Avery' })
+  expect(composers).toContain(document.activeElement)
+  expect(screen.getByTestId('message-scroll')).toBeInTheDocument()
+
+  act(() => { mockComposerProps[mockComposerProps.length - 1].onCancelReply?.() })
+  screen.getAllByRole('textbox', { name: 'Message' }).forEach(composer => expect(composer).toHaveAttribute('data-replying-to', ''))
+})
+
+test('a reply send keeps the reply target on the canonical send path', async () => {
+  mockSendMessage.mockResolvedValue({ id: 'sent-1' })
+  render(<ChatView currentView="chat" onViewChange={jest.fn()} onSearch={jest.fn()} />)
+  const send = mockComposerSend as unknown as (content: string, type?: string, fileUrl?: string, replyTo?: string) => Promise<unknown>
+  await expect(send('On my way', 'text', undefined, 'root-1')).resolves.toEqual({ id: 'sent-1' })
+  expect(mockSendMessage).toHaveBeenCalledWith('On my way', 'text', undefined, 'root-1', undefined, { clientMessageId: undefined, onQueued: undefined })
+})
 
 test('preserves policy errors for the existing composer draft recovery without generic ban handling', async () => {
   const rejection = normalizeContentPolicyError({ code: 'PT422', message: 'CONTENT_POLICY_REJECTED' })

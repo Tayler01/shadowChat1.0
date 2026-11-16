@@ -19,9 +19,9 @@ import { MobileNav } from './components/StreamlinedMobileNav'
 import { StreamlinedLoadingView } from './components/StreamlinedLoadingView'
 import { normalizeStreamlinedUrl, readStreamlinedLocation, streamlinedSearchUrl, streamlinedViewUrl } from './routing'
 import {
-  resolveChatThreadRouteMutation, resolveDMRouteMutation, resolvePinRouteMutation,
+  resolveDMRouteMutation, resolvePinRouteMutation,
   resolvePinFeedModeMutation, resolvePinCircleFilterMutation, resolveInnerCircleRouteMutation,
-  type ChatThreadRouteAction, type DMRouteAction, type PinRouteAction, type PinFeedMode,
+  type DMRouteAction, type PinRouteAction, type PinFeedMode,
   type InnerCircleRouteAction, type DMHistoryLayer, type PinHistoryLayer, type InnerCircleHistoryLayer,
 } from '../lib/appRouting'
 import { markNotificationEventRead, clearNotificationEventFromSystemTray } from '../features/notifications/notificationApi'
@@ -119,9 +119,6 @@ function StreamlinedShell() {
   const search = useCallback((query: string, scope: 'messages' | 'all') => {
     applyMutation({ method: 'push', url: streamlinedSearchUrl(new URL(window.location.href), query, scope) })
   }, [applyMutation])
-  const routeChat = useCallback((action: ChatThreadRouteAction, threadRootId?: string, targetMessageId?: string) => {
-    applyMutation(resolveChatThreadRouteMutation({ currentUrl: new URL(window.location.href), currentLayer: window.history.state?.shadowchatLayer === 'chat-thread' ? 'chat-thread' : null, action, threadRootId, targetMessageId }))
-  }, [applyMutation])
   const routeDM = useCallback((action: DMRouteAction, conversationId?: string, messageId?: string) => {
     applyMutation(resolveDMRouteMutation({ currentUrl: new URL(window.location.href), currentLayer: window.history.state?.shadowchatLayer as DMHistoryLayer ?? null, action, conversationId, messageId }))
   }, [applyMutation])
@@ -149,7 +146,7 @@ function StreamlinedShell() {
       <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <Suspense fallback={null}>
           <StartupViewReady view={route.view} />
-          {route.view === 'chat' && <ChatView currentView="chat" onViewChange={navigate} onSearch={search} initialMessageId={route.message ?? undefined} initialThreadId={route.thread ?? undefined} onThreadRoute={routeChat} />}
+          {route.view === 'chat' && <ChatView currentView="chat" onViewChange={navigate} onSearch={search} initialMessageId={route.message ?? undefined} />}
           {route.view === 'dms' && <DirectMessagesView currentView="dms" onViewChange={navigate} onToggleSidebar={() => navigate('chat')} initialConversation={route.conversation ?? undefined} initialMessageId={route.message ?? undefined} initialPanel={route.dmPanel} initialConnectionsSection={route.dmConnectionsSection} initialCircleId={route.dmCircle ?? undefined} onRoute={routeDM} onConnectionsRoute={routeCircles} />}
           {route.view === 'pins' && <ShadowPin currentView="pins" onViewChange={navigate} initialImageId={route.pin ?? undefined} initialCommentId={route.comment ?? undefined} initialPanel={route.pinPanel ?? undefined} initialFeedMode={route.pinFeed ?? undefined} initialCircleId={route.pinCircle ?? undefined} onPinRoute={routePin} onFeedModeChange={changeFeed} onCircleChange={changeCircle} />}
           {route.view === 'settings' && <Settings currentView="settings" onViewChange={navigate} fullAppUrl="https://shadochat.online" privacyUrl={import.meta.env.VITE_PRIVACY_POLICY_URL} termsUrl={import.meta.env.VITE_TERMS_URL} />}

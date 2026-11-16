@@ -6,6 +6,7 @@
   "src/components/chat/FileAttachment.tsx": "apps/streamlined/src-overrides/components/chat/FileAttachment.tsx",
   "src/components/chat/MessageInput.tsx": "apps/streamlined/src-overrides/components/chat/MessageInput.tsx",
   "src/components/chat/MessageItem.tsx": "apps/streamlined/src-overrides/components/chat/MessageItem.tsx",
+  "src/components/chat/MessageList.tsx": "apps/streamlined/src-overrides/components/chat/MessageList.tsx",
   "src/components/chat/MessageRichText.tsx": "apps/streamlined/src-overrides/components/chat/MessageRichText.tsx",
   "src/components/chat/PinnedMessageItem.tsx": "apps/streamlined/src-overrides/components/chat/PinnedMessageItem.tsx",
   "src/components/chat/VideoAttachment.tsx": "apps/streamlined/src-overrides/components/chat/VideoAttachment.tsx",

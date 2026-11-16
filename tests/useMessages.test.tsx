@@ -1112,7 +1112,7 @@ test.each([false,true])('General Broadcast transport is preserved only before pr
 describe.each([
   ['full', useMessages, MessagesProvider],
   ['streamlined', useStreamlinedMessages, StreamlinedMessagesProvider],
-] as const)('%s subscription snapshot gap', (_edition, useEditionMessages, EditionProvider) => {
+] as const)('%s subscription snapshot gap', (edition, useEditionMessages, EditionProvider) => {
   const user = { id: 'gap-user', username: 'fixture' } as any;
   let statusHandler: (status: string) => Promise<void>;
   let insertHandler: (payload: any) => Promise<void>;
@@ -1159,6 +1159,17 @@ describe.each([
     const older=makeDbMessage('older-root','2026-05-03T11:00:00Z');
     if(mode==='older'){
       queueWindow([older]);await act(async()=>{await hook.result.current.loadOlderMessages();});
+    }else if(edition==='streamlined'){
+      // This edition reads an exact target as flat rows: the target itself,
+      // then pinned, older and newer pages around it.
+      const around=(prefix:string,count:number,createdAt:string)=>Array.from({length:count},(_,index)=>makeDbMessage(`${prefix}-${String(index).padStart(2,'0')}`,createdAt));
+      workingClient.from
+        .mockReturnValueOnce(createQuery({maybeSingle:jest.fn().mockResolvedValue({data:older,error:null})}))
+        .mockReturnValueOnce(createThenableQuery({data:[],error:null}))
+        .mockReturnValueOnce(createThenableQuery({data:around('before-target',19,'2026-05-03T10:00:00Z'),error:null}))
+        .mockReturnValueOnce(createThenableQuery({data:around('after-target',20,'2026-05-03T11:30:00Z'),error:null}));
+      await act(async()=>{await hook.result.current.ensureMessageWindow(older.id);});
+      expect(fetchGeneralChatThreadedWindow).not.toHaveBeenCalled();
     }else{
       (fetchGeneralChatThreadedWindow as jest.Mock).mockResolvedValueOnce({messages:[older],pinnedMessages:[],hasOlder:true,hasNewer:true,windowMode:'target',targetStatus:'found',anchorStatus:'not_requested',targetThreadId:older.id});
       await act(async()=>{await hook.result.current.ensureMessageWindow(older.id);});

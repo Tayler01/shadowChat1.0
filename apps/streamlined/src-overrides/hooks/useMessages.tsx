@@ -13,10 +13,6 @@ import {
   Message,
   User,
   type ChatMessageType,
-  fetchGeneralChatThreadedWindow,
-  fetchGeneralChatThreadSummaries,
-  isGeneralChatThreadRpcUnavailable,
-  resolveGeneralChatThreadId,
   ensureSession,
   refreshSessionLocked,
   getRealtimeClient,
@@ -61,6 +57,7 @@ import {
   type LocalMessageOutboxEntry,
 } from '../lib/localMessageOutbox';
 import { embedPublicProfile } from '../../../../supabase/functions/_shared/public-profile';
+import { notifyInlineReplyParentChange } from '../../../../src/streamlined/inlineReplyModel';
 
 export { useMessages, useOptionalMessages };
 
@@ -165,8 +162,10 @@ const withSentDeliveryState = (message: Message) => ({
   delivery_status: 'sent' as const,
 })
 
+// Replies are ordinary feed messages in this edition: the window, cache and
+// outbox keep them in chronological order beside their parents.
 const trimMessageWindow = (items: Message[]) => {
-  const deduped = dedupeMessagesById(items).filter(message => !message.reply_to)
+  const deduped = dedupeMessagesById(items)
   const pinned = deduped.filter(message => message.pinned)
   const local = deduped.filter(isLocalPendingMessage)
   const regular = deduped.filter(message => !message.pinned && !isLocalPendingMessage(message))
@@ -185,7 +184,7 @@ const cacheMessages = (items: Message[]) => {
 
   try {
     const cacheableMessages = items.filter(
-      message => !message.reply_to && !message.optimistic && message.delivery_status !== 'sending' && message.delivery_status !== 'failed'
+      message => !message.optimistic && message.delivery_status !== 'sending' && message.delivery_status !== 'failed'
     )
     localStorage.setItem('chatHistory', JSON.stringify(trimMessageWindow(cacheableMessages)))
   } catch {
@@ -225,37 +224,11 @@ const combineWindowMessages = (window: GeneralChatMessageWindowResult) =>
     ...window.messages,
   ].map(withSentDeliveryState)))
 
-const attachThreadSummaries = async (window: GeneralChatMessageWindowResult) => {
-  const allMessages = [...window.pinnedMessages, ...window.messages]
-  const rootIds = allMessages.filter(message => !message.reply_to).map(message => message.id)
-
-  try {
-    const summaries = await fetchGeneralChatThreadSummaries(rootIds)
-    const attach = (message: Message) => ({
-      ...message,
-      thread_summary: summaries.get(message.id) ?? message.thread_summary ?? null,
-    })
-    return {
-      ...window,
-      messages: window.messages.filter(message => !message.reply_to).map(attach),
-      pinnedMessages: window.pinnedMessages.filter(message => !message.reply_to).map(attach),
-    }
-  } catch (error) {
-    if (!isGeneralChatThreadRpcUnavailable(error)) throw error
-    return {
-      ...window,
-      messages: window.messages.filter(message => !message.reply_to),
-      pinnedMessages: window.pinnedMessages.filter(message => !message.reply_to),
-    }
-  }
-}
-
 const fetchPinnedMessages = async (workingClient: any) => {
   const { data, error } = await workingClient
     .from('messages')
     .select(MESSAGE_WITH_USER_SELECT)
     .eq('pinned', true)
-    .is('reply_to', null)
     .order('pinned_at', { ascending: true })
     .order('created_at', { ascending: true })
     .order('id', { ascending: true })
@@ -280,7 +253,6 @@ const fetchLatestWindowDirect = async (
       .from('messages')
       .select(MESSAGE_WITH_USER_SELECT)
       .eq('pinned', false)
-      .is('reply_to', null)
       .order('created_at', { ascending: false })
       .order('id', { ascending: false })
       .limit(limit),
@@ -309,7 +281,6 @@ const fetchOlderWindowDirect = async (
       .from('messages')
       .select(MESSAGE_WITH_USER_SELECT)
       .eq('pinned', false)
-      .is('reply_to', null)
       .or(buildOlderKeysetFilter(anchor))
       .order('created_at', { ascending: false })
       .order('id', { ascending: false })
@@ -339,7 +310,6 @@ const fetchNewerWindowDirect = async (
       .from('messages')
       .select(MESSAGE_WITH_USER_SELECT)
       .eq('pinned', false)
-      .is('reply_to', null)
       .or(buildNewerKeysetFilter(anchor))
       .order('created_at', { ascending: true })
       .order('id', { ascending: true })
@@ -389,7 +359,6 @@ const fetchTargetWindowDirect = async (
       .from('messages')
       .select(MESSAGE_WITH_USER_SELECT)
       .eq('pinned', false)
-      .is('reply_to', null)
       .or(buildNewerKeysetFilter(anchor))
       .order('created_at', { ascending: true })
       .order('id', { ascending: true })
@@ -419,7 +388,6 @@ const fetchTargetWindowDirect = async (
         .from('messages')
         .select(MESSAGE_WITH_USER_SELECT)
         .eq('pinned', false)
-        .is('reply_to', null)
         .or(buildOlderKeysetFilter(target))
         .order('created_at', { ascending: false })
         .order('id', { ascending: false })
@@ -430,7 +398,6 @@ const fetchTargetWindowDirect = async (
         .from('messages')
         .select(MESSAGE_WITH_USER_SELECT)
         .eq('pinned', false)
-        .is('reply_to', null)
         .or(buildNewerKeysetFilter(target))
         .order('created_at', { ascending: true })
         .order('id', { ascending: true })
@@ -704,11 +671,9 @@ function useProvideMessages(): MessagesContextValue {
   const latestMessagesRef = useRef<Message[]>(messages);
   const messageRevisionRef = useRef(0);
   const messageChangesRef = useRef(new Map<string, { revision: number; deleted: boolean }>());
-  const summaryVersionsRef = useRef(new Map<string, number>());
   const hydrationFetchesRef = useRef<Map<string, Promise<Message | null>>>(new Map());
   const windowModeRef = useRef<GeneralChatMessageWindowMode>('latest');
   const hasNewerRef = useRef(false);
-  const windowRpcAvailableRef = useRef<boolean | null>(null);
 
   const setWindowModeValue = useCallback((mode: GeneralChatMessageWindowMode) => {
     windowModeRef.current = mode;
@@ -729,58 +694,36 @@ function useProvideMessages(): MessagesContextValue {
     setAnchorStatus(window.anchorStatus);
   }, [setHasNewerValue, setWindowModeValue]);
 
-  const fetchWindowDirect = useCallback(async (request: GeneralChatMessageWindowRequest) => {
+  // Every window, including exact targets and read-cursor restores, is a flat
+  // caller-authorised read of public.messages. The root-only threaded reader is
+  // not used here because it would resolve a reply target to its thread root.
+  const fetchMessageWindow = useCallback(async (request: GeneralChatMessageWindowRequest) => {
     const workingClient = await getWorkingClient();
-    let window: GeneralChatMessageWindowResult
+    const targetMessageId = request.targetMessageId ?? (request.mode === 'target' ? request.anchor?.id : null) ?? null;
 
     if (request.mode === 'older' && request.anchor) {
-      window = await fetchOlderWindowDirect(workingClient, request.anchor, request.limit);
-    } else if (request.mode === 'newer' && request.anchor) {
-      window = await fetchNewerWindowDirect(workingClient, request.anchor, request.limit);
-    } else if (request.mode === 'target' && (request.targetMessageId || request.targetLastReadAt)) {
-      window = await fetchTargetWindowDirect(
+      return fetchOlderWindowDirect(workingClient, request.anchor, request.limit);
+    }
+    if (request.mode === 'newer' && request.anchor) {
+      return fetchNewerWindowDirect(workingClient, request.anchor, request.limit);
+    }
+    if (request.mode === 'target' && (targetMessageId || request.targetLastReadAt)) {
+      return fetchTargetWindowDirect(
         workingClient,
-        request.targetMessageId ?? null,
+        targetMessageId,
         request.limit,
         request.targetLastReadMessageId ?? null,
         request.targetLastReadAt ?? null
       );
-    } else {
-      window = await fetchLatestWindowDirect(workingClient, request.limit);
     }
-
-    return attachThreadSummaries(window)
+    return fetchLatestWindowDirect(workingClient, request.limit);
   }, []);
-
-  const fetchMessageWindow = useCallback(async (request: GeneralChatMessageWindowRequest) => {
-    if (request.mode !== 'target') {
-      return fetchWindowDirect(request);
-    }
-
-    if (windowRpcAvailableRef.current !== false) {
-      try {
-        const window = await fetchGeneralChatThreadedWindow({
-          ...request,
-          targetMessageId: request.targetMessageId ?? request.anchor?.id ?? null,
-        });
-        windowRpcAvailableRef.current = true;
-        return { ...window, windowMode: request.mode };
-      } catch (error) {
-        if (!isGeneralChatThreadRpcUnavailable(error)) {
-          throw error;
-        }
-        windowRpcAvailableRef.current = false;
-      }
-    }
-
-    return fetchWindowDirect(request);
-  }, [fetchWindowDirect]);
 
   const hydrateLocalOutboxMessages = useCallback(() => {
     if (!user?.id) return;
 
     const entries = loadLocalOutboxEntries(GROUP_OUTBOX_SCOPE)
-      .filter(entry => entry.senderId === user.id && !entry.replyTo);
+      .filter(entry => entry.senderId === user.id);
     if (entries.length === 0) return;
 
     setMessages(prev => {
@@ -796,15 +739,6 @@ function useProvideMessages(): MessagesContextValue {
     (msg: Message) => {
       let added = false;
       const normalizedMessage = withSentDeliveryState(msg as Message) as Message;
-      if (normalizedMessage.reply_to) {
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('shadowchat:general-thread-message', {
-            detail: normalizedMessage,
-          }))
-        }
-        if (user && normalizedMessage.user_id !== user.id) playMessage()
-        return
-      }
       messageChangesRef.current.set(normalizedMessage.id, { revision: ++messageRevisionRef.current, deleted: false });
       const currentMessages = latestMessagesRef.current;
       const existsInCurrentWindow = findMatchingMessageIndex(currentMessages, normalizedMessage) >= 0;
@@ -837,36 +771,6 @@ function useProvideMessages(): MessagesContextValue {
     },
     [playMessage, setHasNewerValue, user]
   );
-
-  const refreshThreadSummaries = useCallback(async (rootMessageIds?: string[]) => {
-    const ids = [...new Set(rootMessageIds?.length
-      ? rootMessageIds
-      : latestMessagesRef.current.filter(message => !message.reply_to).map(message => message.id))]
-    if (ids.length === 0) return
-    const versions = new Map(ids.map(id => {
-      const version = (summaryVersionsRef.current.get(id) ?? 0) + 1
-      summaryVersionsRef.current.set(id, version)
-      return [id, version] as const
-    }))
-    const summaries = new Map<string, Message['thread_summary']>()
-    for (let start = 0; start < ids.length; start += 50) {
-      const batch = await fetchGeneralChatThreadSummaries(ids.slice(start, start + 50))
-      batch.forEach((summary, id) => summaries.set(id, summary))
-    }
-    setMessages(prev => {
-      let changed = false
-      const next = prev.map(message => {
-        if (!versions.has(message.id) || summaryVersionsRef.current.get(message.id) !== versions.get(message.id)) return message
-        const summary = summaries.get(message.id) ?? null
-        const before = JSON.stringify(message.thread_summary ?? null)
-        const after = JSON.stringify(summary)
-        if (before === after) return message
-        changed = true
-        return { ...message, thread_summary: summary }
-      })
-      return changed ? next : prev
-    })
-  }, [])
 
   const loadLatestMessages = useCallback(async () => {
     const snapshotRevision = messageRevisionRef.current;
@@ -1063,10 +967,7 @@ function useProvideMessages(): MessagesContextValue {
         }
         : null;
       const targetMessage = targetMessageId
-        ? windowMessages.find(message => message.id === targetMessageId)
-          ?? (window.targetThreadId
-            ? windowMessages.find(message => message.id === window.targetThreadId) ?? null
-            : null)
+        ? windowMessages.find(message => message.id === targetMessageId) ?? null
         : cursorAnchor
           ? windowMessages.find(message =>
             !message.pinned && compareMessageKeys(message, cursorAnchor) > 0
@@ -1120,6 +1021,9 @@ function useProvideMessages(): MessagesContextValue {
   }, [loadLatestMessages, setHasNewerValue, setWindowModeValue]);
 
   const refreshVisibleMessages = useCallback(async () => {
+    // Quoted parents fetched outside this window are re-read with it, so a
+    // delete, edit or block missed while disconnected does not stay quoted.
+    notifyInlineReplyParentChange('general', { type: 'recovered' })
     const container = document.querySelector<HTMLElement>('[data-testid="message-scroll"]')
     const browsing = !followingLatestRef.current || hasNewerRef.current || loadedOlderRef.current || Boolean(container && container.scrollHeight - container.scrollTop - container.clientHeight > 80)
     if (!browsing) { await fetchMessages(); return }
@@ -1240,18 +1144,6 @@ function useProvideMessages(): MessagesContextValue {
 
     let disposed = false;
     const subscriptionManager = subscriptionRef.current;
-    const refreshSummaryForReply = async (message: Message) => {
-      if (!message.reply_to || disposed) return
-
-      const directRootId = latestMessagesRef.current.some(candidate => (
-        !candidate.reply_to && candidate.id === message.reply_to
-      ))
-        ? message.reply_to
-        : null
-      const canonicalThreadId = await resolveGeneralChatThreadId(message.id).catch(() => directRootId)
-      if (!canonicalThreadId || disposed) return
-      await refreshThreadSummaries([canonicalThreadId])
-    }
 
     const subscribeToChannel = async () => {
       let currentClient = await getWorkingClient().catch(() => getRealtimeClient());
@@ -1284,9 +1176,8 @@ function useProvideMessages(): MessagesContextValue {
             if (disposed) return;
 
             if (newMessage) {
-              const normalizedMessage = newMessage as unknown as Message
-              addNewMessage(normalizedMessage)
-              void refreshSummaryForReply(normalizedMessage).catch(() => undefined)
+              // Replies join the feed like any other message.
+              addNewMessage(newMessage as unknown as Message)
             }
           } catch {
             // ignore realtime fetch errors and wait for the next refresh
@@ -1303,6 +1194,7 @@ function useProvideMessages(): MessagesContextValue {
             const incoming = payload.new as Partial<Message>
             if (!incoming?.id || disposed) return
             messageChangesRef.current.set(incoming.id, { revision: ++messageRevisionRef.current, deleted: false });
+            notifyInlineReplyParentChange('general', { type: 'message', id: incoming.id });
 
             setMessages(prev => {
               const index = prev.findIndex(msg => msg.id === incoming.id)
@@ -1344,34 +1236,10 @@ function useProvideMessages(): MessagesContextValue {
           },
           (payload: any) => {
             messageChangesRef.current.set(payload.old.id, { revision: ++messageRevisionRef.current, deleted: true });
+            notifyInlineReplyParentChange('general', { type: 'message', id: payload.old.id });
             setMessages(prev =>
               prev.filter(msg => msg.id !== payload.old.id)
             );
-          }
-        )
-        .on(
-          'postgres_changes',
-          {
-            event: 'INSERT',
-            schema: 'public',
-            table: 'general_chat_thread_replies',
-          },
-          (payload: any) => {
-            const threadId = payload.new?.thread_id
-            if (!threadId || disposed) return
-            void refreshThreadSummaries([String(threadId)]).catch(() => undefined)
-          }
-        )
-        .on(
-          'postgres_changes',
-          {
-            event: 'DELETE',
-            schema: 'public',
-            table: 'general_chat_thread_replies',
-          },
-          () => {
-            if (disposed) return
-            void refreshThreadSummaries().catch(() => undefined)
           }
         )
         .subscribe(async (status: string, err: any) => {
@@ -1453,7 +1321,7 @@ function useProvideMessages(): MessagesContextValue {
       void subscriptionManager?.stop();
       channelRef.current = null;
     };
-  }, [addNewMessage, hydrateMessage, playReaction, refreshThreadSummaries, refreshVisibleMessages, user]);
+  }, [addNewMessage, hydrateMessage, playReaction, refreshVisibleMessages, user]);
 
   const sendMessage = useCallback(async (
     content: string,
@@ -1508,16 +1376,10 @@ function useProvideMessages(): MessagesContextValue {
     let inserted: Message | null = null;
 
 
-    if (!replyTo) {
-      setMessages(prev => {
-        const nextMessages = upsertMessageIntoState(prev, optimisticMessage);
-        return loadedOlderRef.current ? sortMessagesByStableKey(nextMessages) : trimMessageWindow(nextMessages);
-      });
-    } else if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('shadowchat:general-thread-local', {
-        detail: { action: 'upsert', message: optimisticMessage },
-      }))
-    }
+    setMessages(prev => {
+      const nextMessages = upsertMessageIntoState(prev, optimisticMessage);
+      return loadedOlderRef.current ? sortMessagesByStableKey(nextMessages) : trimMessageWindow(nextMessages);
+    });
 
     finishOptimisticTiming();
     options.onQueued?.();
@@ -1594,20 +1456,8 @@ function useProvideMessages(): MessagesContextValue {
         createdAt,
         failedAt: new Date().toISOString(),
       });
-      if (!replyTo) {
-        if (activeUserIdRef.current === user.id) setMessages(prev => markMessageSendFailed(prev, clientMessageId));
-      } else if (activeUserIdRef.current === user.id && typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('shadowchat:general-thread-local', {
-          detail: {
-            action: 'upsert',
-            message: {
-              ...optimisticMessage,
-              updated_at: new Date().toISOString(),
-              delivery_status: 'failed',
-            },
-          },
-        }))
-      }
+      // A failed reply stays in the feed with its reply link for Retry/Discard.
+      if (activeUserIdRef.current === user.id) setMessages(prev => markMessageSendFailed(prev, clientMessageId));
       if (!isContentPolicyRejection(sendError)) void runRealtimeRecovery('send-error').catch(() => undefined);
       if (sendError instanceof Error) {
         (sendError as Error & { optimisticMessageId?: string }).optimisticMessageId = clientMessageId;
@@ -1662,11 +1512,6 @@ function useProvideMessages(): MessagesContextValue {
       message.id !== messageId &&
       message.client_message_id !== messageId
     )));
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('shadowchat:general-thread-local', {
-        detail: { action: 'remove', messageId },
-      }))
-    }
   }, []);
 
   const editMessage = useCallback(async (messageId: string, content: string) => {
@@ -1844,7 +1689,6 @@ function useProvideMessages(): MessagesContextValue {
     ensureMessageWindow,
     compactToLatestMessages,
     setFollowingLatest,
-    refreshThreadSummaries,
   };
 }
 

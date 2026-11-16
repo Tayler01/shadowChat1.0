@@ -51,6 +51,7 @@ import {
 } from '../../../../src/lib/realtimeSubscription';
 import { embedPublicProfile } from '../../../../supabase/functions/_shared/public-profile';
 import { getDMMessageWindow, getDMReadWindow, type DMRetrievedMessage } from '../../../../src/lib/dmConversationRetrieval';
+import { notifyInlineReplyParentChange } from '../../../../src/streamlined/inlineReplyModel';
 
 const DM_MESSAGE_WITH_SENDER_SELECT = `
   *,
@@ -339,6 +340,8 @@ function useProvideDirectMessages(): DirectMessagesContextValue {
   }, []);
 
   const resetWithFreshClient = useCallback(async () => {
+    // Quoted parents fetched outside the loaded window are re-read on recovery.
+    notifyInlineReplyParentChange('dm', { type: 'recovered' });
     await refreshConversations();
     await Promise.allSettled([
       refreshVisibleMessages(),
@@ -368,6 +371,7 @@ function useProvideDirectMessages(): DirectMessagesContextValue {
     if (typeof window === 'undefined' || !user) return;
 
     const handlePersonalBlocksChanged = () => {
+      notifyInlineReplyParentChange('dm', { type: 'visibility' });
       void Promise.allSettled([
         refreshConversations(),
         refreshVisibleMessages(),
@@ -492,6 +496,7 @@ function useProvideDirectMessages(): DirectMessagesContextValue {
               return prev;
             });
 
+            if (incoming.id) notifyInlineReplyParentChange('dm', { type: 'message', id: incoming.id });
             activeMessageHandlersRef.current.update(incoming);
           }
         )
@@ -500,6 +505,7 @@ function useProvideDirectMessages(): DirectMessagesContextValue {
           { event: 'DELETE', schema: 'public', table: 'dm_messages' },
           (payload: any) => {
             const removed = payload.old as Partial<DMMessage>;
+            if (removed.id) notifyInlineReplyParentChange('dm', { type: 'message', id: removed.id });
             activeMessageHandlersRef.current.delete(removed);
             void refreshConversations();
           }

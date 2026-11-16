@@ -1,8 +1,8 @@
 import { startupWork } from '../../../../../src/streamlined/loading/startupWork'
-import React, { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react'
+import React, { useEffect, useRef, useState, useCallback } from 'react'
 import { useMessages } from '../../hooks/useMessages'
 import { useAuth } from '../../hooks/useAuth'
-import { MessageList } from '../../../../../src/components/chat/MessageList'
+import { MessageList } from './MessageList'
 import { MessageInput } from './MessageInput'
 import { MessageOutboxStorageError } from '../../lib/localMessageOutbox'
 import { MobileChatFooter } from '../layout/MobileChatFooter'
@@ -10,24 +10,17 @@ import { GeneralChatRoomTools } from '../../../../../src/streamlined/components/
 import { getBlockedActionMessage } from '../../../../../src/lib/moderation'
 import { isContentPolicyRejection } from '../../../../../src/lib/contentPolicy'
 import { showActionErrorToast } from '../../../../../src/lib/toastNotifications'
-import { resolveGeneralChatThreadId, type ChatMessageType } from '../../lib/supabase'
+import type { ChatMessageType } from '../../lib/supabase'
 import type { AppView } from '../../../../../src/types/navigation'
 import type { Message } from '../../lib/supabase'
 import { useIsDesktop } from '../../../../../src/hooks/useIsDesktop'
-import type { ChatThreadRouteAction } from '../../../../../src/lib/appRouting'
-import { captureMessageScrollAnchor, restoreMessageScrollAnchor, type MessageScrollAnchor } from '../../../../../src/lib/messageScrollAnchor'
-
-const LazyGeneralChatThreadSheet = lazy(() => import('../../../../../src/features/general-chat-threads').then(module => ({
-  default: module.GeneralChatThreadSheet,
-})))
+import { messageToReplyTarget, type ReplyTarget } from '../../../../../src/components/chat/messageDisplay'
 
 interface ChatViewProps {
   currentView: AppView
   onViewChange: (view: AppView) => void
   onSearch: (query: string, scope: 'messages' | 'all') => void
   initialMessageId?: string
-  initialThreadId?: string
-  onThreadRoute?: (action: ChatThreadRouteAction, threadRootId?: string, targetMessageId?: string) => void
 }
 
 export const ChatView: React.FC<ChatViewProps> = ({
@@ -35,8 +28,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onViewChange,
   onSearch,
   initialMessageId,
-  initialThreadId,
-  onThreadRoute,
 }) => {
   const { user } = useAuth()
   const reportStartupPosition = useCallback((state: 'ready' | 'error') => {
@@ -50,13 +41,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
     sending,
     retryFailedMessage,
     discardFailedMessage,
-    refreshThreadSummaries = async () => {},
   } = useMessages()
 
   const [uploading, setUploading] = useState(false)
-  const [localThreadId, setLocalThreadId] = useState<string | null>(initialThreadId ?? null)
-  const activeThreadId = initialThreadId ?? localThreadId
-  const loungeScrollTopRef = useRef<MessageScrollAnchor | null>(null)
+  const [replyTarget, setReplyTarget] = useState<ReplyTarget | null>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
   const [searchVisible, setSearchVisible] = useState(false)
   const searchRef = useRef<HTMLDivElement>(null)
   const touchGestureRef = useRef<{ id: number; x: number; y: number; vertical: boolean; travel: number } | null>(null)
@@ -127,57 +116,28 @@ export const ChatView: React.FC<ChatViewProps> = ({
     gesture.travel = advanceSearchGesture(gesture.travel, -event.deltaY * unit)
   }
 
-  const captureLoungeScroll = useCallback(() => {
-    const scroll = document.querySelector<HTMLElement>('[data-testid="message-scroll"]')
-    if (scroll) loungeScrollTopRef.current = captureMessageScrollAnchor(scroll)
+  const focusComposer = useCallback(() => {
+    const composers = Array.from(rootRef.current?.querySelectorAll<HTMLTextAreaElement>('textarea') ?? [])
+      .filter(textarea => !textarea.closest('[data-testid="message-scroll"]'))
+    const composer = composers.find(textarea => textarea.offsetParent !== null) ?? composers[composers.length - 1]
+    if (composer && document.activeElement !== composer) composer.focus()
   }, [])
 
-  const restoreLoungeScroll = useCallback(() => {
-    const savedAnchor = loungeScrollTopRef.current
-    const scroll = document.querySelector<HTMLElement>('[data-testid="message-scroll"]')
-    if (savedAnchor && scroll) restoreMessageScrollAnchor(scroll, savedAnchor)
-  }, [])
-
-  useEffect(() => {
-    setLocalThreadId(initialThreadId ?? null)
-  }, [initialThreadId])
-
-  useLayoutEffect(() => {
-    if (!activeThreadId && loungeScrollTopRef.current !== null) {
-      restoreLoungeScroll()
-      loungeScrollTopRef.current = null
-    }
-  }, [activeThreadId, restoreLoungeScroll])
-
-  const openThread = useCallback((message: Message, targetMessageId = message.id) => {
-    captureLoungeScroll()
-    setLocalThreadId(message.id)
-    onThreadRoute?.('push-thread', message.id, targetMessageId)
-  }, [captureLoungeScroll, onThreadRoute])
-
+  // Reply stays in the room: it sets the composer's reply target, exactly as
+  // DMs do. Focus is requested inside the tap so the phone keyboard can open.
   const handleReply = useCallback((message: Message) => {
-    openThread(message)
-  }, [openThread])
+    setReplyTarget(messageToReplyTarget(message))
+    focusComposer()
+  }, [focusComposer])
+
+  const cancelReply = useCallback(() => setReplyTarget(null), [])
 
   useEffect(() => {
-    if (!initialMessageId || initialThreadId) return
-    let cancelled = false
-    void resolveGeneralChatThreadId(initialMessageId)
-      .then(threadId => {
-        if (cancelled || !threadId) return
-        captureLoungeScroll()
-        setLocalThreadId(threadId)
-        onThreadRoute?.('replace-thread', threadId, initialMessageId)
-      })
-      .catch(() => undefined)
-    return () => { cancelled = true }
-  }, [captureLoungeScroll, initialMessageId, initialThreadId, onThreadRoute])
-
-  const closeThread = useCallback(() => {
-    if (activeThreadId) void refreshThreadSummaries([activeThreadId]).catch(() => undefined)
-    setLocalThreadId(null)
-    onThreadRoute?.('close-thread', activeThreadId ?? undefined, initialMessageId)
-  }, [activeThreadId, initialMessageId, onThreadRoute, refreshThreadSummaries])
+    if (!replyTarget) return
+    // The action menu returns focus to its trigger when it closes.
+    const frame = window.requestAnimationFrame(focusComposer)
+    return () => window.cancelAnimationFrame(frame)
+  }, [focusComposer, replyTarget])
 
   const handleSendMessage = async (
     content: string,
@@ -203,7 +163,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   }
 
   return (
-    <div data-streamlined-chat="true" className="theme-app-surface relative flex h-full min-h-0 flex-col text-sm"
+    <div ref={rootRef} data-streamlined-chat="true" className="theme-app-surface relative flex h-full min-h-0 flex-col text-sm"
       onWheelCapture={handleWheel}
       onTouchStartCapture={handleTouchStart}
       onTouchMoveCapture={handleTouchMove}
@@ -215,15 +175,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
         setSearchVisible(true)
         window.requestAnimationFrame(() => searchRef.current?.querySelector('input')?.focus())
       }}>Search group chat</button>
-      <div ref={searchRef} data-streamlined-chat-search="true" hidden={Boolean(activeThreadId) || (!isDesktop && !searchVisible)} className={isDesktop ? 'shrink-0' : 'absolute inset-x-0 top-0 z-20'}>
+      <div ref={searchRef} data-streamlined-chat-search="true" hidden={!isDesktop && !searchVisible} className={isDesktop ? 'shrink-0' : 'absolute inset-x-0 top-0 z-20'}>
         <GeneralChatRoomTools onSearch={onSearch} />
       </div>
 
-      {/* Messages */}
+      {/* Messages, with replies inline */}
       <MessageList onInitialPositionState={reportStartupPosition}
-        active={!activeThreadId}
         onReply={handleReply}
-        onOpenThread={openThread}
         onRetryFailed={retryFailedMessage}
         onDiscardFailed={discardFailedMessage}
         sending={sending}
@@ -232,10 +190,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       />
 
       {/* Desktop Message Input */}
-      <div
-        className={`hidden md:block ${activeThreadId ? 'invisible pointer-events-none' : ''}`}
-        aria-hidden={activeThreadId ? 'true' : undefined}
-      >
+      <div className="hidden md:block">
         <div className="mx-auto w-full max-w-6xl">
           <MessageInput
               identityKey={profile?.id ?? null}
@@ -247,13 +202,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
             senderId={user?.id}
             onUploadStatusChange={setUploading}
             messages={messages}
+            replyingTo={replyTarget || undefined}
+            onCancelReply={cancelReply}
             enableGifPicker
           />
         </div>
       </div>
 
       {/* Mobile Message Input with Navigation */}
-      {!activeThreadId && <div>
+      <div>
         <MobileChatFooter
           currentView={currentView}
           onViewChange={onViewChange}
@@ -269,24 +226,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
             senderId={user?.id}
             onUploadStatusChange={setUploading}
             messages={messages}
+            replyingTo={replyTarget || undefined}
+            onCancelReply={cancelReply}
             enableGifPicker
           />
         </MobileChatFooter>
-      </div>}
-
-      {activeThreadId && (
-        <Suspense fallback={null}>
-          <LazyGeneralChatThreadSheet onInitialPositionState={reportStartupPosition}
-            open
-            threadId={activeThreadId}
-            initialRootMessage={messages.find(message => message.id === activeThreadId) ?? null}
-            initialMessageId={initialMessageId}
-            currentView={currentView}
-            onViewChange={onViewChange}
-            onClose={closeThread}
-          />
-        </Suspense>
-      )}
+      </div>
     </div>
   )
 }

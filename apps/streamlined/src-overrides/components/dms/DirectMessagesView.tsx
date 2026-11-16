@@ -75,6 +75,9 @@ import {
   messageToReplyTarget,
   type ReplyTarget,
 } from '../../../../../src/components/chat/messageDisplay'
+import { InlineReplyQuote } from '../../../../../src/streamlined/InlineReplyQuote'
+import type { InlineReplyQuoteModel } from '../../../../../src/streamlined/inlineReplyModel'
+import { useInlineDmReplyParents } from '../../../../../src/streamlined/useInlineDmReplyParents'
 import { useModerationReport } from '../../../../../src/features/moderation/useModerationReport'
 import { MEMBER_REPORTING_FEATURE_ENABLED } from '../../config/featureFlags'
 import { useConnectionSummary } from '../../../../../src/features/connections/useConnectionSummary'
@@ -125,7 +128,7 @@ const ConnectionsHubSheet = React.lazy(() =>
 const DirectMessageBubble = React.memo(function DirectMessageBubble({
   message,
   previousMessage,
-  parentMessage,
+  replyQuote,
   currentUserId,
   onReply,
   onEdit,
@@ -134,6 +137,7 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
   onRetryFailed,
   onDiscardFailed,
   onJumpToMessage,
+  onRetryReplyQuote,
   onOpenProfile,
   containerRef,
   avatarLoading = 'lazy',
@@ -141,7 +145,8 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
 }: {
   message: DMMessage
   previousMessage?: DMMessage
-  parentMessage?: DMMessage
+  // Resolved by the view from a loaded, fetched or unavailable parent.
+  replyQuote?: InlineReplyQuoteModel | null
   currentUserId: string | null
   onReply?: (message: DMMessage) => void
   onEdit: (id: string, content: string) => Promise<void>
@@ -150,6 +155,7 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
   onRetryFailed?: (messageId: string) => Promise<DMMessage | null>
   onDiscardFailed?: (messageId: string) => void
   onJumpToMessage?: (messageId: string) => void
+  onRetryReplyQuote?: () => void
   onOpenProfile: (user: User | null) => void
   containerRef?: React.RefObject<HTMLDivElement>
   avatarLoading?: 'eager' | 'lazy'
@@ -178,10 +184,6 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
   const isLocalDelivery = message.optimistic || message.delivery_status === 'sending' || message.delivery_status === 'failed'
   const isFailedLocalMessage = isOwn && message.delivery_status === 'failed'
   const showIncomingAvatar = !isGrouped && !isOwn
-  const parentPreview = parentMessage ? getMessagePreviewText(parentMessage) : ''
-  const parentPreviewImageSrc = parentMessage?.message_type === 'image'
-    ? getImageMessageDisplaySrc(parentMessage.file_url, parentMessage.thumbnail_url)
-    : ''
   const imageHeartReaction = message.reactions?.[HEART_REACTION] || message.reactions?.['\u2764']
   const imageHeartCount = Number(imageHeartReaction?.count ?? 0)
   const currentUserImageHearted = Boolean(currentUserId && imageHeartReaction?.users?.includes(currentUserId))
@@ -420,9 +422,20 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
           </div>
         )}
 
+        {/* Same unboxed quote row as group chat. */}
+        {replyQuote && !editing && (
+          <InlineReplyQuote
+            quote={replyQuote}
+            onJump={onJumpToMessage}
+            onRetry={onRetryReplyQuote}
+            align={isOwn ? 'end' : 'start'}
+            className={showIncomingAvatar ? 'ml-8' : undefined}
+          />
+        )}
+
         <div
           ref={bubbleShellRef}
-          className={`relative w-fit max-w-full rounded-2xl ${showIncomingAvatar ? 'ml-8' : ''} ${
+          className={`relative w-fit max-w-full rounded-2xl ${showIncomingAvatar ? 'ml-8' : ''} ${isOwn ? 'ml-auto' : ''} ${
             isFloatingMediaMessage ? 'bg-transparent px-0 py-0 shadow-none' : 'px-4 py-2'
           } ${
             bubbleStyle
@@ -443,43 +456,6 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
               containerRef={containerRef}
               className={`absolute top-0 ${isOwn ? '-left-10' : '-right-10'} opacity-80 md:opacity-0 md:group-hover:opacity-80`}
             />
-          )}
-
-          {parentMessage && !editing && (
-            <div className="mb-1 flex min-w-0 items-start gap-2 rounded-[var(--radius-sm)] border border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.035)] px-2.5 py-1.5 text-xs text-[var(--text-muted)]">
-              {parentPreviewImageSrc && (
-                <button
-                  type="button"
-                  onClick={() => onJumpToMessage?.(parentMessage.id)}
-                  className="shrink-0 rounded-[var(--radius-xs)] focus:outline-none focus:ring-2 focus:ring-[rgba(215,170,70,0.32)]"
-                  aria-label="View replied image"
-                >
-                  <PrivateMediaImage
-                    src={parentPreviewImageSrc}
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                    draggable={false}
-                    className="h-11 w-11 rounded-[var(--radius-xs)] object-cover"
-                  />
-                </button>
-              )}
-              <div className="min-w-0 flex-1">
-                <button
-                  type="button"
-                  onClick={() => onJumpToMessage?.(parentMessage.id)}
-                  className="mb-0.5 inline-flex max-w-full min-w-0 items-center gap-1 text-left font-semibold text-[var(--theme-accent-readable)] transition-colors hover:underline"
-                  aria-label="View parent message"
-                >
-                  <span className="truncate">
-                    Replying to {parentMessage.sender?.display_name || 'Unknown'}
-                  </span>
-                </button>
-                <div className="min-w-0 whitespace-pre-wrap break-words text-[var(--text-secondary)]">
-                  {parentPreview}
-                </div>
-              </div>
-            </div>
           )}
 
           {editing ? (
@@ -847,6 +823,7 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
     blockUser,
     unblockUser,
     isBlockedByMe,
+    blockedUserIds,
     savingUserIds: blockingUserIds,
   } = useBlockedUsers()
 
@@ -1395,7 +1372,39 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
     return map
   }, [messages])
 
+  // A reply whose parent is outside the loaded window still gets its quote,
+  // read for this conversation and viewer only.
+  const { quotes: dmReplyQuotes, retryFailedParents: retryDmReplyParents } = useInlineDmReplyParents({
+    messages,
+    loadedById: dmMessageMap,
+    conversationId: selectedThreadLoaded ? currentConversation : null,
+    selfId: profile?.id,
+    blockedUserIds,
+    enabled: Boolean(currentConv) && !currentConv?.is_blocked,
+  })
+
+  const pendingParentJumpRef = useRef<string | null>(null)
+
   const jumpToDMMessage = useCallback((id: string) => {
+    if (!loadedMessagesRef.current.some(message => message.id === id)) {
+      // The quoted parent is outside the loaded window: use the normal target load.
+      if (!loadMessageWindow) return
+      const generation = targetRequestScopeRef.current.generation
+      pendingParentJumpRef.current = id
+      setAutoScroll(false)
+      void loadMessageWindow(id).then(resolved => {
+        if (targetRequestScopeRef.current.generation !== generation || pendingParentJumpRef.current !== id) return
+        if (!resolved) {
+          pendingParentJumpRef.current = null
+          toast('That message is no longer available.')
+        }
+      }).catch(() => {
+        if (pendingParentJumpRef.current === id) pendingParentJumpRef.current = null
+      })
+      return
+    }
+
+    pendingParentJumpRef.current = null
     requestAnimationFrame(() => {
       const el = document.getElementById(`dm-message-${id}`)
       if (!el) return
@@ -1418,7 +1427,16 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
         }
       }, 2000)
     })
-  }, [profile?.id])
+  }, [loadMessageWindow, profile?.id, setAutoScroll])
+
+  useEffect(() => {
+    pendingParentJumpRef.current = null
+  }, [currentConversation])
+
+  useEffect(() => {
+    const pendingId = pendingParentJumpRef.current
+    if (pendingId && messages.some(message => message.id === pendingId)) jumpToDMMessage(pendingId)
+  }, [jumpToDMMessage, messages])
 
   const eagerDMAvatarMessageIds = useMemo(() => (
     new Set(messages.slice(-12).map(message => message.id))
@@ -1694,7 +1712,7 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
                   <DirectMessageBubble
                     message={message}
                     previousMessage={messages[index - 1]}
-                    parentMessage={dmMessageMap.get(message.reply_to ?? '')}
+                    replyQuote={dmReplyQuotes.get(message.id) ?? null}
                     currentUserId={profile?.id ?? null}
                     onReply={handleReply}
                     onEdit={editMessage}
@@ -1703,6 +1721,7 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
                     onRetryFailed={retryFailedMessage}
                     onDiscardFailed={discardFailedMessage}
                     onJumpToMessage={jumpToDMMessage}
+                    onRetryReplyQuote={retryDmReplyParents}
                     onOpenProfile={setProfileUser}
                     containerRef={messagesRef}
                     avatarLoading={eagerDMAvatarMessageIds.has(message.id) ? 'eager' : 'lazy'}
