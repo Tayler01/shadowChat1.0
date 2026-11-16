@@ -23,6 +23,16 @@ quote jump/back and older-history coverage, background/reopen read badges,
 reply-notification targeting and loading/clipboard comparisons with build33
 remain unconfirmed. New focused menus, Hype and creation UI are excluded.
 
+Additional user report, first noticed several days earlier (build unspecified):
+the first long hold on a group-chat image often fails to show radial actions;
+the second hold succeeds. ShadowPin reportedly does not exhibit it. Reproduce
+and compare gesture/lifecycle paths before assigning a cause; preserve working
+ShadowPin behavior. This joins the three reply polish items in group1.
+
+Tayler subsequently authorizes group1 at November16,2026 4:39 PM Eastern with
+Fable5.2 at medium effort and350K auto-compaction. Scheduling/configuration only;
+no fixes or inference started yet. Other future batches remain paused.
+
 ## October 29 build 24 release progress
 
 Native/web source `16e9983ba94348cbcdc5c64fde6734418903d27b` is frozen;

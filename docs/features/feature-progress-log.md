@@ -23,6 +23,14 @@
   thumbnails); a subtle light gray iMessage-style reply connector. These are
   recorded requirements, not implemented fixes. DM-specific and notification/
   read-badge phone acceptance remain unconfirmed. Fable stays paused.
+- Additional group1 report: the first group-image long hold intermittently
+  misses radial actions, while a second hold works; ShadowPin reportedly works.
+  First noticed several days earlier, exact build unspecified. Reproduce/trace
+  gesture and lifecycle handling; preserve working image/ShadowPin behavior.
+- Tayler authorizes group1 only at November16,2026 4:39 PM Eastern. A one-time
+  thread automation is scheduled; exact Fable5.2, medium effort, fresh session
+  and350K auto-compaction are configured in the isolated batch runtime. No
+  inference or app changes during preparation. Groups2-6 remain paused.
 
 ## October 26 streamlined release verification
 
