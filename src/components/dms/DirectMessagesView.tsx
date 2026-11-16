@@ -74,8 +74,8 @@ import {
   getMessageCaption,
   type MessagePreviewSource,
 } from '../chat/messageDisplay'
-import { InlineReplyQuote } from '../../streamlined/InlineReplyQuote'
-import { buildInlineReplyQuote } from '../../streamlined/inlineReplyModel'
+import { InlineReplyQuote } from '../chat/InlineReplyQuote'
+import { buildInlineReplyQuote } from '../chat/inlineReplyModel'
 import { useModerationReport } from '../../features/moderation/useModerationReport'
 import { MEMBER_REPORTING_FEATURE_ENABLED } from '../../config/featureFlags'
 import { useConnectionSummary } from '../../features/connections/useConnectionSummary'
