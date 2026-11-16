@@ -632,6 +632,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                   <>
                     <div
                       className="absolute -top-12 -left-2 -right-2 h-16 group-hover/message:block hidden"
+                      style={inlineReplyQuote ? { pointerEvents: 'none' } : undefined}
                       onMouseEnter={handleMouseEnterReactions}
                       onMouseLeave={handleMouseLeaveReactions}
                       onPointerDown={event => {

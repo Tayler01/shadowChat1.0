@@ -576,6 +576,7 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
               <>
                 <div
                   className="absolute -top-12 -left-2 -right-2 hidden h-16 group-hover:block"
+                  style={replyQuote ? { pointerEvents: 'none' } : undefined}
                   onMouseEnter={handleMouseEnterReactions}
                   onMouseLeave={handleMouseLeaveReactions}
                   onPointerDown={event => {
