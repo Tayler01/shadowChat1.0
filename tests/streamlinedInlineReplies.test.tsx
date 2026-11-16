@@ -200,7 +200,7 @@ describe('streamlined General Chat feed with inline replies', () => {
     await act(async () => { await hook.result.current.ensureMessageWindow('reply', { force: true }) })
     expect(hook.result.current.windowMode).toBe('target')
     expect(hook.result.current.hasNewer).toBe(false)
-    act(() => hook.result.current.setFollowingLatest(true))
+    act(() => hook.result.current.setFollowingLatest!(true))
     rows = [...rows, row('new-root', 3), row('new-reply', 4, { reply_to: 'root' })]
     await act(async () => {
       await handlers['INSERT:messages']({ new: { id: 'new-root' } })
@@ -216,14 +216,14 @@ describe('streamlined General Chat feed with inline replies', () => {
     await waitFor(() => expect(handlers['INSERT:messages']).toBeDefined())
     await act(async () => { await hook.result.current.ensureMessageWindow('m10', { force: true }) })
     expect(hook.result.current.hasNewer).toBe(true)
-    act(() => hook.result.current.setFollowingLatest(true))
+    act(() => hook.result.current.setFollowingLatest!(true))
     rows.push(row('historical-incoming', 101, { reply_to: 'm10' }))
     await act(async () => { await handlers['INSERT:messages']({ new: { id: 'historical-incoming' } }) })
     expect(ids(hook.result.current.messages)).not.toContain('historical-incoming')
 
     await act(async () => { await hook.result.current.loadLatestMessages() })
     expect(hook.result.current.hasNewer).toBe(false)
-    act(() => hook.result.current.setFollowingLatest(false))
+    act(() => hook.result.current.setFollowingLatest!(false))
     rows.push(row('paused-incoming', 102, { reply_to: 'm10' }))
     await act(async () => { await handlers['INSERT:messages']({ new: { id: 'paused-incoming' } }) })
     expect(ids(hook.result.current.messages)).not.toContain('paused-incoming')
