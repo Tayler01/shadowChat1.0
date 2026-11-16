@@ -193,6 +193,43 @@ describe('streamlined General Chat feed with inline replies', () => {
     expect(hook.result.current.messages[0].reply_to).toBeNull()
   })
 
+  test('a restored target window at the newest edge follows incoming roots and replies', async () => {
+    rows = [row('root', 1), row('reply', 2, { reply_to: 'root' })]
+    const hook = await renderMessages()
+    await waitFor(() => expect(handlers['INSERT:messages']).toBeDefined())
+    await act(async () => { await hook.result.current.ensureMessageWindow('reply', { force: true }) })
+    expect(hook.result.current.windowMode).toBe('target')
+    expect(hook.result.current.hasNewer).toBe(false)
+    act(() => hook.result.current.setFollowingLatest(true))
+    rows = [...rows, row('new-root', 3), row('new-reply', 4, { reply_to: 'root' })]
+    await act(async () => {
+      await handlers['INSERT:messages']({ new: { id: 'new-root' } })
+      await handlers['INSERT:messages']({ new: { id: 'new-reply' } })
+    })
+    expect(ids(hook.result.current.messages)).toEqual(['root', 'reply', 'new-root', 'new-reply'])
+    expect(hook.result.current.hasNewer).toBe(false)
+  })
+
+  test('incoming replies do not displace a historical or deliberately paused reading window', async () => {
+    rows = Array.from({ length: 100 }, (_, i) => row(`m${i}`, i))
+    const hook = await renderMessages()
+    await waitFor(() => expect(handlers['INSERT:messages']).toBeDefined())
+    await act(async () => { await hook.result.current.ensureMessageWindow('m10', { force: true }) })
+    expect(hook.result.current.hasNewer).toBe(true)
+    act(() => hook.result.current.setFollowingLatest(true))
+    rows.push(row('historical-incoming', 101, { reply_to: 'm10' }))
+    await act(async () => { await handlers['INSERT:messages']({ new: { id: 'historical-incoming' } }) })
+    expect(ids(hook.result.current.messages)).not.toContain('historical-incoming')
+
+    await act(async () => { await hook.result.current.loadLatestMessages() })
+    expect(hook.result.current.hasNewer).toBe(false)
+    act(() => hook.result.current.setFollowingLatest(false))
+    rows.push(row('paused-incoming', 102, { reply_to: 'm10' }))
+    await act(async () => { await handlers['INSERT:messages']({ new: { id: 'paused-incoming' } }) })
+    expect(ids(hook.result.current.messages)).not.toContain('paused-incoming')
+    expect(hook.result.current.hasNewer).toBe(true)
+  })
+
   test('window boundaries count replies like any message: latest page, older page and no duplicates', async () => {
     rows = Array.from({ length: 45 }, (_, index) => row(
       `m${String(index).padStart(2, '0')}`,

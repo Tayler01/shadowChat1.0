@@ -748,7 +748,7 @@ function useProvideMessages(): MessagesContextValue {
         : true;
 
       if (
-        (windowModeRef.current !== 'latest' || !followingLatestRef.current || hasNewerRef.current) &&
+        (!followingLatestRef.current || hasNewerRef.current) &&
         !existsInCurrentWindow &&
         isNewerThanWindow
       ) {

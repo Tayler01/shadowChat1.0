@@ -14,6 +14,10 @@ resume; pending intent is not silently truncated. Local storage persistence is
 best effort when storage is unavailable/full. Reverse-block discovery still
 depends on recovery/timed revalidation; deleted DM parents are not reconstructed.
 Build34 preparation is not proof of Apple availability or physical-device QA.
+Release regression checks also cover restored target windows already at the
+newest edge: incoming roots/replies append when following the bottom, regardless
+of the window's original loading mode. Historical or deliberately paused windows
+keep new messages pending without losing the user's place.
 
 Wave Two Candidate 2 is implemented and accepted on
 `codex/shadowchat-2.0` as of July 12, 2026. The additive shared-backend
