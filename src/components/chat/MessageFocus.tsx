@@ -1,9 +1,8 @@
-import { useEffect, useRef } from 'react'
+import { lazy, Suspense, useEffect, useRef } from 'react'
 import type { RefObject } from 'react'
 import { MoreHorizontal } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import type { ChatMessageAction } from './ChatMessageActionsMenu'
-import { MessageFocusOverlay } from './MessageFocusOverlay'
 import type { MessageFocusPreview } from './messageFocusModel'
 import {
   closeMessageFocus,
@@ -13,6 +12,10 @@ import {
   useMessageFocusSource,
 } from './useMessageFocus'
 import './message-focus.css'
+
+const loadOverlay = () => import('./MessageFocusOverlay').then(module => ({ default: module.MessageFocusOverlay }))
+const MessageFocusOverlay = lazy(loadOverlay)
+const warmOverlay = () => { void loadOverlay() }
 
 type MessageFocusProps = {
   // Unique per surface and message, e.g. `general:<id>` or `dm:<id>`.
@@ -70,7 +73,9 @@ export function MessageFocus({
         aria-haspopup="dialog"
         aria-expanded={expanded}
         // Opening actions must not blur the composer before the tap lands.
-        onPointerDown={event => event.preventDefault()}
+        onPointerDown={event => { warmOverlay(); event.preventDefault() }}
+        onPointerEnter={warmOverlay}
+        onFocus={warmOverlay}
         onMouseDown={event => event.preventDefault()}
         onClick={() => {
           if (expanded) closeMessageFocus('dismiss', focusKey)
@@ -82,6 +87,7 @@ export function MessageFocus({
         </span>
       </button>
       {mode && (
+        <Suspense fallback={<span role="status" className="sr-only">Opening message actions…</span>}>
         <MessageFocusOverlay
           focusKey={focusKey}
           mode={mode}
@@ -89,6 +95,7 @@ export function MessageFocus({
           actions={actions}
           {...overlayProps}
         />
+        </Suspense>
       )}
     </div>
   )
