@@ -1,3 +1,13 @@
+## November 16 inline-reply foundation release preparation
+
+The completed reply checkpoint is being prepared for TestFlight34 at the user's
+request, with Fable paused. Release review covers deep-history cache stability,
+scoped parent visibility, durable unresolved read IDs, exact reply routes and
+group/DM realtime. Browser WebKit/Chromium proof, isolated demo data/session
+cleanup, candidate-origin compatibility and final checks belong in the release
+receipts. A local/browser pass does not establish physical keyboard, native push
+or install acceptance. Existing public hosts are preserved.
+
 ## October 30 YouTube Error153 follow-up publication
 
 - User's build26 screenshots confirmed Error153 in the feed and the duplicate

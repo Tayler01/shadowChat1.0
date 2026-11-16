@@ -168,9 +168,10 @@ export const bindInlineReplyResolverRecovery = (
   }
 }
 
-const trimToLimit = (cache: Map<string, unknown>, limit: number) => {
+const trimToLimit = (cache: Map<string, unknown>, limit: number, retained: ReadonlySet<string> = new Set()) => {
   for (const key of cache.keys()) {
     if (cache.size <= limit) break
+    if (retained.has(key)) continue
     cache.delete(key)
   }
 }
@@ -205,6 +206,11 @@ export function createInlineReplyResolver<TParent extends { id: string }>({
   const inFlightMappings = new Set<string>()
   const failures = new Map<string, { at: number; attempts: number }>()
   const listeners = new Set<() => void>()
+  // Budgets bound inactive cache entries. Never evict the current loaded
+  // working set: subscribers would immediately request the same IDs again.
+  let activeParents = new Set<string>()
+  let activeMappings = new Set<string>()
+  let activeFailures = new Set<string>()
   // A read only populates the cache if nothing invalidated its ids after it started.
   const invalidatedAt = new Map<string, number>()
   let invalidationSequence = 0
@@ -271,7 +277,7 @@ export function createInlineReplyResolver<TParent extends { id: string }>({
         parents.delete(id)
         parents.set(id, row ? { state: 'available', message: row, fetchedAt } : { state: 'unavailable', fetchedAt })
       }
-      trimToLimit(parents, maxParents)
+      trimToLimit(parents, maxParents, activeParents)
     } catch {
       for (const id of ids) {
         if (!isCurrent(id)) continue
@@ -282,7 +288,7 @@ export function createInlineReplyResolver<TParent extends { id: string }>({
           parents.set(id, { state: 'failed', fetchedAt: now() })
         }
       }
-      trimToLimit(failures, maxParents + maxMappings)
+      trimToLimit(failures, maxParents + maxMappings, activeFailures)
     } finally {
       ids.forEach(id => inFlightParents.delete(id))
       if (inFlightParents.size === 0) invalidatedAt.clear()
@@ -300,12 +306,12 @@ export function createInlineReplyResolver<TParent extends { id: string }>({
         failures.delete(`mapping:${id}`)
         mappings.set(id, row ? { threadId: row.threadId, parentMessageId: row.parentMessageId } : null)
       }
-      trimToLimit(mappings, maxMappings)
+      trimToLimit(mappings, maxMappings, activeMappings)
     } catch (error) {
       if (isMappingUnavailable?.(error)) mappingsUnavailable = true
       else {
         ids.forEach(id => { recordFailure(`mapping:${id}`) })
-        trimToLimit(failures, maxParents + maxMappings)
+        trimToLimit(failures, maxParents + maxMappings, activeFailures)
       }
     } finally {
       ids.forEach(id => inFlightMappings.delete(id))
@@ -328,7 +334,16 @@ export function createInlineReplyResolver<TParent extends { id: string }>({
 
   return {
     request(parentIds, mappingIds) {
-      for (const id of parentIds) {
+      activeParents = new Set([...parentIds].filter(Boolean))
+      activeMappings = new Set([...mappingIds].filter(Boolean))
+      activeFailures = new Set([
+        ...[...activeParents].map(id => `parent:${id}`),
+        ...[...activeMappings].map(id => `mapping:${id}`),
+      ])
+      trimToLimit(parents, maxParents, activeParents)
+      trimToLimit(mappings, maxMappings, activeMappings)
+      trimToLimit(failures, maxParents + maxMappings, activeFailures)
+      for (const id of activeParents) {
         if (!id || queuedParents.has(id) || inFlightParents.has(id) || failedRecently(`parent:${id}`)) continue
         const cached = parents.get(id)
         if (cached && now() - cached.fetchedAt < parentTtlMs) continue
@@ -337,7 +352,7 @@ export function createInlineReplyResolver<TParent extends { id: string }>({
         queuedParents.add(id)
       }
       if (!mappingsUnavailable) {
-        for (const id of mappingIds) {
+        for (const id of activeMappings) {
           if (!id || mappings.has(id) || queuedMappings.has(id) || inFlightMappings.has(id) || failedRecently(`mapping:${id}`)) continue
           queuedMappings.add(id)
         }

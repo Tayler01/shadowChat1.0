@@ -44,6 +44,90 @@ const createTimers = () => {
 const settle = () => new Promise(resolve => setTimeout(resolve, 0))
 const at = (second: number) => `2026-11-01T00:${String(Math.floor(second / 60)).padStart(2, '0')}:${String(second % 60).padStart(2, '0')}.000Z`
 
+describe('unresolved inline reply read recovery', () => {
+  const setup = () => {
+    const timers = createTimers()
+    const mapped = new Map<string, InlineReplyRead[]>(), unresolved = new Map<string, Array<{ id: string; created_at: string }>>()
+    const clear = jest.fn(async (_read: InlineReplyRead) => undefined)
+    const resolve = jest.fn(async (ids: string[]) => ids.filter(id => id.startsWith('reply')).map(messageId => ({ messageId, threadId: `thread-${messageId}` })))
+    const create = (online = true) => createInlineReplyReadQueue({
+      clear, resolve, isOnline: () => online,
+      load: scope => mapped.get(scope) ?? [], save: (scope, reads) => { mapped.set(scope, reads) },
+      loadUnresolved: scope => unresolved.get(scope) ?? [], saveUnresolved: (scope, reads) => { unresolved.set(scope, reads) },
+      setTimer: timers.setTimer, clearTimer: timers.clearTimer,
+    })
+    return { timers, mapped, unresolved, clear, resolve, create }
+  }
+
+  test('read IDs survive closure and a later root cursor, without needing those messages loaded again', async () => {
+    const { create, unresolved, clear, resolve, timers } = setup()
+    const first = create(false)
+    first.setScope('reader-a')
+    first.enqueueUnresolved('reader-a', [{ id: 'reply-old', created_at: at(1) }, { id: 'root-newer', created_at: at(2) }])
+    expect(unresolved.get('reader-a')).toHaveLength(2)
+    first.dispose()
+    const reopened = create()
+    reopened.setScope('reader-b')
+    expect(reopened.pendingCount()).toBe(0)
+    reopened.setScope('reader-a')
+    timers.fire()
+    await settle()
+    expect(resolve).toHaveBeenCalledWith(['reply-old', 'root-newer'])
+    expect(clear).toHaveBeenCalledWith({ threadId: 'thread-reply-old', messageId: 'reply-old', createdAt: at(1) })
+    expect(clear).toHaveBeenCalledTimes(1)
+    expect(reopened.pendingCount()).toBe(0)
+    expect(unresolved.get('reader-a')).toEqual([])
+  })
+
+  test('a failed mapping lookup keeps intent durable and backs off until resume', async () => {
+    const { create, unresolved, clear, resolve, timers } = setup()
+    resolve.mockRejectedValueOnce(new Error('offline'))
+    const queue = create()
+    queue.setScope('reader-a')
+    queue.enqueueUnresolved('reader-a', [{ id: 'reply-late', created_at: at(3) }])
+    await settle()
+    expect(clear).not.toHaveBeenCalled()
+    expect(unresolved.get('reader-a')).toHaveLength(1)
+    expect(timers.delays()).toEqual([5000])
+    queue.resume()
+    await settle()
+    expect(clear).toHaveBeenCalledTimes(1)
+    expect(queue.pendingCount()).toBe(0)
+  })
+
+  test('an oversized read preserves every pending ID across reload and clears bounded batches', async () => {
+    const { create, clear, timers } = setup()
+    const first = create(false)
+    first.setScope('reader-a')
+    first.enqueueUnresolved('reader-a', Array.from({ length: 801 }, (_, i) => ({ id: `reply-${i}`, created_at: at(i) })))
+    first.dispose()
+    const reopened = create()
+    reopened.setScope('reader-a')
+    expect(reopened.pendingCount()).toBe(801)
+    for (let i = 0; i < 150 && reopened.pendingCount() > 0; i++) {
+      timers.fire()
+      await settle()
+    }
+    expect(reopened.pendingCount()).toBe(0)
+    expect(clear).toHaveBeenCalledTimes(801)
+  })
+
+  test('a mapping response from the previous reader cannot clear or consume their saved intent', async () => {
+    const { create, clear, resolve, unresolved } = setup()
+    let release: (rows: Array<{ messageId: string; threadId: string }>) => void = () => undefined
+    resolve.mockImplementationOnce(() => new Promise(done => { release = done }))
+    const queue = create()
+    queue.setScope('reader-a')
+    queue.enqueueUnresolved('reader-a', [{ id: 'reply-held', created_at: at(4) }])
+    queue.setScope('reader-b')
+    release([{ messageId: 'reply-held', threadId: 'thread-held' }])
+    await settle()
+    expect(clear).not.toHaveBeenCalled()
+    expect(unresolved.get('reader-a')).toHaveLength(1)
+    expect(queue.pendingCount()).toBe(0)
+  })
+})
+
 describe('inline reply read queue', () => {
   const read = (index: number, second = index + 1): InlineReplyRead => ({
     threadId: `thread-${index}`, messageId: `reply-${index}-${second}`, createdAt: at(second),

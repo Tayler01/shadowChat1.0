@@ -274,6 +274,26 @@ describe('inline reply parents outside the loaded window', () => {
     messages, loadedById, blockedUserIds, selfId: 'u1',
   }))
 
+  test('large loaded history settles and a viewer change cannot reuse its fetched parents', async () => {
+    const history = Array.from({ length: 801 }, (_, index) => row(`history-${index}`, index)) as unknown as Message[]
+    const requested = [...history, reply]
+    rows = [row('far-parent', 1, { content: 'First viewer only' })]
+    const props = { selfId: 'u1' as string | null, enabled: true }
+    const hook = renderHook(({ selfId, enabled }) => useInlineReplyParents({
+      messages: requested, loadedById: new Map(requested.map(message => [message.id, message])),
+      blockedUserIds: noBlocks, selfId, enabled,
+    }), { initialProps: props })
+    await waitFor(() => expect(hook.result.current.quotes.get('reply')).toMatchObject({ status: 'available' }))
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 80)) })
+    expect(fetchGeneralChatReplyMappings).toHaveBeenCalledTimes(9)
+    rows = []
+    hook.rerender({ selfId: 'u2', enabled: true })
+    expect(JSON.stringify([...hook.result.current.quotes.values()])).not.toContain('First viewer only')
+    await waitFor(() => expect(hook.result.current.quotes.get('reply')).toEqual({ status: 'unavailable' }))
+    hook.rerender({ selfId: null, enabled: false })
+    expect(hook.result.current.quotes.size).toBe(0)
+  })
+
   test('a readable parent is fetched once through the caller-authorised query and quoted', async () => {
     rows = [row('far-parent', 1, { content: 'Meet at the harbor' })]
     const hook = renderParents()

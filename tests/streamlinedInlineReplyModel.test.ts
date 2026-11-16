@@ -135,16 +135,51 @@ describe('inline reply parent resolver', () => {
     expect(scheduled).toHaveLength(0)
   })
 
-  test('splits large requests into batches and keeps both caches bounded', async () => {
+  test('splits requests into batches, pins active rows and trims inactive rows after the working set shrinks', async () => {
     const { resolver, fetchParents, fetchMappings, run } = setup({ batchSize: 2, maxParents: 2, maxMappings: 2 })
     resolver.request(['p1', 'p2', 'p3'], ['reply-1', 'reply-2', 'reply-3'])
     await run()
     expect(fetchParents.mock.calls.map(call => call[0])).toEqual([['p1', 'p2'], ['p3']])
     expect(fetchMappings.mock.calls.map(call => call[0])).toEqual([['reply-1', 'reply-2'], ['reply-3']])
-    expect(resolver.getParent('p1')).toBeUndefined()
+    expect(resolver.getParent('p1')).toMatchObject({ state: 'available' })
     expect(resolver.getParent('p3')).toMatchObject({ state: 'available' })
-    expect(resolver.getMapping('reply-1')).toBeUndefined()
+    expect(resolver.getMapping('reply-1')).not.toBeNull()
     expect(resolver.getMapping('reply-3')).not.toBeNull()
+    resolver.request(['p3'], ['reply-3'])
+    expect(resolver.getParent('p1')).toBeUndefined()
+    expect(resolver.getMapping('reply-1')).toBeUndefined()
+    expect(resolver.getParent('p3')).toMatchObject({ state: 'available' })
+    expect(resolver.getMapping('reply-3')).not.toBeNull()
+  })
+
+  test('oversized unchanged demand settles instead of repeatedly fetching evicted rows', async () => {
+    const { resolver, scheduled, fetchParents, fetchMappings, run } = setup()
+    const parentIds = Array.from({ length: 201 }, (_, i) => `p${i}`)
+    const mappingIds = Array.from({ length: 801 }, (_, i) => `reply-${i}`)
+    const unsubscribe = resolver.subscribe(() => resolver.request(parentIds, mappingIds))
+    resolver.request(parentIds, mappingIds)
+    await run()
+    await run()
+    expect(scheduled).toHaveLength(0)
+    expect(fetchParents).toHaveBeenCalledTimes(3)
+    expect(fetchMappings).toHaveBeenCalledTimes(9)
+    expect(resolver.getMapping(mappingIds[0])).toBeDefined()
+    expect(resolver.getParent(parentIds[0])).toBeDefined()
+    unsubscribe()
+  })
+
+  test('oversized failed demand retains backoff without a retry storm', async () => {
+    const { resolver, scheduled, fetchParents, fetchMappings, run } = setup({ maxParents: 1, maxMappings: 1 })
+    fetchParents.mockRejectedValue(new Error('offline'))
+    fetchMappings.mockRejectedValue(new Error('offline'))
+    const parents = ['p1', 'p2', 'p3'], mappings = ['reply-1', 'reply-2', 'reply-3']
+    const unsubscribe = resolver.subscribe(() => resolver.request(parents, mappings))
+    resolver.request(parents, mappings)
+    await run()
+    expect(scheduled).toHaveLength(0)
+    expect(fetchParents).toHaveBeenCalledTimes(1)
+    expect(fetchMappings).toHaveBeenCalledTimes(1)
+    unsubscribe()
   })
 
   test('a failed read stays pending and is not retried in a tight loop', async () => {

@@ -52,15 +52,15 @@ export function useInlineReplyParents({
   selfId?: string | null
   enabled?: boolean
 }) {
-  const resolverRef = useRef<InlineReplyResolver<Message> | null>(null)
-  if (!resolverRef.current) {
-    resolverRef.current = createInlineReplyResolver<Message>({
+  // A viewer switch discards both parent and RLS-filtered mapping answers
+  // synchronously; late reads settle only in the previous resolver.
+  const resolver = useMemo<InlineReplyResolver<Message>>(() => createInlineReplyResolver<Message>({
       fetchParents: fetchReplyParents,
       fetchMappings: fetchGeneralChatReplyMappings,
       isMappingUnavailable: isGeneralChatThreadRpcUnavailable,
-    })
-  }
-  const resolver = resolverRef.current
+    // selfId deliberately identifies the cache's authorization scope.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }), [selfId])
   const [version, setVersion] = useState(0)
   const previousQuotesRef = useRef(new Map<string, InlineReplyQuoteModel>())
   const visibilityScopeRef = useRef({ blockedUserIds, selfId })
@@ -79,13 +79,13 @@ export function useInlineReplyParents({
   }, [blockedUserIds, resolver, selfId])
 
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled || !selfId) return
     const persisted = messages.filter(isPersistedMessage)
     resolver.request(
       messages.flatMap(message => (message.reply_to && !loadedById.has(message.reply_to) ? [message.reply_to] : [])),
       persisted.map(message => message.id)
     )
-  }, [enabled, loadedById, messages, resolver, version])
+  }, [enabled, loadedById, messages, resolver, selfId, version])
 
   const isHiddenAuthor = useCallback((authorId: string | null | undefined) => (
     Boolean(authorId) && authorId !== selfId && blockedUserIds.has(authorId as string)
@@ -93,6 +93,10 @@ export function useInlineReplyParents({
 
   const quotes = useMemo(() => {
     const next = new Map<string, InlineReplyQuoteModel>()
+    if (!enabled || !selfId) {
+      previousQuotesRef.current = next
+      return next
+    }
     for (const message of messages) {
       const quote = resolveInlineReplyQuote({
         message,
@@ -108,7 +112,7 @@ export function useInlineReplyParents({
     previousQuotesRef.current = next
     return next
     // eslint-disable-next-line react-hooks/exhaustive-deps -- version tracks resolver cache changes
-  }, [isHiddenAuthor, loadedById, messages, resolver, version])
+  }, [enabled, isHiddenAuthor, loadedById, messages, resolver, selfId, version])
 
   const isReply = useCallback((message: Message) => (
     Boolean(message.reply_to) || Boolean(isPersistedMessage(message) && resolver.getMapping(message.id))

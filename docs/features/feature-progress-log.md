@@ -1,3 +1,17 @@
+## November 16 inline-reply TestFlight checkpoint preparation
+
+- User authorizes delivery of the existing reply foundation while all further
+  Fable work stays paused. Streamlined General Chat replies are inline with
+  compact linked quotes; the separate Thread entry is removed. DMs share the
+  quote behavior. Approved build33 loading design is retained.
+- Codex release review repaired oversized-history lookup churn and persisted
+  unresolved read intent before cursor advancement; viewer/conversation cache
+  isolation is retained. Focused repair tests pass; combined/candidate/native
+  release checks and Apple delivery are recorded separately in release evidence.
+- Build34 targets isolated member/demo candidate origins. Public web aliases,
+  public App Store and full web's purposeful extra features remain unchanged.
+  Phone acceptance remains pending; no larger UI/Hype/creation redesign included.
+
 ## October 26 streamlined release verification
 
 - Fixed a Windows-only module identity split in the edition resolver that

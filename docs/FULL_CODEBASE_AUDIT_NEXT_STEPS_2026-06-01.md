@@ -1,5 +1,16 @@
 # Full Codebase Audit Next Steps - 2026-06-01
 
+## November 16 inline-reply checkpoint review
+
+Streamlined reply foundation is locally implemented and authorized for a
+TestFlight checkpoint while further Fable work remains paused. Release review
+closed a loaded-history cache eviction/refetch loop and the loss of unresolved
+thread-read intent across app closure; IDs/timestamps are queued per reader
+before cursor advancement and resolved without loading prior message text.
+Fresh parent reads remain caller-authorized; full-web threading and backend
+contracts are preserved. Combined QA/candidate/native and Apple availability
+remain separate release gates and are not claimed by this preparation note.
+
 ## November 2 verified native production audience activation
 
 The native-notification release separates explicit production recipient

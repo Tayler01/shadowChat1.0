@@ -89,9 +89,9 @@ export function useInlineDmReplyParents({
 
   const quotes = useMemo(() => {
     const next = new Map<string, InlineReplyQuoteModel>()
-    if (enabled) {
+    if (enabled && selfId && conversationId) {
       for (const message of messages) {
-        if (!message.reply_to) continue
+        if (!message.reply_to || message.conversation_id !== conversationId) continue
         const quote = resolveInlineReplyQuote({
           message,
           loadedParent: loadedById.get(message.reply_to),
@@ -106,7 +106,7 @@ export function useInlineDmReplyParents({
     previousQuotesRef.current = next
     return next
     // eslint-disable-next-line react-hooks/exhaustive-deps -- version tracks resolver cache changes
-  }, [enabled, isHiddenAuthor, loadedById, messages, resolver, version])
+  }, [conversationId, enabled, isHiddenAuthor, loadedById, messages, resolver, selfId, version])
 
   const retryFailedParents = useCallback(() => resolver.retryFailed(), [resolver])
 

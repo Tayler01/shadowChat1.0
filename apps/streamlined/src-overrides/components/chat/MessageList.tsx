@@ -6,7 +6,7 @@ import { useTyping } from '../../hooks/useTyping'
 import { groupMessagesByDate, shouldGroupMessage } from '../../../../../src/lib/utils'
 import { MessageItem } from './MessageItem'
 import toast from 'react-hot-toast'
-import { markGeneralNotificationEventsReadThrough, type Message } from '../../lib/supabase'
+import { fetchGeneralChatReplyMappings, markGeneralNotificationEventsReadThrough, type Message } from '../../lib/supabase'
 import { LoadingSpinner } from '../../../../../src/components/ui/LoadingSpinner'
 import { useAuth } from '../../hooks/useAuth'
 import { UserRoleBadge } from '../../../../../src/components/ui/UserRoleBadge'
@@ -228,7 +228,7 @@ export const MessageList: React.FC<MessageListProps> = ({
   const renderWindowInitializedRef = useRef(false)
   const inlineReadQueueRef = useRef<InlineReplyReadQueue | null>(null)
   if (!inlineReadQueueRef.current) {
-    inlineReadQueueRef.current = createInlineReplyReadQueue({ clear: clearInlineReplyRead, onCleared: requestAppBadgeRefresh })
+    inlineReadQueueRef.current = createInlineReplyReadQueue({ clear: clearInlineReplyRead, resolve: fetchGeneralChatReplyMappings, onCleared: requestAppBadgeRefresh })
   }
   // Where this session's inline reading started (undefined until the first
   // read) and how far it has reached.
@@ -350,6 +350,17 @@ export const MessageList: React.FC<MessageListProps> = ({
         : null
       const readingReply = inlineRepliesEnabled && isReply(message)
       const anchor = readingReply ? resolveMainCursorAnchor(readCursorMessages, message, isReply) : message
+
+      // Record observed rows before any cursor RPC. If the app closes before
+      // their thread lookup settles, the reader-scoped queue resolves these
+      // IDs independently of the next session's loaded window.
+      if (inlineRepliesEnabled && profile?.id) {
+        inlineReadQueueRef.current?.enqueueUnresolved(profile.id, readCursorMessages
+          .filter(candidate => candidate.user_id !== profile.id &&
+            compareInlineReadKeys(candidate, message) <= 0 &&
+            (!previousKey || compareInlineReadKeys(candidate, previousKey) > 0))
+          .map(({ id, created_at }) => ({ id, created_at })))
+      }
 
       // With no thread id the server clears only non-reply events at or before
       // this message, whichever kind of message it is.

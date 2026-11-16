@@ -1,22 +1,25 @@
 import { compareInlineReadKeys, type InlineReadKey, type InlineReplyRead } from './inlineReplyReadState'
 
 const INLINE_READ_QUEUE_PREFIX = 'shadowchat:streamlined:inline-read-queue:'
+const INLINE_UNRESOLVED_PREFIX = 'shadowchat:streamlined:inline-unresolved-reads:'
 const CLEARED_THREAD_LIMIT = 500
 
 export interface InlineReplyReadQueueOptions {
   // Clears one thread's reply notification events through the read reply.
   // Rejecting keeps the read queued.
   clear: (read: InlineReplyRead) => Promise<void>
+  resolve?: (ids: string[]) => Promise<Array<{ messageId: string; threadId: string }>>
   onCleared?: () => void
   batchSize?: number
   batchIntervalMs?: number
   retryDelayMs?: number
   maxRetryDelayMs?: number
   maxAttempts?: number
-  maxPersisted?: number
   isOnline?: () => boolean
   load?: (scope: string) => InlineReplyRead[]
   save?: (scope: string, reads: InlineReplyRead[]) => void
+  loadUnresolved?: (scope: string) => InlineReadKey[]
+  saveUnresolved?: (scope: string, reads: InlineReadKey[]) => void
   setTimer?: (callback: () => void, delayMs: number) => unknown
   clearTimer?: (timer: unknown) => void
 }
@@ -26,6 +29,9 @@ export interface InlineReplyReadQueue {
   // it abandons in-memory work and ignores answers still in flight.
   setScope: (scope: string | null) => void
   enqueue: (scope: string, reads: InlineReplyRead[]) => void
+  // Persist read intent before cursor advancement, even if thread mappings
+  // have not loaded. Resolution on return does not require those rows in view.
+  enqueueUnresolved: (scope: string, reads: InlineReadKey[]) => void
   // Retries now, including reads parked after repeated failures.
   resume: () => void
   pendingCount: () => number
@@ -62,26 +68,48 @@ export const writeInlineReplyReadQueue = (scope: string, reads: InlineReplyRead[
 
 const keyOf = (read: InlineReplyRead): InlineReadKey => ({ created_at: read.createdAt, id: read.messageId })
 
+export const readUnresolvedInlineReads = (scope: string): InlineReadKey[] => {
+  if (typeof localStorage === 'undefined') return []
+  try {
+    const value = JSON.parse(localStorage.getItem(`${INLINE_UNRESOLVED_PREFIX}${scope}`) ?? '[]')
+    return Array.isArray(value) ? value.filter(row => row && typeof row.id === 'string' &&
+      typeof row.created_at === 'string' && Number.isFinite(Date.parse(row.created_at)))
+      .map(row => ({ id: row.id, created_at: row.created_at })) : []
+  } catch { return [] }
+}
+
+export const writeUnresolvedInlineReads = (scope: string, reads: InlineReadKey[]) => {
+  if (typeof localStorage === 'undefined') return
+  try {
+    if (reads.length) localStorage.setItem(`${INLINE_UNRESOLVED_PREFIX}${scope}`, JSON.stringify(reads.map(({ id, created_at }) => ({ id, created_at }))))
+    else localStorage.removeItem(`${INLINE_UNRESOLVED_PREFIX}${scope}`)
+  } catch { /* Storage can be unavailable; retain this session's in-memory intent. */ }
+}
+
 // Reply reads wait here, one per thread, until the server has cleared them.
 // They drain a few at a time, survive a reload, back off after a failure and
 // are retried on a timer, so a read is never dropped just because many threads
 // were read at once or one call failed.
 export function createInlineReplyReadQueue({
   clear,
+  resolve,
   onCleared,
   batchSize = 6,
   batchIntervalMs = 400,
   retryDelayMs = 5_000,
   maxRetryDelayMs = 60_000,
   maxAttempts = 8,
-  maxPersisted = 500,
   isOnline = () => typeof navigator === 'undefined' || navigator.onLine !== false,
   load = readInlineReplyReadQueue,
   save = writeInlineReplyReadQueue,
+  loadUnresolved = readUnresolvedInlineReads,
+  saveUnresolved = writeUnresolvedInlineReads,
   setTimer = (callback, delayMs) => setTimeout(callback, delayMs),
   clearTimer = timer => { clearTimeout(timer as ReturnType<typeof setTimeout>) },
 }: InlineReplyReadQueueOptions): InlineReplyReadQueue {
   const pending = new Map<string, { read: InlineReplyRead; attempts: number }>()
+  const unresolved = new Map<string, InlineReadKey>()
+  let unresolvedAttempts = 0
   const cleared = new Map<string, InlineReadKey>()
   let scope: string | null = null
   let generation = 0
@@ -90,7 +118,13 @@ export function createInlineReplyReadQueue({
   let timer: unknown = null
 
   const persist = () => {
-    if (scope) save(scope, [...pending.values()].map(entry => entry.read).slice(-maxPersisted))
+    if (scope) {
+      // Pending work must survive even an oversized historical read. Only
+      // completed in-memory receipts are capped, never uncleared intent.
+      save(scope, [...pending.values()].map(entry => entry.read))
+      // Mapped reads are durable before their unresolved intent is removed.
+      saveUnresolved(scope, [...unresolved.values()])
+    }
   }
   const cancelTimer = () => {
     if (timer === null) return
@@ -100,7 +134,7 @@ export function createInlineReplyReadQueue({
   // Reads that kept failing are parked until the next resume rather than dropped.
   const nextBatch = () => [...pending.entries()].filter(([, entry]) => entry.attempts < maxAttempts).slice(0, batchSize)
   const scheduleDrain = (delayMs: number) => {
-    if (timer !== null || !scope || nextBatch().length === 0) return
+    if (timer !== null || !scope || (nextBatch().length === 0 && (!resolve || unresolved.size === 0 || unresolvedAttempts >= maxAttempts))) return
     timer = setTimer(() => {
       timer = null
       void drain()
@@ -109,14 +143,33 @@ export function createInlineReplyReadQueue({
 
   const drain = async () => {
     if (!scope || drainingGeneration === generation || !isOnline()) return
-    const batch = nextBatch()
-    if (batch.length === 0) return
+    const unknown = resolve && unresolvedAttempts < maxAttempts ? [...unresolved.values()].slice(0, 100) : []
+    if (nextBatch().length === 0 && unknown.length === 0) return
     const drainGeneration = generation
     drainingGeneration = drainGeneration
     let failed = false
     let succeeded = false
 
     try {
+      if (unknown.length && resolve) {
+        try {
+          const mappings = await resolve(unknown.map(read => read.id))
+          if (drainGeneration !== generation) return
+          const byId = new Map(mappings.map(mapping => [mapping.messageId, mapping.threadId]))
+          for (const read of unknown) {
+            const threadId = byId.get(read.id)
+            if (threadId) addReads([{ threadId, messageId: read.id, createdAt: read.created_at }])
+            if (unresolved.get(read.id) === read) unresolved.delete(read.id)
+          }
+          unresolvedAttempts = 0
+          persist()
+        } catch {
+          if (drainGeneration !== generation) return
+          unresolvedAttempts += 1
+          failed = true
+        }
+      }
+      const batch = nextBatch()
       for (const [threadId, entry] of batch) {
         let ok = true
         try {
@@ -169,18 +222,18 @@ export function createInlineReplyReadQueue({
     generation += 1
     cancelTimer()
     pending.clear()
+    unresolved.clear()
+    unresolvedAttempts = 0
     cleared.clear()
     failedCycles = 0
     scope = nextScope
     if (!scope) return
     for (const read of load(scope)) pending.set(read.threadId, { read, attempts: 0 })
+    if (resolve) for (const read of loadUnresolved(scope)) unresolved.set(read.id, read)
     scheduleDrain(batchIntervalMs)
   }
 
-  return {
-    setScope,
-    enqueue(targetScope, reads) {
-      if (!scope || targetScope !== scope) return
+  const addReads = (reads: InlineReplyRead[]) => {
       let changed = false
       for (const read of reads) {
         const key = keyOf(read)
@@ -191,19 +244,32 @@ export function createInlineReplyReadQueue({
         pending.set(read.threadId, { read, attempts: 0 })
         changed = true
       }
-      if (!changed) return
+      return changed
+  }
+
+  return {
+    setScope,
+    enqueue(targetScope, reads) {
+      if (!scope || targetScope !== scope || !addReads(reads)) return
       persist()
       // A pending timer is a batch gap or a failure backoff; both still apply.
       if (timer === null) void drain()
     },
+    enqueueUnresolved(targetScope, reads) {
+      if (!resolve || !scope || targetScope !== scope || reads.length === 0) return
+      for (const read of reads) if (!unresolved.has(read.id)) unresolved.set(read.id, { id: read.id, created_at: read.created_at })
+      persist()
+      if (timer === null) void drain()
+    },
     resume() {
-      if (!scope || pending.size === 0) return
+      if (!scope || (pending.size === 0 && unresolved.size === 0)) return
       for (const entry of pending.values()) entry.attempts = 0
+      unresolvedAttempts = 0
       failedCycles = 0
       cancelTimer()
       void drain()
     },
-    pendingCount: () => pending.size,
+    pendingCount: () => pending.size + unresolved.size,
     dispose: () => setScope(null),
   }
 }

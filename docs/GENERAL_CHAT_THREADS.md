@@ -2,6 +2,19 @@
 
 ## Status
 
+November16 streamlined TestFlight checkpoint preparation: streamlined replies
+render in the main feed; full web's thread surface and canonical reply/projection
+contracts remain unchanged. Parent/mapping cache budgets retain the loaded
+working set to avoid eviction/refetch loops during deep history paging. Fetched
+parents are scoped per viewer (DMs also per conversation) and visibility changes
+invalidate them. Read intent is saved as reader-scoped IDs/timestamps before
+cursor RPCs, then resolved in batches independently of the next loaded window
+and handed to the existing thread-clear queue. Failed lookups back off and
+resume; pending intent is not silently truncated. Local storage persistence is
+best effort when storage is unavailable/full. Reverse-block discovery still
+depends on recovery/timed revalidation; deleted DM parents are not reconstructed.
+Build34 preparation is not proof of Apple availability or physical-device QA.
+
 Wave Two Candidate 2 is implemented and accepted on
 `codex/shadowchat-2.0` as of July 12, 2026. The additive shared-backend
 migration and exact thread-aware `send-push` route are deployed; the 2.0

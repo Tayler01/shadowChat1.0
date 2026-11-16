@@ -1,5 +1,14 @@
 # Real-Device Mobile Validation
 
+## November 16 inline-reply build34 planned phone review
+
+Pending actual TestFlight availability and Tayler's device checks: reply in
+General Chat and DMs, reply to a reply, quote jump/back, old-history scrolling,
+keyboard open/close and unsent/failed-message behavior, background/reopen read
+badges and reply-notification exact target. Compare loading/clipboard and media
+against approved build33. New focused menus, Hype and creation UI are excluded.
+Record reported device results separately; browser emulation is not device proof.
+
 ## October 29 build 24 release progress
 
 Native/web source `16e9983ba94348cbcdc5c64fde6734418903d27b` is frozen;

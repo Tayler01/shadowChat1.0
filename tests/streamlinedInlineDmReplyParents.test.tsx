@@ -229,6 +229,6 @@ describe('DM replies whose parent is outside the loaded window', () => {
     const signedOut = renderParents({ messages, conversationId: 'conv-1', selfId: null })
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 40)) })
     expect(reads).toHaveLength(2)
-    expect(signedOut.result.current.quotes.get('reply')).toEqual({ status: 'pending' })
+    expect(signedOut.result.current.quotes.size).toBe(0)
   })
 })
