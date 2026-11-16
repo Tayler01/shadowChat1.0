@@ -74,7 +74,9 @@ test('the store build profile resolves the reviewed streamlined build and origin
     const config = configure({ config: {} });
     assert.equal(config.ios.buildNumber, build.streamlined.env.SHADOWCHAT_IOS_BUILD_NUMBER);
     assert.equal(config.extra.appEdition, 'streamlined');
-    assert.equal(config.extra.webAppUrl, origin);
+    assert.equal(config.extra.webAppUrl, 'https://replies-build34--shadowchat-streamlined.netlify.app');
+    assert.equal(config.extra.communities.demo.origin, 'https://replies-build34--shadowchat-review-demo.netlify.app');
+    assert.equal(config.ios.buildNumber, '34');
     assert.equal(config.ios.bundleIdentifier, expo.ios.bundleIdentifier);
     assert.equal(config.extra.eas.projectId, expo.extra.eas.projectId);
   });
