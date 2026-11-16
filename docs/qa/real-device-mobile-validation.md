@@ -1,14 +1,27 @@
 # Real-Device Mobile Validation
 
-## November 16 inline-reply build34 available; phone review pending
+## November 16 inline-reply build34: initial phone feedback
 
 Apple confirmed1.0.1(34) VALID/IN_BETA_TESTING in ShadoChat Internal Beta at
-2026-11-16T19:36:23Z. Tayler's device checks remain pending: reply in
-General Chat and DMs, reply to a reply, quote jump/back, old-history scrolling,
-keyboard open/close and unsent/failed-message behavior, background/reopen read
-badges and reply-notification exact target. Compare loading/clipboard and media
-against approved build33. New focused menus, Hype and creation UI are excluded.
-Record reported device results separately; browser emulation is not device proof.
+2026-11-16T19:36:23Z. Tayler subsequently reports that group replies,
+reply-to-reply, quote links, scrolling, closing/reopening replies and offline
+retries seem fine on his phone. This is reported device feedback; device/OS
+details and an exhaustive independent run were not supplied.
+
+Three polish issues are queued for Fable's next message-interaction batch:
+
+- On Copy or Reply to large text/images, a blinking caret appears over the
+  original content until typing moves it into the composer. Reproduce the
+  precise entry point before diagnosis; verify group/DM focus transitions.
+- Linked image previews appear slowly. Investigate existing thumbnails and
+  loading/cache/decode behavior; large source size is the user's hypothesis.
+- Add/refine a light gray iMessage-style connector between the quoted parent
+  reference and reply, preserving quote navigation and nested-reply layout.
+
+No fixes started; Fable remains paused. DM-specific acceptance, independent
+quote jump/back and older-history coverage, background/reopen read badges,
+reply-notification targeting and loading/clipboard comparisons with build33
+remain unconfirmed. New focused menus, Hype and creation UI are excluded.
 
 ## October 29 build 24 release progress
 

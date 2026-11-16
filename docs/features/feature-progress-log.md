@@ -15,7 +15,14 @@
   the phone checklist are in output/release34.
 - Build34 uses isolated member/demo candidate origins. Public web aliases,
   public App Store and full web's purposeful extra features remain unchanged.
-  Phone acceptance remains pending; no larger UI/Hype/creation redesign included.
+  Initial phone feedback is recorded below; no larger UI/Hype/creation redesign included.
+- Tayler reports group replies, reply-to-reply, quote links, scrolling,
+  close/reopen and offline retries seem fine. Queue three polish followups
+  in the next message-interaction batch: misplaced caret over large text/images
+  on Copy/Reply until typing; slow linked-image previews (investigate/reuse
+  thumbnails); a subtle light gray iMessage-style reply connector. These are
+  recorded requirements, not implemented fixes. DM-specific and notification/
+  read-badge phone acceptance remain unconfirmed. Fable stays paused.
 
 ## October 26 streamlined release verification
 
