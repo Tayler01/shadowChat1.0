@@ -18,6 +18,9 @@ Release regression checks also cover restored target windows already at the
 newest edge: incoming roots/replies append when following the bottom, regardless
 of the window's original loading mode. Historical or deliberately paused windows
 keep new messages pending without losing the user's place.
+The existing quick-reaction rail is suppressed while a message action menu is
+open in streamlined group chat and DMs, keeping Reply reachable. This small
+separation repair is not the planned Message Focus/menu redesign.
 
 Wave Two Candidate 2 is implemented and accepted on
 `codex/shadowchat-2.0` as of July 12, 2026. The additive shared-backend

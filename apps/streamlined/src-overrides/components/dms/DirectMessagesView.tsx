@@ -166,6 +166,7 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
   const [draft, setDraft] = useState(message.content)
   const [showReactionPicker, setShowReactionPicker] = useState(false)
   const [showQuickReactions, setShowQuickReactions] = useState(false)
+  const [messageActionsOpen, setMessageActionsOpen] = useState(false)
   const [showImageModal, setShowImageModal] = useState(false)
   const [showShadowPinShare, setShowShadowPinShare] = useState(false)
   const [retryingFailedMessage, setRetryingFailedMessage] = useState(false)
@@ -453,6 +454,7 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
           {!editing && (
             <ChatMessageActionsMenu
               actions={actions}
+              onOpenChange={setMessageActionsOpen}
               containerRef={containerRef}
               className={`absolute top-0 ${isOwn ? '-left-10' : '-right-10'} opacity-80 md:opacity-0 md:group-hover:opacity-80`}
             />
@@ -583,7 +585,7 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
                   }}
                 />
                 <QuickReactionRail
-                  open={showQuickReactions && !showReactionPicker && !isLocalDelivery}
+                  open={showQuickReactions && !messageActionsOpen && !showReactionPicker && !isLocalDelivery}
                   anchorRef={bubbleShellRef}
                   reactions={['\u{1F44D}', '\u2764\uFE0F', '\u{1F602}', '\u{1F389}', '\u{1F64F}']}
                   onReact={reactToMessage}

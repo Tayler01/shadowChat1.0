@@ -147,6 +147,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
     const [retryingFailedMessage, setRetryingFailedMessage] = useState(false)
     const bubbleShellRef = useRef<HTMLDivElement>(null)
     const [showQuickReactions, setShowQuickReactions] = useState(false)
+    const [messageActionsOpen, setMessageActionsOpen] = useState(false)
     const [profileUser, setProfileUser] = useState<User | null>(null)
     const [imageOrientation, setImageOrientation] = useState<ChatMediaOrientation>('portrait')
     const reactionTimeoutRef = useRef<NodeJS.Timeout | null>(null)
@@ -619,6 +620,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                 {/* Actions */}
                 <ChatMessageActionsMenu
                   actions={messageActions}
+                  onOpenChange={setMessageActionsOpen}
                   containerRef={containerRef}
                   className="absolute -right-12 -top-2"
                   buttonClassName="md:opacity-0 md:group-hover/message:opacity-70"
@@ -639,7 +641,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                       }}
                     />
                     <QuickReactionRail
-                      open={showQuickReactions && !showReactionPicker}
+                      open={showQuickReactions && !messageActionsOpen && !showReactionPicker}
                       anchorRef={bubbleShellRef}
                       reactions={['\u{1F44D}', '\u2764\uFE0F', '\u{1F602}', '\u{1F389}', '\u{1F64F}']}
                       onReact={handleReaction}
