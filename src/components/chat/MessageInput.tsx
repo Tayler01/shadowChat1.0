@@ -916,6 +916,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         stopRecording()
       }, VOICE_RECORDING_MAX_SECONDS * 1000)
     } catch (err) {
+      if (scopeRef.current.generation !== recordingScope || recordingRequestRef.current !== recordingRequest) return
       console.error(err)
       clearRecordingLimitTimeout()
       releaseRecordingStream()

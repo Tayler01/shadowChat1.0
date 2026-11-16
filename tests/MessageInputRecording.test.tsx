@@ -111,6 +111,31 @@ test('a late microphone grant is released after switching conversations', async 
   expect(uploadVoiceMessage).not.toHaveBeenCalled()
 })
 
+test('a late microphone denial cannot stop the new conversation recording', async () => {
+  let deny!: (error: Error) => void
+  const trackStop = jest.fn()
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true,
+    value: { getUserMedia: jest.fn()
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { deny = reject }))
+      .mockResolvedValue({ getTracks: () => [{ stop: trackStop }] }) },
+  })
+  class MockRecorder {
+    state = 'inactive'
+    start() { this.state = 'recording' }
+    stop() { this.state = 'inactive' }
+  }
+  Object.defineProperty(global, 'MediaRecorder', { configurable: true, value: MockRecorder })
+  const props = { onSendMessage: jest.fn(), cacheKey: 'dm-one' }
+  const { rerender, unmount } = render(<MessageInput {...props} />)
+  fireEvent.click(screen.getByRole('button', { name: /record audio/i }))
+  rerender(<MessageInput {...props} cacheKey="dm-two" />)
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: /record audio/i })); await Promise.resolve() })
+  await act(async () => { deny(new Error('denied')) })
+  expect(trackStop).not.toHaveBeenCalled()
+  unmount()
+  expect(trackStop).toHaveBeenCalledTimes(1)
+})
+
 test('shows toast and resets when microphone access denied', async () => {
   jest.spyOn(console, 'error').mockImplementation(() => {})
   Object.defineProperty(navigator, 'mediaDevices', {
