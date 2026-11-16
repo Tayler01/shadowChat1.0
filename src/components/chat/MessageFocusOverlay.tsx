@@ -26,6 +26,7 @@ import {
   showMessageFocusReply,
 } from './useMessageFocus'
 import './message-focus.css'
+import './message-focus-overlay.css'
 
 export type MessageFocusOverlayProps = {
   focusKey: string

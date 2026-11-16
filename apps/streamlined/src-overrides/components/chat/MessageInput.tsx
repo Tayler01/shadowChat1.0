@@ -17,7 +17,6 @@ import type { GifResult } from '../../../../../src/lib/gifs'
 import toast from 'react-hot-toast'
 import { askQuestion, completeApprovedAIShare, questionMessages, summaryMessages, type AIShareRequest, type ApprovedAIShare } from '../../lib/ai'
 import { PrivateMediaImage } from '../../../../../src/components/ui/PrivateMediaImage'
-import { EmojiPickerOverlay } from '../../../../../src/components/chat/EmojiPickerOverlay'
 import { getImageMessageDisplaySrc, type ReplyTarget } from '../../../../../src/components/chat/messageDisplay'
 import { useComposerReplyFocus } from '../../../../../src/components/chat/useMessageFocus'
 import { MessageHypeBadge } from '../../../../../src/components/chat/MessageHypeBadge'
@@ -1126,6 +1125,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
       )}
 
       {/* Emoji Picker */}
+      {showEmojiPicker && <Suspense fallback={null}>
       <EmojiPickerOverlay
         open={showEmojiPicker}
         title="Emoji"
@@ -1134,6 +1134,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         onEmojiClick={insertEmoji}
         desktopClassName="absolute bottom-full left-1/2 z-[90] mb-2 max-w-[calc(100vw-1rem)] -translate-x-1/2 overflow-hidden rounded-[var(--radius-md)] md:left-auto md:right-0 md:translate-x-0"
       />
+      </Suspense>}
 
       {suggestionsEnabled && suggestions.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-2">

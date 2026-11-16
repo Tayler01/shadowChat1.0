@@ -16,7 +16,6 @@ import { useSuggestedReplies, useSuggestionsEnabled } from '../../hooks/useSugge
 import type { GifResult } from '../../lib/gifs'
 import toast from 'react-hot-toast'
 import { askQuestion } from '../../lib/ai'
-import { EmojiPickerOverlay } from './EmojiPickerOverlay'
 import { getImageMessageDisplaySrc, type ReplyTarget } from './messageDisplay'
 import { useComposerReplyFocus } from './useMessageFocus'
 import { MessageHypeBadge } from './MessageHypeBadge'
@@ -40,6 +39,7 @@ import { useComposerKeyboardDismiss } from '../../hooks/useComposerKeyboardDismi
 import { useNativeVideoPaste } from '../../hooks/useNativeVideoPaste'
 
 const normalizeComposerValue = (value: string) => (value.trim().length === 0 ? '' : value)
+const EmojiPickerOverlay = React.lazy(() => import('./EmojiPickerOverlay').then(module => ({ default: module.EmojiPickerOverlay })))
 const GifPicker = React.lazy(() => import('./GifPicker').then(module => ({ default: module.GifPicker })))
 const StagedAttachmentList = React.lazy(() => import('./StagedAttachmentList').then(module => ({ default: module.StagedAttachmentList })))
 const HYPE_SEND_LONG_PRESS_MS = 650
@@ -1082,6 +1082,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
       )}
 
       {/* Emoji Picker */}
+      {showEmojiPicker && <Suspense fallback={null}>
       <EmojiPickerOverlay
         open={showEmojiPicker}
         title="Emoji"
@@ -1090,6 +1091,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         onEmojiClick={insertEmoji}
         desktopClassName="absolute bottom-full left-1/2 z-[90] mb-2 max-w-[calc(100vw-1rem)] -translate-x-1/2 overflow-hidden rounded-[var(--radius-md)] md:left-auto md:right-0 md:translate-x-0"
       />
+      </Suspense>}
 
       {suggestionsEnabled && suggestions.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-2">
