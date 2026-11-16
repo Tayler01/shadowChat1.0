@@ -1,8 +1,9 @@
 # Real-Device Mobile Validation
 
-## November 16 inline-reply build34 planned phone review
+## November 16 inline-reply build34 available; phone review pending
 
-Pending actual TestFlight availability and Tayler's device checks: reply in
+Apple confirmed1.0.1(34) VALID/IN_BETA_TESTING in ShadoChat Internal Beta at
+2026-11-16T19:36:23Z. Tayler's device checks remain pending: reply in
 General Chat and DMs, reply to a reply, quote jump/back, old-history scrolling,
 keyboard open/close and unsent/failed-message behavior, background/reopen read
 badges and reply-notification exact target. Compare loading/clipboard and media

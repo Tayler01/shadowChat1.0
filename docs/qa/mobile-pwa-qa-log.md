@@ -1,12 +1,27 @@
-## November 16 inline-reply foundation release preparation
+## November 16 inline-reply foundation TestFlight34 delivery
 
-The completed reply checkpoint is being prepared for TestFlight34 at the user's
-request, with Fable paused. Release review covers deep-history cache stability,
+Apple confirmed1.0.1(34) installable in the existing internal beta group at
+2026-11-16T19:36:23Z, with Fable paused. Release review covers deep-history cache stability,
 scoped parent visibility, durable unresolved read IDs, exact reply routes and
 group/DM realtime. Browser WebKit/Chromium proof, isolated demo data/session
 cleanup, candidate-origin compatibility and final checks belong in the release
 receipts. A local/browser pass does not establish physical keyboard, native push
 or install acceptance. Existing public hosts are preserved.
+
+Final checks:264 affected tests/12 suites and118 native tests pass; root lint,
+both edition types/builds, docs/functions/secret checks pass. Full JavaScript
+and Node suites each retain one independently reproduced, unchanged build33
+failure (onboarding literal layout and stale SQL inventory); no green full-suite
+claim is made. Both phone browser engines pass11 functional two-account checks
+each; final messaging proof removes12 messages/revokes4 sessions. Four extra
+menu/Add Reaction checks pass without React update warnings and revoke2 sessions.
+WebKit records a navigation-associated interrupted read-RPC warning; its
+unload-abort classification is an inference and phone badge/lifecycle review
+remains pending. Installed Chrome passes; bundled headless shell crashes.
+The candidate media API reuses the unchanged authenticated canonical handler
+through a verified proxy; no candidate server secrets/browser secret exposure,
+no public-host replacement and no database migration. See output/release34
+receipts for exact source identities, cleanup and limitations.
 
 ## October 30 YouTube Error153 follow-up publication
 

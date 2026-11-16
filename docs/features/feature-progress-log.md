@@ -1,4 +1,4 @@
-## November 16 inline-reply TestFlight checkpoint preparation
+## November 16 inline-reply TestFlight34 delivery
 
 - User authorizes delivery of the existing reply foundation while all further
   Fable work stays paused. Streamlined General Chat replies are inline with
@@ -8,7 +8,12 @@
   unresolved read intent before cursor advancement; viewer/conversation cache
   isolation is retained. Focused repair tests pass; combined/candidate/native
   release checks and Apple delivery are recorded separately in release evidence.
-- Build34 targets isolated member/demo candidate origins. Public web aliases,
+- Apple confirmed1.0.1(34) VALID/IN_BETA_TESTING in the existing ShadoChat
+  Internal Beta group at2026-11-16T19:36:23Z. EAS's stalled submission was
+  canceled/verified before direct Apple API upload of the same signed IPA.
+  Native source47e99739; hosted reply source00c9cf3a. Delivery evidence and
+  the phone checklist are in output/release34.
+- Build34 uses isolated member/demo candidate origins. Public web aliases,
   public App Store and full web's purposeful extra features remain unchanged.
   Phone acceptance remains pending; no larger UI/Hype/creation redesign included.
 

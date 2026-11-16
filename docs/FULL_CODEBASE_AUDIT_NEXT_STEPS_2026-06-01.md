@@ -8,8 +8,12 @@ closed a loaded-history cache eviction/refetch loop and the loss of unresolved
 thread-read intent across app closure; IDs/timestamps are queued per reader
 before cursor advancement and resolved without loading prior message text.
 Fresh parent reads remain caller-authorized; full-web threading and backend
-contracts are preserved. Combined QA/candidate/native and Apple availability
-remain separate release gates and are not claimed by this preparation note.
+contracts are preserved. Final source/QA and native package checks are recorded
+in output/release34; Apple confirmed1.0.1(34) VALID/IN_BETA_TESTING at
+2026-11-16T19:36:23Z in the existing internal group. This closes private-beta
+delivery, not public release or physical-device acceptance. Full broad suites
+retain two separately documented, proven pre-existing failures. WebKit's
+navigation read-RPC transport warning still needs native lifecycle/badge review.
 
 ## November 2 verified native production audience activation
 
