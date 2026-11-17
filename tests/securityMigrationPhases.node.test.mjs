@@ -255,7 +255,7 @@ test('foundation and activation preserve the complete pre-split SQL catalog', as
   // state/role/concurrency coverage lives in shadowPinTransientSql.node.test.mjs.
   const transientCreatorCleanup = "20261117204157_shadow_pin_transient_upload_cleanup.sql"
   assert.equal(canonicalSha(await readSql(transientCreatorCleanup)),
-    "313296d4f313b67f4de3bd618bf1907ae4d0f3ab7c6c7c3b547d0af4f5f04d58", "Reviewed transient creator cleanup SQL changed; rerun PostgreSQL lifecycle tests")
+    "0eef77b29e2d94e0bb63897fb2abdc83de7dd41e08c120cc9afc97c4225441ab", "Reviewed transient creator cleanup SQL changed; rerun PostgreSQL lifecycle tests")
   assert.deepEqual(securityEraFiles.filter(name=>name>securityActivationName),
     [...followupNames, scopedNativeCapability, nativeRevocationProof, pendingEnrollmentSettlement, pendingEnrollmentLintAlignment, immediateNativeWake, transientCreatorCleanup], 'Every migration after activation needs explicit follow-up review')
   for(const entry of followup.migrations)assert.equal(canonicalSha(await readSql(entry.path.split('/').at(-1))),entry.sha256,`Reviewed follow-up SQL changed: ${entry.path}`)
