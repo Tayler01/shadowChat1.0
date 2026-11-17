@@ -4,7 +4,7 @@ import { MessageFocus } from '../src/components/chat/MessageFocus'
 import { closeMessageFocus, getMessageFocusState } from '../src/components/chat/useMessageFocus'
 jest.mock('../src/components/chat/MessageFocusOverlay', () => ({ MessageFocusOverlay: () => null }))
 const clipboardWrite = jest.fn()
-function Example() { const anchor = useRef<HTMLDivElement>(null); return <div ref={anchor}><MessageFocus focusKey="general:trigger" anchorRef={anchor} authorName="Member" preview={{kind:'text',text:'Message'}} actions={[{id:'copy',label:'Copy',icon:<span />,onSelect:clipboardWrite}]} /></div> }
+function Example() { const anchor = useRef<HTMLDivElement>(null); return <div ref={anchor}><MessageFocus focusKey="general:trigger" anchorRef={anchor} authorName="Member" preview={{kind:'text',text:'Message'}} actions={[{id:'copy',label:'Copy',icon:()=><span />,onSelect:clipboardWrite}]} /></div> }
 const pointer = (node: HTMLElement, name: string, x = 20) => { const event = new Event(name, { bubbles: true, cancelable: true }); Object.assign(event, { pointerType: 'touch', pointerId: 1, isPrimary: true, clientX: x, clientY: 20 }); fireEvent(node,event) }
 const tick = async (ms = 600) => { await act(async () => { jest.advanceTimersByTime(ms); await Promise.resolve() }) }
 beforeEach(() => { jest.useFakeTimers(); clipboardWrite.mockClear(); jest.spyOn(window.history,'back').mockImplementation(() => {}); window.history.replaceState({},'', '/?view=chat') })
