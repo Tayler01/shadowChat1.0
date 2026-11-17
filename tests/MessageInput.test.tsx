@@ -131,7 +131,7 @@ test.each(hypeComposerEditions)('$name DM composer cannot spend General Chat Hyp
     fireEvent.click(screen.getByRole('button', { name: 'Add attachment' }))
     expect(screen.queryByRole('button', { name: /hold for hype/i })).not.toBeInTheDocument()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'private draft' } })
-    const send = screen.getByRole('button', { name: 'Send message', exact: true })
+    const send = screen.getByRole('button', { name: 'Send message' })
     expect(send).not.toHaveAttribute('data-hype-surface')
     dispatchTouchPointer(send, 'pointerDown', 100, 100)
     await act(async () => { jest.advanceTimersByTime(700); await Promise.resolve() })
