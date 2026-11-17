@@ -10,12 +10,17 @@ export const DEFAULT_BUILD_BUDGETS = Object.freeze({
   // Chat repair checkpoint measures 1,279,932 raw / 345,853 gzip bytes with
   // restored-history controls and shared radial reveal. Allow its measured
   // 4,932 raw / 853 gzip growth; individual eager/lazy/deploy caps stay fixed.
-  initialRawBytes: 1_281_000,
-  initialGzipBytes: 346_000,
-  eagerJavaScriptRawBytes: 525_000,
-  eagerJavaScriptGzipBytes: 160_000,
-  regularJavaScriptRawBytes: 525_000,
-  regularJavaScriptGzipBytes: 160_000,
+  // Halo Hype adds lifecycle/authorization and synthesized-audio behavior:
+  // 1,302,920 raw / 352,983 gzip initial, versus 1,279,932 / 345,853 in36.
+  // Main JS is 531,901 / 164,544 versus 512,226 / 158,198. Independently
+  // reviewed ~2% aggregate gzip cost, no new dependency; Wave stays lazy.
+  // Keep engine exceptions, lazy isolation and deploy caps unchanged.
+  initialRawBytes: 1_310_000,
+  initialGzipBytes: 355_000,
+  eagerJavaScriptRawBytes: 535_000,
+  eagerJavaScriptGzipBytes: 166_000,
+  regularJavaScriptRawBytes: 535_000,
+  regularJavaScriptGzipBytes: 166_000,
 
   // Phaser 3 is a deliberately lazy game-engine dependency. It must never be
   // preloaded by index.html. Explicit lazy-engine exceptions may exceed the
