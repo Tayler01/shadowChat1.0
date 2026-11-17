@@ -1,3 +1,14 @@
+## November 17: Group 5 pending phone acceptance
+
+The Create Pin batch is a cumulative Build39-based local candidate. No new
+TestFlight upload or physical-device acceptance is established yet. After
+combined verification/private delivery, phone review must cover the photo-first
+screen, optional details, keyboard/safe areas, camera/library, video preview and
+processing, Chat/DM image-share return, metadata edits/media replacement,
+cancel/start-over and connection-loss retry without duplicate Pins. Recheck
+prior messaging/radial/Hype/navigation/ShadowPin behavior in the same build.
+WebKit/Chromium emulation and isolated database tests do not replace that review.
+
 ## November 17: everyday chat and navigation delivered in TestFlight 38
 
 Apple readback at 11/17/2026 13:17:51 confirms ShadoChat 1.0.1 (38), VALID and IN_BETA_TESTING in the existing internal group. Apple build: ded70b85-effa-401c-9b7a-bddce6ea6cd3. Hosted app source: 951dc242; native source: 66cf875f, with identical native inputs. Existing testers, comparison builds and the public App Store release are preserved. English test notes were saved and read back.

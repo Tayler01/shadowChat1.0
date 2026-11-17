@@ -1,3 +1,23 @@
+## November 17: Group 5 creation review checkpoint
+
+The cumulative Build39-based Create Pin redesign is in local integration.
+Fable pass2 actual-component QA passed six responsive cases: both editions and
+engines at320px with130% text/Large controls/high contrast/no motion, plus both
+editions at1440px WebKit. Actual trusted Tab/Shift+Tab/Escape confirmed discard
+focus containment and return, with background Post blocked. Normal390 image,
+failure/start-over, Stop/discard, prefill and metadata-edit checks passed
+individually; their aggregate remained failed at the video case. These receipts
+precede the final integration and must not be called final-source acceptance.
+
+Independent genuine4s480x270H264/AAC diagnostics decoded over HTTP in both
+engines. The Windows WebKit File-blob probe reported media error4 while Chrome
+decoded it; this is not proof of an iPhone codec defect. Fable added a readable
+failed-preview fallback. Final rendered fallback/source checks, full-app/live
+upload lifecycle and physical iPhone keyboard/picker/playback remain required.
+The component harness mocks auth/backend/provider boundaries and proves no live
+RLS, deletion, scheduling or notification behavior. All owned QA browsers and
+listeners closed; no auth sessions or real media objects were created in this lane.
+
 ## November 17: everyday chat and navigation delivered in TestFlight 38
 
 Apple readback at 11/17/2026 13:17:51 confirms ShadoChat 1.0.1 (38), VALID and IN_BETA_TESTING in the existing internal group. Apple build: ded70b85-effa-401c-9b7a-bddce6ea6cd3. Hosted app source: 951dc242; native source: 66cf875f, with identical native inputs. Existing testers, comparison builds and the public App Store release are preserved. English test notes were saved and read back.

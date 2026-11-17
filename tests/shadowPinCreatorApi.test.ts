@@ -1,6 +1,7 @@
 import { ensureSession, getSessionWithTimeout, getWorkingClient } from '../src/lib/supabase'
 import {
   createCreatorDraft,
+  deleteCreatorDraft,
   findCreatorAttempt,
   normalizeCreatorAsset,
   normalizeCreatorBundle,
@@ -8,6 +9,7 @@ import {
   publishCreatorDraft,
   stageCreatorDraftMedia,
   updateCreatorDraft,
+  watchCreatorOwner,
 } from '../src/features/shadow-pin/creator/creatorApi'
 import { createInitialCreatorState } from '../src/features/shadow-pin/creator/creatorModel'
 
@@ -69,6 +71,84 @@ describe('ShadowPin Creator Studio API', () => {
       data: { session: { access_token: 'test-token' } },
       error: null,
     })
+  })
+
+  test('a detached cleanup watcher fences an account change and releases its subscription', async () => {
+    let changed: (event: string, session: { user: { id: string } } | null) => void = () => undefined
+    const unsubscribe = jest.fn()
+    ;(getWorkingClient as jest.Mock).mockResolvedValue({ auth: {
+      onAuthStateChange: jest.fn(callback => { changed = callback; return { data: { subscription: { unsubscribe } } } }),
+      getSession: jest.fn(async () => ({ data: { session: { user: { id: 'user-a' } } }, error: null })),
+    } })
+    const lost = jest.fn()
+    const stop = await watchCreatorOwner('user-a', lost)
+    expect(lost).not.toHaveBeenCalled()
+    changed('TOKEN_REFRESHED', { user: { id: 'user-a' } })
+    expect(lost).not.toHaveBeenCalled()
+    changed('SIGNED_IN', { user: { id: 'user-b' } })
+    changed('SIGNED_OUT', null)
+    expect(lost).toHaveBeenCalledTimes(1)
+    stop()
+    expect(unsubscribe).toHaveBeenCalledTimes(1)
+  })
+
+  test('a sign-in that changed before watcher registration fails closed', async () => {
+    const unsubscribe = jest.fn()
+    ;(getWorkingClient as jest.Mock).mockResolvedValue({ auth: {
+      onAuthStateChange: jest.fn(() => ({ data: { subscription: { unsubscribe } } })),
+      getSession: jest.fn(async () => ({ data: { session: { user: { id: 'user-b' } } }, error: null })),
+    } })
+    const lost = jest.fn()
+    const stop = await watchCreatorOwner('user-a', lost)
+    expect(lost).toHaveBeenCalledTimes(1)
+    stop()
+    expect(unsubscribe).toHaveBeenCalledTimes(1)
+  })
+
+  test('an unconfirmed sign-in fails closed and still permits watcher cleanup', async () => {
+    const unsubscribe = jest.fn()
+    ;(getWorkingClient as jest.Mock).mockResolvedValue({ auth: {
+      onAuthStateChange: jest.fn(() => ({ data: { subscription: { unsubscribe } } })),
+      getSession: jest.fn(async () => { throw Error('Session unavailable') }),
+    } })
+    const lost = jest.fn()
+    const stop = await watchCreatorOwner('user-a', lost)
+    expect(lost).toHaveBeenCalledTimes(1)
+    stop()
+    expect(unsubscribe).toHaveBeenCalledTimes(1)
+  })
+
+  test.each(['image', 'video'] as const)('ownership loss during abandonment prevents the next %s cleanup request', async kind => {
+    let settle!: (value: unknown) => void
+    rpc.mockImplementationOnce(() => new Promise(resolve => { settle = resolve }))
+    const invoke = jest.fn()
+    ;(getWorkingClient as jest.Mock).mockResolvedValue({ rpc, functions: { invoke } })
+    const controller = new AbortController()
+    const draft = normalizeCreatorDraft({ ...rawDraft, source_kind: kind === 'video' ? 'video_upload' : 'image_url' })
+    const asset = normalizeCreatorAsset({ ...rawAsset, asset_kind: kind, provider: kind === 'video' ? 'bunny_stream' : 'shadow_pin_storage' })
+    const pending = deleteCreatorDraft(draft, asset, controller.signal)
+    await Promise.resolve()
+    expect(rpc).toHaveBeenCalledTimes(1)
+    controller.abort()
+    settle({ data: { ...rawDraft, state: 'abandoned' }, error: null })
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect(invoke).not.toHaveBeenCalled()
+    expect(ensureSession).not.toHaveBeenCalled()
+  })
+
+  test('ownership loss during reconciliation prevents private-preview signing', async () => {
+    let settle!: (value: unknown) => void
+    rpc.mockImplementationOnce(() => new Promise(resolve => { settle = resolve }))
+    const from = jest.fn()
+    ;(getWorkingClient as jest.Mock).mockResolvedValue({ rpc, storage: { from } })
+    const controller = new AbortController()
+    const pending = findCreatorAttempt('draft-1', 'mutation-1', controller.signal)
+    await Promise.resolve()
+    expect(rpc).toHaveBeenCalledTimes(1)
+    controller.abort()
+    settle({ data: { draft: rawDraft, asset: { ...rawAsset, final_thumbnail_url: null } }, error: null })
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect(from).not.toHaveBeenCalled()
   })
 
   test('keeps a policy-rejected draft unpublished without retrying finalize', async () => {

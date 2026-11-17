@@ -6,7 +6,7 @@ import type {
   ShadowPinCreatorDraftBundle,
 } from '../src/features/shadow-pin/creator/creatorTypes'
 import { CreatePinComposer } from '../src/features/shadow-pin/creator/CreatePinComposer'
-import { creatorYoutubePreview } from '../src/features/shadow-pin/creator/CreatorMediaPicker'
+import { creatorYoutubePreview } from '../src/features/shadow-pin/creator/creatorPresentation'
 import { CreatorPublishStatus } from '../src/features/shadow-pin/creator/CreatorPublishStatus'
 
 const mockCreateCreatorDraft = jest.fn()
@@ -14,7 +14,8 @@ const mockUpdateCreatorDraft = jest.fn()
 const mockStageCreatorDraftMedia = jest.fn()
 const mockPublishCreatorDraft = jest.fn()
 const mockSyncCreatorDraftStatus = jest.fn()
-const mockListCreatorDrafts = jest.fn()
+const mockFindCreatorAttempt = jest.fn()
+const mockWatchCreatorOwner = jest.fn()
 const mockDeleteCreatorDraft = jest.fn()
 const mockInspectCreatorVideoFile = jest.fn()
 const mockFetchLinkPreview = jest.fn()
@@ -55,7 +56,8 @@ jest.mock('../src/features/shadow-pin/creator/creatorApi', () => ({
   updateCreatorDraft: (...args: unknown[]) => mockUpdateCreatorDraft(...args),
   stageCreatorDraftMedia: (...args: unknown[]) => mockStageCreatorDraftMedia(...args),
   publishCreatorDraft: (...args: unknown[]) => mockPublishCreatorDraft(...args),
-  listCreatorDrafts: (...args: unknown[]) => mockListCreatorDrafts(...args),
+  findCreatorAttempt: async (id: string, mutationId: string) => (await mockFindCreatorAttempt(id, mutationId)).find((entry: ShadowPinCreatorDraftBundle) => entry.draft.id === id) ?? null,
+  watchCreatorOwner: (...args: unknown[]) => mockWatchCreatorOwner(...args),
   deleteCreatorDraft: (...args: unknown[]) => mockDeleteCreatorDraft(...args),
   inspectCreatorVideoFile: (...args: unknown[]) => mockInspectCreatorVideoFile(...args),
   syncCreatorDraftStatus: (...args: unknown[]) => mockSyncCreatorDraftStatus(...args),
@@ -198,12 +200,14 @@ beforeEach(() => {
     mockStageCreatorDraftMedia,
     mockPublishCreatorDraft,
     mockSyncCreatorDraftStatus,
-    mockListCreatorDrafts,
+    mockFindCreatorAttempt,
+    mockWatchCreatorOwner,
     mockDeleteCreatorDraft,
     mockInspectCreatorVideoFile,
     mockFetchLinkPreview,
   ]) mock.mockReset()
-  mockListCreatorDrafts.mockResolvedValue([])
+  mockFindCreatorAttempt.mockResolvedValue([])
+  mockWatchCreatorOwner.mockResolvedValue(() => undefined)
   mockFetchLinkPreview.mockResolvedValue(null)
   mockInspectCreatorVideoFile.mockResolvedValue({ durationSeconds: 4, width: 480, height: 270 })
   mockCreateCreatorDraft.mockResolvedValue({ draft: draft(1, 'editing'), asset: null })
@@ -338,7 +342,7 @@ describe('a change of signed-in member replaces the session', () => {
     expect(mockUpdateCreatorDraft).not.toHaveBeenCalled()
     expect(mockStageCreatorDraftMedia).not.toHaveBeenCalled()
     expect(mockPublishCreatorDraft).not.toHaveBeenCalled()
-    expect(mockListCreatorDrafts).not.toHaveBeenCalled()
+    expect(mockFindCreatorAttempt).not.toHaveBeenCalled()
     expect(mockDeleteCreatorDraft).not.toHaveBeenCalled()
     expect(props.onPublished).not.toHaveBeenCalled()
     expect(props.onClose).not.toHaveBeenCalled()
@@ -383,7 +387,7 @@ describe('a change of signed-in member replaces the session', () => {
 
     expect(mockPublishCreatorDraft).not.toHaveBeenCalled()
     expect(mockSyncCreatorDraftStatus).not.toHaveBeenCalled()
-    expect(mockListCreatorDrafts).not.toHaveBeenCalled()
+    expect(mockFindCreatorAttempt).not.toHaveBeenCalled()
     expect(mockDeleteCreatorDraft).not.toHaveBeenCalled()
     expect(props.onPublished).not.toHaveBeenCalled()
     expect(document.querySelector(`img[src="${readyAsset.previewUrl}"]`)).toBeNull()
@@ -418,7 +422,7 @@ describe('a change of signed-in member replaces the session', () => {
     expect(props.onClose).not.toHaveBeenCalled()
     expect(screen.queryByText(/^Posted$/)).not.toBeInTheDocument()
     expect(mockPublishCreatorDraft).toHaveBeenCalledTimes(1)
-    expect(mockListCreatorDrafts).not.toHaveBeenCalled()
+    expect(mockFindCreatorAttempt).not.toHaveBeenCalled()
     expect(mockDeleteCreatorDraft).not.toHaveBeenCalled()
   })
 })
@@ -470,7 +474,7 @@ describe('a publication is only routed and closed by the session that posted it'
     expect(postButton()).toBeEnabled()
     // The first member's Pin stays published: nothing compensates by deleting it.
     expect(mockDeleteCreatorDraft).not.toHaveBeenCalled()
-    expect(mockListCreatorDrafts).not.toHaveBeenCalled()
+    expect(mockFindCreatorAttempt).not.toHaveBeenCalled()
   })
 
   test('a success callback that settles after the composer was closed and reopened cannot close the new session', async () => {
@@ -505,7 +509,7 @@ describe('a publication is only routed and closed by the session that posted it'
 
   test('a Pin recovered while discarding is fenced the same way', async () => {
     mockPublishCreatorDraft.mockRejectedValueOnce(new Error('Request timed out'))
-    mockListCreatorDrafts.mockResolvedValue([
+    mockFindCreatorAttempt.mockResolvedValue([
       { draft: draft(4, 'published', { publishedImageId: 'pin-1' }), asset: readyAsset },
     ])
     const routing = deferred<void>()
@@ -562,8 +566,28 @@ describe('hand-backs already in flight stop when the member changes', () => {
 
     await waitFor(() => expect(mockDeleteCreatorDraft).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'draft-1', revision: 2 }),
-      readyAsset
+      readyAsset, expect.any(AbortSignal)
     ))
+    expect(mockPublishCreatorDraft).not.toHaveBeenCalled()
+  })
+
+  test('an auth change fences a pending hand-back even with no composer mounted', async () => {
+    let loseOwner = () => undefined
+    const unsubscribe = jest.fn()
+    mockWatchCreatorOwner.mockImplementation(async (_owner: string, lost: () => void) => {
+      loseOwner = lost
+      return unsubscribe
+    })
+    const { staging, view } = await closeAndReopenMidUpload()
+    await waitFor(() => expect(mockWatchCreatorOwner).toHaveBeenCalledTimes(1))
+    view.unmount()
+    loseOwner()
+    await act(async () => {
+      staging.resolve({ draft: draft(2, 'publish_ready'), asset: readyAsset })
+    })
+    await waitFor(() => expect(unsubscribe).toHaveBeenCalledTimes(1))
+    expect(mockDeleteCreatorDraft).not.toHaveBeenCalled()
+    expect(mockFindCreatorAttempt).not.toHaveBeenCalled()
     expect(mockPublishCreatorDraft).not.toHaveBeenCalled()
   })
 
@@ -577,7 +601,7 @@ describe('hand-backs already in flight stop when the member changes', () => {
     await flush()
 
     expect(mockDeleteCreatorDraft).not.toHaveBeenCalled()
-    expect(mockListCreatorDrafts).not.toHaveBeenCalled()
+    expect(mockFindCreatorAttempt).not.toHaveBeenCalled()
     expect(mockSyncCreatorDraftStatus).not.toHaveBeenCalled()
     expect(mockPublishCreatorDraft).not.toHaveBeenCalled()
     expect(props.onPublished).not.toHaveBeenCalled()
@@ -609,7 +633,7 @@ describe('hand-backs already in flight stop when the member changes', () => {
       rejectCleanup(new Error('ShadowPin draft changed'))
     })
 
-    await waitFor(() => expect(mockListCreatorDrafts).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(mockFindCreatorAttempt).toHaveBeenCalledTimes(1))
   })
 
   test('a cleanup already on the wire is left alone, but its follow-up never starts after a member change', async () => {
@@ -621,7 +645,7 @@ describe('hand-backs already in flight stop when the member changes', () => {
     })
     await flush()
 
-    expect(mockListCreatorDrafts).not.toHaveBeenCalled()
+    expect(mockFindCreatorAttempt).not.toHaveBeenCalled()
     expect(mockDeleteCreatorDraft).toHaveBeenCalledTimes(1)
     expect(titleField()).toBeEnabled()
   })
@@ -633,7 +657,7 @@ describe('following up an unanswered publish', () => {
     mockPublishCreatorDraft
       .mockRejectedValueOnce(new Error('Request timed out'))
       .mockReturnValueOnce(publishing.promise)
-    mockListCreatorDrafts.mockResolvedValue([{ draft: draft(2, 'publish_ready'), asset: readyAsset }])
+    mockFindCreatorAttempt.mockResolvedValue([{ draft: draft(2, 'publish_ready'), asset: readyAsset }])
     const props = composerProps()
     render(<CreatePinComposer open {...props} userId="user-a" />)
 

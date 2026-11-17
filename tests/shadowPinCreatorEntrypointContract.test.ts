@@ -179,7 +179,7 @@ describe('ShadowPin Create Pin entrypoint contracts', () => {
     expect(composer).toContain('clearCreatorLocalDraft(userId)')
     // The only read of earlier server records is the exact-id reconciliation
     // of this session's own publish attempt.
-    expect(composer.match(/listCreatorDrafts\(\)/g)).toHaveLength(1)
-    expect(composer).toContain('.find(candidate => candidate.draft.id === draftId)')
+    expect(composer.match(/findCreatorAttempt\(draftId, ledger.clientMutationId, ledger.releaseAbort\?\.signal\)/g)).toHaveLength(1)
+    expect(composer).not.toContain('listCreatorDrafts')
   })
 })

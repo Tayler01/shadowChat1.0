@@ -7,35 +7,8 @@ import type { ShadowPinCreatorAsset } from './creatorTypes'
 
 export const CREATOR_MEDIA_ACCEPT = 'image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm,video/x-m4v'
 
-const DIRECT_VIDEO_URL = /\.(mp4|mov|m4v|webm)(?:$|\?)/i
-const DIRECT_IMAGE_URL = /\.(avif|gif|jpe?g|png|webp)(?:$|\?)/i
-
-export const isDirectCreatorMediaUrl = (value: string) => DIRECT_VIDEO_URL.test(value) || DIRECT_IMAGE_URL.test(value)
-
-const YOUTUBE_SHORT_HOSTS = new Set(['youtu.be', 'www.youtu.be'])
-const YOUTUBE_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'])
-const YOUTUBE_VIDEO_ID = /^[A-Za-z0-9_-]{11}$/
-
-// Only a recognised YouTube address with a well-formed video id gets the
-// provider poster. Every other link goes through the edition's link preview.
-export const creatorYoutubePreview = (value: string) => {
-  try {
-    const url = new URL(value)
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') return ''
-    const host = url.hostname.toLowerCase()
-    const segments = url.pathname.split('/').filter(Boolean)
-    let id = ''
-    if (YOUTUBE_SHORT_HOSTS.has(host)) {
-      id = segments.length === 1 ? segments[0] : ''
-    } else if (YOUTUBE_HOSTS.has(host)) {
-      if (segments.length === 2 && (segments[0] === 'shorts' || segments[0] === 'embed')) id = segments[1]
-      else if (segments.length === 1 && segments[0] === 'watch') id = url.searchParams.get('v') || ''
-    }
-    return YOUTUBE_VIDEO_ID.test(id) ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : ''
-  } catch {
-    return ''
-  }
-}
+// Pure presentation helpers live separately from the refreshable component.
+import { DIRECT_VIDEO_URL, DIRECT_IMAGE_URL, creatorYoutubePreview, isDirectCreatorMediaUrl } from './creatorPresentation'
 
 type CreatorSourceFailure = { key: string; failed: number }
 

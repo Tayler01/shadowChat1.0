@@ -3,16 +3,7 @@ import { AlertTriangle, Check, Loader2 } from 'lucide-react'
 import { cn } from '../../../lib/utils'
 import type { CreatorOperation } from './creatorModel'
 
-export type CreatorMediaKind = 'photo' | 'video' | 'link'
-
-type StatusOptions = {
-  mediaKind: CreatorMediaKind
-  isEdit: boolean
-  progress: number
-  // An earlier publish call got no clear answer, so it may have gone through.
-  // Not set while the first publish call of a session is still in flight.
-  unconfirmed?: boolean
-}
+import { creatorStatusTitle, type StatusOptions } from './creatorPresentation'
 
 const STAGES = ['uploading', 'processing', 'publishing'] as const
 type CreatorStage = typeof STAGES[number]
@@ -26,29 +17,6 @@ const stageFor = (operation: CreatorOperation): CreatorStage | null => (
         ? 'publishing'
         : null
 )
-
-export const isCreatorOperationBusy = (operation: CreatorOperation) => (
-  operation === 'saving' || operation === 'uploading' || operation === 'processing' ||
-  operation === 'publishing' || operation === 'published'
-)
-
-// Nothing here says "posted" until the server has confirmed publication.
-export const creatorStatusTitle = (operation: CreatorOperation, { mediaKind, isEdit, progress, unconfirmed }: StatusOptions) => {
-  switch (operation) {
-    case 'saving':
-      return unconfirmed ? 'Checking your last attempt' : 'Getting ready'
-    case 'uploading':
-      return progress > 0 ? `Uploading ${progress}%` : 'Uploading'
-    case 'processing':
-      return mediaKind === 'video' ? 'Preparing your video' : mediaKind === 'link' ? 'Checking your link' : 'Preparing your photo'
-    case 'publishing':
-      return unconfirmed ? 'Checking your last attempt' : isEdit ? 'Saving changes' : 'Posting'
-    case 'published':
-      return isEdit ? 'Changes saved' : 'Posted'
-    default:
-      return ''
-  }
-}
 
 const statusDetail = (operation: CreatorOperation, { mediaKind, isEdit, unconfirmed }: StatusOptions) => {
   if (operation === 'published') return 'Opening your Pin…'

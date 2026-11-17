@@ -13,7 +13,7 @@ const mockUpdateCreatorDraft = jest.fn()
 const mockStageCreatorDraftMedia = jest.fn()
 const mockPublishCreatorDraft = jest.fn()
 const mockSyncCreatorDraftStatus = jest.fn()
-const mockListCreatorDrafts = jest.fn()
+const mockFindCreatorAttempt = jest.fn()
 const mockDeleteCreatorDraft = jest.fn()
 const mockInspectCreatorVideoFile = jest.fn()
 const mockLoadCreatorLocalDraft = jest.fn()
@@ -67,7 +67,8 @@ jest.mock('../src/features/shadow-pin/creator/creatorApi', () => ({
   updateCreatorDraft: (...args: unknown[]) => mockUpdateCreatorDraft(...args),
   stageCreatorDraftMedia: (...args: unknown[]) => mockStageCreatorDraftMedia(...args),
   publishCreatorDraft: (...args: unknown[]) => mockPublishCreatorDraft(...args),
-  listCreatorDrafts: (...args: unknown[]) => mockListCreatorDrafts(...args),
+  findCreatorAttempt: async (id: string, mutationId: string) => (await mockFindCreatorAttempt(id, mutationId)).find((entry: ShadowPinCreatorDraftBundle) => entry.draft.id === id) ?? null,
+  watchCreatorOwner: async () => () => undefined,
   deleteCreatorDraft: (...args: unknown[]) => mockDeleteCreatorDraft(...args),
   inspectCreatorVideoFile: (...args: unknown[]) => mockInspectCreatorVideoFile(...args),
   syncCreatorDraftStatus: (...args: unknown[]) => mockSyncCreatorDraftStatus(...args),
@@ -195,12 +196,12 @@ beforeEach(() => {
     mockStageCreatorDraftMedia,
     mockPublishCreatorDraft,
     mockSyncCreatorDraftStatus,
-    mockListCreatorDrafts,
+    mockFindCreatorAttempt,
     mockDeleteCreatorDraft,
     mockInspectCreatorVideoFile,
   ]) mock.mockReset()
   mockLoadCreatorLocalDraft.mockReturnValue(null)
-  mockListCreatorDrafts.mockResolvedValue([])
+  mockFindCreatorAttempt.mockResolvedValue([])
   mockFetchLinkPreview.mockResolvedValue(null)
   mockInspectCreatorVideoFile.mockResolvedValue({ durationSeconds: 12, width: 720, height: 1280 })
   mockCreateCreatorDraft.mockResolvedValue({ draft: draft(1, 'editing'), asset: null })
@@ -218,7 +219,7 @@ beforeEach(() => {
 describe('a fresh creation session', () => {
   test('opens from the explicit prefill without listing, restoring, or saving anything', async () => {
     mockLoadCreatorLocalDraft.mockReturnValue({ draftId: 'old-draft', values: { title: 'Old unfinished Pin' } })
-    mockListCreatorDrafts.mockResolvedValue([{ draft: draft(3, 'ready', { title: 'Old unfinished Pin' }), asset: readyAsset }])
+    mockFindCreatorAttempt.mockResolvedValue([{ draft: draft(3, 'ready', { title: 'Old unfinished Pin' }), asset: readyAsset }])
 
     render(<ShadowPinCreatorStudio open {...sharePrefill} onClose={jest.fn()} onPublished={jest.fn()} />)
 
@@ -227,7 +228,7 @@ describe('a fresh creation session', () => {
     expect(titleField()).toHaveValue('A new Pin')
     await act(async () => { await Promise.resolve() })
 
-    expect(mockListCreatorDrafts).not.toHaveBeenCalled()
+    expect(mockFindCreatorAttempt).not.toHaveBeenCalled()
     expect(mockLoadCreatorLocalDraft).not.toHaveBeenCalled()
     expect(mockSaveCreatorLocalDraft).not.toHaveBeenCalled()
     expect(mockCreateCreatorDraft).not.toHaveBeenCalled()
@@ -503,7 +504,7 @@ describe('failure, cancel, and start over', () => {
     expect(mockCreateCreatorDraft).toHaveBeenCalledTimes(2)
     expect(mockCreateCreatorDraft.mock.calls[0][2]).not.toBe(mockCreateCreatorDraft.mock.calls[1][2])
     expect(mockDeleteCreatorDraft).toHaveBeenCalledTimes(1)
-    expect(mockDeleteCreatorDraft).toHaveBeenCalledWith(expect.objectContaining({ id: 'draft-1' }), null)
+    expect(mockDeleteCreatorDraft).toHaveBeenCalledWith(expect.objectContaining({ id: 'draft-1' }), null, expect.any(AbortSignal))
     expect(mockPublishCreatorDraft).toHaveBeenCalledTimes(1)
     expect(mockPublishCreatorDraft).toHaveBeenCalledWith(expect.objectContaining({ id: 'draft-2' }), secondAsset)
   })
@@ -524,7 +525,7 @@ describe('failure, cancel, and start over', () => {
       fireEvent.click(confirmSheet().getByRole('button', { name: /start over/i }))
     })
 
-    await waitFor(() => expect(mockDeleteCreatorDraft).toHaveBeenCalledWith(expect.objectContaining({ id: 'draft-1' }), null))
+    await waitFor(() => expect(mockDeleteCreatorDraft).toHaveBeenCalledWith(expect.objectContaining({ id: 'draft-1' }), null, expect.any(AbortSignal)))
     expect(titleField()).toHaveValue('A new Pin')
     expect(titleField()).toBeEnabled()
     expect(screen.queryByTestId('create-pin-failure')).not.toBeInTheDocument()
@@ -557,7 +558,7 @@ describe('failure, cancel, and start over', () => {
 
     await waitFor(() => expect(mockDeleteCreatorDraft).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'draft-1', revision: 2 }),
-      readyAsset
+      readyAsset, expect.any(AbortSignal)
     ))
     expect(mockPublishCreatorDraft).not.toHaveBeenCalled()
     expect(onPublished).not.toHaveBeenCalled()
@@ -581,7 +582,7 @@ describe('failure, cancel, and start over', () => {
 
     await waitFor(() => expect(mockDeleteCreatorDraft).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'draft-1', revision: 2 }),
-      readyAsset
+      readyAsset, expect.any(AbortSignal)
     ))
     expect(mockPublishCreatorDraft).not.toHaveBeenCalled()
     expect(onPublished).not.toHaveBeenCalled()
@@ -620,7 +621,7 @@ describe('failure, cancel, and start over', () => {
     expect(mockPublishCreatorDraft).toHaveBeenCalledTimes(1)
     expect(mockPublishCreatorDraft).toHaveBeenCalledWith(expect.objectContaining({ id: 'draft-2' }), secondAsset)
     expect(mockDeleteCreatorDraft).toHaveBeenCalledTimes(1)
-    expect(mockDeleteCreatorDraft).toHaveBeenCalledWith(expect.objectContaining({ id: 'draft-1', revision: 2 }), readyAsset)
+    expect(mockDeleteCreatorDraft).toHaveBeenCalledWith(expect.objectContaining({ id: 'draft-1', revision: 2 }), readyAsset, expect.any(AbortSignal))
   })
 
   test('discarding a failed edit abandons only the session and never offers the live media for cleanup', async () => {
@@ -652,7 +653,7 @@ describe('failure, cancel, and start over', () => {
 
     await waitFor(() => expect(mockDeleteCreatorDraft).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'draft-1', activeAssetId: null }),
-      null
+      null, expect.any(AbortSignal)
     ))
     expect(mockPublishCreatorDraft).not.toHaveBeenCalled()
     expect(onClose).toHaveBeenCalledTimes(1)
@@ -662,7 +663,7 @@ describe('failure, cancel, and start over', () => {
 describe('uncertain publication', () => {
   test('retrying a failed publish reuses the same session and receipt instead of uploading again', async () => {
     mockPublishCreatorDraft.mockRejectedValueOnce(new Error('Request timed out'))
-    mockListCreatorDrafts.mockResolvedValue([{ draft: draft(2, 'publish_ready'), asset: readyAsset }])
+    mockFindCreatorAttempt.mockResolvedValue([{ draft: draft(2, 'publish_ready'), asset: readyAsset }])
     const onPublished = jest.fn()
     render(<ShadowPinCreatorStudio open {...sharePrefill} onClose={jest.fn()} onPublished={onPublished} />)
 
@@ -693,7 +694,7 @@ describe('uncertain publication', () => {
 
   test('a Pin that did post is opened, never discarded, when the response was lost', async () => {
     mockPublishCreatorDraft.mockRejectedValueOnce(new Error('Request timed out'))
-    mockListCreatorDrafts.mockResolvedValue([
+    mockFindCreatorAttempt.mockResolvedValue([
       { draft: draft(4, 'published', { publishedImageId: 'pin-1' }), asset: readyAsset },
     ])
     const onClose = jest.fn()
@@ -717,14 +718,14 @@ describe('uncertain publication', () => {
     })
 
     await waitFor(() => expect(onPublished).toHaveBeenCalledWith(publishedImage, expect.anything()))
-    expect(mockListCreatorDrafts).toHaveBeenCalledTimes(1)
+    expect(mockFindCreatorAttempt).toHaveBeenCalledTimes(1)
     expect(mockDeleteCreatorDraft).not.toHaveBeenCalled()
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
   test('nothing is deleted while the publish outcome cannot be confirmed', async () => {
     mockPublishCreatorDraft.mockRejectedValue(new Error('Request timed out'))
-    mockListCreatorDrafts.mockRejectedValue(new Error('offline'))
+    mockFindCreatorAttempt.mockRejectedValue(new Error('offline'))
     const onClose = jest.fn()
     render(<ShadowPinCreatorStudio open {...sharePrefill} onClose={onClose} onPublished={jest.fn()} />)
 
@@ -758,7 +759,7 @@ describe('uncertain publication', () => {
     })
     mockCreateCreatorDraft.mockResolvedValue({ draft: editDraft, asset: copyAsset })
     mockPublishCreatorDraft.mockRejectedValueOnce(new Error('Request timed out'))
-    mockListCreatorDrafts.mockResolvedValue([
+    mockFindCreatorAttempt.mockResolvedValue([
       { draft: { ...editDraft, state: 'published', publishedImageId: 'pin-to-replace' }, asset: copyAsset },
     ])
     const onClose = jest.fn()

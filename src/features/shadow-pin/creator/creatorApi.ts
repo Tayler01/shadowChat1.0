@@ -1,4 +1,5 @@
 import { isContentPolicyRejection, normalizeContentPolicyError, normalizeContentPolicyFunctionError } from '../../../lib/contentPolicy'
+import type { AuthChangeEvent, Session } from '@supabase/supabase-js'
 import { ensureSession, getSessionWithTimeout, getWorkingClient } from '../../../lib/supabase'
 import type { ShadowPinCreatorValues } from './creatorModel'
 import { inferCreatorSourceKind } from './creatorModel'
@@ -15,6 +16,27 @@ const DRAFT_BUCKET = 'shadow-pin-drafts'
 const NETLIFY_MEDIA_ENDPOINT = '/api/shadow-pin/media'
 const VIDEO_FUNCTION = 'shadow-pin-video'
 const NETLIFY_MEDIA_TIMEOUT_MS = 45_000
+
+/** Keep a detached cleanup attempt bound to its original sign-in, including
+ * while no creation UI is mounted. An in-flight request is left to the server. */
+export async function watchCreatorOwner(ownerId: string | null, onLost: () => void): Promise<() => void> {
+  if (!ownerId) { onLost(); return () => undefined }
+  const client = await getWorkingClient()
+  let active = true
+  const checkOwner = (id: string | undefined) => {
+    if (active && id !== ownerId) { active = false; onLost() }
+  }
+  const { data: { subscription } } = client.auth.onAuthStateChange((_event: AuthChangeEvent, session: Session | null) => {
+    checkOwner(session?.user.id)
+  })
+  try {
+    const { data, error } = await client.auth.getSession()
+    checkOwner(error ? undefined : data.session?.user.id)
+  } catch {
+    checkOwner(undefined)
+  }
+  return () => { active = false; subscription.unsubscribe() }
+}
 
 type UnknownRecord = Record<string, unknown>
 
@@ -148,15 +170,19 @@ export async function updateCreatorDraft(draft: ShadowPinCreatorDraft, values: S
  * Provide at least one immutable identity; both, when supplied, must match. */
 export async function findCreatorAttempt(
   draftId: string | null,
-  clientMutationId: string | null
+  clientMutationId: string | null,
+  signal?: AbortSignal
 ): Promise<ShadowPinCreatorDraftBundle | null> {
   if (!draftId && !clientMutationId) throw new Error('Exact attempt identity is required.')
+  throwIfCancelled(signal)
   const client = await getWorkingClient()
+  throwIfCancelled(signal)
   const { data, error } = await client.rpc('find_shadow_pin_transient_draft', {
     target_draft_id: draftId, target_client_mutation_id: clientMutationId,
   })
+  throwIfCancelled(signal)
   if (error) throw error
-  return data ? withCreatorPrivatePreview(normalizeCreatorBundle(data)) : null
+  return data ? withCreatorPrivatePreview(normalizeCreatorBundle(data), signal) : null
 }
 
 export async function listCreatorDrafts(): Promise<ShadowPinCreatorDraftBundle[]> {
@@ -176,13 +202,17 @@ export async function listCreatorDrafts(): Promise<ShadowPinCreatorDraftBundle[]
 
 export async function deleteCreatorDraft(
   draft: ShadowPinCreatorDraft,
-  asset: ShadowPinCreatorAsset | null = null
+  asset: ShadowPinCreatorAsset | null = null,
+  signal?: AbortSignal
 ) {
+  throwIfCancelled(signal)
   const client = await getWorkingClient()
+  throwIfCancelled(signal)
   const { data, error } = await client.rpc('delete_shadow_pin_creator_draft', {
     target_draft_id: draft.id,
     target_expected_revision: draft.revision,
   })
+  throwIfCancelled(signal)
   if (error) throw error
   const abandoned = normalizeCreatorDraft(data)
   const assetId = asset?.id || draft.activeAssetId
@@ -194,11 +224,12 @@ export async function deleteCreatorDraft(
         action: 'delete-draft-video-asset',
         draftId: draft.id,
         assetId,
-      }))
+      }, signal))
     }
 
-    return await cleanupCreatorImageAsset(draft, { id: assetId })
+    return await cleanupCreatorImageAsset(draft, { id: assetId }, signal)
   } catch {
+    throwIfCancelled(signal)
     // The revision-guarded RPC above is the authoritative discard. Provider or
     // Storage cleanup is best effort and must not resurrect the local draft or
     // leave the attention pill stuck after the server accepted the discard.
@@ -278,8 +309,10 @@ const accessToken = async (forceRefresh = false) => {
 }
 
 const callNetlifyMediaRaw = async (body: UnknownRecord, signal?: AbortSignal) => {
+  throwIfCancelled(signal)
   const requestBody = JSON.stringify(body)
   const call = async (token: string) => {
+    throwIfCancelled(signal)
     const controller = new AbortController()
     let timedOut = false
     const abortFromCaller = () => controller.abort(signal?.reason)
@@ -313,6 +346,7 @@ const callNetlifyMediaRaw = async (body: UnknownRecord, signal?: AbortSignal) =>
 
   let response = await call(await accessToken())
   if (response.status === 401) {
+    throwIfCancelled(signal)
     response = await call(await accessToken(true))
   }
   const data = await response.json().catch(() => null)
@@ -324,7 +358,7 @@ const callNetlifyMediaRaw = async (body: UnknownRecord, signal?: AbortSignal) =>
 }
 
 const callNetlifyMedia = async (body: UnknownRecord, signal?: AbortSignal) => {
-  return withCreatorPrivatePreview(normalizeCreatorBundle(await callNetlifyMediaRaw(body, signal)))
+  return withCreatorPrivatePreview(normalizeCreatorBundle(await callNetlifyMediaRaw(body, signal)), signal)
 }
 
 const callVideoFunction = async (body: UnknownRecord, signal?: AbortSignal) => {
@@ -343,13 +377,14 @@ const callVideoFunction = async (body: UnknownRecord, signal?: AbortSignal) => {
 
 async function cleanupCreatorImageAsset(
   draft: Pick<ShadowPinCreatorDraft, 'id'>,
-  asset: Pick<ShadowPinCreatorAsset, 'id'>
+  asset: Pick<ShadowPinCreatorAsset, 'id'>,
+  signal?: AbortSignal
 ) {
   return callNetlifyMedia({
     action: 'delete-draft-image-assets',
     draftId: draft.id,
     assetId: asset.id,
-  })
+  }, signal)
 }
 
 async function cleanupCreatorPublishedAssets(
@@ -377,14 +412,18 @@ async function cleanupCreatorPublishedAssets(
 }
 
 async function withCreatorPrivatePreview(
-  bundle: ShadowPinCreatorDraftBundle
+  bundle: ShadowPinCreatorDraftBundle,
+  signal?: AbortSignal
 ): Promise<ShadowPinCreatorDraftBundle> {
+  throwIfCancelled(signal)
   const { asset } = bundle
   if (!asset || asset.provider !== 'shadow_pin_storage' || asset.previewUrl) return bundle
   const path = asset.posterPath || asset.storagePath
   if (!path || asset.state === 'deleted') return bundle
   const client = await getWorkingClient()
+  throwIfCancelled(signal)
   const { data, error } = await client.storage.from(DRAFT_BUCKET).createSignedUrl(path, 600)
+  throwIfCancelled(signal)
   if (error) throw error
   return {
     ...bundle,

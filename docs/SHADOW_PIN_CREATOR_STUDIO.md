@@ -1,6 +1,43 @@
 # ShadowPin Creator Studio
 
-## Status
+## November 17, 2026: Group 5 review candidate
+
+The cumulative Build39 development line now has a shared **Create Pin**
+composer for the full web/PWA and streamlined editions. This is a local review
+candidate; deployment and TestFlight availability are not established by this
+section. The historical workflow below remains relevant to older deployed
+clients, but its four-step and resume behavior is superseded in this candidate.
+
+New creation uses one image-first composition screen: select media, enter the
+required title/category, optionally add description/tags, then select **Post
+Pin**. Category entry, Chat/DM image sharing, video/URL support, editing and
+atomic media replacement remain. Each opening starts fresh; there is no resume,
+draft-attention pill, autosave or Save-and-exit promise. A server attempt is
+created only after the explicit Post action. Private bookkeeping remains for
+idempotency, authorization and cleanup.
+
+The edition wrappers retain their own auth/link-preview adapters. Publication
+callbacks carry an `isCurrent` guard across awaited origin refreshes; account
+changes and newer sessions cannot inherit an old success callback. Detached
+cleanup watches the original sign-in even without a mounted composer. An
+uncertain publication is reconciled by exact draft and mutation identity,
+independent of the old 25-row resume list, before destructive cleanup.
+
+The additive `20261117204157_shadow_pin_transient_upload_cleanup.sql` contract
+enrolls only new `transient-v1` attempts, with separate bounded quotas and
+24-hour expiry. Exact paths/provider reservations precede uploads, worker
+tokens and terminal fences guard late completion, and the existing single
+janitor retries marked resources. Historical unmarked drafts/media and canonical
+published content remain protected. Empty/unknown Bunny creations are retained
+until provider reconciliation establishes safe disposal; this is an outstanding
+controlled-demo gate, not a completed cleanup guarantee.
+
+Independent Fable UI and backend source reviews are accepted for integration.
+Combined checks, managed Storage/provider/publication tests and private delivery
+remain required. Phone browser emulation does not establish physical iPhone
+picker/keyboard, background upload, playback, VoiceOver or TalkBack acceptance.
+
+## Historical deployed workflow (before Group 5)
 
 Creator Studio is enabled on production `main`. Its original Wave Two
 candidate, hardening, authenticated browser, and real-device evidence remains

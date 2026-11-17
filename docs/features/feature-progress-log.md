@@ -1,3 +1,20 @@
+## November 17: Group 5 Create Pin candidate, integration in progress
+
+Tayler authorized this batch and required cumulative builds. Fable5.2 implemented
+the shared image-first creation screen from Build39 source `1cbfd7a9`, with all
+seven original screenshots and full code, medium effort and350K autocompaction.
+The source checkpoints are UI `2ccaff8d` and integrated backend `b273e01a`
+(reviewed backend original `a768761a`). Root is completing exact reconciliation,
+auth-bound cleanup, share-origin guards and verification. All33–39 changes are
+retained; Group6 and B35-03 history polish remain queued.
+
+Creation removes the recurring resume/draft-attention feature and extra wizard
+steps while preserving video/URL/share/edit/replacement paths and edition auth
+adapters. New transient upload cleanup is isolated from historical/canonical
+media. UI/backend source review and focused local checks support integration;
+final combined checks, managed-provider lifecycle proof and private TestFlight
+delivery remain open. No public web/AppStore/GitHub release is claimed.
+
 ## November 17: everyday chat and navigation delivered in TestFlight 38
 
 Apple readback at 11/17/2026 13:17:51 confirms ShadoChat 1.0.1 (38), VALID and IN_BETA_TESTING in the existing internal group. Apple build: ded70b85-effa-401c-9b7a-bddce6ea6cd3. Hosted app source: 951dc242; native source: 66cf875f, with identical native inputs. Existing testers, comparison builds and the public App Store release are preserved. English test notes were saved and read back.

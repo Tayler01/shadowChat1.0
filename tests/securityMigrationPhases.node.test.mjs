@@ -251,8 +251,13 @@ test('foundation and activation preserve the complete pre-split SQL catalog', as
   assert.equal(canonicalSha(await readSql(immediateNativeWake)),
     'f84f129e1d65865f6fc14ab3ae72b216f394391a613753ac8f14415a76a3a822',
     'Separately reviewed immediate native wake changed; rerun its PostgreSQL and contention tests')
+  // Group5 new-flow-only cleanup reviewed independently at backend a768761a;
+  // state/role/concurrency coverage lives in shadowPinTransientSql.node.test.mjs.
+  const transientCreatorCleanup = "20261117204157_shadow_pin_transient_upload_cleanup.sql"
+  assert.equal(canonicalSha(await readSql(transientCreatorCleanup)),
+    "313296d4f313b67f4de3bd618bf1907ae4d0f3ab7c6c7c3b547d0af4f5f04d58", "Reviewed transient creator cleanup SQL changed; rerun PostgreSQL lifecycle tests")
   assert.deepEqual(securityEraFiles.filter(name=>name>securityActivationName),
-    [...followupNames, scopedNativeCapability, nativeRevocationProof, pendingEnrollmentSettlement, pendingEnrollmentLintAlignment, immediateNativeWake], 'Every migration after activation needs explicit follow-up review')
+    [...followupNames, scopedNativeCapability, nativeRevocationProof, pendingEnrollmentSettlement, pendingEnrollmentLintAlignment, immediateNativeWake, transientCreatorCleanup], 'Every migration after activation needs explicit follow-up review')
   for(const entry of followup.migrations)assert.equal(canonicalSha(await readSql(entry.path.split('/').at(-1))),entry.sha256,`Reviewed follow-up SQL changed: ${entry.path}`)
   const expectedFiles = [...manifest.map(({ name }) => name).filter(name => !name.startsWith('20261022231052_')),
     ...companionMigrations, securityActivationName].sort()

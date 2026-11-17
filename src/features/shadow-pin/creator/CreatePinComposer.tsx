@@ -22,11 +22,12 @@ import {
   createCreatorDraft,
   deleteCreatorDraft,
   inspectCreatorVideoFile,
-  listCreatorDrafts,
+  findCreatorAttempt,
   publishCreatorDraft,
   stageCreatorDraftMedia,
   syncCreatorDraftStatus,
   updateCreatorDraft,
+  watchCreatorOwner,
 } from './creatorApi'
 import {
   enterCreatorStudioHistory,
@@ -56,17 +57,9 @@ import type {
   ShadowPinCreatorDraftBundle,
 } from './creatorTypes'
 import { CreatorDetails } from './CreatorDetails'
-import {
-  CreatorMediaPicker,
-  creatorYoutubePreview,
-  isDirectCreatorMediaUrl,
-} from './CreatorMediaPicker'
-import {
-  CreatorPublishStatus,
-  creatorStatusTitle,
-  isCreatorOperationBusy,
-  type CreatorMediaKind,
-} from './CreatorPublishStatus'
+import { CreatorMediaPicker } from './CreatorMediaPicker'
+import { CreatorPublishStatus } from './CreatorPublishStatus'
+import { creatorYoutubePreview, isDirectCreatorMediaUrl, creatorStatusTitle, isCreatorOperationBusy, type CreatorMediaKind } from './creatorPresentation'
 import './create-pin.css'
 
 // Passed with every publication. An origin that awaits anything before it
@@ -111,6 +104,7 @@ type CreatorSessionLedger = {
   publishAttempted: boolean
   publishedImage: ShadowPinImage | null
   releasing: Promise<CreatorReleaseOutcome> | null
+  releaseAbort: AbortController | null
   // The signed-in member changed while this session was open. This client can
   // no longer act for its owner, so it is left to the server's own expiry.
   orphaned: boolean
@@ -138,6 +132,7 @@ const createLedger = (ownerId: string | null): CreatorSessionLedger => ({
   publishAttempted: false,
   publishedImage: null,
   releasing: null,
+  releaseAbort: null,
   orphaned: false,
 })
 
@@ -243,7 +238,7 @@ async function readServerSession(ledger: CreatorSessionLedger): Promise<CreatorS
   const draftId = ledger.draft?.id
   if (!draftId) return { kind: 'gone' }
   try {
-    const bundle = (await listCreatorDrafts()).find(candidate => candidate.draft.id === draftId)
+    const bundle = await findCreatorAttempt(draftId, ledger.clientMutationId, ledger.releaseAbort?.signal)
     if (!bundle) return { kind: 'unknown' }
     if (bundle.draft.state === 'published') return { kind: 'published', bundle }
     if (bundle.draft.state === 'abandoned') return { kind: 'gone' }
@@ -265,7 +260,8 @@ const abandonSession = (
   const sessionAsset = asset && asset.id !== ledger.inheritedAssetId ? asset : null
   return deleteCreatorDraft(
     sessionAsset || draft.activeAssetId !== ledger.inheritedAssetId ? draft : { ...draft, activeAssetId: null },
-    sessionAsset
+    sessionAsset,
+    ledger.releaseAbort?.signal
   )
 }
 
@@ -278,7 +274,10 @@ const releasingSessions = new Set<CreatorSessionLedger>()
 // is left alone, and whatever is unresolved stays with the server's own expiry.
 const orphanSessionsOfOtherMembers = (ownerId: string | null) => {
   releasingSessions.forEach(ledger => {
-    if (ledger.ownerId !== ownerId) ledger.orphaned = true
+    if (ledger.ownerId !== ownerId) {
+      ledger.orphaned = true
+      ledger.releaseAbort?.abort()
+    }
   })
 }
 
@@ -286,36 +285,52 @@ const orphanSessionsOfOtherMembers = (ownerId: string | null) => {
 // to call after unmount and more than once.
 function releaseCreatorSession(ledger: CreatorSessionLedger): Promise<CreatorReleaseOutcome> {
   if (ledger.releasing) return ledger.releasing
+  if (!ledger.pending && !ledger.draft) return Promise.resolve('released')
   releasingSessions.add(ledger)
+  ledger.abort?.abort()
+  ledger.releaseAbort = new AbortController()
   const release = (async (): Promise<CreatorReleaseOutcome> => {
-    ledger.abort?.abort()
-    if (ledger.pending) await ledger.pending
-    if (ledger.orphaned) return 'unknown'
-    if (ledger.publishedImage) return 'published'
-    if (!ledger.draft) return 'released'
-    if (!ledger.publishAttempted) {
+    let stopWatching: (() => void) | undefined
+    try {
       try {
-        await abandonSession(ledger, ledger.draft, ledger.asset)
+        stopWatching = await watchCreatorOwner(ledger.ownerId, () => {
+          ledger.orphaned = true
+          ledger.releaseAbort?.abort()
+        })
+      } catch {
+        // An unknown sign-in cannot authorize another cleanup step.
+        ledger.orphaned = true
+      }
+      if (ledger.pending) await ledger.pending
+      if (ledger.orphaned) return 'unknown'
+      if (ledger.publishedImage) return 'published'
+      if (!ledger.draft) return 'released'
+      if (!ledger.publishAttempted) {
+        try {
+          await abandonSession(ledger, ledger.draft, ledger.asset)
+          return 'released'
+        } catch {
+          // A late upload response can move the server copy ahead of ours.
+        }
+      }
+      if (ledger.orphaned) return 'unknown'
+      const check = await readServerSession(ledger)
+      if (check.kind === 'published') {
+        ledger.draft = check.bundle.draft
+        ledger.asset = check.bundle.asset ?? ledger.asset
+        return 'published'
+      }
+      if (check.kind === 'gone') return 'released'
+      // Only a record read back as still open may be abandoned.
+      if (check.kind !== 'open' || ledger.orphaned) return 'unknown'
+      try {
+        await abandonSession(ledger, check.bundle.draft, check.bundle.asset)
         return 'released'
       } catch {
-        // A late upload response can move the server copy ahead of ours.
+        return 'unknown'
       }
-    }
-    if (ledger.orphaned) return 'unknown'
-    const check = await readServerSession(ledger)
-    if (check.kind === 'published') {
-      ledger.draft = check.bundle.draft
-      ledger.asset = check.bundle.asset ?? ledger.asset
-      return 'published'
-    }
-    if (check.kind === 'gone') return 'released'
-    // Only a record read back as still open may be abandoned.
-    if (check.kind !== 'open' || ledger.orphaned) return 'unknown'
-    try {
-      await abandonSession(ledger, check.bundle.draft, check.bundle.asset)
-      return 'released'
-    } catch {
-      return 'unknown'
+    } finally {
+      stopWatching?.()
     }
   })()
   const tracked = release.then(outcome => {
