@@ -11,7 +11,6 @@ const mockUseShadowPinConnectionFeed = jest.fn()
 const mockUseInnerCircles = jest.fn()
 const mockUseInnerCircleFeed = jest.fn()
 const mockMarkNotificationDestinationRead = jest.fn()
-const mockHasCreatorDraftsNeedingAttention = jest.fn()
 const mockToggleCategoryHeart = jest.fn()
 const mockToggleImageHeart = jest.fn()
 const mockShadowPinActivityTracker = {
@@ -119,10 +118,6 @@ jest.mock('../src/features/inner-circles/useInnerCircles', () => ({
 
 jest.mock('../src/features/inner-circles/useInnerCircleFeed', () => ({
   useInnerCircleFeed: () => mockUseInnerCircleFeed(),
-}))
-
-jest.mock('../src/features/shadow-pin/creator/creatorAttention', () => ({
-  hasCreatorDraftsNeedingAttention: (...args: unknown[]) => mockHasCreatorDraftsNeedingAttention(...args),
 }))
 
 jest.mock('../src/features/shadow-pin/hooks/useShadowPinActivityTracker', () => ({
@@ -238,8 +233,6 @@ beforeEach(() => {
   mockAdminRole = null
   mockToggleCategoryHeart.mockReset()
   mockToggleImageHeart.mockReset()
-  mockHasCreatorDraftsNeedingAttention.mockReset()
-  mockHasCreatorDraftsNeedingAttention.mockResolvedValue(false)
   Object.values(mockShadowPinActivityTracker).forEach(mockFn => mockFn.mockReset())
   mockUseShadowPinCategoryDwell.mockReset()
   mockToggleCategoryHeart.mockResolvedValue(undefined)
@@ -316,19 +309,43 @@ beforeEach(() => {
   })
 })
 
-test('hides the drafts attention pill when the creator has no unfinished work', async () => {
-  render(<ShadowPin />)
+test('never raises a drafts or unfinished-upload prompt, even with a stale device snapshot', async () => {
+  const staleSnapshotKey = 'shadowchat:shadow-pin-creator:v1:user-1'
+  window.localStorage.setItem(staleSnapshotKey, JSON.stringify({
+    draftId: null,
+    targetImageId: null,
+    clientMutationId: 'stale-mutation',
+    step: 'details',
+    values: {
+      categoryId: 'cat-1',
+      title: 'Unfinished from an older build',
+      description: '',
+      tags: [],
+      sourceMode: 'url',
+      sourceUrl: 'https://images.example/unfinished.jpg',
+      fileFingerprint: null,
+      keepExistingMedia: false,
+    },
+    dirtyRevision: 3,
+    savedRevision: 1,
+    updatedAt: '2026-07-12T00:00:05Z',
+  }))
 
-  await waitFor(() => expect(mockHasCreatorDraftsNeedingAttention).toHaveBeenCalledWith('user-1'))
-  expect(screen.queryByText('Drafts & needs attention')).not.toBeInTheDocument()
-})
+  try {
+    render(<ShadowPin />)
+    fireEvent.focus(window)
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
 
-test('shows the drafts attention pill only when unfinished creator work exists', async () => {
-  mockHasCreatorDraftsNeedingAttention.mockResolvedValue(true)
-
-  render(<ShadowPin />)
-
-  expect(await screen.findByText('Drafts & needs attention')).toBeInTheDocument()
+    expect(screen.queryByText(/needs attention/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/resume uploads/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /drafts/i })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Create Pin' })).toHaveLength(1)
+  } finally {
+    window.localStorage.removeItem(staleSnapshotKey)
+  }
 })
 
 test('drills unread ShadowPin state from Discover category to the exact Pin', () => {
@@ -3154,7 +3171,7 @@ test('ShadowPin radial comment opens the existing comments conversation', () => 
   }
 })
 
-test('ShadowPin radial menu opens Creator Studio for image owners', async () => {
+test('ShadowPin radial menu opens Edit Pin for image owners', async () => {
   jest.useFakeTimers()
   mockUseShadowPinImages.mockReturnValue({
     category,
@@ -3223,8 +3240,10 @@ test('ShadowPin radial menu opens Creator Studio for image owners', async () => 
       await Promise.resolve()
     })
 
-    expect(screen.getByRole('heading', { name: /creator studio/i })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: /choose your media/i })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Edit Pin' })).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: /title/i })).toHaveValue('Pin one')
+    expect(screen.getByText('Replace media')).toBeInTheDocument()
+    expect(screen.queryByText(/creator studio/i)).not.toBeInTheDocument()
   } finally {
     jest.useRealTimers()
   }
@@ -3748,7 +3767,7 @@ test('ShadowPin edit category supports URL cover replacement', async () => {
   }
 })
 
-test('ShadowPin edit pin stages URL media replacement in Creator Studio', async () => {
+test('ShadowPin edit pin takes a link as replacement media without touching the live Pin', async () => {
   jest.useFakeTimers()
   const updateImage = jest.fn().mockResolvedValue({ ...image('one', 1200, 900), creator_id: 'user-1' })
   mockUseShadowPinImages.mockReturnValue({
@@ -3802,19 +3821,20 @@ test('ShadowPin edit pin stages URL media replacement in Creator Studio', async 
       await Promise.resolve()
       await Promise.resolve()
     })
-    expect(screen.getByRole('heading', { name: /creator studio/i })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /^url$/i }))
-    fireEvent.change(screen.getByLabelText(/public media url/i), {
+    expect(await screen.findByRole('heading', { name: 'Edit Pin' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^use a link$/i }))
+    fireEvent.change(screen.getByLabelText(/link to a photo or video/i), {
       target: { value: 'https://images.example/replacement.jpg' },
     })
-    expect(screen.getByLabelText(/public media url/i)).toHaveValue('https://images.example/replacement.jpg')
+    expect(screen.getByLabelText(/link to a photo or video/i)).toHaveValue('https://images.example/replacement.jpg')
+    expect(screen.getByRole('button', { name: /keep original/i })).toBeInTheDocument()
     expect(updateImage).not.toHaveBeenCalled()
   } finally {
     jest.useRealTimers()
   }
 })
 
-test('ShadowPin edit image keeps draft discard secondary to save and exit', async () => {
+test('ShadowPin edit image offers one save action with no save-and-exit, draft, or delete path', async () => {
   jest.useFakeTimers()
   mockUseShadowPinImages.mockReturnValue({
     category,
@@ -3865,10 +3885,11 @@ test('ShadowPin edit image keeps draft discard secondary to save and exit', asyn
       await Promise.resolve()
     })
 
-    expect(screen.getByRole('heading', { name: /creator studio/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /save & exit/i })).toBeInTheDocument()
-    const discardButton = screen.getByRole('button', { name: /^cancel draft$/i })
-    expect(discardButton).toHaveClass('text-red-300/75')
+    expect(await screen.findByRole('heading', { name: 'Edit Pin' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /save & exit/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /draft/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /delete shadowpin pin/i })).not.toBeInTheDocument()
   } finally {
     jest.useRealTimers()

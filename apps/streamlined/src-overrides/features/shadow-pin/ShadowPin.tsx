@@ -39,7 +39,6 @@ import {
   Play,
   Plus,
   Search,
-  Save,
   Share2,
   Trash2,
   Upload,
@@ -98,7 +97,6 @@ import { getMyShadowPinCircleFeedWindow } from '../../../../../src/features/inne
 import { useInnerCircleFeed } from '../../../../../src/features/inner-circles/useInnerCircleFeed'
 import { useInnerCircles } from '../../../../../src/features/inner-circles/useInnerCircles'
 import { hasCreatorStudioQuery } from '../../../../../src/features/shadow-pin/creator/creatorHistory'
-import { hasCreatorDraftsNeedingAttention } from '../../../../../src/features/shadow-pin/creator/creatorAttention'
 import { getBunnyStreamThumbnailUrl, isShadowPinFallbackVideoPosterUrl, SHADOW_PIN_VIDEO_FALLBACK_POSTER_URL } from '../../../../../src/features/shadow-pin/videoPoster'
 import {
   useShadowPinActivityTracker,
@@ -3298,8 +3296,6 @@ function ShadowPinHome({
   const [modal, setModal] = useState<ModalMode>(null)
   const [creatorOpen, setCreatorOpen] = useState(initialCreatorOpen)
   const [creatorTargetImage, setCreatorTargetImage] = useState<ShadowPinImage | null>(null)
-  const [creatorAttentionVisible, setCreatorAttentionVisible] = useState(false)
-  const creatorAttentionRequestRef = useRef(0)
   const [commentsImage, setCommentsImage] = useState<ShadowPinImage | null>(null)
   const [viewerSessionImages, setViewerSessionImages] = useState<ShadowPinImage[]>([])
   const openedInitialTargetRef = useRef<string | null>(null)
@@ -3326,37 +3322,6 @@ function ShadowPinHome({
   const detailsCategory = modal?.type === 'category-details'
     ? categoriesState.categories.find(category => category.id === modal.category.id) ?? modal.category
     : null
-
-  const refreshCreatorAttention = useCallback(async () => {
-    const requestId = ++creatorAttentionRequestRef.current
-    if (!user?.id) {
-      setCreatorAttentionVisible(false)
-      return
-    }
-
-    try {
-      const hasAttention = await hasCreatorDraftsNeedingAttention(user.id)
-      if (requestId === creatorAttentionRequestRef.current) setCreatorAttentionVisible(hasAttention)
-    } catch {
-      if (requestId === creatorAttentionRequestRef.current) setCreatorAttentionVisible(false)
-    }
-  }, [user?.id])
-
-  useEffect(() => {
-    void refreshCreatorAttention()
-    const handleFocus = () => { void refreshCreatorAttention() }
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') void refreshCreatorAttention()
-    }
-
-    window.addEventListener('focus', handleFocus)
-    document.addEventListener('visibilitychange', handleVisibilityChange)
-    return () => {
-      creatorAttentionRequestRef.current += 1
-      window.removeEventListener('focus', handleFocus)
-      document.removeEventListener('visibilitychange', handleVisibilityChange)
-    }
-  }, [refreshCreatorAttention])
 
   useEffect(() => {
     if (modal || creatorOpen || circleFilterOpen) dismissShadowPinRadials()
@@ -3995,18 +3960,6 @@ function ShadowPinHome({
             <button type="button" className="min-h-9 shrink-0 font-semibold text-[var(--theme-accent-readable)]" onClick={feedModeState.retrySave}>Retry</button>
           </div>
         )}
-        {creatorAttentionVisible && (
-          <button
-            type="button"
-            onClick={() => setCreatorOpen(true)}
-            className="mb-3 flex min-h-12 w-full items-center gap-3 rounded-[var(--radius-lg)] border border-[var(--theme-accent-border-soft)] bg-[var(--theme-accent-softer)] px-4 text-left shadow-[var(--shadow-panel)]"
-            aria-label="Open ShadowPin drafts and items needing attention"
-          >
-            <Save className="h-4 w-4 shrink-0 text-[var(--theme-accent-readable)]" />
-            <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-[var(--text-primary)]">Drafts &amp; needs attention</span><span className="block truncate text-xs text-[var(--text-muted)]">Resume uploads, processing, or unfinished Pins</span></span>
-            <ArrowRight className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
-          </button>
-        )}
         {shouldRenderCategorySearch && (
           <div
             className="mb-3 w-full overflow-hidden transition-[max-height,opacity,transform,margin] duration-200 ease-out will-change-[max-height,opacity,transform]"
@@ -4290,11 +4243,12 @@ function ShadowPinHome({
             onClose={() => {
               setCreatorOpen(false)
               setCreatorTargetImage(null)
-              void refreshCreatorAttention()
             }}
-            onPublished={async image => {
+            onPublished={async (image, session) => {
               await categoriesState.refresh()
               if (feedModeState.mode === 'connections') await activeConnectionsState.refresh()
+              // The Pin is published either way; only the session that posted it routes here.
+              if (!session.isCurrent()) return
               tracker.recordPinMutation(image, 'pin_created', null)
               if (feedModeState.mode === 'connections') {
                 toast.success('Published to Discover')
@@ -4725,8 +4679,10 @@ function ShadowPinCategoryScreen({
             initialCategoryId={categoryId}
             targetImage={creatorTargetImage}
             onClose={() => { setCreatorOpen(false); setCreatorTargetImage(null) }}
-            onPublished={async image => {
+            onPublished={async (image, session) => {
               await imagesState.refresh()
+              // The Pin is published either way; only the session that posted it routes here.
+              if (!session.isCurrent()) return
               tracker.recordPinMutation(image, 'pin_created', imagesState.category)
               toast.success('Pin published')
               setViewerSessionImages([image])

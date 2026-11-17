@@ -1,10 +1,11 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ShadowPinImage } from '../src/features/shadow-pin/types'
 import type {
   ShadowPinCreatorAsset,
   ShadowPinCreatorDraft,
   ShadowPinCreatorDraftBundle,
 } from '../src/features/shadow-pin/creator/creatorTypes'
+import { enterCreatorStudioHistory } from '../src/features/shadow-pin/creator/creatorHistory'
 import { ShadowPinCreatorStudio } from '../src/features/shadow-pin/creator/ShadowPinCreatorStudio'
 
 const mockCreateCreatorDraft = jest.fn()
@@ -13,6 +14,8 @@ const mockStageCreatorDraftMedia = jest.fn()
 const mockPublishCreatorDraft = jest.fn()
 const mockSyncCreatorDraftStatus = jest.fn()
 const mockListCreatorDrafts = jest.fn()
+const mockDeleteCreatorDraft = jest.fn()
+const mockInspectCreatorVideoFile = jest.fn()
 const mockLoadCreatorLocalDraft = jest.fn()
 const mockSaveCreatorLocalDraft = jest.fn()
 const mockClearCreatorLocalDraft = jest.fn()
@@ -65,8 +68,8 @@ jest.mock('../src/features/shadow-pin/creator/creatorApi', () => ({
   stageCreatorDraftMedia: (...args: unknown[]) => mockStageCreatorDraftMedia(...args),
   publishCreatorDraft: (...args: unknown[]) => mockPublishCreatorDraft(...args),
   listCreatorDrafts: (...args: unknown[]) => mockListCreatorDrafts(...args),
-  deleteCreatorDraft: jest.fn(),
-  inspectCreatorVideoFile: jest.fn(),
+  deleteCreatorDraft: (...args: unknown[]) => mockDeleteCreatorDraft(...args),
+  inspectCreatorVideoFile: (...args: unknown[]) => mockInspectCreatorVideoFile(...args),
   syncCreatorDraftStatus: (...args: unknown[]) => mockSyncCreatorDraftStatus(...args),
 }))
 
@@ -122,35 +125,89 @@ const readyAsset: ShadowPinCreatorAsset = {
   errorMessage: null,
 }
 
-const legacyVideoAsset: ShadowPinCreatorAsset = {
-  ...readyAsset,
-  assetKind: 'video',
-  provider: 'bunny_stream',
-  state: 'ready',
-  storagePath: null,
-  posterPath: null,
-  previewUrl: 'https://shadowchat.example/entertainment/shado-tv/placeholders/video-vertical.webp',
-  playbackUrl: null,
-  mimeType: 'video/mp4',
-  sourceUrl: null,
-  providerAssetId: 'bunny-video-1',
-}
-
 const publishedImage = {
   id: 'pin-1',
   category_id: 'category-1',
   title: 'A new Pin',
 } as unknown as ShadowPinImage
 
+const targetImage = {
+  id: 'pin-to-replace',
+  creator_id: 'user-1',
+  category_id: 'category-1',
+  title: 'Existing Pin',
+  description: '',
+  tags: [],
+  image_url: 'https://example.com/existing.webp',
+  image_path: 'existing.webp',
+  medium_url: 'https://example.com/existing-medium.webp',
+  media_type: 'image',
+  source_type: 'upload',
+} as unknown as ShadowPinImage
+
+const sharePrefill = {
+  initialCategoryId: 'category-1',
+  initialMediaUrl: 'https://example.com/pin.jpg',
+  initialTitle: 'A new Pin',
+}
+
+const linkField = () => screen.getByLabelText(/link to a photo or video/i)
+const titleField = () => screen.getByRole('textbox', { name: /title/i })
+const postButton = () => screen.getByRole('button', { name: /post pin/i })
+const fileInput = () => document.querySelector<HTMLInputElement>('input[type="file"]')!
+const confirmSheet = () => within(screen.getByTestId('create-pin-confirm'))
+
+const withObjectUrls = async (run: () => Promise<void>) => {
+  const originalCreateObjectURL = URL.createObjectURL
+  const originalRevokeObjectURL = URL.revokeObjectURL
+  Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: jest.fn(() => 'blob:local-preview') })
+  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: jest.fn() })
+  try {
+    await run()
+  } finally {
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: originalCreateObjectURL })
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: originalRevokeObjectURL })
+  }
+}
+
+type StageOptions = { signal?: AbortSignal }
+
+// Holds the staging request open so a test can cancel around it and then let
+// the server's answer arrive late.
+const deferStage = () => {
+  const pending: { resolve: (bundle: ShadowPinCreatorDraftBundle) => void; signal?: AbortSignal } = {
+    resolve: () => undefined,
+  }
+  mockStageCreatorDraftMedia.mockImplementationOnce((_draft: unknown, _values: unknown, options: StageOptions) => (
+    new Promise<ShadowPinCreatorDraftBundle>(resolve => {
+      pending.resolve = resolve
+      pending.signal = options.signal
+    })
+  ))
+  return pending
+}
+
 beforeEach(() => {
   jest.clearAllMocks()
+  for (const mock of [
+    mockCreateCreatorDraft,
+    mockUpdateCreatorDraft,
+    mockStageCreatorDraftMedia,
+    mockPublishCreatorDraft,
+    mockSyncCreatorDraftStatus,
+    mockListCreatorDrafts,
+    mockDeleteCreatorDraft,
+    mockInspectCreatorVideoFile,
+  ]) mock.mockReset()
   mockLoadCreatorLocalDraft.mockReturnValue(null)
   mockListCreatorDrafts.mockResolvedValue([])
   mockFetchLinkPreview.mockResolvedValue(null)
+  mockInspectCreatorVideoFile.mockResolvedValue({ durationSeconds: 12, width: 720, height: 1280 })
   mockCreateCreatorDraft.mockResolvedValue({ draft: draft(1, 'editing'), asset: null })
   mockUpdateCreatorDraft.mockResolvedValue({ draft: draft(3, 'publish_ready'), asset: readyAsset })
   mockStageCreatorDraftMedia.mockResolvedValue({ draft: draft(2, 'publish_ready'), asset: readyAsset })
   mockSyncCreatorDraftStatus.mockResolvedValue({ draft: draft(3, 'publish_ready'), asset: readyAsset })
+  mockDeleteCreatorDraft.mockResolvedValue({ draft: draft(2, 'abandoned'), asset: null })
   mockPublishCreatorDraft.mockResolvedValue({
     draft: { ...draft(4, 'published'), publishedImageId: 'pin-1' },
     image: publishedImage,
@@ -158,494 +215,634 @@ beforeEach(() => {
   })
 })
 
-test('renders the URL prefill and blocks Details until a category is chosen', async () => {
-  render(
-    <ShadowPinCreatorStudio
-      open
-      initialMediaUrl="https://example.com/pin.jpg"
-      initialTitle="A new Pin"
-      onClose={jest.fn()}
-      onPublished={jest.fn()}
-    />
-  )
+describe('a fresh creation session', () => {
+  test('opens from the explicit prefill without listing, restoring, or saving anything', async () => {
+    mockLoadCreatorLocalDraft.mockReturnValue({ draftId: 'old-draft', values: { title: 'Old unfinished Pin' } })
+    mockListCreatorDrafts.mockResolvedValue([{ draft: draft(3, 'ready', { title: 'Old unfinished Pin' }), asset: readyAsset }])
 
-  await waitFor(() => expect(screen.getByLabelText(/public media url/i)).toHaveValue('https://example.com/pin.jpg'))
-  fireEvent.click(screen.getByRole('button', { name: /continue/i }))
-  expect(screen.getByTestId('creator-step-details')).toBeInTheDocument()
+    render(<ShadowPinCreatorStudio open {...sharePrefill} onClose={jest.fn()} onPublished={jest.fn()} />)
 
-  fireEvent.click(screen.getByRole('button', { name: /continue/i }))
-  expect(screen.getByRole('alert')).toHaveTextContent('Choose a category.')
-  expect(mockStageCreatorDraftMedia).not.toHaveBeenCalled()
-})
+    expect(screen.getByRole('heading', { name: 'New Pin' })).toBeInTheDocument()
+    expect(linkField()).toHaveValue('https://example.com/pin.jpg')
+    expect(titleField()).toHaveValue('A new Pin')
+    await act(async () => { await Promise.resolve() })
 
-test('locks media inputs until initial draft recovery finishes', async () => {
-  let resolveDrafts!: (value: ShadowPinCreatorDraftBundle[]) => void
-  mockListCreatorDrafts.mockReturnValue(new Promise(resolve => {
-    resolveDrafts = resolve
-  }))
-
-  const { container } = render(
-    <ShadowPinCreatorStudio
-      open
-      onClose={jest.fn()}
-      onPublished={jest.fn()}
-    />
-  )
-
-  const fileInput = container.ownerDocument.querySelector<HTMLInputElement>('input[type="file"]')
-  expect(fileInput).toBeDisabled()
-
-  await act(async () => {
-    resolveDrafts([])
+    expect(mockListCreatorDrafts).not.toHaveBeenCalled()
+    expect(mockLoadCreatorLocalDraft).not.toHaveBeenCalled()
+    expect(mockSaveCreatorLocalDraft).not.toHaveBeenCalled()
+    expect(mockCreateCreatorDraft).not.toHaveBeenCalled()
+    expect(mockClearCreatorLocalDraft).toHaveBeenCalledWith('user-1')
+    expect(screen.queryByDisplayValue('Old unfinished Pin')).not.toBeInTheDocument()
+    expect(screen.queryByText(/save & exit/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/draft/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/creator studio/i)).not.toBeInTheDocument()
   })
-  await waitFor(() => expect(fileInput).toBeEnabled())
-})
 
-test('keeps the focused details field enabled while background autosave is pending', async () => {
-  let resolveSave!: (bundle: ShadowPinCreatorDraftBundle) => void
-  mockCreateCreatorDraft.mockReturnValue(new Promise<ShadowPinCreatorDraftBundle>(resolve => {
-    resolveSave = resolve
-  }))
+  test('offers the media picker immediately instead of an empty preview', () => {
+    render(<ShadowPinCreatorStudio open onClose={jest.fn()} onPublished={jest.fn()} />)
 
-  render(
-    <ShadowPinCreatorStudio
-      open
-      initialCategoryId="category-1"
-      initialMediaUrl="https://example.com/pin.jpg"
-      initialTitle="A new Pin"
-      onClose={jest.fn()}
-      onPublished={jest.fn()}
-    />
-  )
-
-  await waitFor(() => expect(screen.getByLabelText(/public media url/i)).toBeEnabled())
-  fireEvent.click(screen.getByRole('button', { name: /continue/i }))
-  const title = await screen.findByRole('textbox', { name: /title/i })
-  title.focus()
-  fireEvent.change(title, { target: { value: 'A new Pin with focus' } })
-
-  await waitFor(() => expect(mockCreateCreatorDraft).toHaveBeenCalled(), { timeout: 1_500 })
-  expect(title).toBeEnabled()
-  expect(title).toHaveFocus()
-  expect(screen.getByTestId('creator-studio-footer')).toHaveClass('shrink-0')
-  expect(screen.getByTestId('creator-studio-footer')).not.toHaveClass('fixed')
-
-  await act(async () => {
-    resolveSave({ draft: draft(1, 'editing', { title: 'A new Pin with focus' }), asset: null })
+    expect(fileInput()).toBeEnabled()
+    expect(screen.getByText('Add a photo or video')).toBeInTheDocument()
+    expect(screen.queryByTestId('create-pin-preview')).not.toBeInTheDocument()
+    expect(screen.getByTestId('create-pin-readiness')).toHaveTextContent('Choose an image or short video.')
   })
-})
 
-test('shows a newly selected replacement file instead of the existing Pin preview', async () => {
-  const originalCreateObjectURL = URL.createObjectURL
-  const originalRevokeObjectURL = URL.revokeObjectURL
-  let unmount: () => void = () => undefined
-  Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: jest.fn(() => 'blob:replacement-preview') })
-  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: jest.fn() })
-  const targetImage = {
-    id: 'pin-to-replace',
-    creator_id: 'user-1',
-    category_id: 'category-1',
-    title: 'Existing Pin',
-    description: '',
-    tags: [],
-    image_url: 'https://example.com/existing.webp',
-    image_path: 'existing.webp',
-    medium_url: 'https://example.com/existing-medium.webp',
-    media_type: 'image',
-    source_type: 'upload',
-  } as unknown as ShadowPinImage
-
-  try {
-    const view = render(
+  test('explains what is missing instead of posting without a category', () => {
+    render(
       <ShadowPinCreatorStudio
         open
-        targetImage={targetImage}
+        initialMediaUrl="https://example.com/pin.jpg"
+        initialTitle="A new Pin"
         onClose={jest.fn()}
         onPublished={jest.fn()}
       />
     )
-    unmount = view.unmount
-    const { container } = view
-    const input = container.ownerDocument.querySelector<HTMLInputElement>('input[type="file"]')!
-    await waitFor(() => expect(input).toBeEnabled())
 
-    const replacement = new File(['replacement'], 'neon-nights.webp', { type: 'image/webp' })
-    fireEvent.change(input, { target: { files: [replacement] } })
+    fireEvent.click(postButton())
 
-    await waitFor(() => expect(screen.getByRole('img', { name: 'Existing Pin' })).toHaveAttribute('src', 'blob:replacement-preview'))
-    expect(URL.createObjectURL).toHaveBeenCalledWith(replacement)
-  } finally {
-    unmount()
-    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: originalCreateObjectURL })
-    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: originalRevokeObjectURL })
-  }
+    expect(screen.getByRole('alert')).toHaveTextContent('Choose a category.')
+    expect(screen.getByRole('combobox', { name: /category/i })).toHaveAttribute('aria-invalid', 'true')
+    expect(mockCreateCreatorDraft).not.toHaveBeenCalled()
+    expect(mockStageCreatorDraftMedia).not.toHaveBeenCalled()
+  })
+
+  test('keeps the focused title field editable and sends nothing to the server while typing', async () => {
+    render(<ShadowPinCreatorStudio open {...sharePrefill} onClose={jest.fn()} onPublished={jest.fn()} />)
+
+    const title = titleField()
+    title.focus()
+    fireEvent.change(title, { target: { value: 'A new Pin with focus' } })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 800)) })
+
+    expect(title).toBeEnabled()
+    expect(title).toHaveFocus()
+    expect(mockCreateCreatorDraft).not.toHaveBeenCalled()
+    expect(screen.getByTestId('creator-studio-footer')).toHaveClass('shrink-0')
+    expect(screen.getByTestId('creator-studio-footer')).not.toHaveClass('fixed')
+    expect(screen.getByTestId('create-pin-readiness')).toHaveTextContent('Ready to post')
+  })
+
+  test('reopens a mounted composer without leaking the previous session', async () => {
+    const props = { onClose: jest.fn(), onPublished: jest.fn() }
+    const view = render(
+      <ShadowPinCreatorStudio {...props} open initialMediaUrl="https://example.com/first.jpg" initialTitle="First Pin" />
+    )
+    expect(linkField()).toHaveValue('https://example.com/first.jpg')
+    fireEvent.change(titleField(), { target: { value: 'Typed in the first session' } })
+
+    view.rerender(
+      <ShadowPinCreatorStudio {...props} open={false} initialMediaUrl="https://example.com/second.jpg" initialTitle="Second Pin" />
+    )
+    view.rerender(
+      <ShadowPinCreatorStudio {...props} open initialMediaUrl="https://example.com/second.jpg" initialTitle="Second Pin" />
+    )
+
+    await waitFor(() => expect(linkField()).toHaveValue('https://example.com/second.jpg'))
+    expect(titleField()).toHaveValue('Second Pin')
+    expect(screen.queryByDisplayValue('https://example.com/first.jpg')).not.toBeInTheDocument()
+    expect(screen.queryByDisplayValue('Typed in the first session')).not.toBeInTheDocument()
+  })
 })
 
-test('discovers and shows a preview automatically for a non-direct media URL', async () => {
-  mockFetchLinkPreview.mockResolvedValue({
-    image: 'https://preview.example/social-card.webp',
-    mediaType: 'video',
-    provider: 'instagram',
-  })
+describe('media preview', () => {
+  test('shows a newly selected replacement file instead of the existing Pin preview', async () => {
+    await withObjectUrls(async () => {
+      const view = render(
+        <ShadowPinCreatorStudio open targetImage={targetImage} onClose={jest.fn()} onPublished={jest.fn()} />
+      )
+      try {
+        expect(screen.getByRole('heading', { name: 'Edit Pin' })).toBeInTheDocument()
+        await waitFor(() => expect(screen.getByRole('img', { name: 'Existing Pin' })).toHaveAttribute('src', 'https://example.com/existing-medium.webp'))
 
-  render(
-    <ShadowPinCreatorStudio
-      open
-      initialMediaUrl="https://www.instagram.com/reel/example/"
-      initialTitle="Social video"
-      onClose={jest.fn()}
-      onPublished={jest.fn()}
-    />
-  )
+        const replacement = new File(['replacement'], 'neon-nights.webp', { type: 'image/webp' })
+        fireEvent.change(fileInput(), { target: { files: [replacement] } })
 
-  expect(await screen.findByText('Finding the media preview…')).toBeInTheDocument()
-  await waitFor(() => expect(mockFetchLinkPreview).toHaveBeenCalledWith('https://www.instagram.com/reel/example/'))
-  expect(await screen.findByRole('img', { name: 'Social video' })).toHaveAttribute(
-    'src',
-    'https://preview.example/social-card.webp'
-  )
-})
+        await waitFor(() => expect(screen.getByRole('img', { name: 'Existing Pin' })).toHaveAttribute('src', 'blob:local-preview'))
+        expect(URL.createObjectURL).toHaveBeenCalledWith(replacement)
 
-test('moves through Preview and requires explicit confirmation before publishing', async () => {
-  const onClose = jest.fn()
-  const onPublished = jest.fn()
-  render(
-    <ShadowPinCreatorStudio
-      open
-      initialCategoryId="category-1"
-      initialMediaUrl="https://example.com/pin.jpg"
-      initialTitle="A new Pin"
-      onClose={onClose}
-      onPublished={onPublished}
-    />
-  )
-
-  await waitFor(() => expect(screen.getByLabelText(/public media url/i)).toBeInTheDocument())
-  fireEvent.click(screen.getByRole('button', { name: /continue/i }))
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: /continue/i }))
-  })
-  await waitFor(() => expect(screen.getByTestId('creator-step-preview')).toBeInTheDocument())
-  expect(mockStageCreatorDraftMedia).toHaveBeenCalledTimes(1)
-
-  fireEvent.click(screen.getByRole('button', { name: /continue/i }))
-  const publishButton = screen.getByRole('button', { name: /publish pin/i })
-  expect(publishButton).toBeDisabled()
-  fireEvent.click(screen.getByRole('checkbox', { name: /ready to publish/i }))
-  expect(publishButton).toBeEnabled()
-
-  await act(async () => {
-    fireEvent.click(publishButton)
-  })
-  await waitFor(() => expect(onPublished).toHaveBeenCalledWith(publishedImage))
-  expect(mockPublishCreatorDraft).toHaveBeenCalledWith(expect.objectContaining({ id: 'draft-1' }), readyAsset)
-  expect(mockClearCreatorLocalDraft).toHaveBeenCalledWith('user-1')
-  expect(onClose).toHaveBeenCalledTimes(1)
-})
-
-test('explains normal video encoding on the Publish screen while automatic checks continue', async () => {
-  const processingAsset: ShadowPinCreatorAsset = {
-    ...readyAsset,
-    assetKind: 'video',
-    provider: 'bunny_stream',
-    state: 'processing',
-    mimeType: 'video/quicktime',
-    previewUrl: null,
-    providerAssetId: 'bunny-video-1',
-  }
-  mockStageCreatorDraftMedia.mockResolvedValue({
-    draft: draft(2, 'processing'),
-    asset: processingAsset,
-  })
-  mockSyncCreatorDraftStatus.mockResolvedValue({
-    draft: draft(2, 'processing'),
-    asset: processingAsset,
-  })
-
-  render(
-    <ShadowPinCreatorStudio
-      open
-      initialCategoryId="category-1"
-      initialMediaUrl="https://example.com/video.mp4"
-      initialTitle="Encoding video"
-      onClose={jest.fn()}
-      onPublished={jest.fn()}
-    />
-  )
-
-  await waitFor(() => expect(screen.getByLabelText(/public media url/i)).toBeInTheDocument())
-  fireEvent.click(screen.getByRole('button', { name: /continue/i }))
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: /continue/i }))
-  })
-  await waitFor(() => expect(screen.getByTestId('creator-step-preview')).toBeInTheDocument())
-  fireEvent.click(screen.getByRole('button', { name: /continue/i }))
-
-  expect(await screen.findByRole('status')).toHaveTextContent('Finishing your video')
-  expect(screen.getByRole('status')).toHaveTextContent('checks automatically')
-  expect(screen.queryByText(/Media is still processing/i)).not.toBeInTheDocument()
-})
-
-test('refreshes a restored ready Bunny video poster once and keeps its repaired preview', async () => {
-  const currentDraft = draft(3, 'ready', { title: 'Legacy video', sourceKind: 'video_upload' })
-  const repairedAsset = { ...legacyVideoAsset, previewUrl: 'https://video-cdn.example/video-id/thumbnail.jpg' }
-  mockListCreatorDrafts.mockResolvedValue([{ draft: currentDraft, asset: legacyVideoAsset }])
-  mockSyncCreatorDraftStatus.mockResolvedValue({ draft: currentDraft, asset: repairedAsset })
-
-  const view = render(<ShadowPinCreatorStudio open onClose={jest.fn()} onPublished={jest.fn()} />)
-
-  await waitFor(() => expect(mockSyncCreatorDraftStatus).toHaveBeenCalledTimes(1))
-  await waitFor(() => expect(screen.getByAltText('Legacy video')).toHaveAttribute('src', repairedAsset.previewUrl))
-  view.rerender(<ShadowPinCreatorStudio open onClose={jest.fn()} onPublished={jest.fn()} />)
-  expect(mockSyncCreatorDraftStatus).toHaveBeenCalledTimes(1)
-})
-
-test('does not poll or surface repeated errors when ready-poster refresh fails', async () => {
-  const currentDraft = draft(3, 'ready', { title: 'Legacy video', sourceKind: 'video_upload' })
-  mockListCreatorDrafts.mockResolvedValue([{ draft: currentDraft, asset: legacyVideoAsset }])
-  mockSyncCreatorDraftStatus.mockRejectedValue(new Error('Provider temporarily unavailable'))
-
-  const view = render(<ShadowPinCreatorStudio open onClose={jest.fn()} onPublished={jest.fn()} />)
-
-  await waitFor(() => expect(mockSyncCreatorDraftStatus).toHaveBeenCalledTimes(1))
-  expect(await screen.findByAltText('Legacy video')).toHaveAttribute('src', legacyVideoAsset.previewUrl)
-  view.rerender(<ShadowPinCreatorStudio open onClose={jest.fn()} onPublished={jest.fn()} />)
-  expect(mockSyncCreatorDraftStatus).toHaveBeenCalledTimes(1)
-  expect(screen.queryByText('Provider temporarily unavailable')).not.toBeInTheDocument()
-})
-
-test('does not apply a late ready-poster response to another draft', async () => {
-  const first = draft(3, 'ready', { id: 'draft-1', title: 'Legacy video', sourceKind: 'video_upload' })
-  const second = draft(4, 'ready', { id: 'draft-2', activeAssetId: 'asset-2', title: 'New cover' })
-  const secondAsset = { ...readyAsset, id: 'asset-2', draftId: second.id }
-  mockListCreatorDrafts.mockResolvedValue([
-    { draft: first, asset: legacyVideoAsset },
-    { draft: second, asset: secondAsset },
-  ])
-  let resolveSync!: (bundle: ShadowPinCreatorDraftBundle) => void
-  mockSyncCreatorDraftStatus.mockReturnValue(new Promise(resolve => { resolveSync = resolve }))
-
-  render(<ShadowPinCreatorStudio open onClose={jest.fn()} onPublished={jest.fn()} />)
-  await waitFor(() => expect(mockSyncCreatorDraftStatus).toHaveBeenCalledTimes(1))
-  fireEvent.click(screen.getByRole('button', { name: /new cover/i }))
-  await waitFor(() => expect(screen.getByRole('button', { name: /new cover/i })).toHaveAttribute('aria-pressed', 'true'))
-
-  await act(async () => {
-    resolveSync({ draft: { ...first, title: 'Late old video' }, asset: { ...legacyVideoAsset, previewUrl: 'https://video-cdn.example/late.jpg' } })
-  })
-  expect(screen.getByAltText('New cover')).toHaveAttribute('src', secondAsset.previewUrl)
-  expect(mockSyncCreatorDraftStatus).toHaveBeenCalledTimes(1)
-})
-
-test('reopens a mounted Studio without leaking the previous create session', async () => {
-  const props = {
-    onClose: jest.fn(),
-    onPublished: jest.fn(),
-  }
-  const view = render(
-    <ShadowPinCreatorStudio
-      {...props}
-      open
-      initialMediaUrl="https://example.com/first.jpg"
-      initialTitle="First draft"
-    />
-  )
-  await waitFor(() => expect(screen.getByLabelText(/public media url/i)).toHaveValue('https://example.com/first.jpg'))
-
-  view.rerender(
-    <ShadowPinCreatorStudio
-      {...props}
-      open={false}
-      initialMediaUrl="https://example.com/second.jpg"
-      initialTitle="Second draft"
-    />
-  )
-  view.rerender(
-    <ShadowPinCreatorStudio
-      {...props}
-      open
-      initialMediaUrl="https://example.com/second.jpg"
-      initialTitle="Second draft"
-    />
-  )
-
-  await waitFor(() => expect(screen.getByLabelText(/public media url/i)).toHaveValue('https://example.com/second.jpg'))
-  expect(screen.queryByDisplayValue('https://example.com/first.jpg')).not.toBeInTheDocument()
-})
-
-test('keeps a newer dirty local snapshot over an older matching server draft', async () => {
-  const serverDraft = draft(4, 'editing', {
-    title: 'Older server title',
-    updatedAt: '2026-07-12T00:00:04Z',
-  })
-  mockLoadCreatorLocalDraft.mockReturnValue({
-    draftId: 'draft-1',
-    targetImageId: null,
-    clientMutationId: 'mutation-1',
-    step: 'details',
-    values: {
-      categoryId: 'category-1',
-      title: 'Newer local title',
-      description: 'Unsynced local description',
-      tags: ['local'],
-      sourceMode: 'url',
-      sourceUrl: 'https://example.com/local.jpg',
-      fileFingerprint: null,
-      keepExistingMedia: false,
-    },
-    dirtyRevision: 6,
-    savedRevision: 4,
-    updatedAt: '2026-07-12T00:00:05Z',
-  })
-  mockListCreatorDrafts.mockResolvedValue([{ draft: serverDraft, asset: readyAsset }])
-
-  render(
-    <ShadowPinCreatorStudio
-      open
-      onClose={jest.fn()}
-      onPublished={jest.fn()}
-    />
-  )
-
-  await waitFor(() => expect(screen.getByRole('textbox', { name: /title/i })).toHaveValue('Newer local title'))
-  expect(screen.getByRole('textbox', { name: /description/i })).toHaveValue('Unsynced local description')
-})
-
-test('flushes the outgoing draft before switching draft contexts', async () => {
-  const first = draft(3, 'ready', { id: 'draft-1', title: 'First draft' })
-  const second = draft(5, 'ready', {
-    id: 'draft-2',
-    clientMutationId: 'mutation-2',
-    title: 'Second draft',
-    activeAssetId: 'asset-2',
-  })
-  const firstAsset = { ...readyAsset, draftId: first.id, sourceUrl: 'https://example.com/first.jpg' }
-  const secondAsset = { ...readyAsset, id: 'asset-2', draftId: second.id, sourceUrl: 'https://example.com/second.jpg' }
-  mockListCreatorDrafts.mockResolvedValue([
-    { draft: first, asset: firstAsset },
-    { draft: second, asset: secondAsset },
-  ])
-  mockUpdateCreatorDraft.mockImplementation(async (current: ShadowPinCreatorDraft, values: { title: string }) => ({
-    draft: { ...current, title: values.title, revision: current.revision + 1 },
-    asset: current.id === first.id ? firstAsset : secondAsset,
-  }))
-
-  render(
-    <ShadowPinCreatorStudio
-      open
-      onClose={jest.fn()}
-      onPublished={jest.fn()}
-    />
-  )
-
-  await waitFor(() => expect(screen.getByRole('button', { name: /first draft/i })).toHaveAttribute('aria-pressed', 'true'))
-  fireEvent.click(screen.getByRole('button', { name: /continue/i }))
-  const title = await screen.findByRole('textbox', { name: /title/i })
-  fireEvent.change(title, { target: { value: 'Unsynced first draft' } })
-  fireEvent.click(screen.getByRole('button', { name: /back/i }))
-  fireEvent.click(await screen.findByRole('button', { name: /second draft/i }))
-
-  await waitFor(() => expect(mockUpdateCreatorDraft).toHaveBeenCalledWith(
-    expect.objectContaining({ id: 'draft-1' }),
-    expect.objectContaining({ title: 'Unsynced first draft' })
-  ))
-  await waitFor(() => expect(screen.getByRole('button', { name: /second draft/i })).toHaveAttribute('aria-pressed', 'true'))
-})
-
-test('does not let a delayed outgoing save receipt cross into the selected draft', async () => {
-  const first = draft(3, 'ready', { id: 'draft-1', title: 'First draft' })
-  const second = draft(5, 'ready', {
-    id: 'draft-2',
-    clientMutationId: 'mutation-2',
-    title: 'Second draft',
-    activeAssetId: 'asset-2',
-  })
-  const firstAsset = { ...readyAsset, draftId: first.id, sourceUrl: 'https://example.com/first.jpg' }
-  const secondAsset = { ...readyAsset, id: 'asset-2', draftId: second.id, sourceUrl: 'https://example.com/second.jpg' }
-  mockListCreatorDrafts.mockResolvedValue([
-    { draft: first, asset: firstAsset },
-    { draft: second, asset: secondAsset },
-  ])
-  let resolveOutgoing!: (bundle: ShadowPinCreatorDraftBundle) => void
-  mockUpdateCreatorDraft.mockReturnValue(new Promise<ShadowPinCreatorDraftBundle>(resolve => {
-    resolveOutgoing = resolve
-  }))
-
-  render(
-    <ShadowPinCreatorStudio
-      open
-      onClose={jest.fn()}
-      onPublished={jest.fn()}
-    />
-  )
-
-  await waitFor(() => expect(screen.getByRole('button', { name: /first draft/i })).toHaveAttribute('aria-pressed', 'true'))
-  fireEvent.click(screen.getByRole('button', { name: /continue/i }))
-  fireEvent.change(await screen.findByRole('textbox', { name: /title/i }), {
-    target: { value: 'Pending first draft edit' },
-  })
-  fireEvent.click(screen.getByRole('button', { name: /back/i }))
-  fireEvent.click(await screen.findByRole('button', { name: /second draft/i }))
-
-  await act(async () => {
-    resolveOutgoing({
-      draft: { ...first, title: 'Late first-draft receipt', revision: 4 },
-      asset: firstAsset,
+        fireEvent.click(screen.getByRole('button', { name: /keep original/i }))
+        await waitFor(() => expect(screen.getByRole('img', { name: 'Existing Pin' })).toHaveAttribute('src', 'https://example.com/existing-medium.webp'))
+      } finally {
+        view.unmount()
+      }
     })
   })
 
-  await waitFor(() => expect(screen.getByRole('button', { name: /second draft/i })).toHaveAttribute('aria-pressed', 'true'))
-  fireEvent.click(screen.getByRole('button', { name: /continue/i }))
-  expect(await screen.findByRole('textbox', { name: /title/i })).toHaveValue('Second draft')
-  expect(screen.queryByDisplayValue('Late first-draft receipt')).not.toBeInTheDocument()
-})
-
-test('flushes unsaved metadata when browser Back closes Studio', async () => {
-  const onClose = jest.fn()
-  render(
-    <ShadowPinCreatorStudio
-      open
-      initialCategoryId="category-1"
-      initialMediaUrl="https://example.com/back-safe.jpg"
-      initialTitle="Back-safe draft"
-      onClose={onClose}
-      onPublished={jest.fn()}
-    />
-  )
-
-  await waitFor(() => expect(screen.getByLabelText(/public media url/i)).toHaveValue('https://example.com/back-safe.jpg'))
-  fireEvent.popState(window)
-
-  expect(mockCreateCreatorDraft).toHaveBeenCalledWith(
-    expect.objectContaining({ title: 'Back-safe draft' }),
-    null,
-    expect.any(String)
-  )
-  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
-})
-
-test('keeps the dirty local retry snapshot and closes when Back cannot reach the server', async () => {
-  const onClose = jest.fn()
-  mockCreateCreatorDraft.mockRejectedValue(new Error('offline'))
-  render(
-    <ShadowPinCreatorStudio
-      open
-      initialCategoryId="category-1"
-      initialMediaUrl="https://example.com/offline.jpg"
-      initialTitle="Offline-safe draft"
-      onClose={onClose}
-      onPublished={jest.fn()}
-    />
-  )
-
-  await waitFor(() => expect(screen.getByLabelText(/public media url/i)).toHaveValue('https://example.com/offline.jpg'))
-  fireEvent.popState(window)
-
-  await waitFor(() => expect(mockSaveCreatorLocalDraft).toHaveBeenCalledWith(
-    'user-1',
-    expect.objectContaining({
-      values: expect.objectContaining({ title: 'Offline-safe draft' }),
+  test('discovers and shows a preview automatically for a non-direct media URL', async () => {
+    mockFetchLinkPreview.mockResolvedValue({
+      image: 'https://preview.example/social-card.webp',
+      mediaType: 'video',
+      provider: 'instagram',
     })
-  ))
-  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+
+    render(
+      <ShadowPinCreatorStudio
+        open
+        initialMediaUrl="https://www.instagram.com/reel/example/"
+        initialTitle="Social video"
+        onClose={jest.fn()}
+        onPublished={jest.fn()}
+      />
+    )
+
+    expect(await screen.findByText('Finding the media preview…')).toBeInTheDocument()
+    await waitFor(() => expect(mockFetchLinkPreview).toHaveBeenCalledWith('https://www.instagram.com/reel/example/'))
+    expect(await screen.findByRole('img', { name: 'Social video' })).toHaveAttribute(
+      'src',
+      'https://preview.example/social-card.webp'
+    )
+  })
+})
+
+describe('posting', () => {
+  test('one deliberate Post uploads, publishes, and routes to the canonical Pin', async () => {
+    const onClose = jest.fn()
+    const onPublished = jest.fn()
+    render(<ShadowPinCreatorStudio open {...sharePrefill} onClose={onClose} onPublished={onPublished} />)
+
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(screen.getByText(/visible in ShadowPin and may notify members/i)).toBeInTheDocument()
+    await act(async () => {
+      fireEvent.click(postButton())
+    })
+
+    await waitFor(() => expect(onPublished).toHaveBeenCalledWith(publishedImage, expect.anything()))
+    expect(mockCreateCreatorDraft).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'A new Pin', categoryId: 'category-1' }),
+      null,
+      expect.any(String)
+    )
+    expect(mockUpdateCreatorDraft).not.toHaveBeenCalled()
+    expect(mockStageCreatorDraftMedia).toHaveBeenCalledTimes(1)
+    expect(mockPublishCreatorDraft).toHaveBeenCalledTimes(1)
+    expect(mockPublishCreatorDraft).toHaveBeenCalledWith(expect.objectContaining({ id: 'draft-1', revision: 2 }), readyAsset)
+    expect(mockDeleteCreatorDraft).not.toHaveBeenCalled()
+    expect(mockClearCreatorLocalDraft).toHaveBeenCalledWith('user-1')
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  test('a second tap while the first Post is in flight cannot start another upload', async () => {
+    let resolveCreate!: (bundle: ShadowPinCreatorDraftBundle) => void
+    mockCreateCreatorDraft.mockReturnValue(new Promise<ShadowPinCreatorDraftBundle>(resolve => { resolveCreate = resolve }))
+    const onPublished = jest.fn()
+    render(<ShadowPinCreatorStudio open {...sharePrefill} onClose={jest.fn()} onPublished={onPublished} />)
+
+    const button = postButton()
+    await act(async () => {
+      fireEvent.click(button)
+      fireEvent.click(button)
+    })
+    expect(button).toBeDisabled()
+    expect(titleField()).toBeDisabled()
+
+    await act(async () => {
+      resolveCreate({ draft: draft(1, 'editing'), asset: null })
+    })
+    await waitFor(() => expect(onPublished).toHaveBeenCalledTimes(1))
+    expect(mockCreateCreatorDraft).toHaveBeenCalledTimes(1)
+    expect(mockStageCreatorDraftMedia).toHaveBeenCalledTimes(1)
+    expect(mockPublishCreatorDraft).toHaveBeenCalledTimes(1)
+  })
+
+  test('reports video preparation honestly and never claims it is posted while it encodes', async () => {
+    const processingAsset: ShadowPinCreatorAsset = {
+      ...readyAsset,
+      assetKind: 'video',
+      provider: 'bunny_stream',
+      state: 'processing',
+      mimeType: 'video/mp4',
+      previewUrl: null,
+      providerAssetId: 'bunny-video-1',
+    }
+    const videoDraft = (revision: number) => draft(revision, 'processing', { sourceKind: 'video_upload', title: 'Encoding video' })
+    mockCreateCreatorDraft.mockResolvedValue({ draft: videoDraft(1), asset: null })
+    mockStageCreatorDraftMedia.mockResolvedValue({ draft: videoDraft(2), asset: processingAsset })
+    mockSyncCreatorDraftStatus.mockResolvedValue({ draft: videoDraft(2), asset: processingAsset })
+    const onPublished = jest.fn()
+
+    await withObjectUrls(async () => {
+      const view = render(
+        <ShadowPinCreatorStudio open initialCategoryId="category-1" onClose={jest.fn()} onPublished={onPublished} />
+      )
+      try {
+        fireEvent.change(fileInput(), { target: { files: [new File(['video'], 'clip.mp4', { type: 'video/mp4' })] } })
+        fireEvent.change(titleField(), { target: { value: 'Encoding video' } })
+        await waitFor(() => expect(screen.getByTestId('create-pin-readiness')).toHaveTextContent('Ready to post'))
+        await act(async () => {
+          fireEvent.click(postButton())
+        })
+
+        const status = await screen.findByTestId('create-pin-status')
+        await waitFor(() => expect(status).toHaveTextContent('Preparing your video'))
+        expect(status).toHaveTextContent('Keep this screen open')
+        await waitFor(() => expect(mockSyncCreatorDraftStatus).toHaveBeenCalled())
+        expect(screen.queryByText(/^Posted$/)).not.toBeInTheDocument()
+        expect(mockPublishCreatorDraft).not.toHaveBeenCalled()
+        expect(onPublished).not.toHaveBeenCalled()
+      } finally {
+        view.unmount()
+      }
+    })
+  })
+
+  test('saving an edit keeps the live media and publishes the same session', async () => {
+    const copyAsset = { ...readyAsset, id: 'asset-copy' }
+    const editDraft = draft(1, 'publish_ready', {
+      targetImageId: 'pin-to-replace',
+      activeAssetId: 'asset-copy',
+      sourceKind: 'image_upload',
+      title: 'Existing Pin',
+    })
+    mockCreateCreatorDraft.mockResolvedValue({ draft: editDraft, asset: copyAsset })
+    const onPublished = jest.fn()
+    render(<ShadowPinCreatorStudio open targetImage={targetImage} onClose={jest.fn()} onPublished={onPublished} />)
+
+    expect(screen.getByText(/members are not notified again/i)).toBeInTheDocument()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
+    })
+
+    await waitFor(() => expect(onPublished).toHaveBeenCalledWith(publishedImage, expect.anything()))
+    expect(mockCreateCreatorDraft).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Existing Pin', keepExistingMedia: true }),
+      'pin-to-replace',
+      expect.any(String)
+    )
+    expect(mockStageCreatorDraftMedia).not.toHaveBeenCalled()
+    expect(mockPublishCreatorDraft).toHaveBeenCalledWith(editDraft, copyAsset)
+    expect(mockDeleteCreatorDraft).not.toHaveBeenCalled()
+  })
+})
+
+describe('failure, cancel, and start over', () => {
+  test('Try again keeps the selected media and details but uploads on a fresh server session', async () => {
+    mockCreateCreatorDraft
+      .mockResolvedValueOnce({ draft: draft(1, 'editing'), asset: null })
+      .mockResolvedValueOnce({ draft: draft(1, 'editing', { id: 'draft-2' }), asset: null })
+    const secondAsset = { ...readyAsset, id: 'asset-2', draftId: 'draft-2' }
+    mockStageCreatorDraftMedia
+      .mockRejectedValueOnce(new Error('Network down'))
+      .mockResolvedValueOnce({ draft: draft(2, 'publish_ready', { id: 'draft-2', activeAssetId: 'asset-2' }), asset: secondAsset })
+    const onPublished = jest.fn()
+    render(<ShadowPinCreatorStudio open {...sharePrefill} onClose={jest.fn()} onPublished={onPublished} />)
+
+    await act(async () => {
+      fireEvent.click(postButton())
+    })
+    const failure = await screen.findByTestId('create-pin-failure')
+    expect(failure).toHaveTextContent('Your Pin was not posted')
+    expect(failure).toHaveTextContent('Network down')
+    expect(linkField()).toHaveValue('https://example.com/pin.jpg')
+    expect(mockPublishCreatorDraft).not.toHaveBeenCalled()
+
+    await act(async () => {
+      fireEvent.click(within(failure).getByRole('button', { name: /try again/i }))
+    })
+
+    await waitFor(() => expect(onPublished).toHaveBeenCalledWith(publishedImage, expect.anything()))
+    expect(mockCreateCreatorDraft).toHaveBeenCalledTimes(2)
+    expect(mockCreateCreatorDraft.mock.calls[0][2]).not.toBe(mockCreateCreatorDraft.mock.calls[1][2])
+    expect(mockDeleteCreatorDraft).toHaveBeenCalledTimes(1)
+    expect(mockDeleteCreatorDraft).toHaveBeenCalledWith(expect.objectContaining({ id: 'draft-1' }), null)
+    expect(mockPublishCreatorDraft).toHaveBeenCalledTimes(1)
+    expect(mockPublishCreatorDraft).toHaveBeenCalledWith(expect.objectContaining({ id: 'draft-2' }), secondAsset)
+  })
+
+  test('Start over hands the failed upload back and returns to the original prefill', async () => {
+    mockUpdateCreatorDraft.mockResolvedValue({ draft: draft(1, 'editing', { title: 'Edited before failing' }), asset: null })
+    mockStageCreatorDraftMedia.mockRejectedValue(new Error('Network down'))
+    const onClose = jest.fn()
+    render(<ShadowPinCreatorStudio open {...sharePrefill} onClose={onClose} onPublished={jest.fn()} />)
+
+    fireEvent.change(titleField(), { target: { value: 'Edited before failing' } })
+    await act(async () => {
+      fireEvent.click(postButton())
+    })
+    const failure = await screen.findByTestId('create-pin-failure')
+    fireEvent.click(within(failure).getByRole('button', { name: /start over/i }))
+    await act(async () => {
+      fireEvent.click(confirmSheet().getByRole('button', { name: /start over/i }))
+    })
+
+    await waitFor(() => expect(mockDeleteCreatorDraft).toHaveBeenCalledWith(expect.objectContaining({ id: 'draft-1' }), null))
+    expect(titleField()).toHaveValue('A new Pin')
+    expect(titleField()).toBeEnabled()
+    expect(screen.queryByTestId('create-pin-failure')).not.toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  test('cancelling mid-upload aborts it and a late server response is cleaned up, not published', async () => {
+    const staging = deferStage()
+    const onClose = jest.fn()
+    const onPublished = jest.fn()
+    render(<ShadowPinCreatorStudio open {...sharePrefill} onClose={onClose} onPublished={onPublished} />)
+
+    await act(async () => {
+      fireEvent.click(postButton())
+    })
+    await waitFor(() => expect(mockStageCreatorDraftMedia).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(confirmSheet().getByRole('heading')).toHaveTextContent('Discard this Pin?')
+    await act(async () => {
+      fireEvent.click(confirmSheet().getByRole('button', { name: 'Discard' }))
+    })
+
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(staging.signal?.aborted).toBe(true)
+    expect(mockDeleteCreatorDraft).not.toHaveBeenCalled()
+
+    await act(async () => {
+      staging.resolve({ draft: draft(2, 'publish_ready'), asset: readyAsset })
+    })
+
+    await waitFor(() => expect(mockDeleteCreatorDraft).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'draft-1', revision: 2 }),
+      readyAsset
+    ))
+    expect(mockPublishCreatorDraft).not.toHaveBeenCalled()
+    expect(onPublished).not.toHaveBeenCalled()
+  })
+
+  test('unmounting mid-upload fences the session and hands the late upload back', async () => {
+    const staging = deferStage()
+    const onPublished = jest.fn()
+    const view = render(<ShadowPinCreatorStudio open {...sharePrefill} onClose={jest.fn()} onPublished={onPublished} />)
+
+    await act(async () => {
+      fireEvent.click(postButton())
+    })
+    await waitFor(() => expect(mockStageCreatorDraftMedia).toHaveBeenCalledTimes(1))
+    view.unmount()
+    expect(staging.signal?.aborted).toBe(true)
+
+    await act(async () => {
+      staging.resolve({ draft: draft(2, 'publish_ready'), asset: readyAsset })
+    })
+
+    await waitFor(() => expect(mockDeleteCreatorDraft).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'draft-1', revision: 2 }),
+      readyAsset
+    ))
+    expect(mockPublishCreatorDraft).not.toHaveBeenCalled()
+    expect(onPublished).not.toHaveBeenCalled()
+  })
+
+  test('a late response from a stopped upload cannot cross into the next attempt', async () => {
+    const staging = deferStage()
+    const secondAsset = { ...readyAsset, id: 'asset-2', draftId: 'draft-2' }
+    mockStageCreatorDraftMedia.mockResolvedValueOnce({
+      draft: draft(2, 'publish_ready', { id: 'draft-2', activeAssetId: 'asset-2' }),
+      asset: secondAsset,
+    })
+    mockCreateCreatorDraft
+      .mockResolvedValueOnce({ draft: draft(1, 'editing'), asset: null })
+      .mockResolvedValueOnce({ draft: draft(1, 'editing', { id: 'draft-2' }), asset: null })
+    const onPublished = jest.fn()
+    render(<ShadowPinCreatorStudio open {...sharePrefill} onClose={jest.fn()} onPublished={onPublished} />)
+
+    await act(async () => {
+      fireEvent.click(postButton())
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop' }))
+    expect(staging.signal?.aborted).toBe(true)
+    expect(linkField()).toHaveValue('https://example.com/pin.jpg')
+    expect(titleField()).toBeEnabled()
+
+    await act(async () => {
+      fireEvent.click(postButton())
+    })
+    expect(mockCreateCreatorDraft).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      staging.resolve({ draft: draft(2, 'publish_ready'), asset: readyAsset })
+    })
+
+    await waitFor(() => expect(onPublished).toHaveBeenCalledWith(publishedImage, expect.anything()))
+    expect(mockPublishCreatorDraft).toHaveBeenCalledTimes(1)
+    expect(mockPublishCreatorDraft).toHaveBeenCalledWith(expect.objectContaining({ id: 'draft-2' }), secondAsset)
+    expect(mockDeleteCreatorDraft).toHaveBeenCalledTimes(1)
+    expect(mockDeleteCreatorDraft).toHaveBeenCalledWith(expect.objectContaining({ id: 'draft-1', revision: 2 }), readyAsset)
+  })
+
+  test('discarding a failed edit abandons only the session and never offers the live media for cleanup', async () => {
+    const copyAsset = { ...readyAsset, id: 'asset-copy' }
+    mockCreateCreatorDraft.mockResolvedValue({
+      draft: draft(1, 'publish_ready', {
+        targetImageId: 'pin-to-replace',
+        activeAssetId: 'asset-copy',
+        sourceKind: 'image_upload',
+        title: 'Existing Pin',
+      }),
+      asset: copyAsset,
+    })
+    mockUpdateCreatorDraft.mockRejectedValue(new Error('offline'))
+    const onClose = jest.fn()
+    render(<ShadowPinCreatorStudio open targetImage={targetImage} onClose={onClose} onPublished={jest.fn()} />)
+
+    fireEvent.change(titleField(), { target: { value: 'Renamed Pin' } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
+    })
+    expect(await screen.findByTestId('create-pin-failure')).toHaveTextContent('Your changes were not saved')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(confirmSheet().getByText('Your Pin stays exactly as it is.')).toBeInTheDocument()
+    await act(async () => {
+      fireEvent.click(confirmSheet().getByRole('button', { name: 'Discard' }))
+    })
+
+    await waitFor(() => expect(mockDeleteCreatorDraft).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'draft-1', activeAssetId: null }),
+      null
+    ))
+    expect(mockPublishCreatorDraft).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('uncertain publication', () => {
+  test('retrying a failed publish reuses the same session and receipt instead of uploading again', async () => {
+    mockPublishCreatorDraft.mockRejectedValueOnce(new Error('Request timed out'))
+    mockListCreatorDrafts.mockResolvedValue([{ draft: draft(2, 'publish_ready'), asset: readyAsset }])
+    const onPublished = jest.fn()
+    render(<ShadowPinCreatorStudio open {...sharePrefill} onClose={jest.fn()} onPublished={onPublished} />)
+
+    await act(async () => {
+      fireEvent.click(postButton())
+    })
+    const failure = await screen.findByTestId('create-pin-failure')
+    expect(failure).toHaveTextContent('Request timed out')
+    // The publish call was made, so the first thing shown must not claim that
+    // nothing was posted.
+    expect(failure).toHaveTextContent('We could not confirm your Pin was posted')
+    expect(failure).toHaveTextContent('It may have gone through')
+    expect(failure).toHaveTextContent('will not be posted twice')
+    expect(failure).not.toHaveTextContent(/was not posted|nothing (has been|is) posted/i)
+    await act(async () => {
+      fireEvent.click(within(failure).getByRole('button', { name: /try again/i }))
+    })
+
+    await waitFor(() => expect(onPublished).toHaveBeenCalledWith(publishedImage, expect.anything()))
+    expect(mockCreateCreatorDraft).toHaveBeenCalledTimes(1)
+    expect(mockStageCreatorDraftMedia).toHaveBeenCalledTimes(1)
+    expect(mockPublishCreatorDraft).toHaveBeenCalledTimes(2)
+    for (const call of mockPublishCreatorDraft.mock.calls) {
+      expect(call[0]).toEqual(expect.objectContaining({ id: 'draft-1', publishIdempotencyKey: 'publish-1' }))
+    }
+    expect(mockDeleteCreatorDraft).not.toHaveBeenCalled()
+  })
+
+  test('a Pin that did post is opened, never discarded, when the response was lost', async () => {
+    mockPublishCreatorDraft.mockRejectedValueOnce(new Error('Request timed out'))
+    mockListCreatorDrafts.mockResolvedValue([
+      { draft: draft(4, 'published', { publishedImageId: 'pin-1' }), asset: readyAsset },
+    ])
+    const onClose = jest.fn()
+    const onPublished = jest.fn()
+    render(<ShadowPinCreatorStudio open {...sharePrefill} onClose={onClose} onPublished={onPublished} />)
+
+    await act(async () => {
+      fireEvent.click(postButton())
+    })
+    const failure = await screen.findByTestId('create-pin-failure')
+    expect(failure).toHaveTextContent('We could not confirm your Pin was posted')
+    expect(failure).not.toHaveTextContent(/was not posted/i)
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    const sheet = screen.getByTestId('create-pin-confirm')
+    expect(sheet).toHaveTextContent('Close this Pin?')
+    expect(sheet).toHaveTextContent('We could not confirm whether this Pin was posted, so we will check first.')
+    expect(sheet).not.toHaveTextContent(/nothing has been posted|discard this pin/i)
+    expect(confirmSheet().queryByRole('button', { name: 'Discard' })).not.toBeInTheDocument()
+    await act(async () => {
+      fireEvent.click(confirmSheet().getByRole('button', { name: 'Check and close' }))
+    })
+
+    await waitFor(() => expect(onPublished).toHaveBeenCalledWith(publishedImage, expect.anything()))
+    expect(mockListCreatorDrafts).toHaveBeenCalledTimes(1)
+    expect(mockDeleteCreatorDraft).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  test('nothing is deleted while the publish outcome cannot be confirmed', async () => {
+    mockPublishCreatorDraft.mockRejectedValue(new Error('Request timed out'))
+    mockListCreatorDrafts.mockRejectedValue(new Error('offline'))
+    const onClose = jest.fn()
+    render(<ShadowPinCreatorStudio open {...sharePrefill} onClose={onClose} onPublished={jest.fn()} />)
+
+    await act(async () => {
+      fireEvent.click(postButton())
+    })
+    await screen.findByTestId('create-pin-failure')
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await act(async () => {
+      fireEvent.click(confirmSheet().getByRole('button', { name: 'Check and close' }))
+    })
+
+    expect(await screen.findByTestId('create-pin-notice')).toHaveTextContent('could not confirm whether your last attempt was posted')
+    expect(onClose).not.toHaveBeenCalled()
+    expect(mockDeleteCreatorDraft).not.toHaveBeenCalled()
+
+    await act(async () => {
+      fireEvent.click(within(screen.getByTestId('creator-studio-footer')).getByRole('button', { name: 'Close' }))
+    })
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(mockDeleteCreatorDraft).not.toHaveBeenCalled()
+  })
+
+  test('a lost response while saving an edit is unconfirmed, and Start over checks before clearing', async () => {
+    const copyAsset = { ...readyAsset, id: 'asset-copy' }
+    const editDraft = draft(1, 'publish_ready', {
+      targetImageId: 'pin-to-replace',
+      activeAssetId: 'asset-copy',
+      sourceKind: 'image_upload',
+      title: 'Existing Pin',
+    })
+    mockCreateCreatorDraft.mockResolvedValue({ draft: editDraft, asset: copyAsset })
+    mockPublishCreatorDraft.mockRejectedValueOnce(new Error('Request timed out'))
+    mockListCreatorDrafts.mockResolvedValue([
+      { draft: { ...editDraft, state: 'published', publishedImageId: 'pin-to-replace' }, asset: copyAsset },
+    ])
+    const onClose = jest.fn()
+    const onPublished = jest.fn()
+    render(<ShadowPinCreatorStudio open targetImage={targetImage} onClose={onClose} onPublished={onPublished} />)
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
+    })
+    const failure = await screen.findByTestId('create-pin-failure')
+    expect(failure).toHaveTextContent('We could not confirm your changes were saved')
+    expect(failure).toHaveTextContent('They may have gone through')
+    expect(failure).not.toHaveTextContent(/were not saved/i)
+
+    fireEvent.click(within(failure).getByRole('button', { name: /start over/i }))
+    const sheet = screen.getByTestId('create-pin-confirm')
+    expect(sheet).toHaveTextContent('We could not confirm whether your changes were saved, so we will check first.')
+    expect(sheet).not.toHaveTextContent(/stays exactly as it is|this clears the media/i)
+    await act(async () => {
+      fireEvent.click(confirmSheet().getByRole('button', { name: 'Check and start over' }))
+    })
+
+    await waitFor(() => expect(onPublished).toHaveBeenCalledWith(publishedImage, expect.anything()))
+    expect(mockDeleteCreatorDraft).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  test('Back cannot abandon a Pin while its publication is in flight', async () => {
+    let resolvePublish!: (value: unknown) => void
+    mockPublishCreatorDraft.mockReturnValue(new Promise(resolve => { resolvePublish = resolve }))
+    const onClose = jest.fn()
+    const onPublished = jest.fn()
+    render(<ShadowPinCreatorStudio open {...sharePrefill} onClose={onClose} onPublished={onPublished} />)
+
+    await act(async () => {
+      fireEvent.click(postButton())
+    })
+    await waitFor(() => expect(screen.getByTestId('create-pin-status')).toHaveTextContent('Posting'))
+    fireEvent.popState(window)
+
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('create-pin-confirm')).not.toBeInTheDocument()
+    expect(enterCreatorStudioHistory).toHaveBeenCalledTimes(2)
+    expect(mockDeleteCreatorDraft).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolvePublish({
+        draft: { ...draft(4, 'published'), publishedImageId: 'pin-1' },
+        image: publishedImage,
+        wasAlreadyPublished: false,
+      })
+    })
+    await waitFor(() => expect(onPublished).toHaveBeenCalledWith(publishedImage, expect.anything()))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(mockDeleteCreatorDraft).not.toHaveBeenCalled()
+  })
+})
+
+describe('closing', () => {
+  test('Back closes an untouched composer directly and leaves nothing on the server', async () => {
+    const onClose = jest.fn()
+    render(<ShadowPinCreatorStudio open {...sharePrefill} onClose={onClose} onPublished={jest.fn()} />)
+
+    fireEvent.popState(window)
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+    expect(mockCreateCreatorDraft).not.toHaveBeenCalled()
+    expect(mockDeleteCreatorDraft).not.toHaveBeenCalled()
+    expect(mockSaveCreatorLocalDraft).not.toHaveBeenCalled()
+  })
+
+  test('Back with unposted work asks first and Keep editing preserves it', () => {
+    const onClose = jest.fn()
+    render(<ShadowPinCreatorStudio open {...sharePrefill} onClose={onClose} onPublished={jest.fn()} />)
+
+    fireEvent.change(titleField(), { target: { value: 'Worth keeping' } })
+    fireEvent.popState(window)
+
+    expect(onClose).not.toHaveBeenCalled()
+    expect(enterCreatorStudioHistory).toHaveBeenCalledTimes(2)
+    fireEvent.click(confirmSheet().getByRole('button', { name: /keep editing/i }))
+
+    expect(screen.queryByTestId('create-pin-confirm')).not.toBeInTheDocument()
+    expect(titleField()).toHaveValue('Worth keeping')
+    expect(onClose).not.toHaveBeenCalled()
+  })
 })
