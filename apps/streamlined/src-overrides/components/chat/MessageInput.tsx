@@ -11,7 +11,7 @@ import { uploadVoiceMessage, uploadChatFileAsset, uploadChatImageAsset, removeUn
 import type { EmojiClickData } from '../../../../../src/types'
 import { RecordingIndicator } from '../../../../../src/components/ui/RecordingIndicator'
 import { useDraft } from '../../../../../src/hooks/useDraft'
-import { REPLY_DRAFT_NOTICE_TEXT, REPLY_DRAFT_SEND_BLOCKED_TEXT, type ReplyDraftNotice } from '../../../../../src/hooks/useReplyDraft'
+import { REPLY_DRAFT_NOTICE_TEXT, REPLY_DRAFT_SEND_BLOCKED_TEXT, type ReplyDraftNotice } from '../../../../../src/hooks/replyDraftNotice'
 import { useSuggestedReplies, useSuggestionsEnabled } from '../../../../../src/hooks/useSuggestedReplies'
 import type { GifResult } from '../../../../../src/lib/gifs'
 import toast from 'react-hot-toast'
