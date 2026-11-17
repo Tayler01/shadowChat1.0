@@ -456,7 +456,7 @@ export function useMessageFocusGestures(key: string, options: { disabled?: boole
     // and consume any click another browser does emit so it cannot toggle twice.
     consumedClickRef.current = true
     if (focusState?.key === key && focusState.mode !== 'reply') closeMessageFocus('dismiss', key)
-    else openMessageFocus(key, 'trigger')
+    else openMessageFocus(key, 'tap')
   }, [cancelHold, isTrigger, key])
 
   const onContextMenu = useCallback((event: ReactMouseEvent<HTMLElement>) => {

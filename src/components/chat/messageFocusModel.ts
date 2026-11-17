@@ -3,7 +3,7 @@
 // are testable without a browser.
 
 export type MessageFocusMode = 'actions' | 'picker' | 'reply'
-export type MessageFocusSource = 'trigger' | 'hold' | 'contextmenu'
+export type MessageFocusSource = 'trigger' | 'tap' | 'hold' | 'contextmenu'
 export type MessageFocusCloseReason =
   | 'dismiss'
   | 'action'

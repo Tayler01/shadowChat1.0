@@ -177,7 +177,7 @@ export function MessageFocusOverlay({
   const menuRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const firstMenuItemRef = useRef<HTMLButtonElement>(null)
-  const armedRef = useRef(source !== 'hold')
+  const armedRef = useRef(source !== 'hold' && source !== 'tap')
   // Compact fallback: the rail rides at the top of the scrolling menu. Its
   // standalone size is kept so the decision does not depend on where it sits.
   const [compact, setCompact] = useState(false)
@@ -216,6 +216,12 @@ export function MessageFocusOverlay({
     const arm = () => {
       armedRef.current = true
     }
+    // Chromium can retarget the opening tap's compatibility click onto the
+    // newly mounted scrim or an action. Let that same gesture finish first.
+    if (source === 'tap') {
+      const timer = window.setTimeout(arm, HOLD_RELEASE_SETTLE_MS)
+      return () => window.clearTimeout(timer)
+    }
     const handleRelease = () => {
       if (settleTimer === null) settleTimer = window.setTimeout(arm, HOLD_RELEASE_SETTLE_MS)
     }
@@ -227,7 +233,7 @@ export function MessageFocusOverlay({
       window.clearTimeout(fallbackTimer)
       if (settleTimer !== null) window.clearTimeout(settleTimer)
     }
-  }, [])
+  }, [source])
 
   const applyLayout = useCallback(() => {
     const layer = layerRef.current

@@ -19,7 +19,7 @@ it('opens on the first dots hold and consumes its release click instead of closi
 it('opens a quick touch even when WebKit emits no compatibility click, without double toggling elsewhere', async () => {
   render(<Example />);const trigger=screen.getByRole('button',{name:'Message actions'})
   pointer(trigger,'pointerdown');pointer(trigger,'pointerup');await tick(1)
-  expect(getMessageFocusState()).toMatchObject({mode:'actions',source:'trigger'})
+  expect(getMessageFocusState()).toMatchObject({mode:'actions',source:'tap'})
   fireEvent.click(trigger,{detail:1})
   expect(trigger).toHaveAttribute('aria-expanded','true');expect(clipboardWrite).not.toHaveBeenCalled()
 })
