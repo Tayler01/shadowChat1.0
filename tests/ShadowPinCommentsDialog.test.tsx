@@ -206,7 +206,7 @@ test('a reply quote takes scroll ownership before focusing its loaded parent', a
   expect(focus).toHaveBeenCalledWith({ preventScroll: true })
   expect(events.indexOf('take-control')).toBeGreaterThanOrEqual(0)
   expect(events.indexOf('take-control')).toBeLessThan(events.indexOf('focus-parent'))
-  expect(events.at(-1)).toBe('capture-parent-anchor')
+  expect(events[events.length - 1]).toBe('capture-parent-anchor')
 
   // A parent that is not on the loaded page is never guessed at.
   const orphanArticle = screen.getByText('Reply to an older page').closest('article')!
