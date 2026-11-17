@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { HTMLAttributes, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode, TouchEvent as ReactTouchEvent } from 'react'
+import type { CSSProperties, HTMLAttributes, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode, TouchEvent as ReactTouchEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { LucideIcon } from 'lucide-react'
 import { Heart, Maximize2, Share2 } from 'lucide-react'
@@ -39,6 +39,41 @@ const SELECT_RADIUS_PX = 48
 const SAFE_MARGIN_PX = 18
 const ICON_RADIUS_PX = 28
 const ACTION_ARC_RADIUS_PX = 104
+// Match ShadowPin's staggered orbit reveal without importing its feature runtime.
+const ACTION_REVEAL_STAGGER_MS = 82
+const ACTION_REVEAL_SETTLE_MS = 190
+
+const getActionRevealMotion = (actions: ChatImageActionConfig[], action: ChatImageActionConfig, index: number, side: ChatImageActionSide) => {
+  const origin = actions.find(candidate => candidate.id === 'share') ?? actions[0] ?? action
+  const originAngle = Math.atan2(origin.y, origin.x) * 180 / Math.PI
+  const direction = side === 'right' ? 1 : -1
+  let finalAngle = Math.atan2(action.y, action.x) * 180 / Math.PI
+  if (direction === 1) {
+    while (finalAngle < originAngle) finalAngle += 360
+  } else {
+    while (finalAngle > originAngle) finalAngle -= 360
+  }
+  const revealOrder = action.id === 'share'
+    ? Math.max(0, actions.length - 1)
+    : Math.max(0, actions.length - 1 - index)
+  const delayMs = revealOrder * ACTION_REVEAL_STAGGER_MS
+  const totalMs = Math.max(0, actions.length - 1) * ACTION_REVEAL_STAGGER_MS + ACTION_REVEAL_SETTLE_MS
+  const durationMs = Math.max(ACTION_REVEAL_SETTLE_MS, totalMs - delayMs)
+  return {
+    revealOrder,
+    totalMs,
+    style: {
+      '--shadow-pin-radial-from-angle': `${originAngle.toFixed(2)}deg`,
+      '--shadow-pin-radial-to-angle': `${finalAngle.toFixed(2)}deg`,
+      '--shadow-pin-radial-counter-from-angle': `${(-originAngle).toFixed(2)}deg`,
+      '--shadow-pin-radial-counter-to-angle': `${(-finalAngle).toFixed(2)}deg`,
+      '--shadow-pin-radial-radius': `${Math.hypot(action.x, action.y).toFixed(2)}px`,
+      '--shadow-pin-radial-delay': `${delayMs}ms`,
+      '--shadow-pin-radial-duration': `${durationMs}ms`,
+      '--shadow-pin-radial-wash-duration': `${Math.min(230, durationMs)}ms`,
+    } as CSSProperties,
+  }
+}
 
 const mirrorAction = (action: ChatImageActionConfig): ChatImageActionConfig => ({
   ...action,
@@ -137,6 +172,7 @@ function ChatImageRadialMenu({
   selected,
   hearted,
   actions,
+  controlSide,
 }: {
   open: boolean
   originX: number
@@ -144,19 +180,33 @@ function ChatImageRadialMenu({
   selected: ChatImageQuickAction | null
   hearted?: boolean
   actions: ChatImageActionConfig[]
+  controlSide: ChatImageActionSide
 }) {
   if (!open || typeof document === 'undefined') return null
 
+  const origin = actions.find(action => action.id === 'share') ?? actions[0]
+  const actionMotions = actions.map((action, index) => ({ action, motion: getActionRevealMotion(actions, action, index, controlSide) }))
+
   return createPortal(
-    <div className="shadow-pin-radial-layer" data-testid="chat-image-radial-layer" aria-hidden="true">
+    <div className="shadow-pin-radial-layer chat-image-radial-layer" data-testid="chat-image-radial-layer" aria-hidden="true">
       <div
-        className="shadow-pin-radial-menu"
-        style={{ left: originX, top: originY }}
+        className="shadow-pin-radial-menu shadow-pin-radial-menu--spin-reveal"
+        style={{ left: originX, top: originY, '--shadow-pin-radial-total-duration': `${actionMotions[0]?.motion.totalMs ?? 0}ms` } as CSSProperties}
         data-testid="chat-image-radial-menu"
         data-selected-action={selected ?? ''}
+        data-reveal-origin={origin?.id}
+        data-control-side={controlSide}
       >
         <span className="shadow-pin-radial-thumb-dot" />
-        {actions.map(action => {
+        {origin && <span className="shadow-pin-radial-origin-aperture" style={{ left: origin.x, top: origin.y }} />}
+        {origin && actionMotions.map(({ action, motion }) => (
+          <span
+            key={`wash-${action.id}`}
+            className="shadow-pin-radial-origin-wash"
+            style={{ ...motion.style, left: origin.x, top: origin.y }}
+          />
+        ))}
+        {actionMotions.map(({ action, motion }) => {
           const Icon = action.icon
           const isSelected = selected === action.id
           const label = action.id === 'heart' && hearted ? 'Unlike image' : action.label
@@ -164,16 +214,21 @@ function ChatImageRadialMenu({
           return (
             <span
               key={action.id}
-              className={cn('shadow-pin-radial-action', isSelected && 'shadow-pin-radial-action--selected')}
-              style={{
-                left: `${action.x}px`,
-                top: `${action.y}px`,
-              }}
-              data-testid={`chat-image-radial-action-${action.id}`}
-              data-action={action.id}
+              className="shadow-pin-radial-orbit"
+              style={motion.style}
+              data-radial-orbit={action.id}
+              data-reveal-order={motion.revealOrder}
             >
-              <Icon className={cn('h-5 w-5', action.id === 'heart' && hearted && 'fill-current')} />
-              <span className="sr-only">{label}</span>
+              <span className="shadow-pin-radial-counter-spin">
+                <span
+                  className={cn('shadow-pin-radial-action', isSelected && 'shadow-pin-radial-action--selected')}
+                  data-testid={`chat-image-radial-action-${action.id}`}
+                  data-action={action.id}
+                >
+                  <Icon className={cn('h-5 w-5', action.id === 'heart' && hearted && 'fill-current')} />
+                  <span className="sr-only">{label}</span>
+                </span>
+              </span>
             </span>
           )
         })}
@@ -247,6 +302,7 @@ export function ChatImageRadialHeart({
     originX: 0,
     originY: 0,
     selected: null as ChatImageQuickAction | null,
+    controlSide: getActionSideForTilt(tiltSide),
     actions: [] as ChatImageActionConfig[],
   })
   const [feedback, setFeedback] = useState<{ key: number; action: ChatImageQuickAction } | null>(null)
@@ -555,7 +611,8 @@ export function ChatImageRadialHeart({
     startClientY: number,
     captureTarget: HTMLSpanElement | null
   ) => {
-    const actions = CHAT_IMAGE_ACTIONS[getActionSideForTilt(tiltSide)]
+    const controlSide = getActionSideForTilt(tiltSide)
+    const actions = CHAT_IMAGE_ACTIONS[controlSide]
     const menuOrigin = getMenuOrigin(startClientX, startClientY, actions)
 
     if (unlockGestureScrollRef.current) closeRadial()
@@ -584,6 +641,7 @@ export function ChatImageRadialHeart({
           originX: menuOrigin.x,
           originY: menuOrigin.y,
           selected: null,
+          controlSide,
           actions,
         })
       }, LONG_PRESS_MS),
@@ -734,6 +792,7 @@ export function ChatImageRadialHeart({
         selected={radialState.selected}
         hearted={hearted}
         actions={radialState.actions}
+        controlSide={radialState.controlSide}
       />
     </span>
   )

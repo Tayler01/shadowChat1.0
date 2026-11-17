@@ -1,5 +1,14 @@
 # Full Codebase Audit Next Steps - 2026-06-01
 
+## November 16 Codex Build36 chat-repair candidate
+
+Tayler canceled the planned Fable schedule before an automation was created and explicitly authorized Codex to repair all four Build35phone findings now and deliver a verified TestFlight update. Fable remains paused for the separate Hype redesign; all other redesign groups stay paused. Codex helpers are scoped to radial implementation, read-only code review and local release/QA helper preparation.
+
+Implemented candidate: distinguish pending initial positioning from persistent saved/routed/unread markers so older pages remain accessible; preserve the visible row when older pages replace newer rows at the300-row cap; add a small earlier-history/retry control and handle load errors. Dots use controlled hold/contextmenu handling with no native selection/copy, consumed release clicks, touch-safe hover styling and keyboard-aware focus return. Chat-image actions reuse ShadowPin common-origin stagger/orbit/counter-spin motion, existing global keyframes and Comfort reduced/no-motion controls, preserving first hold/ordinarytap/release behavior. Compatible changes are in both editions/shared code. No dependency/schema changes or public rollout.
+
+Meaningful focused tests pass, including six pagination regressions demonstrated failing against original Build35source and new settled-anchor, unread, pending-position, retry, capped-window anchoring, dots gesture/focus and radial geometry tests. Final combined/runtime/release acceptance is pending; device fixes are not physically confirmed until Tayler tests the next build. NextunusedApplebuild36 was read-onlyverified; native candidateorigins use chat-repairs-build36. Selectedresources: existingReact/CSS/Motion/Comfort primitives and workingShadowPin radial; no newregistry/dependency/license import. Evidence: output/release36.
+
+
 ## November 16 message-interaction TestFlight35 delivered
 
 Apple confirmed1.0.1(35) VALID/IN_BETA_TESTING in the existing internal group at2026-11-17T00:28:14Z (November16 Eastern). Native EAS build d619209a-39c6-4c2c-a327-52d78a47b675, Apple build/upload a65b2867-582e-45e6-a291-fb593338c48a; IPA SHA2564ba74d5a3dd785df676a961aaf39f69e13f4b182cfd22c771ac4595d647aff96. Hosted source7f8d6a25; native source93349246. Exact App Store Connect readback confirms existing testers and builds31-34 preserved; public1.0(26) stays READY_FOR_SALE. English What to Test notes saved/read back.

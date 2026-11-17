@@ -7,6 +7,10 @@
   justify-content: center;
   border-radius: 9999px;
   color: var(--text-muted);
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
   transition: color var(--dur-fast, 140ms) ease, opacity var(--dur-fast, 140ms) ease;
 }
 
@@ -20,15 +24,25 @@
   transition: background-color var(--dur-fast, 140ms) ease;
 }
 
-.message-focus-trigger:hover,
 .message-focus-trigger[aria-expanded='true'] {
   color: var(--text-gold, var(--theme-accent-readable));
   opacity: 1;
 }
 
-.message-focus-trigger:hover .message-focus-trigger__dot,
 .message-focus-trigger[aria-expanded='true'] .message-focus-trigger__dot {
   background: var(--theme-surface-hover, rgba(255, 255, 255, 0.06));
+}
+
+/* Touch Safari can retain :hover after dismissal; only actual hover devices
+   use that treatment. Keyboard focus remains provided by :focus-visible. */
+@media (hover: hover) and (pointer: fine) {
+  .message-focus-trigger:hover {
+    color: var(--text-gold, var(--theme-accent-readable));
+    opacity: 1;
+  }
+  .message-focus-trigger:hover .message-focus-trigger__dot {
+    background: var(--theme-surface-hover, rgba(255, 255, 255, 0.06));
+  }
 }
 
 .message-focus-trigger:focus-visible {

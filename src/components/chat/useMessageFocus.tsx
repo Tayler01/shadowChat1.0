@@ -403,8 +403,11 @@ type HoldState = {
 
 // Touch long-hold and desktop right-click on inert bubble content. Images keep
 // their radial gesture: pass disabled for them.
-export function useMessageFocusGestures(key: string, options: { disabled?: boolean } = {}) {
+export function useMessageFocusGestures(key: string, options: { disabled?: boolean; trigger?: boolean } = {}) {
   const disabled = Boolean(options.disabled)
+  const isTrigger = Boolean(options.trigger)
+  const consumedClickRef = useRef(false)
+  const touchPressRef = useRef(false)
   const holdRef = useRef<HoldState | null>(null)
 
   const cancelHold = useCallback(() => {
@@ -416,8 +419,10 @@ export function useMessageFocusGestures(key: string, options: { disabled?: boole
 
   const onPointerDown = useCallback((event: ReactPointerEvent<HTMLElement>) => {
     cancelHold()
+    consumedClickRef.current = false
+    touchPressRef.current = event.pointerType !== 'mouse'
     if (disabled || event.pointerType === 'mouse' || event.isPrimary === false) return
-    if (!canStartMessageFocusGesture(event.target, event.currentTarget)) return
+    if (!isTrigger && !canStartMessageFocusGesture(event.target, event.currentTarget)) return
     const pointerId = event.pointerId
     holdRef.current = {
       pointerId,
@@ -426,11 +431,12 @@ export function useMessageFocusGestures(key: string, options: { disabled?: boole
       timerId: window.setTimeout(() => {
         if (holdRef.current?.pointerId !== pointerId) return
         holdRef.current = null
+        consumedClickRef.current = true
         window.getSelection?.()?.removeAllRanges()
         openMessageFocus(key, 'hold')
       }, HOLD_MS),
     }
-  }, [cancelHold, disabled, key])
+  }, [cancelHold, disabled, isTrigger, key])
 
   const onPointerMove = useCallback((event: ReactPointerEvent<HTMLElement>) => {
     const hold = holdRef.current
@@ -439,13 +445,14 @@ export function useMessageFocusGestures(key: string, options: { disabled?: boole
   }, [cancelHold])
 
   const onContextMenu = useCallback((event: ReactMouseEvent<HTMLElement>) => {
-    if (disabled || !canStartMessageFocusGesture(event.target, event.currentTarget)) return
+    if (disabled || (!isTrigger && !canStartMessageFocusGesture(event.target, event.currentTarget))) return
     // Keep the browser menu for a deliberate text selection.
     const selection = window.getSelection?.()
-    if (selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) return
+    if (!isTrigger && selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) return
     event.preventDefault()
     cancelHold()
-    openMessageFocus(key, 'contextmenu')
+    if (isTrigger && touchPressRef.current) consumedClickRef.current = true
+    openMessageFocus(key, isTrigger && touchPressRef.current ? 'hold' : 'contextmenu')
   }, [cancelHold, disabled, key])
 
   return {
@@ -455,5 +462,12 @@ export function useMessageFocusGestures(key: string, options: { disabled?: boole
     onPointerCancel: cancelHold,
     onPointerLeave: cancelHold,
     onContextMenu,
+    onClickCapture: (event: ReactMouseEvent<HTMLElement>) => {
+      if (!consumedClickRef.current) return
+      consumedClickRef.current = false
+      if (event.detail === 0) return // Keyboard and assistive activation remain usable.
+      event.preventDefault()
+      event.stopPropagation()
+    },
   }
 }

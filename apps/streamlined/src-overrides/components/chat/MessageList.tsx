@@ -209,6 +209,7 @@ export const MessageList: React.FC<MessageListProps> = ({
   const pendingJumpMessageIdRef = useRef<string | null>(null)
   const pendingLoadJumpRef = useRef<string | null>(null)
   const pendingReturnRef = useRef<MessageScrollAnchor | null>(null)
+  const [historyLoadError, setHistoryLoadError] = useState(false)
   const olderLoadInFlightRef = useRef(false)
   const lastHistoryRequestAtRef = useRef(0)
   const historyRetryTimerRef = useRef<number | null>(null)
@@ -468,7 +469,11 @@ export const MessageList: React.FC<MessageListProps> = ({
     onMarkReadToLatest: markGeneralChatRead,
     onFollowingChange: setFollowingLatest,
   })
-  const hasActiveScrollTarget = Boolean(initialMessageId || targetMessageId || firstUnreadMessageId)
+  // A saved anchor and the unread divider remain after positioning has ended.
+  // Only pending positioning owns the viewport; settled readers can page back.
+  const hasActiveScrollTarget = Boolean(targetMessageId || !initialPositionReady || (
+    initialMessageId && deepLinkStatus !== 'settled' && deepLinkStatus !== 'targetUnavailable'
+  ))
 
   const captureVisibleAnchor = useCallback((): VisibleMessageAnchor | null => {
     const container = containerRef.current
@@ -532,7 +537,7 @@ export const MessageList: React.FC<MessageListProps> = ({
   }, [clearWindowModeTimer, firstUnreadMessageId, targetMessageId])
 
   const requestOlderMessages = useCallback((force = false) => {
-    if (hasActiveScrollTarget) return
+    if (hasActiveScrollTarget || (historyLoadError && !force)) return
     if ((!historyLoadArmed && !force) || !historyIntentRef.current) return
     if (loading || loadingMore || olderLoadInFlightRef.current) return
 
@@ -558,6 +563,7 @@ export const MessageList: React.FC<MessageListProps> = ({
     clearHistoryRetry()
     lastHistoryRequestAtRef.current = now
 
+    setHistoryLoadError(false)
     capturePendingAnchor()
     setAutoScroll(false)
     setTemporaryWindowMode('historyPrepend', 600)
@@ -568,12 +574,15 @@ export const MessageList: React.FC<MessageListProps> = ({
     }
 
     olderLoadInFlightRef.current = true
-    void loadOlderMessages().finally(() => {
+    void loadOlderMessages().catch(() => {
+      setHistoryLoadError(true)
+    }).finally(() => {
       olderLoadInFlightRef.current = false
     })
   }, [
     capturePendingAnchor,
     hasMore,
+    historyLoadError,
     historyLoadArmed,
     hasActiveScrollTarget,
     loadOlderMessages,
@@ -629,6 +638,7 @@ export const MessageList: React.FC<MessageListProps> = ({
     deepLinkVerifyAttemptsRef.current = 0
     cursorWindowFetchRef.current = null
     historyIntentRef.current = false
+    setHistoryLoadError(false)
     setHistoryLoadArmed(false)
     setCursorWindowResolving(false)
     setCursorWindowError(false)
@@ -732,7 +742,7 @@ export const MessageList: React.FC<MessageListProps> = ({
       setTemporaryWindowMode('layoutSettling')
       container.scrollTop += delta
     }
-  }, [combinedMessages.length, renderWindowStart, setTemporaryWindowMode])
+  }, [combinedMessages, renderWindowStart, setTemporaryWindowMode])
 
   useEffect(() => {
     const sentinel = topSentinelRef.current
@@ -782,7 +792,7 @@ export const MessageList: React.FC<MessageListProps> = ({
 
     const latestWindowStart = Math.max(0, combinedMessages.length - DEFAULT_RENDER_WINDOW_SIZE)
 
-    if (initialMessageId) {
+    if (initialMessageId && initialTargetJumpDoneRef.current !== initialMessageId) {
       const targetIndex = combinedMessages.findIndex(message => message.id === initialMessageId)
       if (targetIndex >= 0) {
         renderWindowInitializedRef.current = true
@@ -791,7 +801,7 @@ export const MessageList: React.FC<MessageListProps> = ({
       }
     }
 
-    if (firstUnreadMessageId) {
+    if (firstUnreadMessageId && !initialPositionReady) {
       const unreadIndex = combinedMessages.findIndex(message => message.id === firstUnreadMessageId)
       if (unreadIndex >= 0) {
         renderWindowInitializedRef.current = true
@@ -809,7 +819,7 @@ export const MessageList: React.FC<MessageListProps> = ({
     if (autoScroll) {
       setRenderWindowStart(latestWindowStart)
     }
-  }, [autoScroll, combinedMessages, firstUnreadMessageId, initialMessageId])
+  }, [autoScroll, combinedMessages, firstUnreadMessageId, initialMessageId, initialPositionReady])
 
   useLayoutEffect(() => {
     const maxStart = Math.max(0, combinedMessages.length - 1)
@@ -1239,6 +1249,16 @@ export const MessageList: React.FC<MessageListProps> = ({
         className={`mx-auto flex min-h-full w-full max-w-6xl flex-col justify-end ${hideMessageStackForInitialPosition ? 'invisible' : ''}`}
       >
       <div ref={topSentinelRef} aria-hidden="true" className="h-px w-full shrink-0" />
+      {hasOlderMessages && !showInitialLoading && (
+        <div className="py-2 text-center text-xs text-[var(--text-muted)]">
+          {historyLoadError && <p role="status">Couldn’t load earlier messages.</p>}
+          <button type="button" className="min-h-11 rounded-full px-4 underline underline-offset-4"
+            disabled={loading || loadingMore || hasActiveScrollTarget}
+            onClick={() => { historyIntentRef.current = true; requestOlderMessages(true) }}>
+            {historyLoadError ? 'Retry loading earlier messages' : 'Load earlier messages'}
+          </button>
+        </div>
+      )}
 
       {showInitialLoading ? (
         <div className="flex min-h-full items-center justify-center">

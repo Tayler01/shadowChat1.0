@@ -6,9 +6,9 @@ const pointer = (node: Element, type: string, extra: object = {}) => {
   Object.assign(event, { pointerId: 7, pointerType: 'touch', isPrimary: true, button: 0, clientX: 300, clientY: 400, ...extra })
   fireEvent(node, event)
 }
-const setup = () => {
+const setup = (tiltSide: 'left' | 'right' = 'right') => {
   const heart = jest.fn(), open = jest.fn(), share = jest.fn()
-  const { container } = render(<ChatImageRadialHeart onHeart={heart} onOpen={open} onShare={share}><img alt="Photo" /></ChatImageRadialHeart>)
+  const { container } = render(<ChatImageRadialHeart tiltSide={tiltSide} onHeart={heart} onOpen={open} onShare={share}><img alt="Photo" /></ChatImageRadialHeart>)
   return { shell: container.firstElementChild!, heart, open, share }
 }
 beforeEach(() => { jest.useFakeTimers(); Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' }) })
@@ -44,4 +44,63 @@ it('closes on backgrounding and restores page scrolling', () => {
   fireEvent(document, new Event('visibilitychange'))
   expect(screen.queryByTestId('chat-image-radial-layer')).toBeNull()
   expect(document.documentElement.style.overflow).toBe(before)
+})
+
+it.each(['left', 'right'] as const)('reveals the %s-side actions from one origin with upright final action positions', tiltSide => {
+  const { shell } = setup(tiltSide)
+  pointer(shell, 'pointerdown'); act(() => jest.advanceTimersByTime(450))
+  const menu = screen.getByTestId('chat-image-radial-menu')
+  const orbits = [...menu.querySelectorAll<HTMLElement>('[data-radial-orbit]')]
+  const originAngles = orbits.map(orbit => orbit.style.getPropertyValue('--shadow-pin-radial-from-angle'))
+  expect(new Set(originAngles).size).toBe(1)
+  expect(menu).toHaveAttribute('data-reveal-origin', 'share')
+
+  const endpoints = orbits.map(orbit => {
+    const angle = parseFloat(orbit.style.getPropertyValue('--shadow-pin-radial-to-angle'))
+    const counter = parseFloat(orbit.style.getPropertyValue('--shadow-pin-radial-counter-to-angle'))
+    const from = parseFloat(orbit.style.getPropertyValue('--shadow-pin-radial-from-angle'))
+    const radius = parseFloat(orbit.style.getPropertyValue('--shadow-pin-radial-radius'))
+    const duration = parseFloat(orbit.style.getPropertyValue('--shadow-pin-radial-duration'))
+    const delay = parseFloat(orbit.style.getPropertyValue('--shadow-pin-radial-delay'))
+    expect(counter + angle).toBeCloseTo(0)
+    expect(duration + delay).toBe(parseFloat(menu.style.getPropertyValue('--shadow-pin-radial-total-duration')))
+    if (tiltSide === 'left') expect(angle).toBeGreaterThanOrEqual(from)
+    else expect(angle).toBeLessThanOrEqual(from)
+    // Each icon is inside its rotating/compensating wrappers, rather than
+    // popping at a directly positioned endpoint as in build35.
+    expect(orbit.querySelector('.shadow-pin-radial-counter-spin .shadow-pin-radial-action')).not.toBeNull()
+    return { x: Math.cos(angle * Math.PI / 180) * radius, y: Math.sin(angle * Math.PI / 180) * radius }
+  })
+  expect(endpoints[1].x * endpoints[2].x).toBeGreaterThan(0)
+  expect(Math.abs(endpoints[2].x)).toBeGreaterThan(Math.abs(endpoints[1].x))
+  const aperture = menu.querySelector<HTMLElement>('.shadow-pin-radial-origin-aperture')!
+  expect(parseFloat(aperture.style.left)).toBeCloseTo(endpoints[0].x, 1)
+  expect(parseFloat(aperture.style.top)).toBeCloseTo(endpoints[0].y, 1)
+  const washes = [...menu.querySelectorAll<HTMLElement>('.shadow-pin-radial-origin-wash')]
+  expect(washes).toHaveLength(orbits.length)
+  washes.forEach(wash => {
+    expect(wash.style.left).toBe(aperture.style.left)
+    expect(wash.style.top).toBe(aperture.style.top)
+  })
+  expect(orbits.map(orbit => Number(orbit.dataset.revealOrder))).toEqual([2, 1, 0])
+})
+
+it('keeps the settled orbital heart endpoint selectable and consumes its release click', () => {
+  const { shell, heart, open, share } = setup('left')
+  pointer(shell, 'pointerdown'); act(() => jest.advanceTimersByTime(850))
+  const menu = screen.getByTestId('chat-image-radial-menu')
+  const orbit = menu.querySelector<HTMLElement>('[data-radial-orbit="heart"]')!
+  const angle = parseFloat(orbit.style.getPropertyValue('--shadow-pin-radial-to-angle')) * Math.PI / 180
+  const radius = parseFloat(orbit.style.getPropertyValue('--shadow-pin-radial-radius'))
+  const point = {
+    clientX: parseFloat(menu.style.left) + Math.cos(angle) * radius,
+    clientY: parseFloat(menu.style.top) + Math.sin(angle) * radius,
+  }
+  pointer(shell, 'pointermove', point)
+  expect(menu).toHaveAttribute('data-selected-action', 'heart')
+  pointer(shell, 'pointerup', point); fireEvent.click(shell)
+  expect(heart).toHaveBeenCalledTimes(1)
+  expect(open).not.toHaveBeenCalled()
+  expect(share).not.toHaveBeenCalled()
+  expect(screen.queryByTestId('chat-image-radial-layer')).toBeNull()
 })

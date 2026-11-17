@@ -10,6 +10,7 @@ import {
   useMessageFocusCloseListener,
   useMessageFocusMode,
   useMessageFocusSource,
+  useMessageFocusGestures,
 } from './useMessageFocus'
 import './message-focus.css'
 
@@ -49,6 +50,8 @@ export function MessageFocus({
   const mode = useMessageFocusMode(focusKey)
   const source = useMessageFocusSource(focusKey)
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const restoreTriggerFocusRef = useRef(true)
+  const gestures = useMessageFocusGestures(focusKey, { trigger: true })
 
   useEffect(() => () => closeMessageFocus('unmount', focusKey), [focusKey])
 
@@ -56,7 +59,7 @@ export function MessageFocus({
     if (event.key !== focusKey || event.mode === 'reply' || event.reason === 'unmount') return
     // Keyboard and screen-reader users land back on the message they left;
     // the composer is never refocused behind their back.
-    triggerRef.current?.focus({ preventScroll: true })
+    if (restoreTriggerFocusRef.current) triggerRef.current?.focus({ preventScroll: true })
   })
 
   if (!actions.some(action => !action.hidden)) return null
@@ -64,8 +67,9 @@ export function MessageFocus({
   const expanded = mode === 'actions' || mode === 'picker'
 
   return (
-    <div className={cn('inline-flex', className)}>
+    <div className={cn('inline-flex', className)} onKeyDownCapture={() => { restoreTriggerFocusRef.current = true }}>
       <button
+        {...gestures}
         ref={triggerRef}
         type="button"
         className={cn('message-focus-trigger', buttonClassName)}
@@ -73,11 +77,17 @@ export function MessageFocus({
         aria-haspopup="dialog"
         aria-expanded={expanded}
         // Opening actions must not blur the composer before the tap lands.
-        onPointerDown={event => { warmOverlay(); event.preventDefault() }}
+        onPointerDown={event => {
+          restoreTriggerFocusRef.current = false
+          gestures.onPointerDown(event)
+          warmOverlay()
+          event.preventDefault()
+        }}
         onPointerEnter={warmOverlay}
         onFocus={warmOverlay}
         onMouseDown={event => event.preventDefault()}
-        onClick={() => {
+        onClick={event => {
+          if (event.detail === 0) restoreTriggerFocusRef.current = true
           if (expanded) closeMessageFocus('dismiss', focusKey)
           else openMessageFocus(focusKey, 'trigger')
         }}
