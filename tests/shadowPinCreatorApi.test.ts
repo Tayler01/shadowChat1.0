@@ -1,6 +1,7 @@
 import { ensureSession, getSessionWithTimeout, getWorkingClient } from '../src/lib/supabase'
 import {
   createCreatorDraft,
+  findCreatorAttempt,
   normalizeCreatorAsset,
   normalizeCreatorBundle,
   normalizeCreatorDraft,
@@ -118,7 +119,7 @@ describe('ShadowPin Creator Studio API', () => {
     await createCreatorDraft(values, 'pin-to-replace', stableCreateReceipt)
     await createCreatorDraft(values, 'pin-to-replace', stableCreateReceipt)
 
-    expect(rpc).toHaveBeenCalledWith('create_shadow_pin_creator_draft', expect.objectContaining({
+    expect(rpc).toHaveBeenCalledWith('create_shadow_pin_transient_draft', expect.objectContaining({
       target_category_id: 'category-1',
       target_source_kind: 'image_url',
       target_title: 'Pin title',
@@ -321,9 +322,71 @@ describe('ShadowPin Creator Studio API', () => {
     await expect(updateCreatorDraft(normalizeCreatorDraft(rawDraft), values)).rejects.toBe(error)
   })
 
+  test('reconciles one exact owner attempt without using the legacy list window', async () => {
+    rpc.mockResolvedValueOnce({ data: { draft: rawDraft, asset: rawAsset }, error: null })
+    await expect(findCreatorAttempt('draft-1', 'mutation-1')).resolves.toMatchObject({ draft: { id: 'draft-1' } })
+    expect(rpc).toHaveBeenCalledWith('find_shadow_pin_transient_draft', {
+      target_draft_id: 'draft-1', target_client_mutation_id: 'mutation-1',
+    })
+    rpc.mockResolvedValueOnce({ data: null, error: null })
+    await expect(findCreatorAttempt(null, 'missing')).resolves.toBeNull()
+    await expect(findCreatorAttempt(null, null)).rejects.toThrow('Exact attempt identity')
+  })
+
+  test('does not start TUS after cancellation while the provider session response was pending', async () => {
+    const controller = new AbortController()
+    const invoke = jest.fn(async () => {
+      controller.abort()
+      return { data: { draft: rawDraft, asset: rawAsset, bunnyVideoId: 'late-video' }, error: null }
+    })
+    ;(getWorkingClient as jest.Mock).mockResolvedValue({ rpc, functions: { invoke } })
+    const video = {
+      duration: 12, videoWidth: 720, videoHeight: 1280, onloadedmetadata: null as null | (() => void),
+      onerror: null, removeAttribute: jest.fn(), load: jest.fn(),
+    }
+    Object.defineProperty(video, 'src', { set: () => queueMicrotask(() => video.onloadedmetadata?.()) })
+    const originalCreateElement = document.createElement.bind(document)
+    const createElement = jest.spyOn(document, 'createElement').mockImplementation(((tagName: string) => (
+      tagName === 'video' ? video : originalCreateElement(tagName)
+    )) as typeof document.createElement)
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: jest.fn(() => 'blob:video') })
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: jest.fn() })
+    try {
+      await expect(stageCreatorDraftMedia(normalizeCreatorDraft(rawDraft), {
+        ...values, sourceMode: 'file', sourceUrl: '', file: new File(['video'], 'clip.mp4', { type: 'video/mp4' }),
+      }, { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' })
+      expect(invoke).toHaveBeenCalledTimes(1)
+      expect(mockTusUpload).not.toHaveBeenCalled()
+    } finally { createElement.mockRestore() }
+  })
+
+  test('records an image reservation before upload and never processes a cancelled completed upload', async () => {
+    const controller = new AbortController()
+    const events: string[] = []
+    const upload = jest.fn(async () => { events.push('bytes'); controller.abort(); return { error: null } })
+    const originalFetch = globalThis.fetch
+    const fetchMock = jest.fn(async () => {
+      events.push('reserved')
+      return { ok: true, status: 200, json: async () => ({ draft: rawDraft, asset: { original_path: 'owner/draft/transient-v1/asset/original' } }) } as Response
+    })
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, writable: true, value: fetchMock })
+    ;(getWorkingClient as jest.Mock).mockResolvedValue({ rpc, storage: { from: () => ({ upload }) } })
+    try {
+      await expect(stageCreatorDraftMedia(normalizeCreatorDraft(rawDraft), {
+        ...values, sourceMode: 'file', sourceUrl: '', file: new File(['img'], 'photo.jpg', { type: 'image/jpeg' }),
+      }, { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' })
+      expect(events).toEqual(['reserved', 'bytes'])
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(upload).toHaveBeenCalledWith('owner/draft/transient-v1/asset/original', expect.any(File), expect.objectContaining({ upsert: false }))
+    } finally {
+      if (originalFetch) Object.defineProperty(globalThis, 'fetch', { configurable: true, writable: true, value: originalFetch })
+      else Reflect.deleteProperty(globalThis, 'fetch')
+    }
+  })
+
   test.each([
-    ['nested', (session: Record<string, unknown>) => ({ draft: rawDraft, asset: rawAsset, upload: session })],
-    ['flattened', (session: Record<string, unknown>) => ({ draft: rawDraft, asset: rawAsset, ...session })],
+    ['nested', (session: Record<string, unknown>) => ({ draft: rawDraft, asset: { ...rawAsset, state: 'uploading' }, upload: session })],
+    ['flattened', (session: Record<string, unknown>) => ({ draft: rawDraft, asset: { ...rawAsset, state: 'uploading' }, ...session })],
   ])('accepts %s native-video upload sessions', async (_shape, shapeSession) => {
     const invoke = jest.fn()
       .mockResolvedValueOnce({

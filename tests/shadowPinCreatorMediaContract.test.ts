@@ -27,18 +27,17 @@ describe('ShadowPin Creator Studio image media contract', () => {
   test('supports publish rollback without deleting canonical media', () => {
     expect(sharedSource).toContain('export async function rollbackShadowPinDraftImagePublish')
     expect(handlerSource).toContain("action === 'rollback-draft-image-publish'")
-    expect(sharedSource).toContain(".eq('creator_draft_id', draftId)")
+    expect(sharedSource).toContain('referencedPublicPaths(admin, finalPaths)')
   })
 
   test('checks every canonical Pin before operator cleanup removes public media', () => {
     const cleanupStart = sharedSource.indexOf('export async function deleteShadowPinDraftImageAssets')
     const cleanupSource = sharedSource.slice(cleanupStart)
-    const canonicalQueryStart = cleanupSource.indexOf("admin.from('shadow_pin_images')")
-    const canonicalQueryEnd = cleanupSource.indexOf('if (canonicalError)', canonicalQueryStart)
-    const canonicalQuery = cleanupSource.slice(canonicalQueryStart, canonicalQueryEnd)
-
-    expect(cleanupSource).toContain("admin.from('shadow_pin_images')")
-    expect(canonicalQuery).toContain(".select('image_path,thumbnail_path,medium_path')")
+    const canonicalQuery = sharedSource.slice(sharedSource.indexOf('async function referencedPublicPaths'), sharedSource.indexOf('async function nextCreatorAssetGeneration'))
+    expect(cleanupSource).toContain('referencedPublicPaths(admin, selected.flatMap')
+    expect(canonicalQuery).toContain("admin.from('shadow_pin_images')")
+    expect(canonicalQuery).toContain("{ count: 'exact', head: true }")
+    expect(canonicalQuery).toContain(".eq(column, path)")
     expect(canonicalQuery).not.toContain(".eq('creator_id', userId)")
     expect(cleanupSource).toContain('retainedReferencedPublicPaths')
   })

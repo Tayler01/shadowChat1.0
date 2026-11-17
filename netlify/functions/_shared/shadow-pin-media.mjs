@@ -42,10 +42,16 @@ export function getSupabaseEnv() {
   return { supabaseUrl, serviceRoleKey }
 }
 
-export function createAdminClient() {
+export function createAdminClient({ deadline } = {}) {
   const { supabaseUrl, serviceRoleKey } = getSupabaseEnv()
   return createClient(supabaseUrl, serviceRoleKey, {
     auth: { persistSession: false, autoRefreshToken: false },
+    ...(deadline ? { global: { fetch: (input, init = {}) => {
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) throw new Error('Cleanup time budget exhausted.')
+      const timeout = AbortSignal.timeout(Math.max(1, Math.min(4000, remaining)))
+      return fetch(input, { ...init, signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout })
+    } } } : {}),
   })
 }
 
@@ -335,6 +341,7 @@ export class ShadowPinCreatorRateLimitError extends Error {
 const CREATOR_MEDIA_ACTION_LIMITS = new Map([
   ['process-video-poster', 10],
   ['process-draft-image', 10],
+  ['reserve-draft-image', 10],
   ['stage-draft-image-from-url', 6],
   ['prepare-draft-image-publish', 6],
   ['publish-draft-image', 6],
@@ -370,8 +377,8 @@ async function assertCanMutate(admin, row, userId, requireOwnership) {
 }
 
 export async function writeDerivativesForRow(admin, targetType, row, buffer) {
-  const table = tableFor(targetType)
   const { thumbnail, medium, width, height } = await createDerivatives(buffer)
+  const table = tableFor(targetType)
   const { thumbnailPath, mediumPath } = derivativePaths(targetType, row.id, row.creator_id)
 
   const uploadOptions = {
@@ -866,24 +873,55 @@ async function getCreatorDraftForWorker(admin, userId, draftId, expectedRevision
   return data
 }
 
-async function activateCreatorDraftAsset(admin, draftId, assetId, state) {
-  const { data: current, error: currentError } = await admin.from('shadow_pin_creator_drafts')
-    .select('active_asset_id').eq('id', draftId).single()
-  if (currentError) throw currentError
-  if (current.active_asset_id && current.active_asset_id !== assetId) {
-    const { error: supersedeError } = await admin.from('shadow_pin_draft_assets')
-      .update({ state: 'superseded' }).eq('id', current.active_asset_id)
-      .not('state', 'in', '(deleted,superseded)')
-    if (supersedeError) throw supersedeError
-  }
-  const { data, error } = await admin.from('shadow_pin_creator_drafts').update({
-    active_asset_id: assetId,
-    state,
-    last_error_code: null,
-    last_error_message: null,
-  }).eq('id', draftId).select('*').single()
+async function activateCreatorDraftAsset(admin, draftId, assetId, state, patch = {}, activate = true, workerToken = null, promotionToken = null) {
+  const { data, error } = await admin.rpc('transition_shadow_pin_creator_asset', {
+    target_draft_id: draftId, target_asset_id: assetId, target_state: state,
+    target_patch: patch, target_activate: activate, target_worker_token: workerToken, target_promotion_token: promotionToken,
+  })
   if (error) throw error
+  if (!data?.draft || !data?.asset) throw new Error('Draft media transition returned no receipt.')
+  return data.draft
+}
+
+export async function reserveShadowPinDraftImage({ admin, userId, draftId, expectedRevision, contentType, sizeBytes, sourceUrl = null }) {
+  const imageType = resolveImageType(contentType)
+  if (!Number.isFinite(sizeBytes) || sizeBytes <= 0 || sizeBytes > MAX_IMAGE_BYTES) throw new Error('Images must be 15MB or smaller.')
+  const { data, error } = await admin.rpc('reserve_shadow_pin_transient_asset', {
+    target_creator_id: userId, target_draft_id: draftId, target_expected_revision: expectedRevision,
+    target_asset_id: crypto.randomUUID(), target_asset_kind: 'image',
+    target_content_type: imageType.contentType, target_size_bytes: sizeBytes, target_source_url: sourceUrl,
+  })
+  if (error) throw error
+  if (!data?.asset?.original_path) throw new Error('Draft upload reservation returned no receipt.')
   return data
+}
+
+export async function removeDraftObjectsChecked(admin, bucket, paths) {
+  const exactPaths = [...new Set(paths.filter(Boolean))]
+  if (!exactPaths.length) return
+  const { error } = await admin.storage.from(bucket).remove(exactPaths)
+  if (error) throw error
+  for (const path of exactPaths) {
+    const separator = path.lastIndexOf('/')
+    const folder = separator < 0 ? '' : path.slice(0, separator)
+    const name = path.slice(separator + 1)
+    const { data, error: readError } = await admin.storage.from(bucket).list(folder, { search: name, limit: 100 })
+    if (readError) throw readError
+    if (!Array.isArray(data) || data.some(object => object.name === name)) throw new Error('Storage removal is not confirmed; exact paths remain pending.')
+  }
+}
+
+async function referencedPublicPaths(admin, paths) {
+  const retained = new Set()
+  // Exact bounded queries also see cross-owner references; no unpaginated scan.
+  for (const path of [...new Set(paths.filter(Boolean))]) {
+    for (const column of ['image_path', 'thumbnail_path', 'medium_path']) {
+      const { count, error } = await admin.from('shadow_pin_images').select('id', { count: 'exact', head: true }).eq(column, path)
+      if (error) throw error
+      if (count) { retained.add(path); break }
+    }
+  }
+  return retained
 }
 
 async function nextCreatorAssetGeneration(admin, draftId) {
@@ -928,15 +966,15 @@ async function processCreatorDraftImageBuffer({
     return { draft: activeDraft, asset }
   }
 
+  if (storagePath.split('/')[2] === 'transient-v1' && !asset?.provider_payload?.cleanup_v1) throw new Error('Draft upload reservation is unavailable.')
   const draft = await getCreatorDraftForWorker(admin, userId, draftId, expectedRevision)
   if (!['image_upload', 'image_url'].includes(draft.source_kind)) {
     throw new Error('Draft source is not an image.')
   }
-  const { thumbnail, medium, width, height } = await createDerivatives(buffer)
   const assetId = asset?.id || crypto.randomUUID()
   const generation = asset?.generation || await nextCreatorAssetGeneration(admin, draftId)
-  const privateThumb = `${pathPrefix}${assetId}/thumbnail.webp`
-  const privateMedium = `${pathPrefix}${assetId}/medium.webp`
+  const privateThumb = asset?.thumbnail_path || `${pathPrefix}${assetId}/thumbnail.webp`
+  const privateMedium = asset?.medium_path || `${pathPrefix}${assetId}/medium.webp`
 
   if (!asset) {
     const { data, error } = await admin.from('shadow_pin_draft_assets').insert({
@@ -949,41 +987,40 @@ async function processCreatorDraftImageBuffer({
     if (error) throw error
     asset = data
   } else {
-    await admin.from('shadow_pin_draft_assets').update({ state: 'processing', error_code: null, error_message: null })
-      .eq('id', assetId)
+    // Existing reservations are claimed below before any derivative work.
   }
-  await activateCreatorDraftAsset(admin, draftId, assetId, 'processing')
+  const { data: workerToken, error: workerError } = await admin.rpc('claim_shadow_pin_creator_processing', { target_draft_id: draftId, target_asset_id: assetId })
+  if (workerError) throw workerError
+  await activateCreatorDraftAsset(admin, draftId, assetId, 'processing', {}, true, workerToken)
 
-  const privatePaths = [privateThumb, privateMedium]
   try {
-    const webpOptions = { contentType: 'image/webp', cacheControl: '31536000', upsert: true }
+    const { thumbnail, medium, width, height } = await createDerivatives(buffer)
+    const webpOptions = { contentType: 'image/webp', cacheControl: '31536000', upsert: true, metadata: { creatorWorkerToken: workerToken } }
     for (const [bucket, path, bytes, options] of [
       [SHADOW_PIN_DRAFT_BUCKET, privateThumb, thumbnail, webpOptions],
       [SHADOW_PIN_DRAFT_BUCKET, privateMedium, medium, webpOptions],
     ]) {
+      await activateCreatorDraftAsset(admin, draftId, assetId, 'processing', {}, false, workerToken)
       const { error } = await admin.storage.from(bucket).upload(path, bytes, options)
       if (error) throw error
     }
-    const { data: readyAsset, error: readyError } = await admin.from('shadow_pin_draft_assets').update({
-      state: 'ready', thumbnail_path: privateThumb, medium_path: privateMedium,
+    const readyDraft = await activateCreatorDraftAsset(admin, draftId, assetId, 'ready', {
+      thumbnail_path: privateThumb, medium_path: privateMedium,
       final_image_url: null, final_image_path: null,
       final_thumbnail_url: null, final_thumbnail_path: null,
       final_medium_url: null, final_medium_path: null,
       image_width: width, image_height: height, ready_at: new Date().toISOString(),
       error_code: null, error_message: null,
-    }).eq('id', assetId).select('*').single()
-    if (readyError) throw readyError
-    const readyDraft = await activateCreatorDraftAsset(admin, draftId, assetId, 'ready')
+    }, true, workerToken)
+    const readyAsset = { ...asset, state: 'ready', thumbnail_path: privateThumb, medium_path: privateMedium, image_width: width, image_height: height }
     return { draft: readyDraft, asset: readyAsset }
   } catch (error) {
-    await removeObjectsQuietly(admin, SHADOW_PIN_DRAFT_BUCKET, privatePaths)
+    // Never let a stale failed worker remove bytes belonging to a newer lease.
+    // Reserved identities remain for the durable fenced cleanup worker.
     const message = error instanceof Error ? error.message : 'Draft image processing failed.'
-    await admin.from('shadow_pin_draft_assets').update({
-      state: 'failed', error_code: 'image_processing_failed', error_message: message.slice(0, 500),
-    }).eq('id', assetId)
-    await admin.from('shadow_pin_creator_drafts').update({
-      state: 'failed', last_error_code: 'image_processing_failed', last_error_message: message.slice(0, 500),
-    }).eq('id', draftId)
+    await activateCreatorDraftAsset(admin, draftId, assetId, 'failed', {
+      error_code: 'image_processing_failed', error_message: message.slice(0, 500),
+    }, true, workerToken).catch(() => undefined)
     throw error
   }
 }
@@ -1013,7 +1050,7 @@ export async function processShadowPinDraftImage({
   })
 }
 
-export async function stageShadowPinDraftImageFromUrl({ admin, userClient, userId, draftId, expectedRevision, url }) {
+export async function stageShadowPinDraftImageFromUrl({ admin, userClient, userId, draftId, expectedRevision, url, cleanupWorkflow }) {
   const sourceUrl = normalizeImageUrl(url).toString()
   const existing = await findDraftImageAsset(admin, userId, draftId, 'source_url', sourceUrl)
   if (existing && ['ready', 'publish_ready'].includes(existing.state)) {
@@ -1026,7 +1063,10 @@ export async function stageShadowPinDraftImageFromUrl({ admin, userClient, userI
   await getCreatorDraftForWorker(admin, userId, draftId, expectedRevision)
   const imported = await fetchRemoteImage(sourceUrl, userClient)
   const assetToken = crypto.randomUUID()
-  const storagePath = `${userId}/${draftId}/${assetToken}/original.${imported.extension}`
+  const reservation = cleanupWorkflow === 'transient-v1' ? await reserveShadowPinDraftImage({
+    admin, userId, draftId, expectedRevision, contentType: imported.contentType, sizeBytes: imported.sizeBytes, sourceUrl,
+  }) : null
+  const storagePath = reservation?.asset.original_path || `${userId}/${draftId}/${assetToken}/original.${imported.extension}`
   const { error } = await admin.storage.from(SHADOW_PIN_DRAFT_BUCKET).upload(storagePath, imported.buffer, {
     cacheControl: '3600', contentType: imported.contentType, upsert: false,
   })
@@ -1069,7 +1109,7 @@ export async function prepareShadowPinDraftImagePublish({
   if (asset.state === 'publish_ready') {
     const publishReadyDraft = draft.active_asset_id === asset.id && draft.state === 'publish_ready'
       ? draft
-      : await activateCreatorDraftAsset(admin, draftId, asset.id, 'publish_ready')
+      : await activateCreatorDraftAsset(admin, draftId, asset.id, 'publish_ready', {}, true, null, resolvedLeaseToken)
     return { draft: publishReadyDraft, asset }
   }
   if (asset.state !== 'ready') throw new Error('Draft image is not ready to publish.')
@@ -1106,23 +1146,22 @@ export async function prepareShadowPinDraftImagePublish({
     const { data: originalPublic } = publicStore.getPublicUrl(finalOriginal)
     const { data: thumbPublic } = publicStore.getPublicUrl(finalThumb)
     const { data: mediumPublic } = publicStore.getPublicUrl(finalMedium)
-    const { data: promotedAsset, error: promoteError } = await admin.from('shadow_pin_draft_assets').update({
-      state: 'publish_ready',
+    const promotedDraft = await activateCreatorDraftAsset(admin, draftId, asset.id, 'publish_ready', {
       final_image_url: originalPublic.publicUrl, final_image_path: finalOriginal,
       final_thumbnail_url: thumbPublic.publicUrl, final_thumbnail_path: finalThumb,
       final_medium_url: mediumPublic.publicUrl, final_medium_path: finalMedium,
       error_code: null, error_message: null,
-    }).eq('id', asset.id).select('*').single()
+    }, true, null, resolvedLeaseToken)
+    const { data: promotedAsset, error: promoteError } = await admin.from('shadow_pin_draft_assets').select('*').eq('id', asset.id).single()
     if (promoteError) throw promoteError
-    const promotedDraft = await activateCreatorDraftAsset(admin, draftId, asset.id, 'publish_ready')
     return { draft: promotedDraft, asset: promotedAsset }
   } catch (error) {
-    await removeObjectsQuietly(admin, SHADOW_PIN_BUCKET, publicPaths)
-    await admin.from('shadow_pin_draft_assets').update({
-      state: 'ready', final_image_url: null, final_image_path: null,
+    await removeDraftObjectsChecked(admin, SHADOW_PIN_BUCKET, publicPaths)
+    await activateCreatorDraftAsset(admin, draftId, asset.id, 'ready', {
+      final_image_url: null, final_image_path: null,
       final_thumbnail_url: null, final_thumbnail_path: null,
       final_medium_url: null, final_medium_path: null,
-    }).eq('id', asset.id)
+    }, false).catch(() => undefined)
     await admin.rpc('release_shadow_pin_image_promotion', {
       target_creator_id: userId,
       target_draft_id: draftId,
@@ -1155,12 +1194,7 @@ export async function rollbackShadowPinDraftImagePublish({
     asset.final_image_path, asset.final_thumbnail_path, asset.final_medium_path,
     ...deterministicPaths,
   ].filter(Boolean)))
-  const { data: canonicalRows, error: canonicalError } = await admin.from('shadow_pin_images')
-    .select('id,image_path,thumbnail_path,medium_path').eq('creator_draft_id', draftId)
-  if (canonicalError) throw canonicalError
-  const referenced = (canonicalRows || []).some(row => (
-    finalPaths.includes(row.image_path) || finalPaths.includes(row.thumbnail_path) || finalPaths.includes(row.medium_path)
-  ))
+  const referenced = (await referencedPublicPaths(admin, finalPaths)).size > 0
   const resolvedLeaseToken = leaseToken || draft.promotion_lease_token
   if (referenced) {
     if (resolvedLeaseToken) {
@@ -1174,13 +1208,16 @@ export async function rollbackShadowPinDraftImagePublish({
     return { draft, asset, canonicalReferenced: true }
   }
 
-  await removeObjectsQuietly(admin, SHADOW_PIN_BUCKET, finalPaths)
-  const { data: readyAsset, error: resetError } = await admin.from('shadow_pin_draft_assets').update({
-    state: 'ready', final_image_url: null, final_image_path: null,
-    final_thumbnail_url: null, final_thumbnail_path: null,
-    final_medium_url: null, final_medium_path: null,
-  }).eq('id', asset.id).select('*').single()
-  if (resetError) throw resetError
+  await removeDraftObjectsChecked(admin, SHADOW_PIN_BUCKET, finalPaths)
+  let readyAsset = asset
+  if (!['published', 'abandoned'].includes(draft.state) && !asset.deleted_at && !asset.provider_payload?.cleanup_v1?.closedAt) {
+    await activateCreatorDraftAsset(admin, draftId, asset.id, 'ready', {
+      final_image_url: null, final_image_path: null,
+      final_thumbnail_url: null, final_thumbnail_path: null,
+      final_medium_url: null, final_medium_path: null,
+    }, false)
+    readyAsset = { ...asset, state: 'ready', final_image_path: null, final_thumbnail_path: null, final_medium_path: null }
+  }
   let readyDraft
   if (resolvedLeaseToken) {
     const { data, error: releaseError } = await admin.rpc('release_shadow_pin_image_promotion', {
@@ -1192,11 +1229,8 @@ export async function rollbackShadowPinDraftImagePublish({
     if (releaseError) throw releaseError
     readyDraft = data
   } else {
-    const nextDraftState = ['published', 'abandoned'].includes(draft.state) ? draft.state : 'ready'
-    const { data, error: draftError } = await admin.from('shadow_pin_creator_drafts')
-      .update({ state: nextDraftState }).eq('id', draftId).select('*').single()
-    if (draftError) throw draftError
-    readyDraft = data
+    readyDraft = ['published', 'abandoned'].includes(draft.state) || asset.provider_payload?.cleanup_v1?.closedAt
+      ? draft : await activateCreatorDraftAsset(admin, draftId, asset.id, 'ready')
   }
   return { draft: readyDraft, asset: readyAsset, canonicalReferenced: false }
 }
@@ -1232,7 +1266,7 @@ export async function publishShadowPinDraftImage({
   }
 }
 
-export async function recoverExpiredShadowPinImagePromotions(admin, limit = 50) {
+export async function recoverExpiredShadowPinImagePromotions(admin, limit = 50, deadline = Infinity) {
   const { data: drafts, error } = await admin.from('shadow_pin_creator_drafts')
     .select('id,creator_id,promotion_asset_id,promotion_lease_token')
     .not('promotion_lease_token', 'is', null)
@@ -1243,6 +1277,7 @@ export async function recoverExpiredShadowPinImagePromotions(admin, limit = 50) 
   const failures = []
   let recovered = 0
   for (const draft of drafts || []) {
+    if (Date.now() >= deadline) break
     try {
       await rollbackShadowPinDraftImagePublish({
         admin,
@@ -1281,22 +1316,19 @@ export async function deleteShadowPinDraftImageAssets({ admin, userId, draftId, 
     throw new Error('Discard the draft before deleting all staged image assets.')
   }
 
-  const { data: canonicalRows, error: canonicalError } = await admin.from('shadow_pin_images')
-    .select('image_path,thumbnail_path,medium_path')
-  if (canonicalError) throw canonicalError
-  const referencedPaths = new Set((canonicalRows || []).flatMap(row => [
-    row.image_path, row.thumbnail_path, row.medium_path,
-  ]).filter(Boolean))
+  const referencedPaths = await referencedPublicPaths(admin, selected.flatMap(asset => [
+    asset.final_image_path, asset.final_thumbnail_path, asset.final_medium_path,
+  ]))
 
   const cleaned = []
   for (const asset of selected) {
-    await removeObjectsQuietly(admin, SHADOW_PIN_DRAFT_BUCKET, [
+    await removeDraftObjectsChecked(admin, SHADOW_PIN_DRAFT_BUCKET, [
       asset.original_path, asset.thumbnail_path, asset.medium_path,
     ])
     const publicPaths = [
       asset.final_image_path, asset.final_thumbnail_path, asset.final_medium_path,
     ].filter(path => path && !referencedPaths.has(path))
-    await removeObjectsQuietly(admin, SHADOW_PIN_BUCKET, publicPaths)
+    await removeDraftObjectsChecked(admin, SHADOW_PIN_BUCKET, publicPaths)
     const { data: updated, error: updateError } = await admin.from('shadow_pin_draft_assets').update({
       state: 'deleted', deleted_at: new Date().toISOString(),
       provider_payload: {
@@ -1313,4 +1345,40 @@ export async function deleteShadowPinDraftImageAssets({ admin, userId, draftId, 
     cleaned.push(updated)
   }
   return { draft, assets: cleaned }
+}
+
+/** Bounded, opt-in-only scheduled reconciliation. Tombstones keep exact paths
+ * for subsequent sweeps; a checked remove is not a physical late-byte proof. */
+export async function recoverTransientShadowPinImages(admin, limit = 25, deadline = Infinity) {
+  const { data: candidates, error } = await admin.rpc('list_shadow_pin_transient_cleanup', { target_limit: limit, target_provider_group: 'images' })
+  if (error) throw error
+  const failures = []
+  let swept = 0
+  for (const candidate of candidates || []) {
+    if (Date.now() >= deadline) break
+    if (candidate.provider !== 'shadow_pin_storage' || candidate.provider_payload?.cleanup_v1?.version !== 'transient-v1') continue
+    try {
+      const { data: claimed, error: claimError } = await admin.rpc('claim_shadow_pin_transient_cleanup', { target_asset_id: candidate.id })
+      if (claimError) throw claimError
+      if (!claimed) {
+        const { error: heldError } = await admin.rpc('record_shadow_pin_transient_cleanup', { target_asset_id: candidate.id, target_error: 'Held: active lease or retained media.' })
+        if (heldError) throw heldError
+        continue
+      }
+      const { asset } = claimed
+      await removeDraftObjectsChecked(admin, SHADOW_PIN_DRAFT_BUCKET, [asset.original_path, asset.thumbnail_path, asset.medium_path])
+      if ([asset.final_image_path, asset.final_thumbnail_path, asset.final_medium_path].some(Boolean)) {
+        await rollbackShadowPinDraftImagePublish({ admin, userId: asset.creator_id, draftId: asset.draft_id, assetId: asset.id })
+      }
+      const { error: recordError } = await admin.rpc('record_shadow_pin_transient_cleanup', { target_asset_id: asset.id, target_error: null })
+      if (recordError) throw recordError
+      swept++
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      failures.push({ assetId: candidate.id, message })
+      const { error: recordError } = await admin.rpc('record_shadow_pin_transient_cleanup', { target_asset_id: candidate.id, target_error: message })
+      if (recordError) failures.push({ assetId: candidate.id, message: 'Cleanup retry receipt failed.' })
+    }
+  }
+  return { scanned: (candidates || []).length, swept, failures }
 }

@@ -1,6 +1,6 @@
 {
-  "reviewed_on": "2026-10-29",
-  "expected_total_security_definers": 161,
+  "reviewed_on": "2026-11-17",
+  "expected_total_security_definers": 163,
   "private_security_definers": [
     "private.can_operator_access_moderation_case(uuid,uuid)",
     "private.can_operator_read_moderation_evidence(uuid,uuid)",
@@ -33,11 +33,13 @@
     "private.guard_moderation_storage_removal()",
     "private.guard_notification_outbox_v2_insert()",
     "private.guard_reported_media_storage()",
+    "private.guard_shadow_pin_transient_storage()",
     "private.has_own_member_report_retry(uuid)",
     "private.is_active_member()",
     "private.is_operations_health_operator(uuid)",
     "private.is_submitted_moderation_attachment(text)",
     "private.lobby_actor_is_visible(uuid)",
+    "private.lock_shadow_pin_creator_owner(uuid)",
     "private.map_general_chat_reply()",
     "private.materialize_notification_envelope_v2()",
     "private.mirror_shado_live_notification()",
@@ -444,12 +446,14 @@
     },
     {
       "domain": "shadow_pin_creator_studio",
-      "justification": "Owner-checked draft creation, revision updates, bounded listing, deletion, and atomic media finalization span private draft assets and published ShadowPin rows.",
+      "justification": "Owner-checked creation, revision updates, legacy listing, exact transient-attempt reconciliation and atomic publication. New flow has isolated bounded quotas and server-only cleanup enrollment; no historical records are enrolled.",
       "signatures": [
         "create_shadow_pin_creator_draft(uuid,text,text,text[],text,uuid,uuid)",
+        "create_shadow_pin_transient_draft(uuid,text,text,text[],text,uuid,uuid)",
         "delete_shadow_pin_creator_draft(uuid,integer)",
         "finalize_shadow_pin_creator_bunny_draft(uuid,integer,uuid,uuid,text,text,text,text)",
         "finalize_shadow_pin_creator_draft(uuid,integer,uuid)",
+        "find_shadow_pin_transient_draft(uuid,uuid)",
         "list_my_shadow_pin_creator_drafts(integer)",
         "update_shadow_pin_creator_draft(uuid,integer,text,uuid,text,text,text[])"
       ]

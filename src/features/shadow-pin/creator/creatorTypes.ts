@@ -10,6 +10,8 @@ export type ShadowPinCreatorDraft = {
   categoryId: string
   targetImageId: string | null
   targetImageUpdatedAt?: string | null
+  /** Server-owned enrollment; inherited edit media is never enrolled by this field. */
+  creationWorkflow?: 'transient-v1' | null
   clientMutationId: string
   sourceKind: ShadowPinCreatorSourceKind
   title: string

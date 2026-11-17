@@ -14,7 +14,7 @@ const sourceId = '30000000-0000-4000-8000-000000000003'
 const assetId = '40000000-0000-4000-8000-000000000004'
 const libraryId = '123'
 type Row = Record<string, any>
-type Failure = 'publish-response-lost' | 'draft-activation' | 'register' | 'create-response-lost' | 'finish' | 'processing-job' | 'claim-retained' | 'provider-delete-response-lost'
+type Failure = 'publish-response-lost' | 'draft-activation' | 'register' | 'create-response-lost' | 'finish' | 'processing-job' | 'claim-retained' | 'provider-delete-response-lost' | 'provider-delete-false' | 'provider-delete-lookup-present'
 
 /** Execute the real endpoint with a stateful DB/provider boundary. A lost DB
  * response deliberately commits the canonical row before returning an error. */
@@ -33,6 +33,32 @@ function fixture(slug: 'shadow-pin-video' | 'shado-tv-bunny-upload', failure?: F
   const rpc = jest.fn(async (name: string, args: Row) => {
     events.push(name)
     if (name === 'is_app_operator') return { data: true, error: null }
+    if (name === 'reserve_shadow_pin_transient_asset') {
+      const draft=tables.shadow_pin_creator_drafts.find(row=>row.id===args.target_draft_id)!
+      const asset={ id:args.target_asset_id,draft_id:draft.id,creator_id:args.target_creator_id,generation:2,asset_kind:args.target_asset_kind,provider:'bunny_stream',state:'reserved',provider_payload:{cleanup_v1:{version:'transient-v1',assetId:args.target_asset_id,draftId:draft.id,ownerId:args.target_creator_id}} }
+      tables.shadow_pin_draft_assets.push(asset)
+      return {data:{draft:structuredClone(draft),asset:structuredClone(asset)},error:null}
+    }
+    if (name === 'record_shadow_pin_transient_provider') {
+      const row=tables.shadow_pin_draft_assets.find(row=>row.id===args.target_asset_id)!
+      row.provider_asset_id=args.target_provider_asset_id
+      row.provider_payload={...args.target_provider_payload,cleanup_v1:row.provider_payload.cleanup_v1}
+      return {data:null,error:null}
+    }
+    if (name === 'transition_shadow_pin_creator_asset') {
+      if(failure==='draft-activation') return {data:null,error:new Error('Draft activation failed')}
+      const draft=tables.shadow_pin_creator_drafts.find(row=>row.id===args.target_draft_id)!
+      const row=tables.shadow_pin_draft_assets.find(row=>row.id===args.target_asset_id)!
+      const marker=row.provider_payload.cleanup_v1
+      Object.assign(row,args.target_patch,{state:args.target_state})
+      if(marker)row.provider_payload={...row.provider_payload,cleanup_v1:marker}
+      if(args.target_activate){
+        const old=tables.shadow_pin_draft_assets.find(row=>row.id===draft.active_asset_id)
+        if(old&&old!==row)old.state='superseded'
+        Object.assign(draft,{active_asset_id:row.id,state:args.target_state})
+      }
+      return {data:{draft:structuredClone(draft),asset:structuredClone(row)},error:null}
+    }
     if (name === 'reserve_bunny_upload') reservations.set(args.target_reservation_id, { ...args, assetId: null })
     else if (name === 'resolve_bunny_upload') reservations.get(args.target_reservation_id)!.assetId = args.target_asset_id
     else if (name === 'register_bunny_media_asset') {
@@ -92,8 +118,13 @@ function fixture(slug: 'shadow-pin-video' | 'shado-tv-bunny-upload', failure?: F
       if (failure === 'create-response-lost') throw new Error('Provider response lost after create')
       return Response.json({ guid: assetId })
     }
+    if (url === `https://video.bunnycdn.com/library/${libraryId}/videos/${assetId}` && options?.method !== 'DELETE') {
+      if (failure === 'provider-delete-lookup-present' || providerAssets.has(assetId)) return Response.json({ guid: assetId, status: 3 })
+      return new Response(null, { status: 404 })
+    }
     if (url === `https://video.bunnycdn.com/library/${libraryId}/videos/${assetId}` && options?.method === 'DELETE') {
       events.push('provider:delete')
+      if (failure === 'provider-delete-false') return Response.json({ success: false })
       const existed = providerAssets.delete(assetId)
       if (failure === 'provider-delete-response-lost' && existed) throw new Error('Provider response lost after delete')
       if (!existed) return new Response(null, { status: 404 })
@@ -253,4 +284,47 @@ test('missing provider identity without a completed server receipt cannot invent
   expect((await fx.request({ action: 'delete-video-asset', imageId: sourceId })).status).toBe(400)
   expect(fx.providerAssets.has(assetId)).toBe(true)
   expect(fx.events).not.toContain('provider:delete')
+})
+
+
+test.each(['provider-delete-false', 'provider-delete-lookup-present'] as const)('%s never finishes the trusted removal claim or clears provider identity', async failure => {
+  const fx = deletionFixture(failure)
+  expect((await fx.request({ action: 'delete-video-asset', imageId: sourceId })).ok).toBe(false)
+  expect(fx.tables.shadow_pin_images[0].provider_asset_id).toBe(assetId)
+  expect(fx.events).not.toContain('finish_bunny_media_removal')
+  if (failure === 'provider-delete-false') expect(fx.providerAssets.has(assetId)).toBe(true)
+})
+
+
+test('newflow replacement of the same inherited file reserves a fresh draft asset and GUID instead of signing canonical media', async () => {
+  const fx=fixture('shadow-pin-video')
+  const inheritedId='70000000-0000-4000-8000-000000000007'
+  const canonicalGuid='80000000-0000-4000-8000-000000000008'
+  fx.tables.shadow_pin_creator_drafts[0].active_asset_id=inheritedId
+  fx.tables.shadow_pin_draft_assets.push({ id:inheritedId,draft_id:sourceId,creator_id:owner,generation:1,asset_kind:'video',provider:'bunny_stream',state:'publish_ready',provider_asset_id:canonicalGuid,duration_seconds:3,
+    provider_payload:{bunny_stream:{fileName:'fixture.mp4',fileType:'video/mp4',fileSize:2048}} })
+  fx.tables.shadow_pin_images.push({id:'canonical-pin',creator_id:owner,provider:'bunny_stream',provider_asset_id:canonicalGuid,deleted_at:null})
+  const response=await fx.request({...pinUpload,action:'create-draft-upload',draftId:sourceId,expectedRevision:1,cleanupWorkflow:'transient-v1'})
+  expect(response.status).toBe(200)
+  const body=await response.json()
+  expect(body.asset.id).not.toBe(inheritedId)
+  expect(body.bunnyVideoId).toBe(assetId)
+  expect(body.bunnyVideoId).not.toBe(canonicalGuid)
+  expect(body.asset.provider_payload.cleanup_v1).toMatchObject({assetId:body.asset.id,draftId:sourceId,ownerId:owner})
+  expect(fx.tables.shadow_pin_images[0].provider_asset_id).toBe(canonicalGuid)
+  expect(fx.events.indexOf('reserve_shadow_pin_transient_asset')).toBeLessThan(fx.events.indexOf('provider:create'))
+  expect(fx.events).not.toContain('provider:delete')
+})
+
+test('newflow settled own asset returns its existing stage receipt without reissuing TUS credentials', async () => {
+  const fx=fixture('shadow-pin-video')
+  fx.tables.shadow_pin_creator_drafts[0].active_asset_id=assetId
+  fx.tables.shadow_pin_draft_assets.push({id:assetId,draft_id:sourceId,creator_id:owner,generation:1,asset_kind:'video',provider:'bunny_stream',state:'processing',provider_asset_id:assetId,duration_seconds:3,
+    provider_payload:{bunny_stream:{fileName:'fixture.mp4',fileType:'video/mp4',fileSize:2048},cleanup_v1:{version:'transient-v1',assetId,draftId:sourceId,ownerId:owner}}})
+  const response=await fx.request({...pinUpload,action:'create-draft-upload',draftId:sourceId,expectedRevision:1,cleanupWorkflow:'transient-v1'})
+  expect(response.status).toBe(200)
+  const body=await response.json()
+  expect(body.asset.state).toBe('processing')
+  expect(body.authorizationSignature).toBeUndefined()
+  expect(fx.events).not.toContain('provider:create')
 })

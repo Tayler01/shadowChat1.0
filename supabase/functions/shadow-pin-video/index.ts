@@ -70,9 +70,11 @@ type VideoAction =
   | 'sync-draft-status'
   | 'publish-draft-video'
   | 'delete-draft-video-asset'
+  | 'cleanup-transient-assets'
 
 type VideoPayload = {
   action?: VideoAction
+  cleanupWorkflow?: string
   categoryId?: string
   imageId?: string
   title?: string
@@ -104,6 +106,7 @@ type ShadowPinDraftRow = {
   revision: number
   active_asset_id: string | null
   publish_idempotency_key: string
+  expires_at?: string
 }
 
 type ShadowPinDraftAssetRow = {
@@ -212,10 +215,16 @@ const getBunnyEnv = () => {
   return { libraryId, apiKey, pullZoneUrl }
 }
 
-function getSupabaseAdmin() {
+function getSupabaseAdmin(deadline?: number) {
   const { supabaseUrl, serviceRoleKey } = getSupabaseEnv()
   return createClient(supabaseUrl, serviceRoleKey, {
     auth: { persistSession: false, autoRefreshToken: false },
+    ...(deadline ? { global: { fetch: (input: RequestInfo | URL, init: RequestInit = {}) => {
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) throw new Error('Cleanup time budget exhausted.')
+      const timeout = AbortSignal.timeout(Math.max(1, Math.min(4000, remaining)))
+      return fetch(input, { ...init, signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout })
+    } } } : {}),
   })
 }
 
@@ -1058,30 +1067,34 @@ const createBunnyVideo = async (libraryId: string, apiKey: string, title: string
   return { guid, raw: body as Record<string, unknown> }
 }
 
-const getBunnyVideo = async (libraryId: string, apiKey: string, bunnyVideoId: string) => {
+const getBunnyVideo = async (libraryId: string, apiKey: string, bunnyVideoId: string, signal?: AbortSignal) => {
   const response = await fetch(`https://video.bunnycdn.com/library/${encodeURIComponent(libraryId)}/videos/${encodeURIComponent(bunnyVideoId)}`, {
-    headers: { AccessKey: apiKey },
+    headers: { AccessKey: apiKey }, signal,
   })
   const body = await response.json().catch(() => ({}))
   if (!response.ok) {
-    throw new Error(typeof body?.message === 'string' ? body.message : 'Unable to load Bunny Stream video status.')
+    const error = new Error(typeof body?.message === 'string' ? body.message : 'Unable to load Bunny Stream video status.')
+    Object.assign(error, { status: response.status })
+    throw error
   }
   return body as Record<string, unknown>
 }
 
-const deleteBunnyVideo = async (libraryId: string, apiKey: string, bunnyVideoId: string) => {
+const deleteBunnyVideo = async (libraryId: string, apiKey: string, bunnyVideoId: string, signal?: AbortSignal) => {
   const response = await fetch(`https://video.bunnycdn.com/library/${encodeURIComponent(libraryId)}/videos/${encodeURIComponent(bunnyVideoId)}`, {
-    method: 'DELETE',
+    method: 'DELETE', signal,
     headers: { AccessKey: apiKey },
   })
   const body = await response.json().catch(() => ({}))
-  if (response.status === 404) {
-    return body as Record<string, unknown>
+  if (response.status !== 404 && (!response.ok || body?.success !== true)) {
+    throw new Error(typeof body?.message === 'string' ? body.message : 'Bunny Stream did not confirm video deletion.')
   }
-  if (!response.ok) {
-    throw new Error(typeof body?.message === 'string' ? body.message : 'Unable to delete Bunny Stream video.')
-  }
-  return body as Record<string, unknown>
+  const verification = await fetch(`https://video.bunnycdn.com/library/${encodeURIComponent(libraryId)}/videos/${encodeURIComponent(bunnyVideoId)}`, {
+    headers: { AccessKey: apiKey }, signal,
+  })
+  if (verification.status !== 404) throw new Error('Bunny Stream deletion lookup is not confirmed absent; exact identity remains pending.')
+  // Provider lookup absence is distinct from CDN/physical byte expiry.
+  return { ...body, lookupAbsent: true } as Record<string, unknown>
 }
 
 const sha256Hex = async (value: string) => {
@@ -1359,7 +1372,7 @@ const requireTrustedBunnyAsset = async (supabase: SupabaseAdmin, sourceType: str
 }
 
 const deleteClaimedBunnyAsset = async (
-  supabase: SupabaseAdmin, sourceType: string, sourceId: string, ownerId: string, assetId: string,
+  supabase: SupabaseAdmin, sourceType: string, sourceId: string, ownerId: string, assetId: string, deadline?: number,
 ) => {
   const { libraryId, apiKey } = getBunnyEnv()
   return removeClaimedBunnyMedia({ libraryId, assetId, ownerId, sourceType, sourceId }, {
@@ -1372,7 +1385,7 @@ const deleteClaimedBunnyAsset = async (
       if (typeof data !== 'string') throw new Error('Video removal claim is unavailable.')
       return data
     },
-    remove: () => deleteBunnyVideo(libraryId, apiKey, assetId),
+    remove: () => deleteBunnyVideo(libraryId, apiKey, assetId, deadline ? AbortSignal.timeout(Math.max(1, Math.min(4000, deadline - Date.now()))) : undefined),
     finish: async claimId => {
       const { error } = await supabase.rpc('finish_bunny_media_removal', { target_removal_id: claimId })
       if (error) throw error
@@ -1913,6 +1926,7 @@ const getCreatorDraft = async (
   if (!allowTerminal && (draft.state === 'published' || draft.state === 'abandoned')) {
     throw new Error('Creator draft cannot accept new media.')
   }
+  if (!allowTerminal && draft.expires_at && Date.parse(draft.expires_at) <= Date.now()) throw new Error('Creator draft has expired.')
   if (expectedRevision !== undefined && draft.revision !== expectedRevision) {
     throw new Error('Creator draft changed on another device.')
   }
@@ -1936,35 +1950,22 @@ const getDraftAsset = async (
   return data as ShadowPinDraftAssetRow | null
 }
 
-const activateDraftAsset = async (
-  supabase: SupabaseAdmin,
-  draftId: string,
-  assetId: string,
-  state: string,
+const transitionDraftAsset = async (
+  supabase: SupabaseAdmin, draftId: string, assetId: string, state: string,
+  patch: Record<string, unknown> = {}, activate = true,
 ) => {
-  const { data: currentDraft, error: currentError } = await supabase
-    .from('shadow_pin_creator_drafts').select('active_asset_id').eq('id', draftId).single()
-  if (currentError) throw currentError
-  if (currentDraft.active_asset_id && currentDraft.active_asset_id !== assetId) {
-    const { error: supersedeError } = await supabase.from('shadow_pin_draft_assets')
-      .update({ state: 'superseded' }).eq('id', currentDraft.active_asset_id)
-      .not('state', 'in', '(deleted,superseded)')
-    if (supersedeError) throw supersedeError
-  }
-  const { data, error } = await supabase
-    .from('shadow_pin_creator_drafts')
-    .update({
-      active_asset_id: assetId,
-      state,
-      last_error_code: null,
-      last_error_message: null,
-    })
-    .eq('id', draftId)
-    .select('*')
-    .single()
+  const { data, error } = await supabase.rpc('transition_shadow_pin_creator_asset', {
+    target_draft_id: draftId, target_asset_id: assetId, target_state: state,
+    target_patch: patch, target_activate: activate,
+  })
   if (error) throw error
-  return data
+  if (!data?.draft || !data?.asset) throw new Error('Draft media transition returned no receipt.')
+  return data as { draft: ShadowPinDraftRow; asset: ShadowPinDraftAssetRow }
 }
+
+const activateDraftAsset = async (supabase: SupabaseAdmin, draftId: string, assetId: string, state: string) => (
+  (await transitionDraftAsset(supabase, draftId, assetId, state)).draft
+)
 
 const nextDraftAssetGeneration = async (supabase: SupabaseAdmin, draftId: string) => {
   const { data, error } = await supabase
@@ -2047,6 +2048,16 @@ const handleCreateDraftUpload = async (req: Request, body: VideoPayload) => {
     existing = null
     assetId = ''
   }
+  if (body.cleanupWorkflow === 'transient-v1' && existing && (
+    existing.provider_payload?.cleanup_v1?.assetId !== existing.id
+      || existing.provider_payload?.cleanup_v1?.draftId !== draftId
+      || existing.provider_payload?.cleanup_v1?.ownerId !== auth.userId
+  )) {
+    // An inherited canonical receipt is not a new upload reservation, even if
+    // this member selected the same file/fingerprint for a replacement.
+    existing = null
+    assetId = ''
+  }
   const existingUpload = existing?.provider_payload?.bunny_stream as Record<string, unknown> | undefined
   const nativeFingerprintMatches = existing && !body.sourceUrl && existing.provider === 'bunny_stream'
     && String(existingUpload?.fileName ?? '') === cleanText(body.fileName, 220)
@@ -2059,6 +2070,9 @@ const handleCreateDraftUpload = async (req: Request, body: VideoPayload) => {
   }
   if (existing) {
     const draft = await getCreatorDraft(auth.supabase, auth.userId, draftId)
+    if (body.cleanupWorkflow === 'transient-v1' && ['processing', 'ready', 'publish_ready'].includes(existing.state)) {
+      return json({ ok: true, draft, asset: existing })
+    }
     if (existing.provider === 'bunny_stream' && existing.provider_asset_id) {
       await requireTrustedBunnyAsset(auth.supabase, 'shadow_pin_draft_asset', existing.id, existing.creator_id, existing.provider_asset_id)
       const activeDraft = draft.active_asset_id === assetId
@@ -2073,7 +2087,18 @@ const handleCreateDraftUpload = async (req: Request, body: VideoPayload) => {
   const draft = await getCreatorDraft(auth.supabase, auth.userId, draftId, expectedRevision)
   assetId = normalizeUuid(body.assetId) || crypto.randomUUID()
   await enforceProviderRequestLimit(auth.supabase, auth.userId, 'create-draft-upload')
-  const generation = await nextDraftAssetGeneration(auth.supabase, draftId)
+  const transient = body.cleanupWorkflow === 'transient-v1'
+  let reserved: ShadowPinDraftAssetRow | null = null
+  if (transient) {
+    const { data, error } = await auth.supabase.rpc('reserve_shadow_pin_transient_asset', {
+      target_creator_id: auth.userId, target_draft_id: draftId, target_expected_revision: expectedRevision,
+      target_asset_id: assetId, target_asset_kind: body.sourceUrl ? 'external_video' : 'video',
+      target_source_url: normalizedRequestedUrl || null,
+    })
+    if (error) throw error
+    reserved = data.asset
+  }
+  const generation = transient ? undefined : await nextDraftAssetGeneration(auth.supabase, draftId)
 
   if (body.sourceUrl) {
     if (draft.source_kind !== 'external_video') throw new Error('Draft source is not an external video.')
@@ -2082,7 +2107,26 @@ const handleCreateDraftUpload = async (req: Request, body: VideoPayload) => {
     const record = await buildExternalRecord(
       auth.supabase, auth.userId, draft.category_id ?? '', '', null, sourceUrl, assetId, true,
     )
-    const { data: asset, error: assetError } = await auth.supabase
+    let asset: ShadowPinDraftAssetRow
+    if (transient) {
+      asset = (await transitionDraftAsset(auth.supabase, draftId, assetId, 'publish_ready', {
+        provider: record.provider,
+        final_image_url: record.image_url, final_image_path: record.image_path,
+        final_thumbnail_url: record.thumbnail_url, final_thumbnail_path: record.thumbnail_path,
+        final_medium_url: record.medium_url, final_medium_path: record.medium_path,
+        content_type: record.image_content_type, size_bytes: record.image_size_bytes,
+        image_width: record.image_width, image_height: record.image_height,
+        duration_seconds: record.duration_seconds, source_url: record.source_url,
+        provider_asset_id: record.provider_asset_id,
+        provider_playback_id: record.provider_playback_id,
+        provider_payload: { ...record.provider_payload, requestedSourceUrl: normalizedRequestedUrl },
+        video_preview_url: record.video_preview_url,
+        video_playback_url: record.video_playback_url,
+        video_hls_url: record.video_hls_url, video_embed_url: record.video_embed_url,
+        ready_at: new Date().toISOString(),
+      }, false)).asset
+    } else {
+    const { data, error: assetError } = await auth.supabase
       .from('shadow_pin_draft_assets')
       .insert({
         id: assetId, draft_id: draftId, creator_id: auth.userId, generation,
@@ -2103,6 +2147,8 @@ const handleCreateDraftUpload = async (req: Request, body: VideoPayload) => {
       })
       .select('*').single()
     if (assetError) throw assetError
+      asset = data
+    }
     const activeDraft = await activateDraftAsset(auth.supabase, draftId, assetId, 'publish_ready')
     return json({ ok: true, draft: activeDraft, asset })
   }
@@ -2124,7 +2170,28 @@ const handleCreateDraftUpload = async (req: Request, body: VideoPayload) => {
   }
   const posterUrl = upload.posterUrl || FALLBACK_VIDEO_POSTER_URL
   const posterPath = upload.posterPath || `bunny:${bunnyVideo.guid}:poster`
-  const { data: asset, error: assetError } = await auth.supabase
+  let asset: ShadowPinDraftAssetRow
+  if (transient && reserved) {
+    // Preserve the exact trusted GUID even if cancel won while CREATE was in
+    // flight. This is identity reconciliation, never draft reactivation.
+    const { error: identityError } = await auth.supabase.rpc('record_shadow_pin_transient_provider', {
+      target_asset_id: assetId, target_provider_asset_id: bunnyVideo.guid, target_provider_payload: providerPayload,
+    })
+    if (identityError) throw identityError
+    asset = (await transitionDraftAsset(auth.supabase, draftId, assetId, 'uploading', {
+      provider: 'bunny_stream',
+      final_image_url: posterUrl, final_image_path: posterPath,
+      final_thumbnail_url: posterUrl, final_thumbnail_path: upload.posterPath,
+      final_medium_url: posterUrl, final_medium_path: upload.posterPath,
+      content_type: upload.posterContentType, size_bytes: upload.fileSize,
+      image_width: upload.mediaWidth, image_height: upload.mediaHeight,
+      duration_seconds: upload.durationSeconds, provider_asset_id: bunnyVideo.guid,
+      provider_playback_id: bunnyVideo.guid, provider_payload: providerPayload,
+      video_preview_url: null, video_playback_url: null,
+      video_hls_url: null, video_embed_url: null,
+    }, false)).asset
+  } else {
+  const { data, error: assetError } = await auth.supabase
     .from('shadow_pin_draft_assets')
     .insert({
       id: assetId, draft_id: draftId, creator_id: auth.userId, generation,
@@ -2141,6 +2208,8 @@ const handleCreateDraftUpload = async (req: Request, body: VideoPayload) => {
     })
     .select('*').single()
   if (assetError) throw assetError
+    asset = data
+  }
   const activeDraft = await activateDraftAsset(auth.supabase, draftId, assetId, 'uploading')
   return finishDraftUploadSession(activeDraft, asset, bunnyVideo.guid, libraryId, apiKey)
   })
@@ -2173,12 +2242,9 @@ const handleCompleteDraftUpload = async (req: Request, body: VideoPayload) => {
   const nextPayload = mergeProviderPayload(asset.provider_payload, {
     upload: { completedAt: new Date().toISOString(), completedBy: auth.userId, bunnyVideoId },
   })
-  const { data: updatedAsset, error } = await auth.supabase
-    .from('shadow_pin_draft_assets')
-    .update({ state: 'processing', provider_payload: nextPayload, error_code: null, error_message: null })
-    .eq('id', assetId).select('*').single()
-  if (error) throw error
-  const draft = await activateDraftAsset(auth.supabase, draftId, assetId, 'processing')
+  const { draft, asset: updatedAsset } = await transitionDraftAsset(auth.supabase, draftId, assetId, 'processing', {
+    provider_payload: nextPayload, error_code: null, error_message: null,
+  })
   return json({ ok: true, draft, asset: updatedAsset })
 }
 
@@ -2218,10 +2284,8 @@ const handleSyncDraftStatus = async (req: Request, body: VideoPayload) => {
       availableResolutions: bunnyStatus.availableResolutions ?? null,
     },
   })
-  const { data: updatedAsset, error } = await auth.supabase
-    .from('shadow_pin_draft_assets')
-    .update({
-      state, provider_payload: providerPayload,
+  const { draft: updatedDraft, asset: updatedAsset } = await transitionDraftAsset(auth.supabase, draftId, assetId, state, {
+      provider_payload: providerPayload,
       ...(state === 'ready' ? buildBunnyPosterPatch(asset, pullZoneUrl, asset.provider_asset_id, bunnyStatus, 'final_') : {}),
       duration_seconds: duration !== null && duration <= MAX_VIDEO_SECONDS ? duration : undefined,
       video_preview_url: null,
@@ -2232,11 +2296,6 @@ const handleSyncDraftStatus = async (req: Request, body: VideoPayload) => {
       error_message: errorMessage,
       ready_at: state === 'ready' ? new Date().toISOString() : null,
     })
-    .eq('id', assetId).select('*').single()
-  if (error) throw error
-  const updatedDraft = await activateDraftAsset(
-    auth.supabase, draftId, assetId, state,
-  )
   return json({ ok: true, draft: updatedDraft, asset: updatedAsset })
 }
 
@@ -2293,13 +2352,7 @@ const handlePublishDraftVideo = async (req: Request, body: VideoPayload) => {
       asset, pullZoneUrl, asset.provider_asset_id, bunnyStatus, 'final_',
     )
     if (Object.keys(posterPatch).length) {
-      const { error: posterError } = await auth.supabase
-        .from('shadow_pin_draft_assets')
-        .update(posterPatch)
-        .eq('id', assetId)
-        .eq('creator_id', auth.userId)
-        .eq('provider_asset_id', asset.provider_asset_id)
-      if (posterError) throw posterError
+      await transitionDraftAsset(auth.supabase, draftId, assetId, asset.state, posterPatch, false)
     }
   }
 
@@ -2336,6 +2389,14 @@ const handleDeleteDraftVideoAsset = async (req: Request, body: VideoPayload) => 
   const draft = await getCreatorDraft(auth.supabase, auth.userId, draftId, undefined, true)
   const asset = await getDraftAsset(auth.supabase, auth.userId, draftId, assetId)
   if (!asset) return notFound('Draft asset not found.')
+  if (asset.provider_payload?.cleanup_v1?.assetId === asset.id
+    && asset.provider_payload?.cleanup_v1?.draftId === draft.id
+    && asset.provider_payload?.cleanup_v1?.ownerId === asset.creator_id) {
+    // The durable opt-in janitor handles every generation after abandon; no
+    // active/encoding video is synchronously destroyed by a transport cancel.
+    if (draft.state !== 'abandoned' && !['failed', 'superseded'].includes(asset.state)) return forbidden('Discard the draft before cleanup.')
+    return json({ ok: true, draft, asset, cleanupPending: true })
+  }
   if (asset.state === 'deleted') return json({ ok: true, draft, asset })
   if (!['failed', 'superseded'].includes(asset.state) && !['failed', 'abandoned'].includes(draft.state)) {
     return forbidden('Only failed or superseded draft assets can be deleted.')
@@ -2381,6 +2442,64 @@ const handleDeleteDraftVideoAsset = async (req: Request, body: VideoPayload) => 
   return json({ ok: true, draft: updatedDraft, asset: updatedAsset })
 }
 
+/** Scheduled service-only opt-in cleanup. Unknown CREATE and active encoding
+ * remain retained; only exact trusted GUIDs enter the existing removal claims. */
+const handleTransientCleanup = async (req: Request) => {
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+  if (!serviceKey || req.headers.get('Authorization') !== `Bearer ${serviceKey}`) return forbidden('Service authorization required.')
+  const deadline = Date.now() + 18_000
+  const supabase = getSupabaseAdmin(deadline)
+  const { data: candidates, error } = await supabase.rpc('list_shadow_pin_transient_cleanup', { target_limit: 3, target_provider_group: 'videos' })
+  if (error) throw error
+  let swept = 0
+  const failures: Array<{ assetId: string; message: string }> = []
+  for (const candidate of candidates || []) {
+    if (Date.now() >= deadline) break
+    if (candidate.provider === 'shadow_pin_storage' || candidate.provider_payload?.cleanup_v1?.version !== 'transient-v1') continue
+    try {
+      // Check current provider state before closing an upload; never delete an
+      // encoding asset just because its browser/old status row disappeared.
+      if (candidate.provider === 'bunny_stream') {
+        if (!candidate.provider_asset_id) throw new Error('Unknown provider creation requires reservation reconciliation.')
+        await requireTrustedBunnyAsset(supabase, 'shadow_pin_draft_asset', candidate.id, candidate.creator_id, candidate.provider_asset_id)
+        const { libraryId, apiKey } = getBunnyEnv()
+        try {
+          const status = await getBunnyVideo(libraryId, apiKey, candidate.provider_asset_id, AbortSignal.timeout(Math.max(1, Math.min(4000, deadline - Date.now()))))
+          const ready = getBunnyStreamReadyState(status)
+          // Queued/processing states are retained; age is not encoding completion.
+          if (Number(status.status) !== 3 && !ready.failed) {
+            const { error: deferError } = await supabase.rpc('record_shadow_pin_transient_cleanup', { target_asset_id: candidate.id, target_error: 'Held: provider encoding or unknown state.' })
+            if (deferError) throw deferError
+            continue
+          }
+        } catch (error) {
+          if (!(error instanceof Error) || (error as Error & { status?: number }).status !== 404) throw error
+        }
+      }
+      const { data: claimed, error: claimError } = await supabase.rpc('claim_shadow_pin_transient_cleanup', { target_asset_id: candidate.id, target_encoding_settled: candidate.provider === 'bunny_stream' })
+      if (claimError) throw claimError
+      if (!claimed) {
+        const { error: deferError } = await supabase.rpc('record_shadow_pin_transient_cleanup', { target_asset_id: candidate.id, target_error: 'Held: active lease or retained media.' })
+        if (deferError) throw deferError
+        continue
+      }
+      const asset = claimed.asset
+      if (asset.provider === 'bunny_stream') {
+        await deleteClaimedBunnyAsset(supabase, 'shadow_pin_draft_asset', asset.id, asset.creator_id, asset.provider_asset_id, deadline)
+      }
+      const { error: recordError } = await supabase.rpc('record_shadow_pin_transient_cleanup', { target_asset_id: asset.id, target_error: null })
+      if (recordError) throw recordError
+      swept++
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      failures.push({ assetId: candidate.id, message })
+      const { error: recordError } = await supabase.rpc('record_shadow_pin_transient_cleanup', { target_asset_id: candidate.id, target_error: message })
+      if (recordError) failures.push({ assetId: candidate.id, message: 'Cleanup retry receipt failed.' })
+    }
+  }
+  return json({ ok: failures.length === 0, swept, failures })
+}
+
 serve(async (req): Promise<Response> => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders })
@@ -2409,6 +2528,8 @@ serve(async (req): Promise<Response> => {
         return ensureResponse(await handleReplaceExternal(req, body))
       case 'delete-video-asset':
         return ensureResponse(await handleDeleteVideoAsset(req, body))
+      case 'cleanup-transient-assets':
+        return await handleTransientCleanup(req)
       case 'create-draft-upload':
         return ensureResponse(await handleCreateDraftUpload(req, body))
       case 'complete-draft-upload':
