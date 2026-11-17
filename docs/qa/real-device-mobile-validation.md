@@ -1,5 +1,17 @@
 # Real-Device Mobile Validation
 
+## November 16 Group1 corrections delivered in TestFlight36
+
+Build36 is available in the existing internal group (Apple readback 2026-11-17T02:20:13.721Z). B35-01 through B35-04 are implemented and browser-verified; physical acceptance remains pending. This supersedes the earlier record-only instruction for implementation/release scope while preserving the original phone observations below. No further Fable work was launched.
+
+1. In Group Chat keep scrolling through older dates. Repeat after reopening the chat, opening a quote/search/notification target and returning to an unread position. Check no hard stop, duplicate rows or unexpected jumps; try the earlier-history/retry control when shown.
+2. Open dots on short, long and image messages, then tap outside repeatedly. The gold selected circle should clear. Try another message immediately.
+3. Hold the dots. App actions/emoji should open without selecting unrelated text or altering the clipboard. Explicit Copy must still copy the intended message.
+4. Hold an image on the first attempt and repeat. Controls should spin outward from one origin like ShadowPin; release must not accidentally activate one. Verify ordinary tap, heart/open/share and reduced/no-motion behavior. Compare Group Chat, DMs and ShadowPin.
+5. Recheck replies, parent jump/return, caret before typing, linked-image preview, full emoji picker, live send/receive, rotation/background return, offline retry and notifications.
+
+Hosted history/dots14checks, radial6cases and two-account28functional checks passed. Synthetic browser fixtures and WebKit pointer simulation do not prove physical iPhone gestures/keyboard/native clipboard. One WebKit auth transport warning is retained in the private release review; physical review remains the acceptance gate for device behavior. Full evidence: output/release36/REVIEW.md and PHONE-CHECKLIST.md.
+
 ## November 16 Build35 phone feedback: Group1 correction follow-up
 
 Tayler is testing ShadoChat1.0.1(35) on a live phone. These are user-reported observations, not an independent reproduction. Device model/OS, exact oldest loaded date and DM coverage were not supplied. He explicitly asks to record/queue the issues, not fix them now; no Fable launch, implementation or new release is authorized by this feedback. A screenshot of the lingering gold dots highlight may follow, but recording these requirements does not depend on it.
