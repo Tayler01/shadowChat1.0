@@ -1212,11 +1212,11 @@ function CategoryCard({
           type="button"
           data-shadow-pin-collection-opener="true"
           className="absolute inset-0 z-10 h-full w-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--theme-accent)]"
-          aria-label={`Open ${category.title} collection`}
+          aria-label={`Open ${category.title} collection${category.visible_pin_count === undefined ? '' : `, ${category.visible_pin_count} ${category.visible_pin_count === 1 ? 'Pin' : 'Pins'}`}`}
         />
         <span className="sp-collection-mark" aria-hidden="true">
           <Layers />
-          Collection
+          {category.visible_pin_count === undefined ? 'Collection' : `${formatCount(category.visible_pin_count)} ${category.visible_pin_count === 1 ? 'Pin' : 'Pins'}`}
         </span>
         <span className="absolute bottom-2 right-2 z-20 inline-flex">
           <ShadowPinHeartButton

@@ -33,6 +33,8 @@ export interface ShadowPinFeedPage {
 
 export interface ShadowPinCategory {
   id: string
+  /** Caller-visible snapshot from a left-embedded count; undefined means unknown. */
+  visible_pin_count?: number
   creator_id?: string | null
   title: string
   description?: string | null

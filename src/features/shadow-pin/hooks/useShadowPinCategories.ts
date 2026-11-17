@@ -7,6 +7,7 @@ import {
   updateShadowPinCategory,
 } from '../api/shadowPinApi'
 import type { ShadowPinCategory, ShadowPinCategoryFormValues } from '../types'
+import { preserveVisiblePinCount } from '../categoryCounts'
 import { useAuth } from '../../../hooks/useAuth'
 
 const SHADOW_PIN_CATEGORY_CACHE_MS = 5 * 60 * 1000
@@ -142,10 +143,10 @@ export function useShadowPinCategories() {
     try {
       const category = await updateShadowPinCategory(categoryId, values)
       const nextCategories = updateCategoryCache(cacheUserId, current => current.map(existing => (
-        existing.id === category.id ? category : existing
+        existing.id === category.id ? preserveVisiblePinCount(existing, category) : existing
       )))
       setCategories(nextCategories)
-      return normalizeCategory(category)
+      return normalizeCategory(nextCategories.find(item => item.id === category.id) ?? category)
     } finally {
       setSaving(false)
     }
