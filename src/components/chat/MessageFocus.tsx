@@ -15,7 +15,7 @@ import './message-focus.css'
 
 const loadOverlay = () => import('./MessageFocusOverlay').then(module => ({ default: module.MessageFocusOverlay }))
 const MessageFocusOverlay = lazy(loadOverlay)
-const warmOverlay = () => { void loadOverlay() }
+const warmOverlay = () => { void loadOverlay().catch(() => undefined) }
 
 type MessageFocusProps = {
   // Unique per surface and message, e.g. `general:<id>` or `dm:<id>`.

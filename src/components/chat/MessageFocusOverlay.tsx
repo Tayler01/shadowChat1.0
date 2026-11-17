@@ -14,10 +14,8 @@ import {
   sectionMessageFocusActions,
   type FocusRect,
   type FocusSize,
-  type MessageFocusMode,
-  type MessageFocusPreview,
-  type MessageFocusSource,
-} from './messageFocusModel'
+} from './messageFocusGeometry'
+import type { MessageFocusMode, MessageFocusPreview, MessageFocusSource } from './messageFocusModel'
 import {
   closeMessageFocus,
   isMessageComposerFocused,
