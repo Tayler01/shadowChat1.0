@@ -4,8 +4,13 @@ Tayler authorized this batch and required cumulative builds. Fable5.2 implemente
 the shared image-first creation screen from Build39 source `1cbfd7a9`, with all
 seven original screenshots and full code, medium effort and350K autocompaction.
 The source checkpoints are UI `2ccaff8d` and integrated backend `b273e01a`
-(reviewed backend original `a768761a`). Root is completing exact reconciliation,
-auth-bound cleanup, share-origin guards and verification. All33–39 changes are
+(reviewed backend original `a768761a`). Root completed exact reconciliation,
+auth-bound cleanup and share-origin guards. The client requires the server's
+recorded TUS resource and cannot silently create another one on failed resume.
+Provider-only tests verified management termination and absence of the owned
+temporary video/resource identities; full managed-app lifecycle validation
+is pending. Backend follow-up targets the no-intent crash window and the
+cleanup-versus-publication race. All33–39 changes are
 retained; Group6 and B35-03 history polish remain queued.
 
 Creation removes the recurring resume/draft-attention feature and extra wizard

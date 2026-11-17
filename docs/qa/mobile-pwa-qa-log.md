@@ -1,6 +1,17 @@
 ## November 17: Group 5 creation review checkpoint
 
 The cumulative Build39-based Create Pin redesign is in local integration.
+Final component source `6f2b9cc4` passed all seven interaction checks in each
+of24 edition/engine/viewport/Comfort cases, plus two Moonstone cases with actual
+theme assets. Four video cases passed their upload/status checks: Chrome decoded
+the local File; Windows WebKit exercised the truthful failed-preview fallback.
+The first aggregate's Moonstone asset404s are preserved with its raw receipt;
+the corrected two-case theme run has zero errors. Representative phone, large
+text, desktop and light-theme screens were visually inspected. These fixtures
+mock API/auth and establish no managed-backend or physical-device behavior.
+
+Earlier pass2 evidence follows for provenance.
+
 Fable pass2 actual-component QA passed six responsive cases: both editions and
 engines at320px with130% text/Large controls/high contrast/no motion, plus both
 editions at1440px WebKit. Actual trusted Tab/Shift+Tab/Escape confirmed discard

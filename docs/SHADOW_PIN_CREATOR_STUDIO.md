@@ -28,9 +28,13 @@ enrolls only new `transient-v1` attempts, with separate bounded quotas and
 24-hour expiry. Exact paths/provider reservations precede uploads, worker
 tokens and terminal fences guard late completion, and the existing single
 janitor retries marked resources. Historical unmarked drafts/media and canonical
-published content remain protected. Empty/unknown Bunny creations are retained
-until provider reconciliation establishes safe disposal; this is an outstanding
-controlled-demo gate, not a completed cleanup guarantee.
+published content remain protected. Native video creation records one exact TUS
+resource before issuing upload credentials. Cleanup seals the attempt, obtains
+the global retention claim, terminates that resource and checks its absence
+before removing the video. Known videos with no upload intent can be removed
+after sealing; unresolved creation/receipt outcomes remain held for
+reconciliation. The closed-asset fence rejects publication after cleanup wins
+a race. Controlled-demo acceptance remains required.
 
 Independent Fable UI and backend source reviews are accepted for integration.
 Combined checks, managed Storage/provider/publication tests and private delivery

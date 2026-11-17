@@ -8,6 +8,11 @@ processing, Chat/DM image-share return, metadata edits/media replacement,
 cancel/start-over and connection-loss retry without duplicate Pins. Recheck
 prior messaging/radial/Hype/navigation/ShadowPin behavior in the same build.
 WebKit/Chromium emulation and isolated database tests do not replace that review.
+The local Windows WebKit engine cannot decode the reviewed MP4 as a File blob,
+although identical bytes decode over HTTP; its readable fallback was tested.
+Actual iPhone library/camera video preview and playback remain explicit phone
+checks. Candidate native metadata selects build40 and the new private member/demo
+aliases; this does not establish an upload or tester availability.
 
 ## November 17: everyday chat and navigation delivered in TestFlight 38
 
