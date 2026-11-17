@@ -16,6 +16,7 @@ import { useAdminAccess } from '../src/hooks/useAdminAccess'
 import { useAuth } from '../src/hooks/useAuth'
 import { getWorkingClient } from '../src/lib/supabase'
 import { createRealtimeSubscriptionManager } from '../src/lib/realtimeSubscription'
+import * as unreadScroll from '../src/hooks/useUnreadScroll'
 
 jest.mock('../src/lib/supabase', () => ({ ...jest.requireActual('../src/lib/supabase'), getWorkingClient: jest.fn() }))
 
@@ -143,7 +144,25 @@ test('deleting a root promotes its database-preserved replies in local state', a
   expect(screen.queryByTestId('inline-reply-quote')).not.toBeInTheDocument()
 })
 
-test('a reply quotes its loaded parent and the quote links back to it', async () => {
+test('a reply quote takes scroll ownership before focusing its loaded parent', async () => {
+  const realUseUnreadScroll = unreadScroll.useUnreadScroll
+  const events: string[] = []
+  let following: boolean | undefined
+  jest.spyOn(unreadScroll, 'useUnreadScroll').mockImplementation(options => {
+    const controller = realUseUnreadScroll(options)
+    following = controller.autoScroll
+    return {
+      ...controller,
+      setAutoScroll: value => {
+        if (!value) events.push('take-control')
+        controller.setAutoScroll(value)
+      },
+      captureScrollAnchor: () => {
+        events.push('capture-parent-anchor')
+        return controller.captureScrollAnchor()
+      },
+    }
+  })
   const reply = {
     ...rootComment,
     id: 'reply-1',
@@ -171,8 +190,23 @@ test('a reply quotes its loaded parent and the quote links back to it', async ()
   const quote = within(replyArticle).getByTestId('inline-reply-quote')
   expect(quote).toHaveTextContent('Author “Root comment”')
 
+  const parent = screen.getByText('Root comment').closest('article')!
+  const scroll = jest.fn(() => events.push('scroll-parent'))
+  Object.defineProperty(parent, 'scrollIntoView', { configurable: true, value: scroll })
+  const focus = jest.spyOn(parent, 'focus').mockImplementation(options => {
+    events.push('focus-parent')
+    HTMLElement.prototype.focus.call(parent, options)
+  })
+  await waitFor(() => expect(following).toBe(true))
+  events.length = 0
   fireEvent.click(quote)
-  expect(screen.getByText('Root comment').closest('article')).toHaveFocus()
+  expect(following).toBe(false)
+  expect(parent).toHaveFocus()
+  expect(scroll).toHaveBeenCalledWith({ block: 'center' })
+  expect(focus).toHaveBeenCalledWith({ preventScroll: true })
+  expect(events.indexOf('take-control')).toBeGreaterThanOrEqual(0)
+  expect(events.indexOf('take-control')).toBeLessThan(events.indexOf('focus-parent'))
+  expect(events.at(-1)).toBe('capture-parent-anchor')
 
   // A parent that is not on the loaded page is never guessed at.
   const orphanArticle = screen.getByText('Reply to an older page').closest('article')!

@@ -96,6 +96,7 @@ function CommentCard({
   onReport,
   onReaction,
   onOpenProfile,
+  onJumpToComment,
   currentUserId,
   scrollContainerRef,
   highlighted,
@@ -113,6 +114,7 @@ function CommentCard({
   onReport: () => void
   onReaction: (emoji: string) => Promise<void>
   onOpenProfile: () => void
+  onJumpToComment: (commentId: string) => void
   currentUserId?: string
   scrollContainerRef: React.RefObject<HTMLElement>
   highlighted?: boolean
@@ -276,11 +278,7 @@ function CommentCard({
               excerpt: parent.body.trim() ? `“${parent.body.trim().slice(0, 140)}”` : parent.attachment ? 'Attachment' : '',
               thumbnailSrc: null,
             }}
-            onJump={parentId => {
-              const target = document.getElementById(`shadow-pin-comment-${parentId}`)
-              target?.scrollIntoView?.({ block: 'center' })
-              target?.focus({ preventScroll: true })
-            }}
+            onJump={onJumpToComment}
           />
         )}
         <div
@@ -557,6 +555,17 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
     markInitialVisibleRead: true, markVisibleOnScroll: true, onMarkReadToLatest: acknowledgeVisible,
     onFollowingChange: following => { followingRef.current = following },
   })
+  const jumpToComment = useCallback((parentId: string) => {
+    if (!commentsRef.current.some(comment => comment.id === parentId)) return
+    const target = document.getElementById(`shadow-pin-comment-${parentId}`)
+    if (!target || !commentsScrollRef.current?.contains(target)) return
+    // Explicit quote navigation owns the position before focusin or a layout
+    // observer can follow latest again. Retain the new loaded-parent anchor.
+    setAutoScroll(false)
+    target.scrollIntoView?.({ block: 'center' })
+    target.focus({ preventScroll: true })
+    captureScrollAnchor()
+  }, [captureScrollAnchor, setAutoScroll])
   followingRef.current = autoScroll
   useLayoutEffect(() => () => {
     const container = commentsScrollRef.current
@@ -1093,6 +1102,7 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
                     onReply={() => startReply(comment)} onEdit={() => startEdit(comment)}
                     onDelete={() => void removeComment(comment)} onReport={() => reportComment(comment)}
                     onReaction={emoji => toggleCommentReaction(comment.id, emoji)}
+                    onJumpToComment={jumpToComment}
                     onOpenProfile={() => setProfileUser(comment.author ?? null)} currentUserId={user?.id}
                     scrollContainerRef={commentsScrollRef} />
                 </div>

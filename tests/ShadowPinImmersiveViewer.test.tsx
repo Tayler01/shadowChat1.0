@@ -660,6 +660,25 @@ describe('Theater restores the original Pin opener after grid replacement', () =
     expect(origin).not.toHaveFocus()
   })
 
+  test('does not take focus from a successor modal when the old Theater unmounts', () => {
+    const origin = opener('two')
+    origin.focus()
+    const view = render(<ShadowPinImmersiveViewer {...createViewerProps()} />)
+    flushFrames()
+    const successor = document.createElement('div')
+    successor.setAttribute('role', 'dialog')
+    successor.setAttribute('aria-modal', 'true')
+    jest.spyOn(successor, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList)
+    const nextControl = document.createElement('button')
+    successor.append(nextControl)
+    grid.append(successor)
+    nextControl.focus()
+    view.unmount()
+    flushFrames()
+    expect(nextControl).toHaveFocus()
+    expect(origin).not.toHaveFocus()
+  })
+
   test('a BODY origin also resolves the current opener', () => {
     expect(document.activeElement).toBe(document.body)
     const replacement = opener('two')

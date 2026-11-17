@@ -301,6 +301,13 @@ export function ShadowPinImmersiveViewer({
     const initialPinId = initialImageIdRef.current
     return () => {
       window.requestAnimationFrame(() => {
+        // A route change can replace Theater or open another modal in the
+        // same closing render. Its focus manager owns focus now.
+        const successorModal = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]')).some(dialog => (
+          !dialog.closest('[hidden], [aria-hidden="true"]') && dialog.getClientRects().length > 0 &&
+          window.getComputedStyle(dialog).visibility !== 'hidden'
+        ))
+        if (successorModal) return
         if (origin?.isConnected && origin !== document.body && origin !== document.documentElement && !theater?.contains(origin) &&
           !origin.matches(':disabled, [aria-disabled="true"]') && !origin.closest('[hidden], [inert], [aria-hidden="true"]')) {
           origin.focus({ preventScroll: true })
