@@ -441,8 +441,23 @@ export function useMessageFocusGestures(key: string, options: { disabled?: boole
   const onPointerMove = useCallback((event: ReactPointerEvent<HTMLElement>) => {
     const hold = holdRef.current
     if (!hold || hold.pointerId !== event.pointerId) return
-    if (Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > HOLD_MOVE_CANCEL_PX) cancelHold()
-  }, [cancelHold])
+    if (Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > HOLD_MOVE_CANCEL_PX) {
+      if (isTrigger) consumedClickRef.current = true
+      cancelHold()
+    }
+  }, [cancelHold, isTrigger])
+
+  const onPointerUp = useCallback((event: ReactPointerEvent<HTMLElement>) => {
+    const tap = isTrigger && touchPressRef.current && holdRef.current?.pointerId === event.pointerId
+    cancelHold()
+    if (!tap) return
+    // WebKit can suppress the compatibility click after pointerdown is
+    // prevented to retain composer focus. Complete a genuine touch tap here,
+    // and consume any click another browser does emit so it cannot toggle twice.
+    consumedClickRef.current = true
+    if (focusState?.key === key && focusState.mode !== 'reply') closeMessageFocus('dismiss', key)
+    else openMessageFocus(key, 'trigger')
+  }, [cancelHold, isTrigger, key])
 
   const onContextMenu = useCallback((event: ReactMouseEvent<HTMLElement>) => {
     if (disabled || (!isTrigger && !canStartMessageFocusGesture(event.target, event.currentTarget))) return
@@ -458,7 +473,7 @@ export function useMessageFocusGestures(key: string, options: { disabled?: boole
   return {
     onPointerDown,
     onPointerMove,
-    onPointerUp: cancelHold,
+    onPointerUp,
     onPointerCancel: cancelHold,
     onPointerLeave: cancelHold,
     onContextMenu,

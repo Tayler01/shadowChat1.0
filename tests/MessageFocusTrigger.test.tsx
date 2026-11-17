@@ -16,6 +16,13 @@ it('opens on the first dots hold and consumes its release click instead of closi
   pointer(trigger,'pointerup');fireEvent.click(trigger,{detail:1})
   expect(trigger).toHaveAttribute('aria-expanded','true');expect(clipboardWrite).not.toHaveBeenCalled()
 })
+it('opens a quick touch even when WebKit emits no compatibility click, without double toggling elsewhere', async () => {
+  render(<Example />);const trigger=screen.getByRole('button',{name:'Message actions'})
+  pointer(trigger,'pointerdown');pointer(trigger,'pointerup');await tick(1)
+  expect(getMessageFocusState()).toMatchObject({mode:'actions',source:'trigger'})
+  fireEvent.click(trigger,{detail:1})
+  expect(trigger).toHaveAttribute('aria-expanded','true');expect(clipboardWrite).not.toHaveBeenCalled()
+})
 it('intercepts the native context menu on dots without copying unrelated screen content', async () => {
   render(<Example />);const trigger=screen.getByRole('button',{name:'Message actions'})
   const event=new MouseEvent('contextmenu',{bubbles:true,cancelable:true});fireEvent(trigger,event)
@@ -24,7 +31,7 @@ it('intercepts the native context menu on dots without copying unrelated screen 
 })
 it('cancels a moving touch before its hold can open anything', async () => {
   render(<Example />);const trigger=screen.getByRole('button',{name:'Message actions'})
-  pointer(trigger,'pointerdown');pointer(trigger,'pointermove',60);await tick()
+  pointer(trigger,'pointerdown');pointer(trigger,'pointermove',60);pointer(trigger,'pointerup');fireEvent.click(trigger,{detail:1});await tick()
   expect(getMessageFocusState()).toBeNull();expect(clipboardWrite).not.toHaveBeenCalled()
 })
 it('does not force touch dismissal focus onto the dots, but preserves keyboard focus return', async () => {
