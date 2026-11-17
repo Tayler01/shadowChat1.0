@@ -40,6 +40,7 @@ import { useComposerKeyboardDismiss } from '../../../../../src/hooks/useComposer
 import { useNativeVideoPaste } from '../../../../../src/hooks/useNativeVideoPaste'
 
 const normalizeComposerValue = (value: string) => (value.trim().length === 0 ? '' : value)
+const EmojiPickerOverlay = React.lazy(() => import('../../../../../src/components/chat/EmojiPickerOverlay').then(module => ({ default: module.EmojiPickerOverlay })))
 const GifPicker = KLIPY_GIFS_ENABLED ? React.lazy(() => import('../../../../../src/components/chat/GifPicker').then(module => ({ default: module.GifPicker }))) : null
 const StagedAttachmentList = React.lazy(() => import('../../../../../src/components/chat/StagedAttachmentList').then(module => ({ default: module.StagedAttachmentList })))
 const AIShareConsentDialog = React.lazy(() => import('../../../../../src/streamlined/AIShareConsentDialog').then(module => ({ default: module.AIShareConsentDialog })))
