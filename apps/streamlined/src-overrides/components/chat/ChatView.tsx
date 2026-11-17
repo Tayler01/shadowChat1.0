@@ -222,7 +222,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         <MessageInput
           identityKey={profile?.id ?? null}
           onSendMessage={handleSendMessage}
-          placeholder="Message or @ai"
+          placeholder={isDesktop ? 'Message or @ai' : 'Message'}
           disabled={uploading}
           cacheKey="general"
           aiReplyDestination="general-chat"
