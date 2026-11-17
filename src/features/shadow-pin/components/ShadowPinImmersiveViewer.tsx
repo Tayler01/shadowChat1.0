@@ -164,6 +164,7 @@ export function ShadowPinImmersiveViewer({
   onClose,
 }: ShadowPinImmersiveViewerProps) {
   const closeRef = useRef<HTMLButtonElement>(null)
+  const initialImageIdRef = useRef(activeImageId)
   const mediaStageRef = useRef<HTMLDivElement>(null)
   const chromeRef = useRef<HTMLElement>(null)
   const theaterRefBox = useRef<{ readonly current: HTMLElement | null } | null>(null)
@@ -296,9 +297,26 @@ export function ShadowPinImmersiveViewer({
     const origin = document.activeElement instanceof HTMLElement
       ? document.activeElement
       : null
+    const theater = theaterRefBox.current?.current
+    const initialPinId = initialImageIdRef.current
     return () => {
-      if (!origin?.isConnected) return
-      window.requestAnimationFrame(() => origin.focus({ preventScroll: true }))
+      window.requestAnimationFrame(() => {
+        if (origin?.isConnected && origin !== document.body && origin !== document.documentElement && !theater?.contains(origin) &&
+          !origin.matches(':disabled, [aria-disabled="true"]') && !origin.closest('[hidden], [inert], [aria-hidden="true"]')) {
+          origin.focus({ preventScroll: true })
+          if (document.activeElement === origin) return
+        }
+        // Masonry can replace the opener while Theater is open. Resolve the
+        // original Pin's current button after the closing render has settled.
+        const replacement = Array.from(document.querySelectorAll<HTMLButtonElement>('button[data-shadow-pin-media-opener]')).find(button => (
+          button.dataset.shadowPinMediaId === initialPinId &&
+          !button.disabled &&
+          !button.closest('[hidden], [inert], [aria-hidden="true"]') &&
+          button.getClientRects().length > 0 &&
+          window.getComputedStyle(button).visibility !== 'hidden'
+        ))
+        replacement?.focus({ preventScroll: true })
+      })
     }
   }, [])
 

@@ -2566,6 +2566,7 @@ function ImageCard({
         <button
           type="button"
           data-shadow-pin-media-opener="true"
+          data-shadow-pin-media-id={image.id}
           onClick={handleClick}
           className="absolute inset-0 z-10 h-full w-full cursor-pointer rounded-[var(--radius-lg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--theme-accent)]"
           aria-label={`Open “${image.title}” by ${getDisplayName(image)}, ${videoPin ? `${videoSourceLabel ? `${videoSourceLabel} video` : 'video'}${videoDurationLabel ? ` ${videoDurationLabel}` : ''}` : 'image'}, ${image.heart_count} hearts, ${image.comment_count ?? 0} comments`}

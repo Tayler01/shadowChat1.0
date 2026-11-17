@@ -587,3 +587,121 @@ test('queues a rapid follow-up swipe instead of dropping it during the first set
     { direction: 1, reason: 'swipe' }
   )
 })
+
+
+describe('Theater restores the original Pin opener after grid replacement', () => {
+  let grid: HTMLDivElement
+
+  beforeEach(() => {
+    jest.useFakeTimers()
+    grid = document.createElement('div')
+    document.body.append(grid)
+  })
+
+  afterEach(() => {
+    grid.remove()
+    jest.useRealTimers()
+    jest.restoreAllMocks()
+  })
+
+  const opener = (id: string, hidden = false) => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.dataset.shadowPinMediaOpener = 'true'
+    button.dataset.shadowPinMediaId = id
+    button.hidden = hidden
+    grid.append(button)
+    // jsdom has no layout; eligibility still checks real hidden/inert semantics.
+    jest.spyOn(button, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList)
+    return button
+  }
+
+  const flushFrames = () => act(() => jest.runOnlyPendingTimers())
+
+  test('keeps a connected meaningful origin and prevents a scroll jump', () => {
+    const origin = opener('two')
+    origin.focus()
+    const focus = jest.spyOn(origin, 'focus')
+    const view = render(<ShadowPinImmersiveViewer {...createViewerProps()} />)
+    flushFrames()
+    expect(screen.getByLabelText('Close ShadowPin Theater')).toHaveFocus()
+    view.unmount()
+    flushFrames()
+    expect(origin).toHaveFocus()
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true })
+  })
+
+  test('resolves a recreated opener at the restoration frame instead of focusing BODY', () => {
+    const origin = opener('two')
+    origin.focus()
+    const view = render(<ShadowPinImmersiveViewer {...createViewerProps()} />)
+    flushFrames()
+    origin.remove()
+    view.unmount()
+    // The closing grid can replace its button after cleanup and before paint.
+    const replacement = opener('two')
+    const focus = jest.spyOn(replacement, 'focus')
+    flushFrames()
+    expect(replacement).toHaveFocus()
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true })
+  })
+
+  test.each(['disabled', 'hidden', 'inert'] as const)('falls through a connected %s origin to its usable replacement', state => {
+    const origin = opener('two')
+    origin.focus()
+    const view = render(<ShadowPinImmersiveViewer {...createViewerProps()} />)
+    flushFrames()
+    if (state === 'disabled') origin.disabled = true
+    else origin.setAttribute(state, '')
+    const replacement = opener('two')
+    view.unmount()
+    flushFrames()
+    expect(replacement).toHaveFocus()
+    expect(origin).not.toHaveFocus()
+  })
+
+  test('a BODY origin also resolves the current opener', () => {
+    expect(document.activeElement).toBe(document.body)
+    const replacement = opener('two')
+    const view = render(<ShadowPinImmersiveViewer {...createViewerProps()} />)
+    flushFrames()
+    view.unmount()
+    flushFrames()
+    expect(replacement).toHaveFocus()
+  })
+
+  test('does not focus unrelated, hidden, inert or disabled replacement candidates', () => {
+    const origin = opener('two')
+    origin.focus()
+    const view = render(<ShadowPinImmersiveViewer {...createViewerProps()} />)
+    flushFrames()
+    origin.remove()
+    const unrelated = opener('one')
+    const hidden = opener('two', true)
+    const inert = opener('two')
+    inert.setAttribute('inert', '')
+    const disabled = opener('two')
+    disabled.disabled = true
+    const candidates = [unrelated, hidden, inert, disabled].map(button => jest.spyOn(button, 'focus'))
+    view.unmount()
+    flushFrames()
+    expect(document.activeElement).toBe(document.body)
+    candidates.forEach(focus => expect(focus).not.toHaveBeenCalled())
+  })
+
+  test('returns to the initially opened Pin after navigating to another Pin', () => {
+    const origin = opener('two')
+    origin.focus()
+    const props = createViewerProps()
+    const view = render(<ShadowPinImmersiveViewer {...props} />)
+    flushFrames()
+    origin.remove()
+    const lastViewed = opener('three')
+    const originalPin = opener('two')
+    view.rerender(<ShadowPinImmersiveViewer {...props} activeImageId="three" />)
+    view.unmount()
+    flushFrames()
+    expect(originalPin).toHaveFocus()
+    expect(lastViewed).not.toHaveFocus()
+  })
+})
