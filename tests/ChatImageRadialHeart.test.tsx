@@ -23,6 +23,55 @@ it('opens on the first and subsequent settled holds', () => {
     expect(screen.queryByTestId('chat-image-radial-layer')).toBeNull()
   }
 })
+// jsdom has no layout: place the shell so the default press point (300, 400) is on it.
+const place = (shell: Element, top = 350) => {
+  shell.getBoundingClientRect = () => ({ left: 250, right: 350, top, bottom: top + 100, width: 100, height: 100, x: 250, y: top, toJSON: () => ({}) })
+}
+const touch = (node: Element | Document, type: string, down = true) => {
+  const event = new Event(type, { bubbles: true, cancelable: true }), point = { clientX: 300, clientY: 400 }
+  Object.assign(event, { touches: down ? [point] : [], changedTouches: [point] })
+  fireEvent(node, event)
+}
+it('opens on the first and repeated holds while the list under a resting finger is still settling', () => {
+  const { shell } = setup()
+  place(shell)
+  for (let i = 0; i < 3; i++) {
+    pointer(shell, 'pointerdown'); touch(shell, 'touchstart')
+    // The tail of a stopped flick, a follow-to-latest or a late image load.
+    fireEvent.scroll(shell.parentElement!); act(() => jest.advanceTimersByTime(200)); fireEvent.scroll(document)
+    act(() => jest.advanceTimersByTime(250))
+    expect(screen.getByTestId('chat-image-radial-action-heart')).toBeInTheDocument()
+    pointer(shell, 'pointerup'); touch(shell, 'touchend', false)
+    expect(screen.queryByTestId('chat-image-radial-layer')).toBeNull()
+  }
+})
+it('ends an unopened hold when a scroll carries the image away from the finger', () => {
+  const { shell, open } = setup()
+  place(shell)
+  pointer(shell, 'pointerdown'); touch(shell, 'touchstart')
+  place(shell, 120); fireEvent.scroll(shell.parentElement!); act(() => jest.advanceTimersByTime(450))
+  expect(screen.queryByTestId('chat-image-radial-layer')).toBeNull()
+  pointer(shell, 'pointerup'); fireEvent.click(shell)
+  expect(open).toHaveBeenCalledTimes(1)
+})
+it('ends an unopened hold when the browser takes the finger for its own pan', () => {
+  const { shell } = setup()
+  place(shell)
+  pointer(shell, 'pointerdown'); touch(shell, 'touchstart'); pointer(shell, 'pointercancel')
+  fireEvent.scroll(shell.parentElement!); act(() => jest.advanceTimersByTime(450))
+  expect(screen.queryByTestId('chat-image-radial-layer')).toBeNull()
+})
+it('carries a first and repeated hold through a lost pointer stream to the touch lift', () => {
+  const { shell, open } = setup()
+  for (let i = 0; i < 2; i++) {
+    pointer(shell, 'pointerdown'); touch(shell, 'touchstart'); pointer(shell, 'pointercancel')
+    act(() => jest.advanceTimersByTime(450))
+    expect(screen.getByTestId('chat-image-radial-action-heart')).toBeInTheDocument()
+    touch(document, 'touchend', false); fireEvent.click(shell)
+    expect(screen.queryByTestId('chat-image-radial-layer')).toBeNull()
+  }
+  expect(open).not.toHaveBeenCalled()
+})
 it('cancels a moving press and lets an ordinary tap open the image', () => {
   const { shell, open } = setup()
   pointer(shell, 'pointerdown'); pointer(shell, 'pointermove', { clientY: 430 }); act(() => jest.advanceTimersByTime(450))

@@ -120,6 +120,9 @@ type PressState = {
   // The browser cancelled the pointer stream while the finger stayed down;
   // touch events finish the gesture instead.
   pointerLost: boolean
+  // That cancel is how the browser announces it is starting its own pan with
+  // this finger, which a touch-only press (pointerLost from the start) is not.
+  pointerCancelled: boolean
   actions: ChatImageActionConfig[]
 }
 
@@ -288,6 +291,7 @@ export function ChatImageRadialHeart({
   onShare,
   ...spanProps
 }: ChatImageRadialHeartProps) {
+  const shellRef = useRef<HTMLSpanElement | null>(null)
   const pressRef = useRef<PressState | null>(null)
   const unlockGestureScrollRef = useRef<(() => void) | null>(null)
   const pressConsumedRef = useRef(false)
@@ -542,11 +546,19 @@ export function ChatImageRadialHeart({
       touchDownRef.current = true
     }
 
-    // Anything scrolling under a hold that has not opened yet ends it: the
-    // image is no longer where the finger went down.
+    // A scroll under a hold that has not opened yet ends it when it is the
+    // finger's own pan, or when it carried the image out from under the
+    // finger. Scroll events alone do not: a list that is still settling (the
+    // tail of a flick this touch just stopped, a follow-to-latest, a late
+    // image load) keeps sending them under a finger that is resting on the image.
     const handleScroll = () => {
       const press = pressRef.current
-      if (press && !press.active) clearPress()
+      if (!press || press.active) return
+      const rect = shellRef.current?.getBoundingClientRect()
+      const fingerOnImage = rect !== undefined &&
+        press.startClientX >= rect.left && press.startClientX <= rect.right &&
+        press.startClientY >= rect.top && press.startClientY <= rect.bottom
+      if (press.pointerCancelled || !fingerOnImage) clearPress()
     }
 
     // Runs after the shell's own handlers. A press still here was not ended by
@@ -556,6 +568,7 @@ export function ChatImageRadialHeart({
       if (!press || press.pointerId !== event.pointerId) return
       if (event.type === 'pointercancel' && event.pointerType === 'touch' && touchDownRef.current) {
         press.pointerLost = true
+        press.pointerCancelled = true
         return
       }
       if (!press.active) {
@@ -652,6 +665,7 @@ export function ChatImageRadialHeart({
       menuOriginY: menuOrigin.y,
       active: false,
       pointerLost: captureTarget === null,
+      pointerCancelled: false,
       actions,
     }
     watchPress()
@@ -734,6 +748,7 @@ export function ChatImageRadialHeart({
     // lift or travel; without a live touch the cancel ends the gesture as before.
     if (press && press.pointerId === event.pointerId && event.pointerType === 'touch' && touchDownRef.current) {
       press.pointerLost = true
+      press.pointerCancelled = true
       return
     }
     closeRadial()
@@ -761,6 +776,7 @@ export function ChatImageRadialHeart({
   return (
     <span
       {...spanProps}
+      ref={shellRef}
       className={cn(
         'chat-image-radial-heart-shell shadow-pin-action-card relative inline-block max-w-full rounded-[var(--radius-md)] align-top',
         radialState.open && 'shadow-pin-action-card--active',
