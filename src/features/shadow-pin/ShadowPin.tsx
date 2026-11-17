@@ -3694,7 +3694,9 @@ function ShadowPinHome({
     if (event.isPrimary === false) return
     if (typeof event.button === 'number' && event.button !== 0) return
     const target = event.target
-    if (target instanceof Element && target.closest('.shadow-pin-action-card')) {
+    // Capturing a control's pointer here retargets its release/click to the
+    // scroller. The card owns its opener hold; hearts and inputs own their taps.
+    if (target instanceof Element && target.closest('.shadow-pin-action-card, button, a, input, textarea, select, [role="button"]')) {
       categoryPullRef.current = null
       return
     }

@@ -2431,6 +2431,24 @@ test('restores category list scroll after returning from a category', async () =
   }
 })
 
+test('category controls keep their pointer stream instead of giving it to pull-to-search', () => {
+  render(<ShadowPin />)
+  const scroller = screen.getByRole('main')
+  const capture = jest.fn()
+  scroller.setPointerCapture = capture
+  const heart = screen.getByRole('button', { name: /^Heart Fam & Friends,/ })
+  const opener = screen.getByRole('button', { name: /^Open Fam & Friends collection/ })
+  for (const target of [heart.querySelector('path')!, opener]) {
+    fireShadowPinPointer(target, 'pointerdown', { pointerId: 81, button: 0, clientX: 160, clientY: 100 })
+    expect(capture).not.toHaveBeenCalled()
+    fireShadowPinPointer(target, 'pointerup', { pointerId: 81, clientX: 160, clientY: 100 })
+  }
+  fireEvent.click(heart)
+  expect(mockToggleCategoryHeart).toHaveBeenCalledWith(category.id)
+  fireEvent.click(opener)
+  expect(screen.getByTestId('shadow-pin-feed-card-one')).toBeInTheDocument()
+})
+
 test('reveals category search from the category scroller after pulling at the top', async () => {
   render(<ShadowPin onBack={() => {}} />)
 
