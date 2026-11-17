@@ -189,6 +189,7 @@
 
 /* ---- Voice notes ---- */
 .everyday-voice {
+  container-type: inline-size;
   display: flex;
   width: 15rem;
   max-width: 100%;
@@ -295,4 +296,10 @@
   display: block;
   width: 100%;
   max-width: 100%;
+}
+
+/* Keep elapsed time inside narrow voice bubbles at large text sizes. */
+@container (max-width: 14rem) {
+  .everyday-voice__row { flex-wrap: wrap; }
+  .everyday-voice__time { flex-basis: 100%; padding-inline-start: 0.5rem; }
 }

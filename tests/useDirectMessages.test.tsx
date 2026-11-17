@@ -1741,7 +1741,7 @@ describe('DirectMessagesView user search', () => {
       />
     );
 
-    const composers = screen.getAllByPlaceholderText('Message...') as HTMLTextAreaElement[];
+    const composers = screen.getAllByRole('textbox') as HTMLTextAreaElement[];
 
     expect(composers).toHaveLength(1);
     expect(composers[0]).not.toBeDisabled();
