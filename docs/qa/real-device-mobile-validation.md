@@ -1,5 +1,11 @@
 # Real-Device Mobile Validation
 
+## Build36 phone feedback: history smoothness follow-up
+
+Tayler reports that Build36 is much better and everything else works. The dots highlight, dots hold/copy behavior and image radial repairs are accepted from his phone review. Older-history loading still feels "a little flaky and not smooth"; keep B35-03 open for reliability and scroll-smoothness polish. This is user-reported device feedback, not a new independent reproduction. Exact failure steps and cause are not established; do not assume the previous hard stop has returned or that every device checklist item was individually tested.
+
+Queue this with the existing chat correction/polish work: investigate page-loading timing and scroll-position stability, then verify successive older pages feel smooth and reliable on a live phone while preserving replies, parent jumps and realtime messages. The current request is to record the issue only; no new implementation, Fable run or release is started. Other approved batches, including the later Hype redesign, remain unchanged.
+
 ## November 16 Group1 corrections delivered in TestFlight36
 
 Build36 is available in the existing internal group (Apple readback 2026-11-17T02:20:13.721Z). B35-01 through B35-04 are implemented and browser-verified; physical acceptance remains pending. This supersedes the earlier record-only instruction for implementation/release scope while preserving the original phone observations below. No further Fable work was launched.
