@@ -318,7 +318,9 @@ html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .sp-heart
 }
 
 .sp-theater[data-comments-open='true'] .sp-theater-chrome {
-  visibility: hidden;
+  /* Theater is inert/aria-hidden here. Avoid inherited visibility transitions
+     rejecting the focus return when Comfort reduces motion. */
+  opacity: 0;
 }
 
 .sp-theater-surface {
