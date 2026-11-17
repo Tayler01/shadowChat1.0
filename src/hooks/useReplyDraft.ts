@@ -10,7 +10,7 @@ import {
   type ReplyTarget,
 } from '../components/chat/messageDisplay'
 
-import type { ReplyDraftNotice } from './replyDraftNotice'
+import type { ReplyDraftNotice, ReplyDraftNoticeStatus } from './replyDraftNotice'
 export * from './replyDraftNotice'
 
 // How long one caller-authorised answer about a reply parent is trusted. The
