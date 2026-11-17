@@ -267,6 +267,15 @@
   animation: halo-strike-caption 3400ms ease both;
 }
 
+/* Image captions remain below the frame; the transient Hype label sits
+   inside it so neither changes feed height or covers the other. */
+.chat-media-frame .halo-strike__caption {
+  top: auto;
+  bottom: 0.5rem;
+  left: 0.5rem;
+  max-width: calc(100% - 1rem);
+}
+
 /* ---------- Chat marker row ---------- */
 
 .halo-marker {
