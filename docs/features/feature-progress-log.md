@@ -1,3 +1,9 @@
+## November 16 Build35 phone feedback: Group1 correction follow-up
+
+Tayler's live-phone review reports cleaner/readable menus and a working full picker; correct pre-typing caret placement on short/long/image replies; good gray connectors and parent navigation; immediate new-image thumbnails; and image controls now opening on the first hold. Four corrections are queued: B35-03 older-history paging stops after a few days (highest priority), B35-01 intermittent lingering gold dots highlight after dismissal, B35-02 unintended selection/copy behavior on a dots long hold, and B35-04 restore ShadowPin-style radial spin-out animation in Group Chat. Root causes are unconfirmed. Canonical reproduction/acceptance notes and unconfirmed remaining device tests are in docs/qa/real-device-mobile-validation.md.
+
+Decision: retain these as a Group1 correction follow-up ahead of the next major redesign on explicit resume, not a new final-polish batch. This is feedback/planning only: no app changes, Fable run, schedule, build or publication. The rest of the approved roadmap stays intact; Fable remains paused.
+
 ## November 16 message-interaction TestFlight35 delivered
 
 Apple confirmed1.0.1(35) VALID/IN_BETA_TESTING in the existing internal group at2026-11-17T00:28:14Z (November16 Eastern). Native EAS build d619209a-39c6-4c2c-a327-52d78a47b675, Apple build/upload a65b2867-582e-45e6-a291-fb593338c48a; IPA SHA2564ba74d5a3dd785df676a961aaf39f69e13f4b182cfd22c771ac4595d647aff96. Hosted source7f8d6a25; native source93349246. Exact App Store Connect readback confirms existing testers and builds31-34 preserved; public1.0(26) stays READY_FOR_SALE. English What to Test notes saved/read back.

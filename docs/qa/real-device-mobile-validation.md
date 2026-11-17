@@ -1,6 +1,33 @@
 # Real-Device Mobile Validation
 
-## Build35 device acceptance pending
+## November 16 Build35 phone feedback: Group1 correction follow-up
+
+Tayler is testing ShadoChat1.0.1(35) on a live phone. These are user-reported observations, not an independent reproduction. Device model/OS, exact oldest loaded date and DM coverage were not supplied. He explicitly asks to record/queue the issues, not fix them now; no Fable launch, implementation or new release is authorized by this feedback. A screenshot of the lingering gold dots highlight may follow, but recording these requirements does not depend on it.
+
+### Queued corrections
+
+- **B35-03 - Older chat history stops loading (highest priority).** Navigating toward older Group Chat messages stops after only a few days; further scrolling does not load more history. Trace paging/window/loading state and the older-message trigger before assigning a cause. Acceptance: keep loading successive older pages until the actual accessible beginning, with stable scroll position, no duplicates/missing messages and a useful retry/loading state. Preserve current replies/parent jumps, realtime, read cursors, visibility and edition-specific features. Do not treat the previously passing browser tests as proof of continuous older-history loading on this phone.
+- **B35-01 - Dots remain gold after menu dismissal.** Intermittently, tapping away from the Group Chat context menu leaves its original dots highlighted inside an orange/gold circle. Trace active/pressed/hover/focus state; cause is unconfirmed. Acceptance: dismissing the menu removes the stale touch highlight, repeated opens/dismissals work, and opening another message does not retain a selected indicator on the old one. Preserve visible keyboard/accessibility focus where appropriate rather than removing all focus feedback.
+- **B35-02 - Long hold on dots triggers selection/copy behavior.** Holding the dots can invoke unintended copy/selection of screen content instead of just opening the app's coordinated action menu and emoji picker. Confirm whether the reported behavior is a native selection/copy callout or an actual clipboard write; no cause is assumed. Acceptance: a first or repeated hold on the dots opens the same usable app menu/quick reactions as a tap, without unwanted selection, copy callout, clipboard change or accidental action on release. Explicit Copy and normal supported copy/paste must continue working. This requirement concerns the dots control; do not disable unrelated text/media behavior broadly.
+- **B35-04 - Image radial actions pop instead of spinning out.** The first image hold now opens the controls, but Group Chat presents them immediately rather than animating outward from a single origin as the working ShadowPin controls do. Reuse/compare the existing ShadowPin radial motion and anchoring; retain the requested spin-out feel. Acceptance: normal-motion Group Chat image actions unfold from the appropriate common origin like ShadowPin, first and subsequent holds remain reliable, and scrolling/release do not trigger accidental actions. Check DM/shared adapters; preserve working ShadowPin behavior and Comfort reduced/no-motion preferences.
+
+### Reported working in this testing segment
+
+- Dots menus on short text, long text and images look cleaner; the quick emoji row, selected message and menu remain separate/readable.
+- The full emoji picker appears to work.
+- The cursor appears correctly in the composer for short text, long text and image replies, including before typing.
+- Gray reply connectors look good; quoted-parent jumps reach the correct message and messages/links remain correct in the tested flows.
+- A newly uploaded image's linked thumbnail appears essentially immediately.
+- The image long hold now opens controls on the first attempt; the remaining report concerns its animation.
+
+These statements are limited to the described tests. Do not mark all DMs, voice uploads, offline retries, notifications/unread badges, rotation or draft recovery physically accepted from the general comment that everything else seems fine.
+
+### Grouping and hold
+
+Keep all four issues together as a **Group1 correction follow-up**, queued ahead of the next major redesign when work is explicitly resumed. This reopens acceptance of the existing message-interaction group; it does not add a new end-of-cycle design batch or expand Hype/Creator work. Investigate B35-03 first because access to older conversations is a functional regression. The other three share message interaction/gesture state and belong beside it. Preserve all original approved groups and references, carry compatible corrections across streamlined/native and full web/PWA while preserving web-only features, and include the existing full-web action-tap follow-up in eventual compatibility checks. Fable remains paused; nothing is scheduled or started by this notes-only update.
+
+
+## Build35 remaining device acceptance pending
 
 Apple confirmed build35 available in the internal TestFlight group at2026-11-17T00:28:14Z. This private build targets coordinated message menus/reactions, focused reply caret placement, first image hold, smaller linked-image previews and gray quote connectors. Browser and unit tests do not establish these native iPhone behaviors; Tayler should validate them on TestFlight, including rotation, background/return and photo/voice reply retries. Build34 feedback below remains the prior device evidence.
 
