@@ -28,7 +28,7 @@ export function creatorCleanupFixtureSchema() {
     video_size_bytes bigint,image_size_bytes bigint,image_width int,image_height int,duration_seconds int,source_url text,
     provider_asset_id text,provider_playback_id text,provider_payload jsonb,video_preview_url text,video_playback_url text,video_hls_url text,video_embed_url text);
   create table private.account_deletion_jobs(user_id uuid primary key,state text default 'requested');
-  create table private.bunny_media_assets(source_type text,source_id uuid,owner_id uuid,asset_id uuid);
+  create table private.bunny_media_assets(source_type text,source_id uuid,owner_id uuid,asset_id uuid,library_id text default '123');
   create table storage.objects(id uuid default gen_random_uuid(),bucket_id text,name text,owner uuid,owner_id text,user_metadata jsonb);
   alter table storage.objects enable row level security;
   create policy old_owner_insert on storage.objects for insert to authenticated with check(bucket_id='shadow-pin-drafts' and split_part(name,'/',1)=auth.uid()::text);

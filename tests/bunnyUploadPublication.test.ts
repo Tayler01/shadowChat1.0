@@ -7,6 +7,7 @@ import { transpileModule, ModuleKind } from 'typescript'
 import { createRegisteredBunnyUpload } from '../supabase/functions/_shared/bunny-upload-workflow'
 import * as bunnyPoster from '../supabase/functions/_shared/bunny-stream-poster'
 import * as bunnyRemoval from '../supabase/functions/_shared/bunny-media-removal'
+import * as bunnyTus from '../supabase/functions/_shared/bunny-tus-resource'
 
 const owner = '10000000-0000-4000-8000-000000000001'
 const categoryId = '20000000-0000-4000-8000-000000000002'
@@ -14,7 +15,7 @@ const sourceId = '30000000-0000-4000-8000-000000000003'
 const assetId = '40000000-0000-4000-8000-000000000004'
 const libraryId = '123'
 type Row = Record<string, any>
-type Failure = 'publish-response-lost' | 'draft-activation' | 'register' | 'create-response-lost' | 'finish' | 'processing-job' | 'claim-retained' | 'provider-delete-response-lost' | 'provider-delete-false' | 'provider-delete-lookup-present'
+type Failure = 'publish-response-lost' | 'draft-activation' | 'register' | 'create-response-lost' | 'finish' | 'processing-job' | 'claim-retained' | 'provider-delete-response-lost' | 'provider-delete-false' | 'provider-delete-lookup-present' | 'tus-create-unknown' | 'tus-wrong-location' | 'tus-record-failed' | 'tus-delete-failed' | 'tus-head-still-present'
 
 /** Execute the real endpoint with a stateful DB/provider boundary. A lost DB
  * response deliberately commits the canonical row before returning an error. */
@@ -23,6 +24,8 @@ function fixture(slug: 'shadow-pin-video' | 'shado-tv-bunny-upload', failure?: F
   const events: string[] = []
   const providerAssets = new Set<string>()
   const reservations = new Map<string, Row>()
+  const tusUrl='https://video.bunnycdn.com/tusupload/fixture-owned-upload'
+  const tusResources=new Map<string,{bytes:number;offset:number}>()
   const registry: Row[] = []
   const tables: Record<string, Row[]> = {
     shadow_pin_categories: [{ id: categoryId, deleted_at: null }], shadow_pin_images: [], shadow_pin_draft_assets: [],
@@ -45,13 +48,50 @@ function fixture(slug: 'shadow-pin-video' | 'shado-tv-bunny-upload', failure?: F
       row.provider_payload={...args.target_provider_payload,cleanup_v1:row.provider_payload.cleanup_v1}
       return {data:null,error:null}
     }
+    if(name==='claim_shadow_pin_transient_tus'){
+      const row=tables.shadow_pin_draft_assets.find(row=>row.id===args.target_asset_id)!
+      const draft=tables.shadow_pin_creator_drafts.find(d=>d.id===row.draft_id)!
+      if(row.provider_payload.cleanup_v1.closedAt||['published','abandoned'].includes(draft.state))return {data:null,error:new Error('Closed TUS reservation')}
+      const old=row.provider_payload.tus_v1
+      if(old){
+        if(old.state!=='registered')return {data:null,error:new Error('TUS outcome unresolved')}
+        return {data:{asset:structuredClone(row),acquired:false},error:null}
+      }
+      row.provider_payload.tus_v1={version:'tus-v1',state:'pending',intentId:args.target_intent_id,ownerId:row.creator_id,draftId:row.draft_id,assetId:row.id,libraryId:args.target_library_id,videoId:row.provider_asset_id,bytes:args.target_size_bytes}
+      return {data:{asset:structuredClone(row),acquired:true},error:null}
+    }
+    if(name==='record_shadow_pin_transient_tus'){
+      const row=tables.shadow_pin_draft_assets.find(row=>row.id===args.target_asset_id)!
+      if(failure==='tus-record-failed'&&args.target_url)return {data:null,error:new Error('Receipt write unavailable')}
+      if(args.target_url)Object.assign(row.provider_payload.tus_v1,{state:'registered',url:args.target_url})
+      else if(!row.provider_payload.tus_v1.url)Object.assign(row.provider_payload.tus_v1,{state:'unknown',lastError:args.target_error})
+      return {data:structuredClone(row),error:null}
+    }
+    if(name==='list_shadow_pin_transient_cleanup')return {data:tables.shadow_pin_draft_assets.filter(row=>row.provider_payload?.cleanup_v1?.version==='transient-v1'),error:null}
+    if(name==='claim_shadow_pin_transient_cleanup'){
+      const row=tables.shadow_pin_draft_assets.find(row=>row.id===args.target_asset_id)!
+      const draft=tables.shadow_pin_creator_drafts.find(d=>d.id===row.draft_id)!
+      if(draft.state==='published'&&draft.active_asset_id===row.id)return {data:null,error:null}
+      if(draft.state!=='abandoned'&&!row.provider_payload.cleanup_v1.closedAt&&row.state!=='superseded')return {data:null,error:null}
+      row.provider_payload.cleanup_v1.closedAt='fixture-closed'
+      return {data:{draft:structuredClone(draft),asset:structuredClone(row)},error:null}
+    }
+    if(name==='record_shadow_pin_transient_cleanup'){
+      const row=tables.shadow_pin_draft_assets.find(row=>row.id===args.target_asset_id)!
+      row.provider_payload.cleanup_v1.lastError=args.target_error
+      row.provider_payload.cleanup_v1.nextAttemptAt='retry-later'
+      if(args.target_error===null){row.state='deleted';row.deleted_at='confirmed-cleanup'}
+      return {data:null,error:null}
+    }
     if (name === 'transition_shadow_pin_creator_asset') {
       if(failure==='draft-activation') return {data:null,error:new Error('Draft activation failed')}
       const draft=tables.shadow_pin_creator_drafts.find(row=>row.id===args.target_draft_id)!
       const row=tables.shadow_pin_draft_assets.find(row=>row.id===args.target_asset_id)!
-      const marker=row.provider_payload.cleanup_v1
+      if(row.provider_payload.cleanup_v1?.closedAt||['abandoned','published'].includes(draft.state))return {data:null,error:new Error('Late callback refused')}
+      const marker=row.provider_payload.cleanup_v1,tus=row.provider_payload.tus_v1
       Object.assign(row,args.target_patch,{state:args.target_state})
       if(marker)row.provider_payload={...row.provider_payload,cleanup_v1:marker}
+      if(tus)row.provider_payload.tus_v1=tus
       if(args.target_activate){
         const old=tables.shadow_pin_draft_assets.find(row=>row.id===draft.active_asset_id)
         if(old&&old!==row)old.state='superseded'
@@ -69,7 +109,7 @@ function fixture(slug: 'shadow-pin-video' | 'shado-tv-bunny-upload', failure?: F
       if (failure === 'finish') return { data: null, error: new Error('Reservation completion response lost') }
       reservations.delete(args.target_reservation_id)
     } else if (name === 'claim_bunny_media_removal') {
-      if (failure === 'claim-retained') return { data: null, error: new Error('Another retained item still uses this video') }
+      if (failure === 'claim-retained'||tables.shadow_pin_images.some(row=>row.provider_asset_id===args.target_asset_id&&row.deleted_at===null)) return { data: null, error: new Error('Another retained item still uses this video') }
       if (!registry.some(row => row.source_type === args.target_source_type && row.source_id === args.target_source_id
         && row.asset_id === args.target_asset_id && row.library_id === args.target_library_id && row.owner_id === args.target_owner_id)) {
         return { data: null, error: new Error('Video removal requires exact trusted provider ownership') }
@@ -113,6 +153,30 @@ function fixture(slug: 'shadow-pin-video' | 'shado-tv-bunny-upload', failure?: F
   const requestProvider = jest.fn(async (input: string | URL, options?: RequestInit) => {
     const url = String(input)
     if (url.endsWith('/auth/v1/user')) return Response.json({ id: owner })
+    if(url==='https://video.bunnycdn.com/tusupload'&&options?.method==='POST'){
+      events.push('tus:create')
+      const headers=new Headers(options.headers)
+      tusResources.set(tusUrl,{bytes:Number(headers.get('Upload-Length')),offset:0})
+      if(failure==='tus-create-unknown')throw new Error('TUS POST response unknown')
+      return new Response(null,{status:201,headers:{Location:failure==='tus-wrong-location'?'https://untrusted.invalid/tus/other':tusUrl}})
+    }
+    if(url===tusUrl){
+      const headers=new Headers(options?.headers)
+      if(headers.get('AccessKey')!=='fixture-provider-key'||headers.get('LibraryId')!==libraryId||headers.get('VideoId')!==assetId)throw new Error('TUS management identity mismatch')
+      if(options?.method==='HEAD'){
+        events.push('tus:head')
+        const resource=tusResources.get(tusUrl)
+        return resource?new Response(null,{status:200,headers:{'Upload-Length':String(resource.bytes),'Upload-Offset':String(resource.offset)}}):new Response(null,{status:404})
+      }
+      if(options?.method==='DELETE'){
+        events.push('tus:delete')
+        if(failure==='tus-delete-failed')return new Response(null,{status:500})
+        if(failure!=='tus-head-still-present')tusResources.delete(tusUrl)
+        return new Response(null,{status:204})
+      }
+      throw new Error('Unexpected TUS method')
+    }
+
     if (url === `https://video.bunnycdn.com/library/${libraryId}/videos` && options?.method === 'POST') {
       events.push('provider:create'); providerAssets.add(assetId)
       if (failure === 'create-response-lost') throw new Error('Provider response lost after create')
@@ -139,15 +203,16 @@ function fixture(slug: 'shadow-pin-video' | 'shado-tv-bunny-upload', failure?: F
     '../_shared/edge-guard.ts': { authenticateEdgeUser: async () => ({ id: owner }), requireActiveEdgeMember: async () => {}, consumeEdgeRateLimit: async () => {}, EdgeAuthenticationError: class extends Error {}, EdgeRateLimitError: class extends Error {} },
     '../_shared/bunny-upload-workflow.ts': { createRegisteredBunnyUpload },
     '../_shared/bunny-stream-poster.ts': bunnyPoster,
-    '../_shared/safe-fetch.ts': {}, '../_shared/bunny-stream-status.ts': {}, '../_shared/bunny-media-access.ts': {}, '../_shared/bunny-media-removal.ts': bunnyRemoval,
+    '../_shared/safe-fetch.ts': {}, '../_shared/bunny-stream-status.ts': {}, '../_shared/bunny-media-access.ts': {}, '../_shared/bunny-media-removal.ts': bunnyRemoval, '../_shared/bunny-tus-resource.ts': bunnyTus,
   }
   const source = readFileSync(path.resolve(`supabase/functions/${slug}/index.ts`), 'utf8')
   const compiled = transpileModule(source, { compilerOptions: { module: ModuleKind.CommonJS } }).outputText
-  runInNewContext(compiled, { exports: {}, Response, URL, TextEncoder, crypto: webcrypto, AbortSignal, fetch: requestProvider, console: { error: jest.fn() }, Deno: { env: { get: (name: string) => env[name] } }, require: (name: string) => {
+  runInNewContext(compiled, { exports: {}, Response, URL, TextEncoder, btoa, crypto: webcrypto, AbortSignal, fetch: requestProvider, console: { error: jest.fn() }, Deno: { env: { get: (name: string) => env[name] } }, require: (name: string) => {
     if (!(name in modules)) throw new Error(`Unexpected handler dependency: ${name}`)
     return modules[name]
   } })
-  return { events, providerAssets, reservations, registry, tables, rpc, requestProvider,
+  return { events, providerAssets, reservations, registry, tables, rpc, requestProvider, tusResources,tusUrl,
+    serviceRequest: () => handler(new Request(`https://example.supabase.co/functions/v1/${slug}`, {method:'POST',headers:{Authorization:'Bearer fixture-service'},body:JSON.stringify({action:'cleanup-transient-assets'})})),
     request: (body: Row) => handler(new Request(`https://example.supabase.co/functions/v1/${slug}`, { method: 'POST', headers: { Authorization: 'Bearer fixture-user' }, body: JSON.stringify(body) })) }
 }
 
@@ -327,4 +392,179 @@ test('newflow settled own asset returns its existing stage receipt without reiss
   expect(body.asset.state).toBe('processing')
   expect(body.authorizationSignature).toBeUndefined()
   expect(fx.events).not.toContain('provider:create')
+})
+
+test('newflow native capability is returned only after one durable exact zero-byte TUS receipt and is reused without POST', async () => {
+  const fx=fixture('shadow-pin-video')
+  const body={...pinUpload,action:'create-draft-upload',draftId:sourceId,expectedRevision:1,cleanupWorkflow:'transient-v1'}
+  const response=await fx.request(body)
+  expect(response.status).toBe(200)
+  const session=await response.json()
+  expect(session.uploadUrl).toBe(fx.tusUrl)
+  expect(session.upload.uploadUrl).toBe(fx.tusUrl)
+  expect(session.asset.provider_payload.tus_v1).toMatchObject({version:'tus-v1',state:'registered',ownerId:owner,draftId:sourceId,assetId:session.asset.id,videoId:assetId,libraryId,bytes:2048,url:fx.tusUrl})
+  expect(fx.events.indexOf('record_shadow_pin_transient_provider')).toBeLessThan(fx.events.indexOf('tus:create'))
+  expect(fx.events.indexOf('claim_shadow_pin_transient_tus')).toBeLessThan(fx.events.indexOf('tus:create'))
+  expect(fx.events.indexOf('record_shadow_pin_transient_tus')).toBeLessThan(fx.events.indexOf('finish_bunny_upload'))
+  expect((await fx.request(body)).status).toBe(200)
+  expect(fx.events.filter(e=>e==='tus:create')).toHaveLength(1)
+  expect(fx.tusResources.get(fx.tusUrl)?.offset).toBe(0)
+})
+
+test.each(['tus-create-unknown','tus-wrong-location','tus-record-failed'] as const)('%s never issues capability or creates another resource on retry; identities remain held', async failure => {
+  const fx=fixture('shadow-pin-video',failure)
+  const body={...pinUpload,action:'create-draft-upload',draftId:sourceId,expectedRevision:1,cleanupWorkflow:'transient-v1'}
+  const first=await fx.request(body)
+  expect(first.ok).toBe(false)
+  expect((await first.json()).authorizationSignature).toBeUndefined()
+  expect(fx.tables.shadow_pin_draft_assets[0].provider_asset_id).toBe(assetId)
+  expect(fx.tables.shadow_pin_draft_assets[0].provider_payload.tus_v1.state).toBe('unknown')
+  expect((await fx.request(body)).ok).toBe(false)
+  expect(fx.events.filter(e=>e==='tus:create')).toHaveLength(1)
+  expect(fx.events).not.toContain('provider:delete')
+  expect(fx.requestProvider.mock.calls.some(([url])=>String(url).includes('untrusted.invalid'))).toBe(false)
+})
+
+const transientCleanupFixture=async (failure?:Failure)=>{
+  const fx=fixture('shadow-pin-video',failure)
+  const response=await fx.request({...pinUpload,action:'create-draft-upload',draftId:sourceId,expectedRevision:1,cleanupWorkflow:'transient-v1'})
+  expect(response.status).toBe(200)
+  fx.tables.shadow_pin_creator_drafts[0].state='abandoned'
+  fx.tables.shadow_pin_draft_assets[0].state='processing' // intent cancel is not an encoding-finished claim
+  fx.tusResources.get(fx.tusUrl)!.offset=1024
+  return fx
+}
+
+test('newflow cancellation seals then obtains global retention approval before TUS termination and video deletion',async()=>{
+  const fx=await transientCleanupFixture()
+  const start=fx.events.length
+  expect((await fx.serviceRequest()).status).toBe(200)
+  const events=fx.events.slice(start)
+  expect(events.indexOf('claim_shadow_pin_transient_cleanup')).toBeLessThan(events.indexOf('claim_bunny_media_removal'))
+  expect(events.indexOf('claim_bunny_media_removal')).toBeLessThan(events.indexOf('tus:delete'))
+  expect(events.indexOf('tus:delete')).toBeLessThan(events.indexOf('provider:delete'))
+  expect(events.indexOf('provider:delete')).toBeLessThan(events.indexOf('finish_bunny_media_removal'))
+  expect(fx.tusResources.size).toBe(0)
+  expect(fx.providerAssets.size).toBe(0)
+  const asset=fx.tables.shadow_pin_draft_assets[0]
+  expect(asset.state).toBe('deleted')
+  expect(asset.provider_asset_id).toBe(assetId)
+  expect(asset.provider_payload.tus_v1.url).toBe(fx.tusUrl)
+  expect((await fx.request({action:'complete-draft-upload',draftId:sourceId,expectedRevision:1,bunnyVideoId:assetId,assetId:asset.id})).ok).toBe(false)
+  expect(fx.tables.shadow_pin_creator_drafts[0].state).toBe('abandoned')
+  expect(asset.state).toBe('deleted')
+})
+
+test.each(['claim-retained','tus-delete-failed','tus-head-still-present'] as const)('%s keeps exact cleanup identity, retry schedule and provider GUID without a false cleanup receipt',async failure=>{
+  const fx=await transientCleanupFixture(failure)
+  await fx.serviceRequest()
+  const asset=fx.tables.shadow_pin_draft_assets[0]
+  expect(asset.state).not.toBe('deleted')
+  expect(asset.deleted_at).toBeUndefined()
+  expect(asset.provider_payload.tus_v1.url).toBe(fx.tusUrl)
+  expect(asset.provider_payload.cleanup_v1.lastError).toBeTruthy()
+  expect(asset.provider_payload.cleanup_v1.nextAttemptAt).toBe('retry-later')
+  expect(fx.events).not.toContain('provider:delete')
+  expect(fx.events).not.toContain('finish_bunny_media_removal')
+  if(failure==='claim-retained')expect(fx.events).not.toContain('tus:delete')
+})
+
+test('a canonical/shared reference rejection prevents every TUS DELETE despite private draft abandonment',async()=>{
+  const fx=await transientCleanupFixture()
+  fx.tables.shadow_pin_images.push({id:'live-shared-pin',provider_asset_id:assetId,deleted_at:null})
+  await fx.serviceRequest()
+  expect(fx.events).not.toContain('tus:delete')
+  expect(fx.events).not.toContain('provider:delete')
+  expect(fx.tusResources.size).toBe(1)
+})
+
+test('unknown video DELETE after TUS removal retries the same absent TUS URL and exact provider404 before finishing',async()=>{
+  const fx=await transientCleanupFixture('provider-delete-response-lost')
+  await fx.serviceRequest()
+  expect(fx.tables.shadow_pin_draft_assets[0].state).not.toBe('deleted')
+  expect(fx.tusResources.size).toBe(0)
+  await fx.serviceRequest()
+  expect(fx.tables.shadow_pin_draft_assets[0].state).toBe('deleted')
+  expect(fx.events.filter(e=>e==='tus:delete')).toHaveLength(1)
+  expect(fx.events.filter(e=>e==='finish_bunny_media_removal')).toHaveLength(1)
+})
+
+
+test('never-started known native upload is disposed after explicit private cancellation without waiting for encoding',async()=>{
+  const fx=fixture('shadow-pin-video')
+  expect((await fx.request({...pinUpload,action:'create-draft-upload',draftId:sourceId,expectedRevision:1,cleanupWorkflow:'transient-v1'})).ok).toBe(true)
+  expect(fx.tusResources.get(fx.tusUrl)?.offset).toBe(0)
+  fx.tables.shadow_pin_creator_drafts[0].state='abandoned'
+  await fx.serviceRequest()
+  expect(fx.events).toContain('tus:delete')
+  expect(fx.providerAssets.size).toBe(0)
+  expect(fx.tables.shadow_pin_draft_assets[0].state).toBe('deleted')
+})
+
+test.each(['https://other.invalid/tusupload/owned','https://video.bunnycdn.com/tusupload/owned?token=x','https://u:p@video.bunnycdn.com/tusupload/owned','https://video.bunnycdn.com/tusupload/owned#x','https://video.bunnycdn.com/tusupload/encoded%2Fpath'])('TUS cleanup rejects noncanonical resource %s before any request',async url=>{
+  const request=jest.fn()
+  await expect(bunnyTus.terminateOwnedBunnyTus({version:'tus-v1',state:'registered',ownerId:owner,draftId:sourceId,assetId,libraryId,videoId:assetId,bytes:2048,url,intentId:sourceId},
+    {ownerId:owner,draftId:sourceId,assetId,libraryId,videoId:assetId},'fixture-key',request)).rejects.toThrow()
+  expect(request).not.toHaveBeenCalled()
+})
+
+
+test.each([['video/quicktime','fixture.mov'],['video/webm','fixture.webm']])('server TUS metadata preserves validated %s type',async(fileType,fileName)=>{
+  const fx=fixture('shadow-pin-video')
+  expect((await fx.request({...pinUpload,fileType,fileName,action:'create-draft-upload',draftId:sourceId,expectedRevision:1,cleanupWorkflow:'transient-v1'})).ok).toBe(true)
+  const post=fx.requestProvider.mock.calls.find(([url,options])=>String(url)==='https://video.bunnycdn.com/tusupload'&&options?.method==='POST')!
+  const metadata=new Headers(post[1]?.headers).get('Upload-Metadata')!
+  expect(metadata).toContain(`filetype ${Buffer.from(fileType).toString('base64')}`)
+  expect(metadata).toContain(`filename ${Buffer.from(fileName).toString('base64')}`)
+})
+
+test('persisted newflow draft enrollment cannot be downgraded by omitting request cleanupWorkflow',async()=>{
+  const fx=fixture('shadow-pin-video')
+  fx.tables.shadow_pin_creator_drafts[0].creation_workflow='transient-v1'
+  const response=await fx.request({...pinUpload,action:'create-draft-upload',draftId:sourceId,expectedRevision:1})
+  expect(response.status).toBe(200)
+  expect((await response.json()).uploadUrl).toBe(fx.tusUrl)
+  expect(fx.events).toContain('claim_shadow_pin_transient_tus')
+})
+
+
+test('registered GUID crash before any TUS intent can be removed through global claim after sealing, never starting TUS',async()=>{
+  const fx=fixture('shadow-pin-video','draft-activation')
+  expect((await fx.request({...pinUpload,action:'create-draft-upload',draftId:sourceId,expectedRevision:1,cleanupWorkflow:'transient-v1'})).ok).toBe(false)
+  const asset=fx.tables.shadow_pin_draft_assets[0]
+  expect(asset.provider_asset_id).toBe(assetId)
+  expect(Object.hasOwn(asset.provider_payload,'tus_v1')).toBe(false)
+  fx.tables.shadow_pin_creator_drafts[0].state='abandoned'
+  await fx.serviceRequest()
+  expect(asset.state).toBe('deleted')
+  expect(fx.events).toContain('claim_bunny_media_removal')
+  expect(fx.events).toContain('provider:delete')
+  expect(fx.events).not.toContain('tus:create')
+  expect(fx.events).not.toContain('tus:delete')
+  expect((await fx.rpc('claim_shadow_pin_transient_tus',{target_asset_id:asset.id})).error).toBeTruthy()
+})
+
+test('pending unknown TUS intent is held after private sealing and never relabeled as absent',async()=>{
+  const fx=fixture('shadow-pin-video','tus-create-unknown')
+  await fx.request({...pinUpload,action:'create-draft-upload',draftId:sourceId,expectedRevision:1,cleanupWorkflow:'transient-v1'})
+  const asset=fx.tables.shadow_pin_draft_assets[0]
+  fx.tables.shadow_pin_creator_drafts[0].state='abandoned'
+  await fx.serviceRequest()
+  expect(asset.state).not.toBe('deleted')
+  expect(asset.provider_payload.cleanup_v1.lastError).toBeTruthy()
+  expect(fx.events).not.toContain('provider:delete')
+  expect(fx.events).not.toContain('tus:delete')
+})
+
+test('persisted marked uploading asset without request flag must acquire a durable TUS URL before any legacy capability',async()=>{
+  const fx=fixture('shadow-pin-video')
+  Object.assign(fx.tables.shadow_pin_creator_drafts[0],{creation_workflow:'transient-v1',active_asset_id:assetId})
+  fx.tables.shadow_pin_draft_assets.push({id:assetId,draft_id:sourceId,creator_id:owner,generation:1,asset_kind:'video',provider:'bunny_stream',state:'uploading',provider_asset_id:assetId,size_bytes:2048,duration_seconds:3,
+    provider_payload:{bunny_stream:{fileName:'fixture.mp4',fileType:'video/mp4',fileSize:2048},cleanup_v1:{version:'transient-v1',assetId,draftId:sourceId,ownerId:owner}}})
+  fx.registry.push({library_id:libraryId,asset_id:assetId,source_type:'shadow_pin_draft_asset',source_id:assetId,owner_id:owner})
+  fx.providerAssets.add(assetId)
+  const response=await fx.request({...pinUpload,action:'create-draft-upload',draftId:sourceId,expectedRevision:1})
+  expect(response.status).toBe(200)
+  expect((await response.json()).uploadUrl).toBe(fx.tusUrl)
+  expect(fx.events).toContain('record_shadow_pin_transient_tus')
 })

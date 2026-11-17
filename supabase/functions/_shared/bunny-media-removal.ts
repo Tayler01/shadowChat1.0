@@ -30,12 +30,14 @@ export const removeClaimedBunnyMedia = async <T>(
   identity: BunnyRemovalIdentity,
   dependencies: {
     claim: (identity: BunnyRemovalIdentity) => Promise<string>
+    beforeDelete?: (claimId: string) => Promise<void>
     remove: () => Promise<T>
     finish: (claimId: string) => Promise<void>
   },
 ): Promise<T> => {
   const claimId = await dependencies.claim(identity)
   if (!claimId) throw new Error('Video removal claim is unavailable.')
+  await dependencies.beforeDelete?.(claimId)
   const response = await dependencies.remove()
   await dependencies.finish(claimId)
   return response

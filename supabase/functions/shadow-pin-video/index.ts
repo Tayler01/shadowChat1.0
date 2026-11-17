@@ -17,6 +17,7 @@ import { buildBunnyPosterPatch, FALLBACK_VIDEO_POSTER_URL, needsBunnyPosterRepai
 import { authorizeBunnyMediaSource, ownedBunnyDraftReferences, type BunnyVisibleReference } from '../_shared/bunny-media-access.ts'
 import { hasCompletedBunnyPinRemoval, removeClaimedBunnyMedia } from '../_shared/bunny-media-removal.ts'
 import { createRegisteredBunnyUpload } from '../_shared/bunny-upload-workflow.ts'
+import { requireOwnedBunnyTusReceipt, terminateOwnedBunnyTus, validateBunnyTusLocation } from '../_shared/bunny-tus-resource.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -107,6 +108,7 @@ type ShadowPinDraftRow = {
   active_asset_id: string | null
   publish_idempotency_key: string
   expires_at?: string
+  creation_workflow?: string | null
 }
 
 type ShadowPinDraftAssetRow = {
@@ -1372,7 +1374,7 @@ const requireTrustedBunnyAsset = async (supabase: SupabaseAdmin, sourceType: str
 }
 
 const deleteClaimedBunnyAsset = async (
-  supabase: SupabaseAdmin, sourceType: string, sourceId: string, ownerId: string, assetId: string, deadline?: number,
+  supabase: SupabaseAdmin, sourceType: string, sourceId: string, ownerId: string, assetId: string, deadline?: number, beforeDelete?: () => Promise<void>,
 ) => {
   const { libraryId, apiKey } = getBunnyEnv()
   return removeClaimedBunnyMedia({ libraryId, assetId, ownerId, sourceType, sourceId }, {
@@ -1385,6 +1387,7 @@ const deleteClaimedBunnyAsset = async (
       if (typeof data !== 'string') throw new Error('Video removal claim is unavailable.')
       return data
     },
+    beforeDelete,
     remove: () => deleteBunnyVideo(libraryId, apiKey, assetId, deadline ? AbortSignal.timeout(Math.max(1, Math.min(4000, deadline - Date.now()))) : undefined),
     finish: async claimId => {
       const { error } = await supabase.rpc('finish_bunny_media_removal', { target_removal_id: claimId })
@@ -1984,6 +1987,7 @@ const finishDraftUploadSession = async (
   bunnyVideoId: string,
   libraryId: string,
   apiKey: string,
+  uploadUrl?: string,
 ) => {
   const expiresAt = Math.floor(Date.now() / 1000) + 24 * 60 * 60
   const authorizationSignature = await sha256Hex(`${libraryId}${apiKey}${expiresAt}${bunnyVideoId}`)
@@ -1994,16 +1998,85 @@ const finishDraftUploadSession = async (
     bunnyVideoId,
     libraryId,
     endpoint: 'https://video.bunnycdn.com/tusupload',
+    ...(uploadUrl ? { uploadUrl } : {}),
     authorizationSignature,
     authorizationExpire: expiresAt,
     upload: {
       bunnyVideoId,
       libraryId,
       endpoint: 'https://video.bunnycdn.com/tusupload',
+      ...(uploadUrl ? { uploadUrl } : {}),
       authorizationSignature,
       authorizationExpire: expiresAt,
     },
   })
+}
+
+/** New native flow owns one TUS resource before issuing any capability. A
+ * pending/unknown intent never falls back to another POST or guessed URL. */
+const finishTransientDraftUploadSession = async (
+  supabase: SupabaseAdmin, draft: ShadowPinDraftRow, asset: ShadowPinDraftAssetRow,
+  libraryId: string, apiKey: string,
+) => {
+  if (!asset.provider_asset_id) throw new Error('Trusted video identity is unavailable.')
+  await requireTrustedBunnyAsset(supabase, 'shadow_pin_draft_asset', asset.id, asset.creator_id, asset.provider_asset_id)
+  const uploadInfo = asset.provider_payload?.bunny_stream as Record<string, unknown> | undefined
+  const bytes = Number(uploadInfo?.fileSize)
+  const intentId = crypto.randomUUID()
+  const { data: claimed, error: claimError } = await supabase.rpc('claim_shadow_pin_transient_tus', {
+    target_asset_id: asset.id, target_intent_id: intentId, target_library_id: libraryId, target_size_bytes: bytes,
+  })
+  if (claimError) throw claimError
+  if (!claimed?.asset) throw new Error('TUS reservation returned no receipt.')
+  let recorded = claimed.asset as ShadowPinDraftAssetRow
+  if (claimed.acquired === true) {
+    try {
+      const expires = Math.floor(Date.now() / 1000) + 24 * 60 * 60
+      const signature = await sha256Hex(`${libraryId}${apiKey}${expires}${asset.provider_asset_id}`)
+      const encode = (value: string) => btoa(Array.from(new TextEncoder().encode(value), byte => String.fromCharCode(byte)).join(''))
+      const response = await fetch('https://video.bunnycdn.com/tusupload', {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(4000),
+        headers: { 'Tus-Resumable': '1.0.0', AuthorizationSignature: signature, AuthorizationExpire: String(expires),
+          LibraryId: libraryId, VideoId: asset.provider_asset_id, 'Upload-Length': String(bytes),
+          'Upload-Metadata': `filetype ${encode(String(uploadInfo?.fileType || 'video/mp4'))},filename ${encode(String(uploadInfo?.fileName || 'video'))},creatorIntent ${encode(intentId)}` },
+      })
+      const rawLocation = response.headers.get('Location')
+      await response.body?.cancel()
+      // Persist a returned exact Location even if the response status is bad;
+      // it is cleanup identity, never an instruction to activate a canceled draft.
+      if (rawLocation) {
+        const url = validateBunnyTusLocation(rawLocation)
+        const { data, error } = await supabase.rpc('record_shadow_pin_transient_tus', {
+          target_asset_id: asset.id, target_intent_id: intentId, target_url: url, target_error: null,
+        })
+        if (error) throw error
+        recorded = data
+      }
+      if (response.status !== 201 || !rawLocation) throw new Error('TUS creation outcome requires reconciliation.')
+    } catch (error) {
+      // No capability/bytes were released. Keep pending/known exact identity for
+      // reconciliation after browser loss, including a late known response.
+      await supabase.rpc('record_shadow_pin_transient_tus', {
+        target_asset_id: asset.id, target_intent_id: intentId, target_url: null,
+        target_error: 'TUS creation response is unresolved.',
+      })
+      throw error
+    }
+  }
+  const identity = { ownerId: asset.creator_id, draftId: draft.id, assetId: asset.id, libraryId, videoId: asset.provider_asset_id }
+  const receipt = requireOwnedBunnyTusReceipt(recorded.provider_payload?.tus_v1, identity)
+  let head: Response
+  try { head = await fetch(receipt.url, { method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(4000),
+    headers: { AccessKey: apiKey, LibraryId: libraryId, VideoId: identity.videoId, 'Tus-Resumable': '1.0.0' } }) }
+  catch { throw new Error('Registered TUS resource readback is unresolved.') }
+  await head.body?.cancel()
+  if (head.status !== 200 || Number(head.headers.get('Upload-Length')) !== bytes
+    || !/^\d+$/.test(head.headers.get('Upload-Offset') || '') || Number(head.headers.get('Upload-Offset')) > bytes) {
+    throw new Error('The registered TUS resource cannot accept this upload.')
+  }
+  const active = await transitionDraftAsset(supabase, draft.id, asset.id, 'uploading', {}, false)
+  return finishDraftUploadSession(active.draft as unknown as Record<string, unknown>, active.asset as unknown as Record<string, unknown>,
+    identity.videoId, libraryId, apiKey, receipt.url)
 }
 
 const enforceDailyDraftNativeUploadLimit = async (supabase: SupabaseAdmin, userId: string) => {
@@ -2032,6 +2105,7 @@ const handleCreateDraftUpload = async (req: Request, body: VideoPayload) => {
   }
 
   const currentDraft = await getCreatorDraft(auth.supabase, auth.userId, draftId)
+  const transient = currentDraft.creation_workflow === 'transient-v1' || body.cleanupWorkflow === 'transient-v1'
   if (!assetId && currentDraft.active_asset_id) assetId = currentDraft.active_asset_id
   let existing = assetId
     ? await getDraftAsset(auth.supabase, auth.userId, draftId, assetId)
@@ -2048,7 +2122,7 @@ const handleCreateDraftUpload = async (req: Request, body: VideoPayload) => {
     existing = null
     assetId = ''
   }
-  if (body.cleanupWorkflow === 'transient-v1' && existing && (
+  if (transient && existing && (
     existing.provider_payload?.cleanup_v1?.assetId !== existing.id
       || existing.provider_payload?.cleanup_v1?.draftId !== draftId
       || existing.provider_payload?.cleanup_v1?.ownerId !== auth.userId
@@ -2070,7 +2144,7 @@ const handleCreateDraftUpload = async (req: Request, body: VideoPayload) => {
   }
   if (existing) {
     const draft = await getCreatorDraft(auth.supabase, auth.userId, draftId)
-    if (body.cleanupWorkflow === 'transient-v1' && ['processing', 'ready', 'publish_ready'].includes(existing.state)) {
+    if (transient && ['processing', 'ready', 'publish_ready'].includes(existing.state)) {
       return json({ ok: true, draft, asset: existing })
     }
     if (existing.provider === 'bunny_stream' && existing.provider_asset_id) {
@@ -2079,6 +2153,7 @@ const handleCreateDraftUpload = async (req: Request, body: VideoPayload) => {
         ? draft
         : await activateDraftAsset(auth.supabase, draftId, assetId, existing.state)
       const { libraryId, apiKey } = getBunnyEnv()
+      if (transient) return finishTransientDraftUploadSession(auth.supabase, activeDraft, existing, libraryId, apiKey)
       return finishDraftUploadSession(activeDraft, existing as unknown as Record<string, unknown>, existing.provider_asset_id, libraryId, apiKey)
     }
     return json({ ok: true, draft, asset: existing })
@@ -2087,7 +2162,6 @@ const handleCreateDraftUpload = async (req: Request, body: VideoPayload) => {
   const draft = await getCreatorDraft(auth.supabase, auth.userId, draftId, expectedRevision)
   assetId = normalizeUuid(body.assetId) || crypto.randomUUID()
   await enforceProviderRequestLimit(auth.supabase, auth.userId, 'create-draft-upload')
-  const transient = body.cleanupWorkflow === 'transient-v1'
   let reserved: ShadowPinDraftAssetRow | null = null
   if (transient) {
     const { data, error } = await auth.supabase.rpc('reserve_shadow_pin_transient_asset', {
@@ -2211,6 +2285,7 @@ const handleCreateDraftUpload = async (req: Request, body: VideoPayload) => {
     asset = data
   }
   const activeDraft = await activateDraftAsset(auth.supabase, draftId, assetId, 'uploading')
+  if (transient) return finishTransientDraftUploadSession(auth.supabase, activeDraft, asset, libraryId, apiKey)
   return finishDraftUploadSession(activeDraft, asset, bunnyVideo.guid, libraryId, apiKey)
   })
 }
@@ -2442,8 +2517,9 @@ const handleDeleteDraftVideoAsset = async (req: Request, body: VideoPayload) => 
   return json({ ok: true, draft: updatedDraft, asset: updatedAsset })
 }
 
-/** Scheduled service-only opt-in cleanup. Unknown CREATE and active encoding
- * remain retained; only exact trusted GUIDs enter the existing removal claims. */
+/** Scheduled service-only opt-in cleanup. Unknown resources remain held. An
+ * eligible private cancel terminates its registered TUS resource only after the
+ * global retention claim; published/canonical assets remain protected. */
 const handleTransientCleanup = async (req: Request) => {
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
   if (!serviceKey || req.headers.get('Authorization') !== `Bearer ${serviceKey}`) return forbidden('Service authorization required.')
@@ -2457,26 +2533,10 @@ const handleTransientCleanup = async (req: Request) => {
     if (Date.now() >= deadline) break
     if (candidate.provider === 'shadow_pin_storage' || candidate.provider_payload?.cleanup_v1?.version !== 'transient-v1') continue
     try {
-      // Check current provider state before closing an upload; never delete an
-      // encoding asset just because its browser/old status row disappeared.
-      if (candidate.provider === 'bunny_stream') {
-        if (!candidate.provider_asset_id) throw new Error('Unknown provider creation requires reservation reconciliation.')
-        await requireTrustedBunnyAsset(supabase, 'shadow_pin_draft_asset', candidate.id, candidate.creator_id, candidate.provider_asset_id)
-        const { libraryId, apiKey } = getBunnyEnv()
-        try {
-          const status = await getBunnyVideo(libraryId, apiKey, candidate.provider_asset_id, AbortSignal.timeout(Math.max(1, Math.min(4000, deadline - Date.now()))))
-          const ready = getBunnyStreamReadyState(status)
-          // Queued/processing states are retained; age is not encoding completion.
-          if (Number(status.status) !== 3 && !ready.failed) {
-            const { error: deferError } = await supabase.rpc('record_shadow_pin_transient_cleanup', { target_asset_id: candidate.id, target_error: 'Held: provider encoding or unknown state.' })
-            if (deferError) throw deferError
-            continue
-          }
-        } catch (error) {
-          if (!(error instanceof Error) || (error as Error & { status?: number }).status !== 404) throw error
-        }
+      if (candidate.provider === 'bunny_stream' && !candidate.provider_asset_id) {
+        throw new Error('Unknown provider creation requires reservation reconciliation.')
       }
-      const { data: claimed, error: claimError } = await supabase.rpc('claim_shadow_pin_transient_cleanup', { target_asset_id: candidate.id, target_encoding_settled: candidate.provider === 'bunny_stream' })
+      const { data: claimed, error: claimError } = await supabase.rpc('claim_shadow_pin_transient_cleanup', { target_asset_id: candidate.id, target_private_cancel: candidate.provider === 'bunny_stream' })
       if (claimError) throw claimError
       if (!claimed) {
         const { error: deferError } = await supabase.rpc('record_shadow_pin_transient_cleanup', { target_asset_id: candidate.id, target_error: 'Held: active lease or retained media.' })
@@ -2485,7 +2545,16 @@ const handleTransientCleanup = async (req: Request) => {
       }
       const asset = claimed.asset
       if (asset.provider === 'bunny_stream') {
-        await deleteClaimedBunnyAsset(supabase, 'shadow_pin_draft_asset', asset.id, asset.creator_id, asset.provider_asset_id, deadline)
+        const { libraryId, apiKey } = getBunnyEnv()
+        await requireTrustedBunnyAsset(supabase, 'shadow_pin_draft_asset', asset.id, asset.creator_id, asset.provider_asset_id)
+        const identity = { ownerId: asset.creator_id, draftId: asset.draft_id, assetId: asset.id, libraryId, videoId: asset.provider_asset_id }
+        // Sealing and TUS intent acquisition share owner -> draft -> asset locks.
+        // An absent key proves no server POST intent; null/pending/unknown
+        // records never imply absence and remain held for reconciliation.
+        const receipt = Object.prototype.hasOwnProperty.call(asset.provider_payload || {}, 'tus_v1')
+          ? requireOwnedBunnyTusReceipt(asset.provider_payload?.tus_v1, identity) : null
+        await deleteClaimedBunnyAsset(supabase, 'shadow_pin_draft_asset', asset.id, asset.creator_id, asset.provider_asset_id, deadline,
+          receipt ? async () => { await terminateOwnedBunnyTus(receipt, identity, apiKey, fetch, deadline) } : undefined)
       }
       const { error: recordError } = await supabase.rpc('record_shadow_pin_transient_cleanup', { target_asset_id: asset.id, target_error: null })
       if (recordError) throw recordError

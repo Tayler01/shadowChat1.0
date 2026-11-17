@@ -27,7 +27,7 @@ test('real Postgres newflow role/state fences and concurrent cancellation commit
     catch(error) {
       const evidence=out+'/sql-error-'+(++sqlSequence)+'.log'
       writeFileSync(evidence,String(error.stdout||'')+'\n'+String(error.stderr||''))
-      throw Object.assign(new Error('SQL fixture failed; '+evidence+'\n'+String(error.stderr||'').slice(0,1200)),{stderr:error.stderr})
+      throw Object.assign(new Error('SQL fixture failed; '+evidence+'\n'+String(error.stderr||'').slice(0,1200)),{stderr:error.stderr,stdout:error.stdout})
     }
   }
   const receipt={databaseOnly:true,physicalBytesProven:false,checks:[],cleanup:false}
@@ -44,11 +44,18 @@ test('real Postgres newflow role/state fences and concurrent cancellation commit
     docker('exec',name,'createdb','-U','supabase_admin','creator_cleanup')
     psql(creatorCleanupFixtureSchema())
     const migration=readdirSync('supabase/migrations').find(f=>f.endsWith('_shadow_pin_transient_upload_cleanup.sql'))
-    psql(readFileSync('supabase/migrations/'+migration,'utf8'))
-    const result=psql(readFileSync('tests/fixtures/shadowPinTransientCleanup.sql','utf8'))
-    writeFileSync(out+'/state-role.log',result)
-    assert.match(result,/SQL_STATE_AND_ROLE_ASSERTIONS_PASSED/)
-    receipt.checks.push('actual migration state and authenticated role assertions')
+    const baseline = process.env.SHADOW_PIN_SQL_PUBLICATION_BASELINE === '1'
+    psql(baseline ? execFileSync('git',['show','a768761a500335d3ef9576c9a31d00bc4c339fc2:supabase/migrations/'+migration],{encoding:'utf8'}) : readFileSync('supabase/migrations/'+migration,'utf8'))
+    if (!baseline) {
+      const result=psql(readFileSync('tests/fixtures/shadowPinTransientCleanup.sql','utf8'))
+      writeFileSync(out+'/state-role.log',result)
+      assert.match(result,/SQL_STATE_AND_ROLE_ASSERTIONS_PASSED/)
+      receipt.checks.push('actual migration state and authenticated role assertions')
+    }
+    const invariant=psql(readFileSync('tests/fixtures/shadowPinClosedPublication.sql','utf8'))
+    writeFileSync(out+'/closed-publication.log',invariant)
+    assert.match(invariant,/CLOSED_PUBLICATION_INVARIANT_PASSED/)
+    receipt.checks.push('closed active newflow asset cannot publish; existing published idempotence preserved')
     // A Storage statement starts while the old authenticated discard RPC still
     // holds the owner lock. Its post-lock volatile read must see committed abandon.
     const blocker=spawn('docker',['exec','-i',name,'psql','-U','supabase_admin','-d','creator_cleanup','-v','ON_ERROR_STOP=1','-X','-qAt'],{stdio:['pipe','pipe','pipe']})
@@ -66,6 +73,33 @@ test('real Postgres newflow role/state fences and concurrent cancellation commit
     assert.ok(Date.now()-start>700,'writer waited behind the owner transaction')
     assert.equal(psql(`select count(*) from storage.objects where name like '%50000000-0000-4000-8000-000000000005%';`).trim(),'0')
     receipt.checks.push('late authenticated Storage writer waits then sees committed abandonment, no deadlock/no row')
+    // Publisher begins before expiry but waits behind the owner/cleanup lock.
+    // Its transaction now() still passes the old expiry check after the wait;
+    // the committed irreversible closed marker must independently reject publish.
+    psql(`insert into public.shadow_pin_creator_drafts(id,creator_id,source_kind,creation_workflow) values('40000000-0000-4000-8000-000000000019','10000000-0000-4000-8000-000000000001','image_upload','transient-v1');
+      select public.reserve_shadow_pin_transient_asset('10000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000019',1,'50000000-0000-4000-8000-000000000019','image','image/jpeg',16);
+      select public.transition_shadow_pin_creator_asset('40000000-0000-4000-8000-000000000019','50000000-0000-4000-8000-000000000019','ready');`)
+    const cleaner=spawn('docker',['exec','-i',name,'psql','-U','supabase_admin','-d','creator_cleanup','-v','ON_ERROR_STOP=1','-X','-qAt'],{stdio:['pipe','pipe','pipe']})
+    let cleanerOutput='',cleanerError=''
+    cleaner.stdout.on('data',c=>{cleanerOutput+=c});cleaner.stderr.on('data',c=>{cleanerError+=c})
+    const cleaned=new Promise((resolve,reject)=>{cleaner.on('error',reject);cleaner.on('exit',code=>code===0?resolve():reject(new Error(cleanerError)))})
+    cleaner.stdin.end(`begin; select private.lock_shadow_pin_creator_owner('40000000-0000-4000-8000-000000000019');
+      update public.shadow_pin_creator_drafts set expires_at=clock_timestamp()+interval '1.2 seconds' where id='40000000-0000-4000-8000-000000000019';
+      update public.shadow_pin_draft_assets set expires_at=(select expires_at from public.shadow_pin_creator_drafts where id='40000000-0000-4000-8000-000000000019') where id='50000000-0000-4000-8000-000000000019';
+      select 'CLEANUP_OWNER_LOCK_HELD';select pg_sleep(1.6);
+      select public.claim_shadow_pin_transient_cleanup('50000000-0000-4000-8000-000000000019');commit;`)
+    for(let i=0;i<80&&!cleanerOutput.includes('CLEANUP_OWNER_LOCK_HELD');i++)await new Promise(r=>setTimeout(r,20))
+    assert.match(cleanerOutput,/CLEANUP_OWNER_LOCK_HELD/)
+    let publishFailure
+    try { psql(`begin;select now();select private.lock_shadow_pin_creator_owner('40000000-0000-4000-8000-000000000019');
+      select case when now()<expires_at then 'OLD_TRANSACTION_EXPIRY_CHECK_TRUE' else 'OLD_TRANSACTION_EXPIRY_CHECK_FALSE' end from public.shadow_pin_creator_drafts where id='40000000-0000-4000-8000-000000000019';
+      update public.shadow_pin_creator_drafts set state='published' where id='40000000-0000-4000-8000-000000000019';commit;`) }
+    catch(error) {publishFailure=error}
+    await cleaned
+    assert.match(String(publishFailure?.stderr),/Closed creation asset cannot be published/)
+    assert.match(String(publishFailure?.stdout),/OLD_TRANSACTION_EXPIRY_CHECK_TRUE/)
+    assert.equal(psql(`select state from public.shadow_pin_creator_drafts where id='40000000-0000-4000-8000-000000000019';`).trim(),'ready')
+    receipt.checks.push('pre-expiry publisher waits for cleanup; stale transaction expiry check true but closed-marker publish rejected')
     receipt.passed=true
   } finally {
     if(id){assertOwned();docker('stop','--time','5',name);assertOwned();docker('rm','-v',name)}

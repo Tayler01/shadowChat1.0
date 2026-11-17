@@ -320,7 +320,8 @@ begin
   if target_patch ? 'provider_payload' then
     -- Neither worker results nor clients can erase the server cleanup marker.
     target_patch:=jsonb_set(target_patch,'{provider_payload}',coalesce(target_patch->'provider_payload','{}') ||
-      case when a.provider_payload ? 'cleanup_v1' then jsonb_build_object('cleanup_v1',a.provider_payload->'cleanup_v1') else '{}'::jsonb end);
+      case when a.provider_payload ? 'cleanup_v1' then jsonb_build_object('cleanup_v1',a.provider_payload->'cleanup_v1') else '{}'::jsonb end
+      ||case when a.provider_payload ? 'tus_v1' then jsonb_build_object('tus_v1',a.provider_payload->'tus_v1') else '{}'::jsonb end);
   end if;
   if coalesce(private.is_shadow_pin_transient_asset(a),false) and
     ((target_patch ? 'thumbnail_path' and target_patch->>'thumbnail_path' is distinct from a.thumbnail_path)
@@ -371,7 +372,68 @@ begin
   update public.shadow_pin_draft_assets set provider_asset_id=target_provider_asset_id::text,
     provider_playback_id=target_provider_asset_id::text,
     provider_payload=provider_payload||target_provider_payload||jsonb_build_object('cleanup_v1',a.provider_payload->'cleanup_v1')
+      ||case when a.provider_payload ? 'tus_v1' then jsonb_build_object('tus_v1',a.provider_payload->'tus_v1') else '{}'::jsonb end
     where id=a.id;
+end; $$;
+
+-- Server-owned native TUS resource intent/receipt. No capability is returned
+-- until the exact Location is durably bound; an unknown POST is never retried.
+create function public.claim_shadow_pin_transient_tus(
+  target_asset_id uuid,target_intent_id uuid,target_library_id text,target_size_bytes bigint)
+returns jsonb language plpgsql security invoker set search_path='' as $$
+declare a public.shadow_pin_draft_assets; d public.shadow_pin_creator_drafts; selected_draft uuid; t jsonb;
+begin
+  select draft_id into selected_draft from public.shadow_pin_draft_assets where id=target_asset_id;
+  perform private.lock_shadow_pin_creator_owner(selected_draft);
+  select * into d from public.shadow_pin_creator_drafts where id=selected_draft for update;
+  select * into a from public.shadow_pin_draft_assets where id=target_asset_id and draft_id=d.id and creator_id=d.creator_id for update;
+  if not coalesce(private.is_shadow_pin_transient_asset(a),false) or a.asset_kind<>'video' or a.provider<>'bunny_stream'
+    or a.provider_asset_id is null or a.deleted_at is not null or a.state not in ('reserved','uploading')
+    or a.provider_payload->'cleanup_v1' ? 'closedAt' or d.state in ('published','abandoned','preparing_publish')
+    or d.expires_at<=clock_timestamp() or a.expires_at<=clock_timestamp()
+    or target_size_bytes is null or target_size_bytes<=0 or target_size_bytes>157286400 or target_size_bytes is distinct from a.size_bytes
+    or target_intent_id is null or target_library_id !~ '^[0-9]+$'
+    or not exists(select 1 from private.bunny_media_assets r where r.source_type='shadow_pin_draft_asset'
+      and r.source_id=a.id and r.owner_id=a.creator_id and r.asset_id::text=a.provider_asset_id and r.library_id=target_library_id) then
+    raise exception 'Exact active trusted video reservation is required'; end if;
+  t:=a.provider_payload->'tus_v1';
+  if t is not null then
+    if t->>'version' is distinct from 'tus-v1' or t->>'assetId' is distinct from a.id::text or t->>'draftId' is distinct from d.id::text or t->>'ownerId' is distinct from a.creator_id::text
+      or t->>'videoId' is distinct from a.provider_asset_id or t->>'libraryId' is distinct from target_library_id or (t->>'bytes')::bigint is distinct from target_size_bytes
+      or t->>'state' is distinct from 'registered' or t->>'url' is null then raise exception 'TUS creation outcome requires reconciliation'; end if;
+    return jsonb_build_object('asset',to_jsonb(a),'acquired',false);
+  end if;
+  t:=jsonb_build_object('version','tus-v1','state','pending','intentId',target_intent_id,'assetId',a.id,'draftId',d.id,
+    'ownerId',a.creator_id,'libraryId',target_library_id,'videoId',a.provider_asset_id,'bytes',target_size_bytes,'requestedAt',clock_timestamp());
+  update public.shadow_pin_draft_assets set provider_payload=jsonb_set(provider_payload,'{tus_v1}',t) where id=a.id returning * into a;
+  return jsonb_build_object('asset',to_jsonb(a),'acquired',true);
+end; $$;
+
+create function public.record_shadow_pin_transient_tus(
+  target_asset_id uuid,target_intent_id uuid,target_url text default null,target_error text default null)
+returns jsonb language plpgsql security invoker set search_path='' as $$
+declare a public.shadow_pin_draft_assets; selected_draft uuid; t jsonb;
+begin
+  select draft_id into selected_draft from public.shadow_pin_draft_assets where id=target_asset_id;
+  perform private.lock_shadow_pin_creator_owner(selected_draft);
+  perform 1 from public.shadow_pin_creator_drafts where id=selected_draft for update;
+  select * into a from public.shadow_pin_draft_assets where id=target_asset_id for update;
+  t:=a.provider_payload->'tus_v1';
+  if not coalesce(private.is_shadow_pin_transient_asset(a),false) or t->>'intentId' is distinct from target_intent_id::text
+    or t->>'assetId' is distinct from a.id::text or t->>'draftId' is distinct from a.draft_id::text
+    or t->>'ownerId' is distinct from a.creator_id::text or t->>'videoId' is distinct from a.provider_asset_id
+    or t->>'version' is distinct from 'tus-v1' then raise exception 'Exact TUS intent is required'; end if;
+  if target_url is not null then
+    if length(target_url)>2048 or target_url !~ '^https://video[.]bunnycdn[.]com/tusupload/([A-Za-z0-9_-]{1,255}/)*[A-Za-z0-9_-]{1,255}$'
+      or (t ? 'url' and t->>'url'<>target_url) then raise exception 'TUS resource identity cannot be reassigned'; end if;
+    t:=t||jsonb_build_object('state','registered','url',target_url,'registeredAt',clock_timestamp(),'lastError',null);
+  elsif not (t ? 'url') then
+    t:=t||jsonb_build_object('state','unknown','lastError',left(target_error,500),'lastCheckedAt',clock_timestamp());
+  end if;
+  -- A late known Location must remain discoverable after cancel/expiry, while
+  -- this receipt update never changes draft state or grants upload capability.
+  update public.shadow_pin_draft_assets set provider_payload=jsonb_set(provider_payload,'{tus_v1}',t) where id=a.id returning * into a;
+  return to_jsonb(a);
 end; $$;
 
 -- Namespace recognition is independent of a reservation row. Deleting a row or
@@ -419,6 +481,11 @@ create trigger shadow_pin_transient_storage_guard before insert or update on sto
 create function private.guard_shadow_pin_terminal_draft()
 returns trigger language plpgsql set search_path='' as $$
 begin
+  if old.state<>'published' and new.state='published' and exists(
+    select 1 from public.shadow_pin_draft_assets a where a.id=new.active_asset_id and a.draft_id=new.id
+      and a.creator_id=new.creator_id and coalesce(private.is_shadow_pin_transient_asset(a),false)
+      and a.provider_payload->'cleanup_v1' ? 'closedAt') then
+    raise exception 'Closed creation asset cannot be published'; end if;
   if old.state in ('published','abandoned') and new.state<>old.state and exists(
     select 1 from public.shadow_pin_draft_assets where draft_id=old.id and provider_payload ? 'cleanup_v1') then
     raise exception 'Terminal creation draft cannot be reactivated'; end if;
@@ -442,7 +509,7 @@ returns setof public.shadow_pin_draft_assets language sql security invoker set s
   limit least(greatest(target_limit,1),50);
 $$;
 
-create function public.claim_shadow_pin_transient_cleanup(target_asset_id uuid,target_encoding_settled boolean default false)
+create function public.claim_shadow_pin_transient_cleanup(target_asset_id uuid,target_encoding_settled boolean default false,target_private_cancel boolean default false)
 returns jsonb language plpgsql security invoker set search_path='' as $$
 declare a public.shadow_pin_draft_assets; d public.shadow_pin_creator_drafts; selected_draft_id uuid;
 begin
@@ -451,17 +518,18 @@ begin
   select * into d from public.shadow_pin_creator_drafts where id=selected_draft_id for update;
   select * into a from public.shadow_pin_draft_assets where id=target_asset_id and creator_id=d.creator_id and draft_id=d.id for update;
   if a.id is null or not coalesce(private.is_shadow_pin_transient_asset(a),false)
-    or d.promotion_lease_expires_at>now()
-    or (a.provider_payload->'processing_v1'->>'expiresAt')::timestamptz>now()
+    or d.promotion_lease_expires_at>clock_timestamp()
+    or (a.provider_payload->'processing_v1'->>'expiresAt')::timestamptz>clock_timestamp()
     or (d.state='published' and d.active_asset_id=a.id and a.asset_kind<>'image')
-    or (a.asset_kind='video' and a.state='processing' and not target_encoding_settled)
-    or not (a.provider_payload->'cleanup_v1' ? 'closedAt' or d.state='abandoned' or a.expires_at<=now()
+    or (a.asset_kind='video' and a.state='processing' and not target_encoding_settled
+      and not (target_private_cancel and (d.state='abandoned' or a.expires_at<=clock_timestamp() or a.state in ('superseded','failed'))))
+    or not (a.provider_payload->'cleanup_v1' ? 'closedAt' or d.state='abandoned' or a.expires_at<=clock_timestamp()
       or a.state in ('superseded','failed') or (d.state='published' and a.asset_kind='image')) then return null; end if;
   -- Irreversible write fence. Keep original/provider identities even after a
   -- successful sweep: metadata absence alone is not physical late-write proof.
   update public.shadow_pin_draft_assets set provider_payload=jsonb_set(provider_payload,'{cleanup_v1}',
-    (provider_payload->'cleanup_v1')||jsonb_build_object('closedAt',coalesce(provider_payload->'cleanup_v1'->>'closedAt',now()::text),
-      'nextAttemptAt',now()+interval '10 minutes')) where id=a.id returning * into a;
+    (provider_payload->'cleanup_v1')||jsonb_build_object('closedAt',coalesce(provider_payload->'cleanup_v1'->>'closedAt',clock_timestamp()::text),
+      'nextAttemptAt',clock_timestamp()+interval '10 minutes')) where id=a.id returning * into a;
   return jsonb_build_object('draft',to_jsonb(d),'asset',to_jsonb(a));
 end; $$;
 
@@ -532,7 +600,8 @@ create index shadow_pin_transient_cleanup_candidates_idx on public.shadow_pin_dr
 do $$ declare f record; begin
   for f in select p.oid::regprocedure signature from pg_proc p join pg_namespace n on n.oid=p.pronamespace
     where n.nspname='public' and p.proname in ('reserve_shadow_pin_transient_asset','transition_shadow_pin_creator_asset','claim_shadow_pin_creator_processing',
-      'list_shadow_pin_transient_cleanup','claim_shadow_pin_transient_cleanup','record_shadow_pin_transient_cleanup','record_shadow_pin_transient_provider')
+      'list_shadow_pin_transient_cleanup','claim_shadow_pin_transient_cleanup','record_shadow_pin_transient_cleanup','record_shadow_pin_transient_provider',
+      'claim_shadow_pin_transient_tus','record_shadow_pin_transient_tus')
   loop
     execute format('revoke all on function %s from public,anon,authenticated',f.signature);
     execute format('grant execute on function %s to service_role',f.signature);

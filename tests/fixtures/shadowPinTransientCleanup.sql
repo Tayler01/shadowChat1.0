@@ -148,4 +148,32 @@ do $$ declare n int:=0; begin
 end $$;
 select pg_temp.check_true(public.create_shadow_pin_transient_draft(null,'',null,'{}','image_upload',null,'30000000-0000-4000-8000-000000000001')->'draft'->>'state'='abandoned','at-cap exact attempt replay retains terminal receipt');
 select pg_temp.denied($q$select public.create_shadow_pin_transient_draft(null,'',null,'{}','image_upload',null,'30000000-0000-4000-8000-000000000097')$q$,'newflow cap10 enforced');
+-- Server-issued exact native TUS receipt is single-flight, immutable and can
+-- reconcile a late known response after cancellation without reactivation.
+insert into public.shadow_pin_creator_drafts(id,creator_id,source_kind,creation_workflow) values
+ ('40000000-0000-4000-8000-000000000009','10000000-0000-4000-8000-000000000001','video_upload','transient-v1');
+select public.reserve_shadow_pin_transient_asset('10000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000009',1,'50000000-0000-4000-8000-000000000009','video');
+insert into private.bunny_media_assets(source_type,source_id,owner_id,asset_id) values('shadow_pin_draft_asset','50000000-0000-4000-8000-000000000009','10000000-0000-4000-8000-000000000001','70000000-0000-4000-8000-000000000009');
+select public.record_shadow_pin_transient_provider('50000000-0000-4000-8000-000000000009','70000000-0000-4000-8000-000000000009','{"bunny_stream":{"fileSize":16}}');
+select public.transition_shadow_pin_creator_asset('40000000-0000-4000-8000-000000000009','50000000-0000-4000-8000-000000000009','uploading','{"size_bytes":16}');
+select public.claim_shadow_pin_transient_tus('50000000-0000-4000-8000-000000000009','80000000-0000-4000-8000-000000000009','123',16);
+select pg_temp.denied($q$select public.claim_shadow_pin_transient_tus('50000000-0000-4000-8000-000000000009','80000000-0000-4000-8000-000000000099','123',16)$q$,'unknown TUS POST cannot be retried');
+select pg_temp.denied($q$select public.record_shadow_pin_transient_tus('50000000-0000-4000-8000-000000000009','80000000-0000-4000-8000-000000000009','https://untrusted.invalid/tus/other')$q$,'wrong TUS Location');
+select public.delete_shadow_pin_creator_draft('40000000-0000-4000-8000-000000000009',2);
+select public.record_shadow_pin_transient_tus('50000000-0000-4000-8000-000000000009','80000000-0000-4000-8000-000000000009','https://video.bunnycdn.com/tusupload/fixture-known-resource');
+select pg_temp.check_true((select state='abandoned' from public.shadow_pin_creator_drafts where id='40000000-0000-4000-8000-000000000009'),'late TUS receipt cannot reactivate abandoned draft');
+select pg_temp.denied($q$select public.record_shadow_pin_transient_tus('50000000-0000-4000-8000-000000000009','80000000-0000-4000-8000-000000000009','https://video.bunnycdn.com/tusupload/another-resource')$q$,'known TUS URL immutable');
+select pg_temp.denied($q$select public.transition_shadow_pin_creator_asset('40000000-0000-4000-8000-000000000009','50000000-0000-4000-8000-000000000009','ready')$q$,'late native callback after cancellation');
+-- Closed marker alone prevents acquiring a first TUS intent after sealing.
+insert into public.shadow_pin_creator_drafts(id,creator_id,source_kind,creation_workflow) values
+ ('40000000-0000-4000-8000-000000000010','10000000-0000-4000-8000-000000000001','video_upload','transient-v1');
+select public.reserve_shadow_pin_transient_asset('10000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000010',1,'50000000-0000-4000-8000-000000000010','video');
+insert into private.bunny_media_assets(source_type,source_id,owner_id,asset_id) values('shadow_pin_draft_asset','50000000-0000-4000-8000-000000000010','10000000-0000-4000-8000-000000000001','70000000-0000-4000-8000-000000000010');
+select public.record_shadow_pin_transient_provider('50000000-0000-4000-8000-000000000010','70000000-0000-4000-8000-000000000010','{"bunny_stream":{"fileSize":16}}');
+select public.transition_shadow_pin_creator_asset('40000000-0000-4000-8000-000000000010','50000000-0000-4000-8000-000000000010','uploading','{"size_bytes":16}');
+update public.shadow_pin_draft_assets set expires_at=now()-interval '1 second' where id='50000000-0000-4000-8000-000000000010';
+select public.claim_shadow_pin_transient_cleanup('50000000-0000-4000-8000-000000000010',false,true);
+update public.shadow_pin_draft_assets set expires_at=now()+interval '1 day' where id='50000000-0000-4000-8000-000000000010';
+select pg_temp.denied($q$select public.claim_shadow_pin_transient_tus('50000000-0000-4000-8000-000000000010','80000000-0000-4000-8000-000000000010','123',16)$q$,'sealed no-intent video cannot start a TUS POST');
+select pg_temp.check_true((select not (provider_payload ? 'tus_v1') from public.shadow_pin_draft_assets where id='50000000-0000-4000-8000-000000000010'),'sealed known GUID remains provably no TUS intent');
 select 'SQL_STATE_AND_ROLE_ASSERTIONS_PASSED';
