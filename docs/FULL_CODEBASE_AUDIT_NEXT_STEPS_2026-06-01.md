@@ -1,3 +1,14 @@
+## November 17: everyday chat and navigation delivered in TestFlight 38
+
+Apple readback at 11/17/2026 13:17:51 confirms ShadoChat 1.0.1 (38), VALID and IN_BETA_TESTING in the existing internal group. Apple build: ded70b85-effa-401c-9b7a-bddce6ea6cd3. Hosted app source: 951dc242; native source: 66cf875f, with identical native inputs. Existing testers, comparison builds and the public App Store release are preserved. English test notes were saved and read back.
+
+Fable 5.2 completed the visual pass using medium effort, 350K compaction, full code and all seven references. Codex integrated and verified cleaner navigation, discreet search, aligned chat actions, clearer DMs and dates, composer/attachment polish, avatars and voice controls. Signed-audio ownership races and narrow-screen crowding are resolved. Loading 33, chat 36, Halo 37 and purposeful web features remain intact. Compatible full-web source is buildable; public rollout remains held. No new dependency, schema or RLS change.
+
+Final lint, both app type checks, function/docs checks and full/member/demo builds pass. Final focused Jest: 4 suites, 84 tests pass. Reused broad Jest at c68: 402 suites and 3,841 tests pass, one known activation literal failure, 16 todo. Node: 617 pass, one known catalog failure. Native: 118 tests pass on unchanged inputs. Source-equivalence.json records exact receipt lineage; the final copy/CSS/test delta did not trigger another full Jest run. Measured bundle limits were independently reviewed. Browser matrices pass 12 broad cases plus four final CSS/audio cases. Live chat passes 28 assertions plus two read diagnostics in both engines, with zero errors. WebKit Hype preservation passes 14 functional checks; its raw external-cleanup gate is preserved and satisfied by separate exact SQL proof.
+
+All owned test messages, events, links, receipts, activity and uploaded/derived media were removed and verified; both test Hype usages returned to zero. Owned sessions were revoked; the final preview listener count went from one to zero. Physical phone keyboard, audio/recording, touch, haptics and push review remains required. B35-03 history reliability/smoothness stays queued. Fable and groups 4–6 remain paused. No GitHub push, public web deployment or public App Store release. Evidence and phone steps: output/release38/DELIVERY.md, REVIEW.md, source-equivalence.json and PHONE-CHECKLIST.md. This supersedes older Group 3 running/paused wording.
+
+
 # Full Codebase Audit Next Steps - 2026-06-01
 
 ## November 16 Group2 Halo Hype delivered in TestFlight37
