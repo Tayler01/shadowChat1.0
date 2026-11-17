@@ -1800,7 +1800,7 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
                 <MessageInput
                   identityKey={profile?.id ?? null}
                   onSendMessage={handleSendMessage}
-                  placeholder="Message..."
+                  placeholder="Message"
                   disabled={uploading}
                   className="border-t border-[var(--border-panel)] md:border-t-0"
                   cacheKey={`dm-${currentConversation}`}
