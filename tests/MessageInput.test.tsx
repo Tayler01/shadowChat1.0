@@ -3,6 +3,7 @@ import { createEvent, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps } from 'react'
 import { MessageInput } from '../src/components/chat/MessageInput'
+import { MessageInput as StreamlinedMessageInput } from '../apps/streamlined/src-overrides/components/chat/MessageInput'
 import { isShadowPinImageShareUrl } from '../src/components/chat/shadowPinShareLinks'
 import { enqueuePendingUploadCleanup, readPendingUploadCleanup } from '../src/lib/pendingUploadCleanup'
 import { normalizeContentPolicyError } from '../src/lib/contentPolicy'
@@ -18,6 +19,13 @@ jest.mock('react-hot-toast', () => {
 
 jest.mock('../src/hooks/useTyping', () => ({
   useTyping: () => ({ startTyping: jest.fn(), stopTyping: jest.fn() })
+}))
+jest.mock('../apps/streamlined/src-overrides/hooks/useTyping', () => ({
+  useTyping: () => ({ startTyping: jest.fn(), stopTyping: jest.fn() })
+}))
+jest.mock('../apps/streamlined/src-overrides/lib/supabase', () => jest.requireMock('../src/lib/supabase'))
+jest.mock('../apps/streamlined/src-overrides/lib/ai', () => ({
+  askQuestion: jest.fn(), completeApprovedAIShare: jest.fn(), questionMessages: jest.fn(), summaryMessages: jest.fn(),
 }))
 
 jest.mock('../src/hooks/useSuggestedReplies', () => ({
@@ -103,6 +111,59 @@ beforeEach(() => {
     nextPage: null,
   })
   localStorage.clear()
+})
+
+const hypeComposerEditions = [
+  { name: 'full', Composer: MessageInput },
+  { name: 'streamlined', Composer: StreamlinedMessageInput },
+]
+
+test.each(hypeComposerEditions)('$name DM composer cannot spend General Chat Hype and still sends normally', async ({ Composer }) => {
+  jest.useFakeTimers()
+  const ringBell = jest.fn().mockResolvedValue(null)
+  const startCharge = jest.fn()
+  const onSendMessage = jest.fn().mockResolvedValue({ id: 'dm-message' })
+  mockUseOptionalHype.mockReturnValue({ status: { used: 0, remaining: 2, limit_per_day: 2 }, loadingStatus: false, ringing: false, ringBell, startCharge })
+  try {
+    render(<Composer cacheKey="dm-scope-proof" typingChannel="dm-scope-proof" onSendMessage={onSendMessage} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Add attachment' }))
+    expect(screen.queryByRole('button', { name: /Hype (the chat|General Chat)/i })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Add attachment' }))
+    expect(screen.queryByRole('button', { name: /hold for hype/i })).not.toBeInTheDocument()
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'private draft' } })
+    const send = screen.getByRole('button', { name: 'Send message', exact: true })
+    expect(send).not.toHaveAttribute('data-hype-surface')
+    dispatchTouchPointer(send, 'pointerDown', 100, 100)
+    await act(async () => { jest.advanceTimersByTime(700); await Promise.resolve() })
+    dispatchTouchPointer(send, 'pointerUp', 100, 100)
+    fireEvent.click(send)
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(ringBell).not.toHaveBeenCalled()
+    expect(startCharge).not.toHaveBeenCalled()
+    expect(onSendMessage).toHaveBeenCalledTimes(1)
+  } finally { jest.useRealTimers() }
+})
+
+test.each(hypeComposerEditions)('$name General thread preserves explicit room Hype and its unsent draft', async ({ Composer }) => {
+  jest.useFakeTimers()
+  const ringBell = jest.fn().mockResolvedValue(null)
+  const onSendMessage = jest.fn()
+  mockUseOptionalHype.mockReturnValue({ status: { used: 0, remaining: 2, limit_per_day: 2 }, loadingStatus: false, ringing: false, ringBell, startCharge: jest.fn(() => jest.fn()) })
+  try {
+    render(<Composer cacheKey="general-thread:scope-proof" typingChannel="general-thread:scope-proof" onSendMessage={onSendMessage} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Add attachment' }))
+    expect(screen.getByRole('button', { name: /Hype General Chat/i })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Add attachment' }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'keep thread draft' } })
+    const send = screen.getByRole('button', { name: /hold for hype/i })
+    dispatchTouchPointer(send, 'pointerDown', 100, 100)
+    await act(async () => { jest.advanceTimersByTime(700); await Promise.resolve() })
+    dispatchTouchPointer(send, 'pointerUp', 100, 100)
+    fireEvent.click(send)
+    expect(ringBell).toHaveBeenCalledTimes(1)
+    expect(onSendMessage).not.toHaveBeenCalled()
+    expect(screen.getByRole('textbox')).toHaveValue('keep thread draft')
+  } finally { jest.useRealTimers() }
 })
 
 test('stops media stream tracks when recording stops', async () => {

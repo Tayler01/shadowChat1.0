@@ -1,0 +1,1093 @@
+/* Halo Hype: two materials only, a thin gold ring and small gold dots.
+   A ring strikes a message (Strike); a ring wave crosses the room (Wave).
+   Stage motion animates transform and opacity only. */
+
+:root {
+  --halo-gold: rgb(var(--theme-accent-strong-rgb));
+  --halo-gold-deep: rgb(var(--theme-accent-rgb));
+  --halo-ink: rgb(10 10 13);
+}
+
+.halo-glyph {
+  flex: none;
+  color: var(--theme-accent-readable);
+}
+
+/* ---------- Seal ---------- */
+
+.halo-seal-anchor {
+  position: relative;
+  display: inline-flex;
+  line-height: 1;
+}
+
+.halo-seal-anchor--corner {
+  position: absolute;
+  top: -0.8rem;
+  right: -0.5rem;
+  z-index: 4;
+}
+
+.halo-seal-host {
+  margin-top: 0.35rem;
+}
+
+.halo-seal {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  min-height: 1.375rem;
+  padding: 0 0.42rem 0 0.3rem;
+  border: 1px solid rgb(var(--theme-accent-strong-rgb) / 0.78);
+  border-radius: 999px;
+  background:
+    radial-gradient(circle at 30% 0%, rgb(var(--theme-accent-strong-rgb) / 0.2), transparent 62%),
+    rgb(11 11 13 / 0.96);
+  color: var(--theme-accent-readable);
+  font-size: 0.7rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  box-shadow:
+    0 0 0 2px rgb(8 8 10 / 0.7),
+    0 4px 10px rgb(0 0 0 / 0.4);
+}
+
+/* Reach for touch without growing the seal. */
+.halo-seal::after {
+  content: '';
+  position: absolute;
+  inset: -0.55rem;
+}
+
+.halo-seal:focus-visible {
+  outline: 2px solid var(--theme-focus-ring, rgb(215 170 70 / 0.5));
+  outline-offset: 2px;
+}
+
+.halo-seal:is([data-halo-level='2'], [data-halo-level='3']) {
+  box-shadow:
+    0 0 0 2px rgb(8 8 10 / 0.7),
+    0 0 12px rgb(var(--theme-accent-rgb) / 0.34),
+    0 4px 10px rgb(0 0 0 / 0.4);
+}
+
+.halo-seal__glyph {
+  width: 0.82rem;
+  height: 0.82rem;
+}
+
+.halo-seal__label {
+  display: none;
+}
+
+.halo-seal__count {
+  display: inline-block;
+}
+
+.halo-seal[data-halo-stamp] {
+  animation: halo-seal-stamp 520ms cubic-bezier(0.2, 1.3, 0.3, 1) both;
+}
+
+.halo-seal[data-halo-stamp] .halo-seal__count {
+  animation: halo-count-tick 360ms ease-out 160ms both;
+}
+
+.halo-seal__list {
+  line-height: 1.35;
+}
+
+/* ---------- Rim (end state) ---------- */
+
+.hype-message-shell {
+  --halo-rim: rgb(var(--theme-accent-strong-rgb) / 0.72);
+  --halo-rim-glow-size: 0px;
+  --halo-rim-glow-alpha: 0;
+}
+
+.hype-message-shell:is([data-hype-tier='2'], [data-hype-tier='3'], [data-hype-tier='4'], [data-hype-tier='5']) {
+  --halo-rim-glow-size: 14px;
+  --halo-rim-glow-alpha: 0.2;
+}
+
+.hype-message-shell .hype-message-bubble,
+.hype-message-shell.hype-message-bubble {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-color: var(--halo-rim);
+  box-shadow:
+    inset 0 0 var(--halo-rim-glow-size) rgb(var(--theme-accent-rgb) / var(--halo-rim-glow-alpha)),
+    0 0 0 1px rgb(var(--theme-accent-strong-rgb) / 0.12),
+    0 8px 20px rgb(0 0 0 / 0.24);
+}
+
+/* Four and above: one slow sheen each time the message enters view. */
+.hype-message-shell:is([data-hype-tier='4'], [data-hype-tier='5']) [data-halo-inview] > .hype-message-bubble::after {
+  content: '';
+  position: absolute;
+  top: -30%;
+  bottom: -30%;
+  left: 0;
+  z-index: 1;
+  width: 40%;
+  background: linear-gradient(100deg, transparent, rgb(255 244 204 / 0.2) 50%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  animation: halo-rim-sheen 1400ms ease-in-out 200ms both;
+}
+
+.chat-media-frame.chat-media-frame--hyped {
+  isolation: isolate;
+  border-radius: var(--radius-md);
+  box-shadow:
+    0 0 0 1px rgb(var(--theme-accent-strong-rgb) / 0.2),
+    0 0 var(--halo-rim-glow-size) rgb(var(--theme-accent-rgb) / var(--halo-rim-glow-alpha)),
+    0 12px 26px rgb(0 0 0 / 0.28);
+}
+
+.chat-media-frame.chat-media-frame--hyped::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  z-index: 3;
+  border: 1px solid var(--halo-rim);
+  border-radius: calc(var(--radius-md) + 2px);
+  pointer-events: none;
+}
+
+[data-halo-inview] .chat-media-frame--hyped:is([data-hype-tier='4'], [data-hype-tier='5'])::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 2px rgb(255 244 204 / 0.7);
+  opacity: 0;
+  pointer-events: none;
+  animation: halo-rim-flare 1400ms ease-in-out 200ms both;
+}
+
+/* ---------- Strike ---------- */
+
+/* Pending: a neutral ring only. Gold waits for the server. */
+[data-halo-pending]::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border: 1px solid rgb(255 255 255 / 0.5);
+  border-radius: calc(var(--radius-md) + 3px);
+  pointer-events: none;
+  animation: halo-soft-pulse 900ms ease-in-out infinite alternate;
+}
+
+[data-halo-strike='full'] > .message-focus-holdable {
+  animation: halo-bubble-impact 520ms cubic-bezier(0.3, 0, 0.3, 1);
+}
+
+.halo-strike {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: var(--radius-md);
+  line-height: 1.3;
+  pointer-events: none;
+}
+
+.halo-strike__ring {
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--halo-gold);
+  border-radius: inherit;
+  box-shadow:
+    0 0 14px rgb(var(--theme-accent-rgb) / 0.45),
+    inset 0 0 10px rgb(var(--theme-accent-rgb) / 0.2);
+  opacity: 0;
+  animation: halo-strike-ring 1600ms linear both;
+}
+
+.halo-strike[data-halo-variant='stamp'] .halo-strike__ring {
+  animation-name: halo-strike-ring-stamp;
+}
+
+.halo-strike__sheen {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.halo-strike__sheen-bar {
+  position: absolute;
+  top: -20%;
+  bottom: -20%;
+  left: 0;
+  width: 45%;
+  background: linear-gradient(100deg, transparent, rgb(255 244 204 / 0.38) 50%, transparent);
+  opacity: 0;
+  animation: halo-strike-sheen 580ms ease-out 320ms both;
+}
+
+.halo-strike[data-halo-variant='stamp'] .halo-strike__sheen {
+  display: none;
+}
+
+.halo-strike__dot {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  margin: -2.5px 0 0 -2.5px;
+  border-radius: 50%;
+  background: var(--halo-gold);
+  box-shadow: 0 0 6px rgb(var(--theme-accent-rgb) / 0.7);
+  opacity: 0;
+  animation: halo-strike-dot 620ms cubic-bezier(0.12, 0.8, 0.3, 1) both;
+  animation-delay: calc(300ms + var(--halo-dot-delay, 0ms));
+}
+
+.halo-strike__caption {
+  position: absolute;
+  top: calc(100% - 0.45rem);
+  left: 0.6rem;
+  max-width: min(16rem, 70vw);
+  overflow: hidden;
+  padding: 0.14rem 0.5rem;
+  border: 1px solid rgb(var(--theme-accent-strong-rgb) / 0.45);
+  border-radius: 999px;
+  background: rgb(12 12 14 / 0.94);
+  color: var(--theme-accent-readable);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0;
+  transform-origin: 100% 0;
+  animation: halo-strike-caption 3400ms ease both;
+}
+
+/* ---------- Chat marker row ---------- */
+
+.halo-marker {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin: 0.55rem 0;
+  padding: 0 0.25rem;
+  color: var(--theme-accent-readable);
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.halo-marker__rule {
+  flex: 1 1 0;
+  min-width: 1rem;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgb(var(--theme-accent-strong-rgb) / 0.5));
+}
+
+.halo-marker__rule:last-child {
+  background: linear-gradient(270deg, transparent, rgb(var(--theme-accent-strong-rgb) / 0.5));
+}
+
+.halo-marker__glyph {
+  width: 0.85rem;
+  height: 0.85rem;
+}
+
+.halo-marker__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.halo-marker__time {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+/* A just-created marker waits for the Wave banner to land on it. */
+.halo-marker[data-halo-fresh] {
+  animation: halo-marker-land 520ms cubic-bezier(0.2, 0.9, 0.3, 1) 2000ms both;
+}
+
+/* ---------- Composer entry and charge ---------- */
+
+.halo-send-charge {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3rem;
+  height: 3rem;
+  overflow: visible;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+
+.halo-send-charge__fill {
+  fill: none;
+  stroke: var(--halo-gold);
+  stroke-width: 2;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  opacity: 0;
+  /* Releasing early unwinds the ring. */
+  transition: stroke-dashoffset 180ms ease-out, opacity 180ms ease-out;
+}
+
+[data-halo-charge='charging'] .halo-send-charge__fill {
+  stroke-dashoffset: 0;
+  opacity: 1;
+  transition: stroke-dashoffset 650ms linear, opacity 80ms linear;
+}
+
+[data-halo-charge='pending'] .halo-send-charge__fill {
+  stroke-dashoffset: 0;
+  opacity: 1;
+  animation: halo-soft-pulse 900ms ease-in-out infinite alternate;
+}
+
+.halo-send-pips {
+  position: absolute;
+  top: calc(50% - 1.22rem);
+  left: calc(50% + 0.42rem);
+  display: inline-flex;
+  gap: 2px;
+  pointer-events: none;
+}
+
+.halo-send-pips__dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--halo-gold);
+  box-shadow: 0 0 4px rgb(var(--theme-accent-rgb) / 0.6);
+}
+
+.halo-send-pips__count {
+  color: var(--theme-accent-readable);
+  font-size: 0.56rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.halo-menu-item {
+  border-top: 1px solid rgb(var(--theme-accent-strong-rgb) / 0.16);
+  color: var(--theme-accent-readable);
+  white-space: nowrap;
+}
+
+.halo-menu-item:hover:not(:disabled) {
+  background: rgb(var(--theme-accent-rgb) / 0.1);
+}
+
+.halo-menu-item:disabled {
+  color: var(--text-muted);
+}
+
+.halo-menu-item:disabled .halo-glyph {
+  color: var(--text-muted);
+}
+
+/* ---------- Wave stage ---------- */
+
+.halo-wave {
+  --halo-front-size: min(170vw, 46rem);
+  --halo-dot-peak: 0.85;
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  overflow: hidden;
+  contain: layout paint;
+  pointer-events: none;
+}
+
+.halo-wave[data-halo-lit] {
+  --halo-dot-peak: 1;
+}
+
+.halo-wave__field {
+  position: absolute;
+  inset: 0;
+  transition: opacity 600ms ease;
+}
+
+.halo-wave[data-halo-leaving] .halo-wave__field {
+  opacity: 0;
+}
+
+/* A bloom, not a flash: one slow rise per stage. */
+.halo-wave__bloom {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 46%;
+  background: radial-gradient(ellipse at 50% 0%, rgb(var(--theme-accent-rgb) / 0.26), transparent 70%);
+  opacity: 0;
+  animation: halo-wave-bloom 2200ms ease-in-out 250ms both;
+}
+
+.halo-wave__dot {
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  margin: -1.5px 0 0 -1.5px;
+  border-radius: 50%;
+  background: var(--halo-gold);
+  opacity: 0;
+  animation: halo-wave-dot 1500ms ease-out var(--halo-dot-delay, 0ms) both;
+}
+
+.halo-wave__burst,
+.halo-wave__front {
+  position: absolute;
+  top: var(--halo-origin-y, 100%);
+  left: var(--halo-origin-x, 50%);
+  border: 2px solid rgb(var(--theme-accent-strong-rgb) / 0.9);
+  border-radius: 50%;
+  opacity: 0;
+}
+
+.halo-wave__burst {
+  width: 4rem;
+  height: 4rem;
+  margin: -2rem 0 0 -2rem;
+  animation: halo-ring-burst 520ms cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+
+.halo-wave__burst--repulse {
+  animation-name: halo-ring-burst-wide;
+  animation-duration: 760ms;
+}
+
+.halo-wave__front {
+  width: var(--halo-front-size);
+  height: var(--halo-front-size);
+  margin: calc(var(--halo-front-size) / -2) 0 0 calc(var(--halo-front-size) / -2);
+  box-shadow: 0 0 18px rgb(var(--theme-accent-rgb) / 0.35);
+  animation: halo-wave-front 1150ms cubic-bezier(0.3, 0.6, 0.4, 1) 250ms both;
+}
+
+.halo-wave__front--echo {
+  border-color: rgb(var(--theme-accent-strong-rgb) / 0.5);
+  box-shadow: none;
+  animation-delay: 470ms;
+}
+
+.halo-wave__banner-slot {
+  position: absolute;
+  top: max(calc(env(safe-area-inset-top) + 5.5rem), 16vh);
+  right: 0;
+  left: 0;
+  display: flex;
+  justify-content: center;
+  padding: 0 1rem;
+  /* The banner shrinks and flies down into the feed's marker row. */
+  transition: transform 600ms cubic-bezier(0.5, 0, 0.75, 0.35), opacity 600ms ease;
+}
+
+.halo-wave[data-halo-leaving] .halo-wave__banner-slot {
+  opacity: 0;
+  transform: translateY(34vh) scale(0.4);
+}
+
+.halo-wave__banner {
+  display: grid;
+  justify-items: center;
+  gap: 0.4rem;
+  max-width: min(100%, 22rem);
+  padding: 0.9rem 1.25rem 1rem;
+  border: 1px solid rgb(var(--theme-accent-strong-rgb) / 0.22);
+  border-radius: var(--radius-lg);
+  background:
+    radial-gradient(ellipse at 50% 0%, rgb(var(--theme-accent-rgb) / 0.14), transparent 70%),
+    rgb(9 9 11 / 0.8);
+  box-shadow: 0 18px 44px rgb(0 0 0 / 0.42);
+  text-align: center;
+  opacity: 0;
+  animation: halo-wave-banner 620ms cubic-bezier(0.2, 0.9, 0.3, 1) 600ms both;
+}
+
+.halo-wave__avatars {
+  position: relative;
+  display: flex;
+  justify-content: center;
+}
+
+.halo-wave__avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 50%;
+  background: var(--halo-ink);
+}
+
+.halo-wave__avatar + .halo-wave__avatar {
+  margin-left: -0.9rem;
+}
+
+.halo-wave__avatar-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.halo-wave__avatar-ring circle {
+  fill: none;
+  stroke: var(--halo-gold);
+  stroke-width: 1.6;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: halo-ring-draw 620ms ease-out 700ms both;
+}
+
+.halo-wave__avatar-glyph {
+  width: 1.6rem;
+  height: 1.6rem;
+}
+
+.halo-wave__avatar-pulse {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3.5rem;
+  height: 3.5rem;
+  margin: -1.75rem 0 0 -1.75rem;
+  border: 2px solid var(--halo-gold);
+  border-radius: 50%;
+  opacity: 0;
+  animation: halo-ring-burst 700ms cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+
+.halo-wave__eyebrow {
+  color: var(--halo-gold);
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.32em;
+  text-indent: 0.32em;
+}
+
+.halo-wave__title {
+  color: var(--theme-accent-text, #f8e9bc);
+  font-size: 1.02rem;
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Quiet catch-up card and off-screen pill ---------- */
+
+.halo-card-slot,
+.halo-pill-slot {
+  position: fixed;
+  right: 0;
+  left: 0;
+  z-index: 90;
+  display: flex;
+  justify-content: center;
+  padding: 0 0.75rem;
+  pointer-events: none;
+}
+
+.halo-card-slot,
+.halo-pill-slot[data-halo-edge='above'] {
+  top: calc(env(safe-area-inset-top) + 1rem);
+}
+
+.halo-pill-slot[data-halo-edge='below'] {
+  bottom: calc(env(safe-area-inset-bottom) + var(--shadowchat-mobile-chat-footer-height, 9.5rem) + 0.75rem);
+}
+
+.halo-card,
+.halo-pill {
+  border: 1px solid rgb(var(--theme-accent-strong-rgb) / 0.34);
+  background: rgb(10 10 13 / 0.95);
+  box-shadow:
+    0 14px 38px rgb(0 0 0 / 0.36),
+    0 0 24px rgb(var(--theme-accent-rgb) / 0.1);
+  pointer-events: auto;
+  animation: halo-card-in 240ms ease-out both;
+}
+
+.halo-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0.65rem;
+  width: min(100%, 28rem);
+  min-height: 3.5rem;
+  padding: 0.55rem 0.45rem 0.55rem 0.85rem;
+  border-radius: var(--radius-lg);
+}
+
+.halo-card__glyph {
+  width: 1.3rem;
+  height: 1.3rem;
+}
+
+.halo-card__title {
+  color: var(--theme-accent-text, #f8e9bc);
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.halo-card__detail {
+  margin-top: 0.12rem;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.halo-card__action,
+.halo-card__dismiss {
+  display: inline-grid;
+  place-items: center;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  border-radius: 999px;
+  color: var(--text-secondary);
+}
+
+.halo-card__action {
+  padding: 0 0.6rem;
+  color: var(--theme-accent-readable);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.halo-card__action:hover,
+.halo-card__dismiss:hover {
+  background: rgb(255 255 255 / 0.06);
+}
+
+.halo-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  max-width: 100%;
+  min-height: 2.75rem;
+  padding: 0 0.95rem;
+  border-radius: 999px;
+  color: var(--theme-accent-readable);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.halo-pill__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.halo-pill__glyph,
+.halo-pill__arrow {
+  flex: none;
+  width: 0.95rem;
+  height: 0.95rem;
+}
+
+.halo-card__action:focus-visible,
+.halo-card__dismiss:focus-visible,
+.halo-pill:focus-visible {
+  outline: 2px solid var(--theme-focus-ring, rgb(215 170 70 / 0.5));
+  outline-offset: 2px;
+}
+
+@media (max-width: 767px) {
+  .halo-card-slot,
+  .halo-pill-slot[data-halo-edge='above'] {
+    top: calc(env(safe-area-inset-top) + 4.75rem);
+  }
+}
+
+/* ---------- Keyframes ---------- */
+
+@keyframes halo-soft-pulse {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes halo-seal-stamp {
+  0% {
+    opacity: 0;
+    transform: scale(1.6) rotate(-14deg);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(0.94) rotate(2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes halo-count-tick {
+  from {
+    opacity: 0;
+    transform: translateY(45%);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes halo-rim-sheen {
+  0% {
+    opacity: 0;
+    transform: translateX(-130%) skewX(-12deg);
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(380%) skewX(-12deg);
+  }
+}
+
+@keyframes halo-rim-flare {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  40% {
+    opacity: 0.9;
+  }
+}
+
+/* 0-180ms dip, 180-320ms pop, then settle. */
+@keyframes halo-bubble-impact {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(0.97);
+  }
+  62% {
+    transform: scale(1.04);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* Appears outside the bubble, snaps onto its edge, holds as the rim, fades. */
+@keyframes halo-strike-ring {
+  0% {
+    opacity: 0;
+    transform: scale(var(--halo-ring-sx, 1.2), var(--halo-ring-sy, 1.6));
+  }
+  11% {
+    opacity: 1;
+    transform: scale(var(--halo-ring-sx, 1.2), var(--halo-ring-sy, 1.6));
+    animation-timing-function: cubic-bezier(0.5, 0, 0.2, 1.5);
+  }
+  20%,
+  56% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+
+@keyframes halo-strike-ring-stamp {
+  0% {
+    opacity: 0;
+  }
+  12%,
+  56% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes halo-strike-sheen {
+  0% {
+    opacity: 0;
+    transform: translateX(-120%) skewX(-12deg);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(340%) skewX(-12deg);
+  }
+}
+
+@keyframes halo-strike-dot {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.4);
+  }
+  15% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--halo-dot-dx, 0), var(--halo-dot-dy, 0)) scale(1);
+  }
+}
+
+/* Reads under the bubble, then folds up into the seal. */
+@keyframes halo-strike-caption {
+  0%,
+  24% {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  30%,
+  88% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(18%, -1.6rem) scale(0.5);
+  }
+}
+
+@keyframes halo-marker-land {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(1.06);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes halo-wave-bloom {
+  0% {
+    opacity: 0;
+  }
+  45% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.55;
+  }
+}
+
+@keyframes halo-wave-dot {
+  0% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  22% {
+    opacity: var(--halo-dot-peak, 0.85);
+    transform: scale(1.5);
+  }
+  60% {
+    opacity: 0.28;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0.16;
+    transform: scale(1);
+  }
+}
+
+@keyframes halo-ring-burst {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.25);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.4);
+  }
+}
+
+@keyframes halo-ring-burst-wide {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.25);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(4.2);
+  }
+}
+
+@keyframes halo-wave-front {
+  0% {
+    opacity: 0;
+    transform: scale(0.04);
+  }
+  12% {
+    opacity: 1;
+  }
+  70% {
+    opacity: 0.8;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-55vh) scale(1);
+  }
+}
+
+@keyframes halo-wave-banner {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes halo-ring-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes halo-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(-0.5rem);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes halo-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ---------- Comfort ---------- */
+
+/* Reduced motion and Calm: no travel, scaling or lattice. Rim, seal, caption
+   and banner cross-fade in place. */
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) [data-halo-strike] > .message-focus-holdable,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-marker[data-halo-fresh],
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) [data-halo-pending]::after,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) [data-halo-charge='pending'] .halo-send-charge__fill,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-wave__avatar-ring circle {
+  animation: none;
+}
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-strike__dot,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-strike__sheen,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-wave__field,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-wave__avatar-pulse,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .hype-message-shell:is([data-hype-tier='4'], [data-hype-tier='5']) [data-halo-inview] > .hype-message-bubble::after,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) [data-halo-inview] .chat-media-frame--hyped:is([data-hype-tier='4'], [data-hype-tier='5'])::after {
+  display: none;
+}
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-strike__ring {
+  animation-name: halo-strike-ring-stamp;
+}
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-strike__caption {
+  opacity: 1;
+  animation: halo-fade-in 200ms ease both;
+}
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-seal[data-halo-stamp],
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-wave__banner,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-card,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-pill {
+  animation: halo-fade-in 200ms ease both;
+}
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-seal[data-halo-stamp] .halo-seal__count {
+  animation: none;
+}
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-wave__avatar-ring circle {
+  stroke-dashoffset: 0;
+}
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-wave__banner-slot,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-send-charge__fill {
+  transition: none;
+}
+
+html[data-comfort-motion='none'] .halo-strike__ring,
+html[data-comfort-motion='none'] .halo-strike__caption,
+html[data-comfort-motion='none'] .halo-seal[data-halo-stamp],
+html[data-comfort-motion='none'] .halo-wave__banner,
+html[data-comfort-motion='none'] .halo-card,
+html[data-comfort-motion='none'] .halo-pill {
+  opacity: 1;
+  animation: none;
+}
+
+html[data-comfort-motion='none'] .halo-strike__ring {
+  display: none;
+}
+
+/* High visibility: solid readable rim, labelled seal, solid banner. */
+html[data-comfort-contrast='high'] .hype-message-shell .hype-message-bubble,
+html[data-comfort-contrast='high'] .hype-message-shell.hype-message-bubble {
+  outline: 2px solid var(--theme-accent-readable);
+  outline-offset: -1px;
+}
+
+html[data-comfort-contrast='high'] .chat-media-frame.chat-media-frame--hyped::before {
+  border: 2px solid var(--theme-accent-readable);
+}
+
+html[data-comfort-contrast='high'] .halo-seal {
+  border: 2px solid var(--theme-accent-readable);
+  background: rgb(8 8 10);
+}
+
+html[data-comfort-contrast='high'] .halo-seal__label {
+  display: inline;
+}
+
+html[data-comfort-contrast='high'] .halo-wave__banner,
+html[data-comfort-transparency='solid'] .halo-wave__banner,
+html[data-comfort-contrast='high'] .halo-strike__caption {
+  border-color: var(--theme-accent-readable);
+  background: rgb(12 12 14);
+}
+
+@media (forced-colors: active) {
+  .halo-seal,
+  .halo-wave__banner,
+  .halo-card,
+  .halo-pill,
+  .halo-strike__caption {
+    border-color: CanvasText;
+  }
+
+  .halo-wave__field {
+    display: none;
+  }
+}

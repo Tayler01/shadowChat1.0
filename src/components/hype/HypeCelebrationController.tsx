@@ -5,9 +5,11 @@ const HypeCelebrationOverlay = lazy(() => import('./HypeCelebrationOverlay').the
   default: module.HypeCelebrationOverlay,
 })))
 
+// The Wave stage, quiet catch-up card and off-screen Strike pill stay out of
+// the main bundle until a real Hype event needs them.
 export function HypeCelebrationController() {
-  const { activeCelebration } = useHype()
-  if (!activeCelebration) return null
+  const { activeCelebration, edgeNotice } = useHype()
+  if (!activeCelebration && !edgeNotice) return null
 
   return (
     <Suspense fallback={null}>

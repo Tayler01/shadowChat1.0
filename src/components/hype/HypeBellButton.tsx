@@ -1,9 +1,10 @@
-import { BellRing } from 'lucide-react'
 import { Button } from '../ui/Button'
 import { useOptionalHype } from '../../hooks/useHype'
 import { getBlockedActionMessage } from '../../lib/moderation'
 import { showActionErrorToast } from '../../lib/toastNotifications'
+import { formatHypeEntryLabel, getHypeChargeSummary } from '../../lib/hypePresentation'
 import { cn } from '../../lib/utils'
+import { HaloGlyph } from '../chat/MessageHypeBadge'
 
 type HypeBellButtonProps = {
   compact?: boolean
@@ -15,9 +16,9 @@ export function HypeBellButton({ compact = false, className }: HypeBellButtonPro
   if (!hype) return null
 
   const { status, loadingStatus, ringing, ringBell } = hype
-  const remaining = status?.remaining ?? 0
-  const disabled = loadingStatus || ringing || remaining <= 0
-  const label = remaining > 0 ? `Hype ${remaining}/${status?.limit_per_day ?? 2}` : 'Hype 0/2'
+  const charge = getHypeChargeSummary(status)
+  const disabled = loadingStatus || ringing || !charge.available
+  const label = formatHypeEntryLabel('Hype the chat', status)
 
   const handleClick = async () => {
     try {
@@ -31,7 +32,7 @@ export function HypeBellButton({ compact = false, className }: HypeBellButtonPro
   return (
     <Button
       type="button"
-      variant={remaining > 0 ? 'secondary' : 'ghost'}
+      variant={charge.available ? 'secondary' : 'ghost'}
       size="sm"
       disabled={disabled}
       loading={ringing}
@@ -44,7 +45,7 @@ export function HypeBellButton({ compact = false, className }: HypeBellButtonPro
       aria-label={label}
       title={label}
     >
-      <BellRing className="h-4 w-4" />
+      <HaloGlyph className="h-4 w-4" />
       {!compact && <span className="ml-2 whitespace-nowrap">{label}</span>}
     </Button>
   )

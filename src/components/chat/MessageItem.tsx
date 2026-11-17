@@ -11,7 +11,6 @@ import {
   Check,
   RefreshCw,
   XCircle,
-  PartyPopper,
   ImagePlus,
   Bookmark,
   Flag,
@@ -40,9 +39,10 @@ import { showActionErrorToast } from '../../lib/toastNotifications'
 import { MessageReactions } from './MessageReactions'
 import { ChatImageRadialHeart } from './ChatImageRadialHeart'
 import { useOptionalHype } from '../../hooks/useHype'
-import { getHypeTier } from '../../lib/hypePresentation'
+import { HALO_MARKER_FRESH_MS, formatHypeEntryLabel, getHypeTier } from '../../lib/hypePresentation'
 import { saveMessageToLibrary } from '../../lib/messageLibrary'
-import { MessageHypeBadge } from './MessageHypeBadge'
+import { HaloGlyph, MessageHypeBadge } from './MessageHypeBadge'
+import { HaloMessageEffect, useHaloMessageStrike } from '../hype/HaloMessageEffect'
 import { useModerationReport } from '../../features/moderation/useModerationReport'
 import { MEMBER_REPORTING_FEATURE_ENABLED } from '../../config/featureFlags'
 import { ShareImageToShadowPinModal } from '../../features/shadow-pin/components/ShareImageToShadowPinModal'
@@ -262,6 +262,8 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
     const currentUserImageHearted = Boolean(profile?.id && imageHeartReaction?.users?.includes(profile.id))
     const usesMediaHypeFrame = isFloatingMediaMessage && hypeTier > 0
     const usesBubbleHypeFrame = !isFloatingMediaMessage && hypeTier > 0
+    const haloTargetRef = useRef<HTMLDivElement>(null)
+    const halo = useHaloMessageStrike(message.id, haloTargetRef, { sheen: hypeTier >= 4 })
     const avatarSrc = isShadoAI
       ? message.user?.avatar_thumbnail_url || message.user?.avatar_url || '/icons/app-icon-192.png'
       : message.user?.avatar_thumbnail_url || message.user?.avatar_url
@@ -315,11 +317,21 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
     }
 
     if (message.message_type === 'hype') {
+      const markerAgeMs = Date.now() - Date.parse(message.created_at)
       return (
-        <div id={`${domIdPrefix}-${message.id}`} className="hype-system-event" data-testid="hype-system-event">
-          <span>{message.user?.display_name || message.user?.username || 'Someone'} hyped</span>
-          <span className="ml-1" aria-hidden="true">{'\u{1F389}'}</span>
-          <span className="ml-2 text-xs font-normal text-[var(--text-muted)]">{formatTime(message.created_at)}</span>
+        <div
+          id={`${domIdPrefix}-${message.id}`}
+          className="halo-marker"
+          data-testid="hype-system-event"
+          data-halo-fresh={markerAgeMs > -HALO_MARKER_FRESH_MS && markerAgeMs < HALO_MARKER_FRESH_MS ? 'true' : undefined}
+        >
+          <span className="halo-marker__rule" aria-hidden="true" />
+          <HaloGlyph className="halo-marker__glyph" />
+          <span className="halo-marker__text">
+            {message.user?.display_name || message.user?.username || 'Someone'} hyped the chat
+            <span className="halo-marker__time"> {'·'} {formatTime(message.created_at)}</span>
+          </span>
+          <span className="halo-marker__rule" aria-hidden="true" />
         </div>
       )
     }
@@ -414,8 +426,8 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
       },
       {
         id: 'hype',
-        label: hype?.hypingMessageIds.has(message.id) ? 'Hyping' : 'Hype',
-        icon: PartyPopper,
+        label: hype?.hypingMessageIds.has(message.id) ? 'Hyping' : formatHypeEntryLabel('Hype', hype?.status),
+        icon: HaloGlyph,
         hidden: !hype || isOwner || isLocalDelivery || hasCurrentUserHyped || (hype.status !== null && hype.status.remaining <= 0),
         onSelect: () => void handleHypeMessage(),
       },
@@ -566,7 +578,12 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                     onJumpToMessage={onJumpToMessage}
                   />
                 )}
-                <div className="relative">
+                <div
+                  ref={haloTargetRef}
+                  className={cn('relative', usesBubbleHypeFrame && 'halo-seal-host')}
+                  data-halo-strike={halo.strike ? (halo.strike.stampOnly ? 'stamp' : 'full') : undefined}
+                  data-halo-pending={halo.pending ? 'true' : undefined}
+                >
                 <div
                   ref={bubbleRef}
                   {...focusGestures}
@@ -586,9 +603,6 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                   )}
                   style={bubbleStyle}
                 >
-                  {!isFloatingMediaMessage && (
-                    <MessageHypeBadge count={hypeCount} users={hypeUsers} className="float-right ml-2" />
-                  )}
                   {message.message_type === 'audio' ? (
                     <PrivateMediaAudio controls src={message.audio_url ?? undefined} className="mt-1 max-w-full" />
                   ) : isImageMessage ? (
@@ -632,6 +646,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                       <div className="chat-media-frame__hype pointer-events-none absolute left-1.5 right-1.5 top-1.5 z-10 flex justify-end">
                         <MessageHypeBadge count={hypeCount} users={hypeUsers} className="pointer-events-auto" />
                       </div>
+                      <HaloMessageEffect strike={halo.strike} />
                     </ChatImageRadialHeart>
                   ) : isVideoMessage ? (
                     <div
@@ -647,6 +662,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                       <div className="chat-media-frame__hype pointer-events-none absolute left-1.5 right-1.5 top-1.5 z-10 flex justify-end">
                         <MessageHypeBadge count={hypeCount} users={hypeUsers} className="pointer-events-auto" />
                       </div>
+                      <HaloMessageEffect strike={halo.strike} />
                     </div>
                   ) : message.message_type === 'file' && message.file_url ? (
                     <FileAttachment url={message.file_url} meta={message.content} />
@@ -686,6 +702,12 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                   buttonClassName="md:opacity-0 md:group-hover/message:opacity-70"
                   portalClassName={messageActionsPortalClassName}
                 />
+                {!isFloatingMediaMessage && (
+                  <>
+                    <MessageHypeBadge count={hypeCount} users={hypeUsers} placement="corner" />
+                    <HaloMessageEffect strike={halo.strike} />
+                  </>
+                )}
                 </div>
                 {!isImageMessage && (
                   <MessageReactions

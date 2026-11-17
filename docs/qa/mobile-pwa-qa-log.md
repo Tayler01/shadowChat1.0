@@ -703,6 +703,10 @@ physical enrollment. See [current evidence](../features/mobile-stability-build17
 
 # Mobile PWA QA Log
 
+## November 16 Hype group2 candidate verification
+
+Fable5.2's initial and focused correction passes are integrated with Codex verification repairs. The first correction source passed eight targeted suites/165 tests, lint and root types; subsequent Codex regressions exposed and repaired an in-flight personal-block authorization race and cross-reader Strike consumption. The three affected suites now pass101 tests, including real composer General/DM/thread scope coverage in both editions. Final frozen-source combined checks, browser motion/audio/Comfort, two-account server-confirmed events/charges, exact fixture cleanup and native/private TestFlight delivery are pending. No passing browser/native acceptance is inferred from source review or synthetic events. Candidate evidence: output/release37 and output/hype-qa in the isolated ui-rebuild checkout.
+
 ## September 30 shared gesture and native follow-up
 
 Shared swipe/viewport and bottom-scroll ownership fixes passed focused tests

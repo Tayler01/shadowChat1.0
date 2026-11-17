@@ -2,7 +2,7 @@ import { PrivateMediaImage } from '../ui/PrivateMediaImage'
 import { isContentPolicyRejection } from '../../lib/contentPolicy'
 import React, { useState, useRef, useEffect, useCallback, Suspense } from 'react'
 import { motion } from 'framer-motion'
-import { BellRing, ChevronDown, Film, Send, Smile, Command, Plus, Mic, X } from 'lucide-react'
+import { ChevronDown, Film, Send, Smile, Command, Plus, Mic, X } from 'lucide-react'
 import { useTyping } from '../../hooks/useTyping'
 import { Button } from '../ui/Button'
 import { cn, processSlashCommand, slashCommands } from '../../lib/utils'
@@ -18,8 +18,8 @@ import toast from 'react-hot-toast'
 import { askQuestion } from '../../lib/ai'
 import { getImageMessageDisplaySrc, type ReplyTarget } from './messageDisplay'
 import { useComposerReplyFocus } from './useMessageFocus'
-import { MessageHypeBadge } from './MessageHypeBadge'
-import { getHypeTier } from '../../lib/hypePresentation'
+import { HaloGlyph, HaloSendCharge, MessageHypeBadge } from './MessageHypeBadge'
+import { formatHypeEntryLabel, getHypeTier, isGeneralHypeSurface } from '../../lib/hypePresentation'
 import { useOptionalHype } from '../../hooks/useHype'
 import { getBlockedActionMessage } from '../../lib/moderation'
 import { showActionErrorToast } from '../../lib/toastNotifications'
@@ -159,8 +159,11 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   const recordingLimitTimeoutRef = useRef<number | null>(null)
   const hypeLongPressTimerRef = useRef<number | null>(null)
   const hypeLongPressTriggeredRef = useRef(false)
+  const hypeChargeStopRef = useRef<(() => void) | null>(null)
   const { startTyping, stopTyping } = useTyping(typingChannel)
-  const hype = useOptionalHype()
+  // Hype always targets General Chat, so only General surfaces offer it.
+  const hypeContext = useOptionalHype()
+  const hype = isGeneralHypeSurface(cacheKey) ? hypeContext : undefined
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const keyboard = useComposerKeyboardDismiss(textareaRef)
   const { beginGesture, moveGesture, endGesture } = keyboard
@@ -270,6 +273,13 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     !hype.ringing &&
     hypeRemaining > 0
   )
+  const hypeChargeState = hype?.ringing
+    ? 'pending'
+    : hypePressing
+      ? 'charging'
+      : canLongPressHype
+        ? 'ready'
+        : undefined
 
   const setComposerMessage = useCallback((value: string) => {
     const nextMessage = normalizeComposerValue(value)
@@ -371,6 +381,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
       window.clearTimeout(hypeLongPressTimerRef.current)
       hypeLongPressTimerRef.current = null
     }
+    hypeChargeStopRef.current?.()
+    hypeChargeStopRef.current = null
     setHypePressing(false)
   }, [])
 
@@ -597,7 +609,22 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     if (!hype || !canLongPressHype) return
 
     hypeLongPressTriggeredRef.current = true
+    hypeChargeStopRef.current?.()
+    hypeChargeStopRef.current = null
     setHypePressing(false)
+    try {
+      await hype.ringBell()
+    } catch (error) {
+      const message = await getBlockedActionMessage('general_chat', error, 'Failed to Hype')
+      showActionErrorToast(message)
+    }
+  }, [canLongPressHype, hype])
+
+  // The non-gesture path to the same chat Hype as holding Send.
+  const ringHypeFromMenu = useCallback(async () => {
+    setShowAttachmentMenu(false)
+    if (!hype || !canLongPressHype) return
+
     try {
       await hype.ringBell()
     } catch (error) {
@@ -615,11 +642,12 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
     hypeLongPressTriggeredRef.current = false
     setHypePressing(true)
+    hypeChargeStopRef.current = hype?.startCharge?.() ?? null
     hypeLongPressTimerRef.current = window.setTimeout(() => {
       hypeLongPressTimerRef.current = null
       void ringHypeFromSendButton()
     }, HYPE_SEND_LONG_PRESS_MS)
-  }, [canLongPressHype, beginGesture, ringHypeFromSendButton])
+  }, [canLongPressHype, beginGesture, hype, ringHypeFromSendButton])
 
   const handleSendPointerMove = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
     if (moveGesture(event)) clearHypeLongPressTimer()
@@ -1203,6 +1231,17 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               >
                 Emoji
               </button>
+              {hype && (
+                <button
+                  type="button"
+                  onClick={() => void ringHypeFromMenu()}
+                  disabled={!canLongPressHype}
+                  className="halo-menu-item flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors"
+                >
+                  <HaloGlyph className="h-3.5 w-3.5" />
+                  <span>{formatHypeEntryLabel(cacheKey === 'general' ? 'Hype the chat' : 'Hype General Chat', hype.status)}</span>
+                </button>
+              )}
             </div>
           )}
           <input
@@ -1295,6 +1334,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             canLongPressHype && 'border-[rgba(var(--theme-accent-strong-rgb),0.28)]',
             (hypePressing || hype?.ringing) && 'border-[rgba(var(--theme-accent-strong-rgb),0.76)] bg-[rgba(var(--theme-accent-rgb),0.16)] text-[var(--theme-accent-readable)] shadow-[0_0_24px_rgba(var(--theme-accent-rgb),0.26)]'
           )}
+          data-halo-charge={hypeChargeState}
+          data-hype-surface={hype ? 'general' : undefined}
           aria-label={canLongPressHype ? `Send message. Hold for Hype ${hypeRemaining}/${hype?.status?.limit_per_day ?? 2}` : 'Send message'}
           title={canLongPressHype ? `Tap to send. Hold for Hype ${hypeRemaining}/${hype?.status?.limit_per_day ?? 2}.` : 'Send message'}
           onMouseDown={e => e.preventDefault()}
@@ -1307,7 +1348,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
           draggable={false}
           onClick={handleSendClick}
         >
-          {hype?.ringing ? <BellRing className="h-5 w-5" /> : <Send className="w-5 h-5" />}
+          <HaloSendCharge state={hypeChargeState} remaining={hypeRemaining} />
+          {hype?.ringing ? <HaloGlyph className="h-5 w-5" /> : <Send className="w-5 h-5" />}
         </Button>
       </form>
     </div>

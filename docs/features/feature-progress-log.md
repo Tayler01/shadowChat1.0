@@ -732,6 +732,12 @@ Independent review also closes delayed Back ownership, stale parent-read complet
 
 # Feature Progress Log
 
+## November 16 Hype group2 implementation candidate
+
+The scheduled group2 run used exact Fable5.2, medium effort and the requested350K auto-compaction setting; actual model and all seven screenshot reads are recorded. Automatic compaction was observed at320487 tokens down to10538. Fable implemented the Halo message Strike/rim/seal, room Wave, accessible charge/remaining controls, distinct synthesized cues and Comfort variants across shared/full and streamlined paths. A focused Fable correction pass addressed backgrounding, reconnect, account ownership, General-versus-DM scope and delayed authorization. Codex closed two remaining per-reader/block-during-read integration races with regressions demonstrated failing before the fixes, and added actual composer scope tests for both editions. Independent code review found no remaining code blocker; final combined/browser/native/release checks remain pending.
+
+Resources: original React/CSS/Web Animations effects, existing Comfort and Web Audio primitives; Magic UI Ripple/border patterns and NumberFlow considered, no imported component, asset, production dependency or schema change. Approved loading33 and Build36 interaction repairs remain preserved. History-loading smoothness stays queued separately; groups3-6 are paused. Provisional private build37 and isolated hype-rebuild-build37 origins were verified unused before native configuration; no public web/GitHub/App Store publication. Evidence: isolated checkout output/ui-rebuild/HYPE-WORKER-PROOF.json and output/release37.
+
 ## September 19 Shadow Circuit build started
 
 - User-authorized implementation of `docs/shadow-circuit-build/` inside Shadow Chat; Babylon/TypeScript, Blender assets, default-off launch flag. No push, deployment or linked migration.

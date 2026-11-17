@@ -8,6 +8,10 @@ import React, {
 } from 'react'
 import { useComfortPreferences } from './useComfortPreferences'
 import type { NotificationSoundId } from '../features/notifications/notificationEnvelopeV2'
+import { HALO_CUE_SPACING_MS, HALO_WAVE_LIT_INTENSITY } from '../lib/hypePresentation'
+
+type HypeStrikeCueOptions = { author?: boolean; stampOnly?: boolean }
+type HypeWaveCueOptions = { intensity?: number }
 
 interface SoundEffectsContextValue {
   enabled: boolean
@@ -18,6 +22,10 @@ interface SoundEffectsContextValue {
   playReaction: () => void
   playHypeBell: () => void
   playHypeMessage: () => void
+  playHypeStrike: (options?: HypeStrikeCueOptions) => void
+  playHypeWave: (options?: HypeWaveCueOptions) => void
+  startHypeCharge: () => () => void
+  stopHypeCues: () => void
   playNotificationCue: (soundId: NotificationSoundId) => void
   previewNotificationCue: (soundId: NotificationSoundId) => Promise<boolean>
   stopNotificationCuePreview: () => void
@@ -28,8 +36,6 @@ const SoundEffectsContext = createContext<SoundEffectsContextValue | undefined>(
 type ToneVariant =
   | 'message'
   | 'reaction'
-  | 'hype-bell'
-  | 'hype-message'
   | Exclude<NotificationSoundId, 'system_default' | 'silent'>
 
 type ToneDefinition = {
@@ -38,6 +44,71 @@ type ToneDefinition = {
   duration: number
   oscillator: OscillatorType
   peakGain: number
+}
+
+// Halo cues are scored against the visual storyboard, so each voice carries
+// its own offset, length and level instead of one evenly spaced arpeggio.
+type HypeVoice = {
+  frequency: number
+  at: number
+  duration: number
+  gain: number
+  oscillator?: OscillatorType
+  glideTo?: number
+}
+
+type ActiveHypeCue = {
+  master: GainNode
+  oscillators: OscillatorNode[]
+  timer: number | null
+}
+
+const HYPE_CHARGE_MAX_SECONDS = 1.2
+const HYPE_RESUME_GRACE_MS = 350
+const noop = () => {}
+
+// Strike: a low thump as the ring lands, a bright two-note bell, then a
+// sparkle as the seal stamps. The author hears the bell a fourth higher.
+const buildStrikeVoices = ({ author = false, stampOnly = false }: HypeStrikeCueOptions): HypeVoice[] => {
+  const bell = author ? [1760, 2637.02] : [1318.51, 1975.53]
+  const tail = author ? 0.48 : 0.35
+  const sparkle: HypeVoice[] = [2637.02, 3135.96, 3951.07].map((frequency, index) => ({
+    frequency,
+    at: 0.32 + index * 0.04,
+    duration: 0.09,
+    gain: 0.03,
+  }))
+  if (stampOnly) {
+    return [{ frequency: bell[0], at: 0, duration: 0.2, gain: 0.06, oscillator: 'triangle' }]
+  }
+  return [
+    { frequency: 98, at: 0.18, duration: 0.07, gain: 0.12 },
+    { frequency: bell[0], at: 0.18, duration: tail, gain: 0.07, oscillator: 'triangle' },
+    { frequency: bell[1], at: 0.18, duration: tail, gain: 0.05 },
+    ...sparkle,
+  ]
+}
+
+// Wave: a rising arpeggio under the wavefront, a warm open chord as the
+// banner blooms, and one soft tick when the marker lands.
+const buildWaveVoices = ({ intensity = 1 }: HypeWaveCueOptions): HypeVoice[] => {
+  const rise: HypeVoice[] = [523.25, 659.25, 783.99, 1046.5].map((frequency, index) => ({
+    frequency,
+    at: index * 0.09,
+    duration: 0.26,
+    gain: 0.03 + index * 0.012,
+    oscillator: 'triangle',
+  }))
+  const bloom: HypeVoice[] = [261.63, 392, 659.25, 1046.5].map(frequency => ({
+    frequency,
+    at: 0.6,
+    duration: 0.9,
+    gain: 0.045,
+  }))
+  if (intensity >= HALO_WAVE_LIT_INTENSITY) {
+    bloom.push({ frequency: 2093, at: 0.6, duration: 0.9, gain: 0.02 })
+  }
+  return [...rise, ...bloom, { frequency: 1567.98, at: 2.2, duration: 0.06, gain: 0.04 }]
 }
 
 const toneDefinitions: Record<ToneVariant, ToneDefinition> = {
@@ -54,20 +125,6 @@ const toneDefinitions: Record<ToneVariant, ToneDefinition> = {
     duration: 0.22,
     oscillator: 'triangle',
     peakGain: 0.065,
-  },
-  'hype-bell': {
-    frequencies: [784, 988, 1175, 1568],
-    interval: 0.085,
-    duration: 0.52,
-    oscillator: 'triangle',
-    peakGain: 0.16,
-  },
-  'hype-message': {
-    frequencies: [523, 659, 880, 1319],
-    interval: 0.085,
-    duration: 0.52,
-    oscillator: 'sine',
-    peakGain: 0.16,
   },
   shadow_whisper: {
     frequencies: [392, 523.25],
@@ -163,6 +220,11 @@ function useProvideSoundEffects(): SoundEffectsContextValue {
   const notificationPreviewRef = useRef<HTMLAudioElement | null>(null)
   const soundPolicyRef = useRef({ enabled, hypeEnabled })
   const lastNotificationCueAtRef = useRef(0)
+  const lastHypeCueAtRef = useRef(0)
+  const audioUnlockedRef = useRef(false)
+  const activeHypeCuesRef = useRef<Set<ActiveHypeCue>>(new Set())
+  const hypeCueGenerationRef = useRef(0)
+  const stopHypeChargeRef = useRef<() => void>(noop)
   soundPolicyRef.current = { enabled, hypeEnabled }
 
   const ensureAudioContext = useCallback(() => {
@@ -182,9 +244,11 @@ function useProvideSoundEffects(): SoundEffectsContextValue {
     return context
   }, [])
 
+  // Only called from user gestures and settings toggles.
   const unlockAudioContext = useCallback(() => {
     try {
       const context = ensureAudioContext()
+      if (context) audioUnlockedRef.current = true
       if (context?.state === 'suspended') {
         context.resume().catch(() => {})
       }
@@ -217,6 +281,44 @@ function useProvideSoundEffects(): SoundEffectsContextValue {
       // ignore storage errors
     }
   }, [hypeEnabled])
+
+  const stopHypeCues = useCallback(() => {
+    // Also cancels any cue still waiting on AudioContext.resume().
+    hypeCueGenerationRef.current += 1
+    stopHypeChargeRef.current()
+    const cues = [...activeHypeCuesRef.current]
+    activeHypeCuesRef.current.clear()
+    cues.forEach(cue => {
+      if (cue.timer !== null) window.clearTimeout(cue.timer)
+      cue.oscillators.forEach(oscillator => {
+        try {
+          oscillator.stop()
+        } catch {
+          // Already stopped.
+        }
+      })
+      try {
+        cue.master.disconnect()
+      } catch {
+        // Already disconnected.
+      }
+    })
+  }, [])
+
+  useEffect(() => {
+    if (!hypeEnabled) stopHypeCues()
+  }, [hypeEnabled, stopHypeCues])
+
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') stopHypeCues()
+    }
+    document.addEventListener('visibilitychange', handleVisibility)
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility)
+      stopHypeCues()
+    }
+  }, [stopHypeCues])
 
   useEffect(() => {
     try {
@@ -298,13 +400,136 @@ function useProvideSoundEffects(): SoundEffectsContextValue {
     if (enabled) playTone('reaction')
   }, [enabled, playTone])
 
-  const playHypeTone = useCallback((variant: 'bell' | 'message') => {
-    if (!hypeEnabled) return
-    playTone(variant === 'bell' ? 'hype-bell' : 'hype-message')
-  }, [hypeEnabled, playTone])
+  const scheduleHypeCue = useCallback((context: AudioContext, voices: readonly HypeVoice[]) => {
+    const startTime = context.currentTime + 0.02
+    const master = context.createGain()
+    master.gain.setValueAtTime(1, startTime)
+    master.connect(context.destination)
 
-  const playHypeBell = useCallback(() => playHypeTone('bell'), [playHypeTone])
-  const playHypeMessage = useCallback(() => playHypeTone('message'), [playHypeTone])
+    let cueLength = 0
+    const oscillators = voices.map(voice => {
+      const start = startTime + voice.at
+      const oscillator = context.createOscillator()
+      const gain = context.createGain()
+      oscillator.type = voice.oscillator ?? 'sine'
+      oscillator.frequency.setValueAtTime(voice.frequency, start)
+      if (voice.glideTo) {
+        oscillator.frequency.exponentialRampToValueAtTime(voice.glideTo, start + voice.duration)
+      }
+      gain.gain.setValueAtTime(0.0001, start)
+      gain.gain.exponentialRampToValueAtTime(voice.gain, start + 0.012)
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + voice.duration)
+      oscillator.connect(gain)
+      gain.connect(master)
+      oscillator.start(start)
+      oscillator.stop(start + voice.duration + 0.02)
+      cueLength = Math.max(cueLength, voice.at + voice.duration)
+      return oscillator
+    })
+
+    const cue: ActiveHypeCue = { master, oscillators, timer: null }
+    activeHypeCuesRef.current.add(cue)
+    cue.timer = window.setTimeout(() => {
+      activeHypeCuesRef.current.delete(cue)
+      try {
+        master.disconnect()
+      } catch {
+        // Already disconnected.
+      }
+    }, Math.ceil((cueLength + 0.2) * 1_000))
+  }, [])
+
+  // Hype cues never unlock audio themselves and never queue on a suspended
+  // context, so a missed cue cannot fire late on the next tap.
+  const playHypeCue = useCallback((voices: readonly HypeVoice[]) => {
+    if (!soundPolicyRef.current.hypeEnabled) return
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+
+    const requestedAt = Date.now()
+    if (requestedAt - lastHypeCueAtRef.current < HALO_CUE_SPACING_MS) return
+
+    const context = audioContextRef.current
+    if (!context || context.state === 'closed' || !audioUnlockedRef.current) return
+    lastHypeCueAtRef.current = requestedAt
+
+    try {
+      if (context.state === 'running') {
+        scheduleHypeCue(context, voices)
+        return
+      }
+
+      const cueGeneration = hypeCueGenerationRef.current
+      context.resume().then(() => {
+        if (cueGeneration !== hypeCueGenerationRef.current) return
+        if (context.state !== 'running') return
+        if (Date.now() - requestedAt > HYPE_RESUME_GRACE_MS) return
+        if (!soundPolicyRef.current.hypeEnabled || document.visibilityState === 'hidden') return
+        scheduleHypeCue(context, voices)
+      }).catch(() => {})
+    } catch {
+      // The visuals still play if browser audio is blocked.
+    }
+  }, [scheduleHypeCue])
+
+  const playHypeStrike = useCallback((options: HypeStrikeCueOptions = {}) => {
+    playHypeCue(buildStrikeVoices(options))
+  }, [playHypeCue])
+  const playHypeWave = useCallback((options: HypeWaveCueOptions = {}) => {
+    playHypeCue(buildWaveVoices(options))
+  }, [playHypeCue])
+  const playHypeBell = useCallback(() => playHypeWave(), [playHypeWave])
+  const playHypeMessage = useCallback(() => playHypeStrike(), [playHypeStrike])
+
+  // Sender-only charge under the send-button hold. Started from the press
+  // itself, so it may unlock audio; it stays silent until the context runs.
+  const startHypeCharge = useCallback(() => {
+    stopHypeChargeRef.current()
+    if (!soundPolicyRef.current.hypeEnabled) return noop
+
+    try {
+      const context = ensureAudioContext()
+      if (!context) return noop
+      audioUnlockedRef.current = true
+      if (context.state !== 'running') {
+        context.resume().catch(() => {})
+        return noop
+      }
+
+      const start = context.currentTime
+      const oscillator = context.createOscillator()
+      const gain = context.createGain()
+      oscillator.type = 'sine'
+      oscillator.frequency.setValueAtTime(220, start)
+      oscillator.frequency.exponentialRampToValueAtTime(440, start + 0.65)
+      gain.gain.setValueAtTime(0.0001, start)
+      gain.gain.exponentialRampToValueAtTime(0.03, start + 0.08)
+      oscillator.connect(gain)
+      gain.connect(context.destination)
+      oscillator.start(start)
+      oscillator.stop(start + HYPE_CHARGE_MAX_SECONDS)
+
+      let stopped = false
+      const stop = () => {
+        if (stopped) return
+        stopped = true
+        if (stopHypeChargeRef.current === stop) stopHypeChargeRef.current = noop
+        try {
+          const now = context.currentTime
+          gain.gain.cancelScheduledValues(now)
+          gain.gain.setValueAtTime(0.03, now)
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.06)
+          oscillator.stop(now + 0.08)
+        } catch {
+          // Already stopped.
+        }
+      }
+      stopHypeChargeRef.current = stop
+      return stop
+    } catch {
+      return noop
+    }
+  }, [ensureAudioContext])
+
   const playNotificationCue = useCallback((soundId: NotificationSoundId) => {
     if (!enabled || soundId === 'silent') return
     const now = Date.now()
@@ -360,6 +585,10 @@ function useProvideSoundEffects(): SoundEffectsContextValue {
     playReaction,
     playHypeBell,
     playHypeMessage,
+    playHypeStrike,
+    playHypeWave,
+    startHypeCharge,
+    stopHypeCues,
     playNotificationCue,
     previewNotificationCue,
     stopNotificationCuePreview,
