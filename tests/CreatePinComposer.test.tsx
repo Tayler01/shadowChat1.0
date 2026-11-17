@@ -572,7 +572,7 @@ describe('hand-backs already in flight stop when the member changes', () => {
   })
 
   test('an auth change fences a pending hand-back even with no composer mounted', async () => {
-    let loseOwner = () => undefined
+    let loseOwner: () => void = () => undefined
     const unsubscribe = jest.fn()
     mockWatchCreatorOwner.mockImplementation(async (_owner: string, lost: () => void) => {
       loseOwner = lost

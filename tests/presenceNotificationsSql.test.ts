@@ -93,7 +93,8 @@ describe('presence notification and unified badge database contract', () => {
 
   test('records the reviewed definer and active-table surfaces', () => {
     const authenticated = contract.domains.flatMap(domain => domain.signatures)
-    expect(contract.expected_total_security_definers).toBe(161)
+    // Group5 adds two reviewed public RPCs; private definers are tracked separately.
+    expect(contract.expected_total_security_definers).toBe(163)
     expect(contract.private_security_definers).toContain('private.record_presence_heartbeat(boolean)')
     expect(contract.internal_signatures).toEqual(expect.arrayContaining([
       'claim_presence_activation_recipients(uuid,uuid)',
