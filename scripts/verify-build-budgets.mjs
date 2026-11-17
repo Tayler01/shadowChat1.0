@@ -7,11 +7,11 @@ export const DEFAULT_BUILD_BUDGETS = Object.freeze({
   // Private media signing and authorized Realtime add 9,904 raw / 3,553 gzip
   // bytes on the same source, with no new eager vendor chunk. Allow that
   // measured security cost; keep all individual JavaScript/lazy/deploy caps.
-  // Message Focus/reply recovery checkpoint: 1,274,265 raw bytes after
-  // deferring overlays, geometry, pickers and upload processing. Allow its
-  // measured 3,265-byte raw cost; compressed/eager/lazy/deploy caps stay fixed.
-  initialRawBytes: 1_275_000,
-  initialGzipBytes: 345_000,
+  // Chat repair checkpoint measures 1,279,932 raw / 345,853 gzip bytes with
+  // restored-history controls and shared radial reveal. Allow its measured
+  // 4,932 raw / 853 gzip growth; individual eager/lazy/deploy caps stay fixed.
+  initialRawBytes: 1_281_000,
+  initialGzipBytes: 346_000,
   eagerJavaScriptRawBytes: 525_000,
   eagerJavaScriptGzipBytes: 160_000,
   regularJavaScriptRawBytes: 525_000,

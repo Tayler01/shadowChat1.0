@@ -453,7 +453,7 @@ export function useMessageFocusGestures(key: string, options: { disabled?: boole
     cancelHold()
     if (isTrigger && touchPressRef.current) consumedClickRef.current = true
     openMessageFocus(key, isTrigger && touchPressRef.current ? 'hold' : 'contextmenu')
-  }, [cancelHold, disabled, key])
+  }, [cancelHold, disabled, isTrigger, key])
 
   return {
     onPointerDown,
