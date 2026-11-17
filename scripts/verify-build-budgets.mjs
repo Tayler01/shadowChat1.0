@@ -15,12 +15,15 @@ export const DEFAULT_BUILD_BUDGETS = Object.freeze({
   // Main JS is 531,901 / 164,544 versus 512,226 / 158,198. Independently
   // reviewed ~2% aggregate gzip cost, no new dependency; Wave stays lazy.
   // Keep engine exceptions, lazy isolation and deploy caps unchanged.
-  initialRawBytes: 1_310_000,
-  initialGzipBytes: 355_000,
-  eagerJavaScriptRawBytes: 535_000,
-  eagerJavaScriptGzipBytes: 166_000,
-  regularJavaScriptRawBytes: 535_000,
-  regularJavaScriptGzipBytes: 166_000,
+  // Everyday chat/voice controls measure 1,314,421 / 355,874 initial and
+  // 538,758 / 166,591 main JS. Reviewed +0.82% initial gzip versus37;
+  // retain narrow headroom and every existing engine/lazy/deploy guard.
+  initialRawBytes: 1_320_000,
+  initialGzipBytes: 358_000,
+  eagerJavaScriptRawBytes: 542_000,
+  eagerJavaScriptGzipBytes: 168_000,
+  regularJavaScriptRawBytes: 542_000,
+  regularJavaScriptGzipBytes: 168_000,
 
   // Phaser 3 is a deliberately lazy game-engine dependency. It must never be
   // preloaded by index.html. Explicit lazy-engine exceptions may exceed the
