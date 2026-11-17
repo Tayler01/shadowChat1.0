@@ -12,6 +12,7 @@ import type { PresenceVisibility } from '../../../types'
 import { cn } from '../../../lib/utils'
 import { Avatar } from '../../ui/Avatar'
 import { DMHubBottomSheet } from './DMHubBottomSheet'
+import '../../chat/everyday-chat.css'
 
 type DMHubConversationDetailsSheetProps = {
   open: boolean
@@ -124,6 +125,7 @@ export function DMHubConversationDetailsSheet({
       title="Conversation details"
       eyebrow="Direct message"
       testId="dm-hub-conversation-details"
+      className="everyday-opaque"
     >
       <div className="mb-4 flex items-center gap-3 rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.025)] p-3">
         <Avatar

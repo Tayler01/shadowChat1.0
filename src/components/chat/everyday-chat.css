@@ -1,0 +1,292 @@
+/* Everyday chat and navigation polish. Every surface here is opaque on
+   purpose: these controls sit over moving message content. Class names are
+   kept distinct from the theme/Halo recipes so neither cascade is disturbed. */
+
+/* ---- Bottom navigation ---- */
+.everyday-nav {
+  background: var(--bg-shell);
+}
+
+/* One hairline above the tabs is enough; drop the doubled home-spacer rule. */
+.everyday-nav .shadowchat-mobile-nav-home-spacer {
+  border-top: 0;
+}
+
+.everyday-nav .shadowchat-mobile-nav-home-spacer::before {
+  content: none;
+}
+
+/* Presence total: information, not an unread alert. */
+.everyday-nav-count {
+  position: absolute;
+  right: -0.375rem;
+  top: -0.25rem;
+  min-width: 1rem;
+  border: 1px solid var(--border-panel);
+  border-radius: 999px;
+  background: var(--theme-elevated);
+  padding: 0.125rem 0.25rem;
+  color: var(--text-secondary);
+  font-size: 0.625rem;
+  font-weight: 600;
+  line-height: 1;
+  text-align: center;
+}
+
+.everyday-nav-status {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  border-radius: 999px;
+  background: var(--bg-shell);
+  padding: 0.125rem;
+}
+
+.everyday-nav-status > div {
+  margin-left: 0;
+}
+
+/* ---- Opaque menus and sheets ---- */
+.everyday-menu {
+  border: 1px solid var(--border-strong);
+  background: var(--theme-elevated);
+  box-shadow: var(--shadow-panel-strong);
+  color: var(--text-primary);
+}
+
+.everyday-opaque,
+.glass-panel.everyday-opaque,
+.glass-panel-strong.everyday-opaque {
+  background: var(--theme-elevated);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Row height only: 44px, or the Large-controls size when Comfort asks for it.
+   Layout and colour stay with each row's own utilities (and Halo's). */
+.everyday-menu-row {
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+}
+
+.everyday-menu-row:focus-visible {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: -2px;
+}
+
+.everyday-menu-icon {
+  width: 1.125rem;
+  height: 1.125rem;
+  flex: none;
+  color: var(--text-muted);
+}
+
+/* ---- Composer ---- */
+.everyday-composer-input::placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Empty vs ready is carried by the glyph (outline vs solid), not only by
+   colour. The button box and its Halo charge styling are left alone. */
+.everyday-send-icon {
+  transition: opacity var(--dur-fast) var(--ease-premium);
+}
+
+.everyday-send-icon[data-send-state='empty'] {
+  opacity: 0.62;
+}
+
+.everyday-send-icon[data-send-state='ready'] {
+  fill: currentColor;
+}
+
+/* ---- General chat bubble line ---- */
+.everyday-bubble-line {
+  position: relative;
+}
+
+@media (max-width: 767px) {
+  /* A fixed-width shell keeps every actions control in one right-hand gutter;
+     the bubble, quote and reactions still shrink to their content. */
+  .everyday-bubble-shell {
+    width: calc(100% - 3rem);
+  }
+
+  .everyday-bubble-shell > :not(.everyday-bubble-line),
+  .everyday-bubble-line > .everyday-bubble {
+    width: fit-content;
+    max-width: 100%;
+  }
+}
+
+/* ---- Group search entry ---- */
+.everyday-search-entry {
+  position: absolute;
+  left: 50%;
+  top: calc(env(safe-area-inset-top) + 0.125rem);
+  z-index: 10;
+  display: inline-flex;
+  width: max(2.75rem, var(--comfort-control-min-size, 0px));
+  height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  align-items: center;
+  justify-content: center;
+  margin-left: calc(max(2.75rem, var(--comfort-control-min-size, 0px)) / -2);
+  border-radius: 999px;
+  color: var(--text-muted);
+}
+
+.everyday-search-entry__dot {
+  display: inline-flex;
+  width: 2rem;
+  height: 2rem;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-panel);
+  border-radius: 999px;
+  background: var(--theme-elevated);
+  box-shadow: var(--shadow-panel);
+}
+
+.everyday-search-entry:focus-visible {
+  outline: none;
+}
+
+.everyday-search-entry:focus-visible .everyday-search-entry__dot {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: 2px;
+}
+
+/* ---- Direct message identity ---- */
+.everyday-dm-identity {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  align-items: center;
+  gap: 0.5rem;
+  border: 1px solid var(--border-panel);
+  border-radius: 999px;
+  background: var(--theme-elevated);
+  box-shadow: var(--shadow-panel);
+  padding: 0.25rem 0.625rem 0.25rem 0.375rem;
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+}
+
+.everyday-dm-identity:focus-visible {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: 2px;
+}
+
+/* ---- Voice notes ---- */
+.everyday-voice {
+  display: flex;
+  width: 15rem;
+  max-width: 100%;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+.everyday-voice__row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.everyday-voice__toggle {
+  display: inline-flex;
+  width: max(2.75rem, var(--comfort-control-min-size, 0px));
+  height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  color: var(--theme-accent-readable);
+}
+
+.everyday-voice__toggle-dot {
+  display: inline-flex;
+  width: 2.25rem;
+  height: 2.25rem;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgb(var(--theme-accent-rgb) / 0.45);
+  border-radius: 999px;
+  background: rgb(var(--theme-accent-rgb) / 0.12);
+}
+
+.everyday-voice__toggle:focus-visible {
+  outline: none;
+}
+
+.everyday-voice__toggle:focus-visible .everyday-voice__toggle-dot {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: 2px;
+}
+
+.everyday-voice__progress {
+  min-width: 3rem;
+  height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  flex: 1 1 auto;
+  margin: 0;
+  accent-color: var(--theme-accent);
+  background: transparent;
+  cursor: pointer;
+}
+
+.everyday-voice__progress:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.everyday-voice__time {
+  flex: none;
+  color: inherit;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1rem;
+  opacity: 0.8;
+}
+
+.everyday-voice__status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
+.everyday-voice__retry {
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  border-radius: 999px;
+  padding-inline: 0.75rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.everyday-voice__spin {
+  animation: everyday-voice-spin 0.9s linear infinite;
+}
+
+@keyframes everyday-voice-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Screen-reader-only audio element until the native fallback is needed. */
+.everyday-voice__audio:not([controls]) {
+  display: none;
+}
+
+.everyday-voice__audio[controls] {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+}

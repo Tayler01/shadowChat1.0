@@ -1,4 +1,5 @@
 import React, { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react'
+import { Search } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { useAuth } from '../../hooks/useAuth'
 import { useMessages } from '../../hooks/useMessages'
@@ -15,6 +16,7 @@ import type { Message } from '../../lib/supabase'
 import { useIsDesktop } from '../../hooks/useIsDesktop'
 import type { ChatThreadRouteAction } from '../../lib/appRouting'
 import { captureMessageScrollAnchor, restoreMessageScrollAnchor, type MessageScrollAnchor } from '../../lib/messageScrollAnchor'
+import './everyday-chat.css'
 
 const LazyGeneralChatRoomTools = lazy(() => import('./GeneralChatRoomTools').then(module => ({
   default: module.GeneralChatRoomTools,
@@ -145,7 +147,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
   }
 
   return (
-    <div className="theme-app-surface flex h-full min-h-0 flex-col text-sm">
+    <div className="theme-app-surface relative flex h-full min-h-0 flex-col text-sm">
+      {!isDesktop && !activeThreadId && (
+        <button type="button" className="everyday-search-entry" aria-label="Search messages" onClick={() => onViewChange('discover')}>
+          <span className="everyday-search-entry__dot"><Search className="h-4 w-4" aria-hidden="true" /></span>
+        </button>
+      )}
       <MobileAppHeader
         currentView={currentView}
         onViewChange={onViewChange}

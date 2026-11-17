@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { Ghost, LockKeyhole } from 'lucide-react';
 import { getPresenceOption } from '../../lib/presence';
 import { getSupabaseImageTransformUrl } from '../../lib/storageImageTransforms';
+import { getReadableTextColor } from '../../lib/utils';
 import { usePresenceForUser } from '../../hooks/usePresence';
 import { useUserChannelBans } from '../../hooks/useUserChannelBans';
 import type { PresenceState, PresenceVisibility } from '../../types';
@@ -55,6 +56,14 @@ export const Avatar = React.memo(function Avatar({
   const [imageError, setImageError] = useState(false);
   const initials = fallback || alt.split(' ').map(n => n[0]).join('').toUpperCase();
   const pixelSize = sizePixels[size];
+  // At 32px and below the gradient, glow border and ring crowd the initials,
+  // so small fallbacks use a flat disc with at most two bold letters.
+  const showsFallback = !src || imageError;
+  const plainFallback = showsFallback && pixelSize <= 32;
+  const fallbackText = plainFallback ? Array.from(initials).slice(0, 2).join('') : initials;
+  const plainFallbackTextColor = plainFallback && color && /^#[0-9a-f]{6}$/i.test(color)
+    ? getReadableTextColor(color)
+    : undefined;
   const livePresence = usePresenceForUser(userId);
   const { hasActiveBan } = useUserChannelBans(userId, { fetch: false, subscribe: false });
   const resolvedPresenceState =
@@ -89,14 +98,22 @@ export const Avatar = React.memo(function Avatar({
         ${sizeClasses[size]}
         rounded-full
         overflow-hidden
-        ${color ? '' : 'border border-[var(--border-glow)] bg-[linear-gradient(180deg,rgba(255,240,184,0.12),rgba(255,255,255,0.04)_26%,rgba(14,16,17,0.98)_100%)]'}
+        ${plainFallback
+          ? (color ? '' : 'border border-[var(--border-subtle)] bg-[var(--theme-elevated)]')
+          : (color ? '' : 'border border-[var(--border-glow)] bg-[linear-gradient(180deg,rgba(255,240,184,0.12),rgba(255,255,255,0.04)_26%,rgba(14,16,17,0.98)_100%)]')}
         flex items-center justify-center
-        text-[var(--text-gold)] font-medium
-        ring-2 ring-[rgba(255,255,255,0.08)]
+        text-[var(--text-gold)]
+        ${plainFallback
+          ? 'font-semibold tracking-normal'
+          : 'font-medium ring-2 ring-[rgba(255,255,255,0.08)]'}
         transition-[filter,opacity,transform] duration-200 hover:scale-105
         ${hasActiveBan ? 'opacity-60 grayscale' : ''}
       `}
-        style={color ? { backgroundColor: color } : undefined}
+        style={{
+          ...(color ? { backgroundColor: color, color: plainFallbackTextColor } : undefined),
+          ...(plainFallback ? { fontSize: size === 'sm' ? '0.6875rem' : '0.8125rem', lineHeight: 1 } : undefined),
+        }}
+        data-avatar-fallback={showsFallback ? (plainFallback ? 'plain' : 'decorated') : undefined}
       >
         {src && !imageError ? (
           <PrivateMediaImage
@@ -112,7 +129,7 @@ export const Avatar = React.memo(function Avatar({
             onError={() => setImageError(true)}
           />
         ) : (
-          <span className="select-none">{initials}</span>
+          <span className="select-none">{fallbackText}</span>
         )}
       </div>
       

@@ -1,4 +1,5 @@
-import { PrivateMediaAudio } from '../ui/PrivateMediaPlayer'
+import { VoiceNotePlayer } from '../chat/VoiceNotePlayer'
+import '../chat/everyday-chat.css'
 import { isContentPolicyRejection } from '../../lib/contentPolicy'
 import { PrivateMediaImage } from '../ui/PrivateMediaImage'
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react'
@@ -64,7 +65,7 @@ import { BlockedConversationNotice } from './BlockedConversationNotice'
 import { useBlockedUsers } from '../../hooks/useBlockedUsers'
 import { useDMConversationHub } from '../../hooks/useDMConversationHub'
 import { DMHubInboxControls } from './hub/DMHubInboxControls'
-import { DMHubConversationRow } from './hub/DMHubConversationRow'
+import { DMHubConversationRow, DMHubDayBoundary } from './hub/DMHubConversationRow'
 import { DMHubConversationDetailsSheet } from './hub/DMHubConversationDetailsSheet'
 import type { DMConversationPreferenceChanges } from './dmConversationHubModel'
 import { ShareImageToShadowPinModal } from '../../features/shadow-pin/components/ShareImageToShadowPinModal'
@@ -79,6 +80,12 @@ import { buildInlineReplyQuote } from '../chat/inlineReplyModel'
 import { useModerationReport } from '../../features/moderation/useModerationReport'
 import { MEMBER_REPORTING_FEATURE_ENABLED } from '../../config/featureFlags'
 import { useConnectionSummary } from '../../features/connections/useConnectionSummary'
+
+// A message never groups with one from an earlier local calendar day; the
+// day separator sits between them.
+const isSameLocalDay = (previous: string | undefined, current: string) => (
+  Boolean(previous) && new Date(previous as string).toDateString() === new Date(current).toDateString()
+)
 
 interface DirectMessagesViewProps {
   onToggleSidebar: () => void
@@ -483,11 +490,10 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
               </div>
             </div>
           ) : message.message_type === 'audio' ? (
-            <PrivateMediaAudio
-              controls
-              src={message.audio_url}
-              aria-label={`Voice message from ${message.sender?.display_name || (isOwn ? 'you' : 'this member')}`}
-              className="mt-1 max-w-full"
+            <VoiceNotePlayer
+              src={message.audio_url ?? undefined}
+              label={`Voice message from ${message.sender?.display_name || (isOwn ? 'you' : 'this member')}`}
+              className="mt-1"
             />
           ) : isImageMessage ? (
             <ChatImageRadialHeart
@@ -1504,7 +1510,6 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
                                 presenceVisibility: conversation.other_user?.presence_visibility,
                                 preview: item.preview.text,
                                 timestamp: lastMessage?.created_at || conversation.last_message_at,
-                                timestampLabel: formatTime(lastMessage?.created_at || conversation.last_message_at),
                                 unreadCount: conversation.unread_count || 0,
                                 manuallyUnread: Boolean(item.preference?.markedUnreadAt),
                                 pinned: item.isPinned,
@@ -1569,15 +1574,36 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
               />
             )}
 
-            {!isDesktop && <div className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+0.5rem)] z-40 flex items-center justify-between px-3">
+            {!isDesktop && <div className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+0.5rem)] z-40 flex items-center justify-between gap-2 px-3">
               <button
                 ref={!isDesktop ? threadBackButtonRef : undefined}
                 type="button"
                 onClick={handleBackToInbox}
-                className="theme-floating-action pointer-events-auto inline-flex h-12 w-12 items-center justify-center rounded-full"
+                className="theme-floating-action pointer-events-auto inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full"
                 aria-label="Back to direct messages"
               >
                 <ArrowLeft className="h-5 w-5" />
+              </button>
+              {/* Who this conversation is with, and a second way into details. */}
+              <button
+                type="button"
+                onClick={handleOpenConversationDetails}
+                aria-label={`Conversation with ${currentConv.other_user?.display_name || 'this member'}. View details`}
+                aria-haspopup="dialog"
+                data-dm-identity="true"
+                className="everyday-dm-identity pointer-events-auto"
+              >
+                <Avatar
+                  src={currentConv.other_user?.avatar_thumbnail_url || currentConv.other_user?.avatar_url || undefined}
+                  alt={currentConv.other_user?.display_name || 'Unknown User'}
+                  size="sm"
+                  color={currentConv.other_user?.color || undefined}
+                  userId={currentConv.other_user?.id}
+                  presenceVisibility={currentConv.other_user?.presence_visibility}
+                  showStatus
+                  className="shrink-0"
+                />
+                <span className="truncate">{currentConv.other_user?.display_name || 'Direct Message'}</span>
               </button>
               <button
                 type="button"
@@ -1585,7 +1611,7 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
                 aria-label={`Open conversation details for ${currentConv.other_user?.display_name || 'this member'}`}
                 aria-haspopup="dialog"
                 aria-expanded={showConversationDetails}
-                className="theme-floating-action pointer-events-auto inline-flex h-12 w-12 items-center justify-center rounded-full"
+                className="theme-floating-action pointer-events-auto inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full"
               >
                 <MoreHorizontal className="h-5 w-5" />
               </button>
@@ -1648,12 +1674,13 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
 
               {!currentConv.is_blocked && messages.map((message, index) => (
                 <React.Fragment key={message.id}>
+                  <DMHubDayBoundary previous={messages[index - 1]?.created_at} current={message.created_at} />
                   {firstUnreadDMMessageId === message.id && (
                     <UnreadDivider />
                   )}
                   <DirectMessageBubble
                     message={message}
-                    previousMessage={messages[index - 1]}
+                    previousMessage={isSameLocalDay(messages[index - 1]?.created_at, message.created_at) ? messages[index - 1] : undefined}
                     parentMessage={dmMessageMap.get(message.reply_to ?? '')}
                     currentUserId={profile?.id ?? null}
                     onReply={handleReply}

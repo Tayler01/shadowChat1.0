@@ -15,8 +15,11 @@ import { KLIPY_GIFS_ENABLED } from '../../lib/klipyAvailability'
 function usePrivateMediaSource(
   elementRef: RefObject<HTMLMediaElement | null>,
   source: string | undefined,
-  resolvedSource: string | undefined
+  resolvedSource: string | undefined,
+  canResumePlayback?: () => boolean
 ) {
+  const resumePolicyRef = useRef(canResumePlayback)
+  resumePolicyRef.current = canResumePlayback
   const previousSource = useRef<{ source?: string; resolved?: string }>({})
   const pendingPlayback = useRef<{ source: string; position: number; paused: boolean; rate: number } | null>(null)
 
@@ -42,7 +45,9 @@ function usePrivateMediaSource(
       if (!playback) return
       if (Number.isFinite(playback.position)) element.currentTime = playback.position
       element.playbackRate = playback.rate
-      if (!playback.paused) void element.play().catch(() => undefined)
+      // The caller may have handed playback to another recording while
+      // authorization was pending. Re-check the current owner at restoration.
+      if (!playback.paused && resumePolicyRef.current?.() !== false) void element.play().catch(() => undefined)
       if (pendingPlayback.current === playback) pendingPlayback.current = null
     }
 
@@ -63,14 +68,18 @@ function usePrivateMediaSource(
 }
 
 // Select inside forwardRef so disabled builds discard the protected component entirely.
-export const PrivateMediaAudio = forwardRef<HTMLAudioElement, AudioHTMLAttributes<HTMLAudioElement>>(
-  PRIVATE_MEDIA_ENABLED || !KLIPY_GIFS_ENABLED ? function SignedPrivateMediaAudio({ src, ...props }, forwardedRef) {
+type PrivateMediaAudioProps = AudioHTMLAttributes<HTMLAudioElement> & {
+  canResumePlayback?: () => boolean
+}
+
+export const PrivateMediaAudio = forwardRef<HTMLAudioElement, PrivateMediaAudioProps>(
+  PRIVATE_MEDIA_ENABLED || !KLIPY_GIFS_ENABLED ? function SignedPrivateMediaAudio({ src, canResumePlayback, ...props }, forwardedRef) {
     const elementRef = useRef<HTMLAudioElement>(null)
     const resolvedSource = usePrivateMediaUrl(src)
     useImperativeHandle(forwardedRef, () => elementRef.current!, [])
-    usePrivateMediaSource(elementRef, src, resolvedSource)
+    usePrivateMediaSource(elementRef, src, resolvedSource, canResumePlayback)
     return <audio {...props} ref={elementRef} />
-  } : function PublicMediaAudio(props, ref) { return <audio {...props} ref={ref} /> }
+  } : function PublicMediaAudio({ canResumePlayback: _canResumePlayback, ...props }, ref) { return <audio {...props} ref={ref} /> }
 )
 
 export const PrivateMediaVideo = forwardRef<HTMLVideoElement, VideoHTMLAttributes<HTMLVideoElement>>(

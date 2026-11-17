@@ -1,5 +1,4 @@
 import React from 'react'
-import { motion } from 'framer-motion'
 import type { ClientResetStatus } from '../../hooks/useClientResetStatus'
 
 interface ClientResetIndicatorProps {
@@ -24,29 +23,20 @@ export const ClientResetIndicator: React.FC<ClientResetIndicatorProps> = ({
       case 'success':
       case 'idle':
       default:
-        return {
-          color: 'bg-[#22c55e] shadow-[0_0_10px_rgba(34,197,94,0.55)]',
-          animate: false
-        }
+        return null
     }
   }
 
   const config = getStatusConfig()
 
+  // A healthy connection is the expected state and needs no permanent dot;
+  // only a reset in progress or a failure is worth the user's attention.
+  if (!config) return null
+
   return (
-    <div className="ml-2">
-      <motion.div
-        className={`w-2 h-2 rounded-full ${config.color}`}
-        animate={config.animate ? { 
-          scale: [1, 1.3, 1],
-          opacity: [1, 0.6, 1]
-        } : {}}
-        transition={config.animate ? {
-          duration: 1,
-          repeat: Infinity,
-          ease: "easeInOut"
-        } : {}}
-      />
+    <div className="ml-2" data-connection-status={status}>
+      {/* Shared Comfort CSS bounds this pulse in reduced/no-motion modes. */}
+      <div className={`w-2 h-2 rounded-full ${config.color}${config.animate ? ' animate-pulse' : ''}`} />
     </div>
   )
 }

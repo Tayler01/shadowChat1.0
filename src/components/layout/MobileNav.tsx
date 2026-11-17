@@ -8,7 +8,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type RefObject,
 } from 'react'
-import { Bell, ChevronLeft, ChevronRight, Gamepad2, Images, ListChecks, MessageSquare, Newspaper, Settings, Users } from 'lucide-react'
+import { Bell, ChevronLeft, ChevronRight, Gamepad2, Images, ListChecks, Mail, MessageSquare, Newspaper, Settings, Users } from 'lucide-react'
 import { useOptionalClientReset } from '../../hooks/ClientResetContext'
 import { useAppBadgeState } from '../../hooks/useAppBadgeState'
 import { useDirectMessages } from '../../hooks/useDirectMessages'
@@ -16,6 +16,7 @@ import { useOptionalActivity } from '../../features/activity/ActivityContext'
 import { ACTIVITY_FEATURE_ENABLED, CATCH_UP_FEATURE_ENABLED } from '../../config/featureFlags'
 import { openSettingsMain } from '../../lib/settingsNavigation'
 import type { AppView } from '../../types/navigation'
+import '../chat/everyday-chat.css'
 
 const LazyActiveUsersButton = lazy(() => import('../chat/ActiveUsersButton').then(module => ({
   default: module.ActiveUsersButton,
@@ -61,7 +62,7 @@ export function MobileNav({
 
   const primaryItems = useMemo(() => [
     { id: 'chat' as const, icon: MessageSquare, label: 'Chat', badge: badgeState.group || null },
-    { id: 'dms' as const, icon: Users, label: 'DMs', badge: Math.max(totalUnread, badgeState.dm) || null },
+    { id: 'dms' as const, icon: Mail, label: 'DMs', badge: Math.max(totalUnread, badgeState.dm) || null },
     ...(CATCH_UP_FEATURE_ENABLED ? [{ id: 'catchup' as const, icon: ListChecks, label: 'Catch-Up', badge: catchUpUnread || null }] : []),
     ...(ACTIVITY_FEATURE_ENABLED ? [{ id: 'activity' as const, icon: Bell, label: 'Activity', badge: activity?.unreadCount || null }] : []),
     ...(boardsEnabled ? [{ id: 'boards' as const, icon: Newspaper, label: 'Boards', badge: boardsBadgeCount || null }] : []),
@@ -155,9 +156,10 @@ export function MobileNav({
     onViewChange('discover')
   }
 
+  // One opaque skin whether the tabs stand alone or sit under a composer.
   const navSurface = embedded
-    ? 'shadowchat-mobile-nav shadowchat-mobile-nav--embedded border-t border-[var(--border-panel)] bg-transparent'
-    : 'shadowchat-mobile-nav shadowchat-mobile-nav--standalone glass-panel-strong border-t border-[var(--border-panel)]'
+    ? 'shadowchat-mobile-nav shadowchat-mobile-nav--embedded everyday-nav border-t border-[var(--border-panel)]'
+    : 'shadowchat-mobile-nav shadowchat-mobile-nav--standalone everyday-nav border-t border-[var(--border-panel)]'
 
   const pageButtonClass = 'shadowchat-mobile-nav-button flex h-full min-h-11 w-full flex-col items-center justify-center rounded-[var(--radius-md)] px-0.5 py-1.5 text-[0.625rem] text-[var(--text-muted)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--theme-accent)]'
 

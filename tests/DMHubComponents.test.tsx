@@ -24,7 +24,10 @@ describe('DM Hub presentational components', () => {
       />
     )
 
+    // The visible placeholder is shortened for narrow phones; the accessible
+    // name still says what is being searched.
     expect(screen.getByRole('searchbox', { name: 'Search conversations' })).toHaveValue('tay')
+    expect(screen.getByRole('searchbox', { name: 'Search conversations' })).toHaveAttribute('placeholder', 'Search')
     expect(screen.getByRole('button', { name: 'Unread, 3' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: 'Inbox, 12' })).toHaveAttribute('aria-pressed', 'false')
     expect(screen.getByRole('button', { name: 'Inbox, 12' })).toHaveClass('min-h-12')

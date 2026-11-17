@@ -2,7 +2,8 @@ import { isContentPolicyRejection } from '../../../../../src/lib/contentPolicy'
 import { KLIPY_GIFS_ENABLED } from '../../../../../src/lib/klipyAvailability'
 import React, { useState, useRef, useEffect, useCallback, Suspense } from 'react'
 import { motion } from 'framer-motion'
-import { ChevronDown, Film, Send, Smile, Command, Plus, Mic, X } from 'lucide-react'
+import { ChevronDown, FileText, Film, Image as ImageIcon, Send, Smile, Command, Plus, Mic, Video, X } from 'lucide-react'
+import '../../../../../src/components/chat/everyday-chat.css'
 import { useTyping } from '../../hooks/useTyping'
 import { Button } from '../../../../../src/components/ui/Button'
 import { cn, processSlashCommand, slashCommands } from '../../../../../src/lib/utils'
@@ -1123,7 +1124,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
-          className="glass-panel-strong absolute bottom-full left-4 right-4 mb-2 max-h-40 overflow-y-auto rounded-[var(--radius-md)]"
+          className="everyday-menu absolute bottom-full left-4 right-4 mb-2 max-h-40 overflow-y-auto rounded-[var(--radius-md)]"
         >
           <div className="p-2">
             <div className="flex items-center space-x-2 mb-2">
@@ -1138,7 +1139,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                 <button
                   key={cmd.command}
                   onClick={() => insertSlashCommand(cmd.command)}
-                  className="w-full rounded-[var(--radius-xs)] px-2 py-1.5 text-left transition-colors hover:bg-[rgba(255,255,255,0.05)]"
+                  className="everyday-menu-row w-full rounded-[var(--radius-xs)] px-2 py-1.5 text-left transition-colors hover:bg-[rgba(255,255,255,0.05)]"
                 >
                   <div className="font-mono text-sm text-[var(--text-gold)]">
                     {cmd.command}
@@ -1223,35 +1224,38 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             </button>
           )}
           {showAttachmentMenu && (
-            <div className="glass-panel absolute bottom-full left-0 mb-2 min-w-32 rounded-[var(--radius-sm)]">
+            <div className="everyday-menu absolute bottom-full left-0 z-10 mb-2 min-w-44 overflow-hidden rounded-[var(--radius-sm)]" data-attachment-menu="true">
               <button
                 type="button"
                 onClick={openImageUpload}
-                className="block w-full px-3 py-1.5 text-left text-sm text-[var(--text-secondary)] transition-colors hover:bg-[rgba(255,255,255,0.05)] hover:text-[var(--text-primary)]"
+                className="everyday-menu-row flex w-full items-center gap-2.5 px-3.5 py-1.5 text-left text-sm text-[var(--text-primary)] transition-colors hover:bg-[rgba(255,255,255,0.06)]"
               >
-                Image
+                <ImageIcon className="everyday-menu-icon" aria-hidden="true" />
+                <span>Image</span>
               </button>
               <button
                 type="button"
                 onClick={openVideoUpload}
-                className="block w-full px-3 py-1.5 text-left text-sm text-[var(--text-secondary)] transition-colors hover:bg-[rgba(255,255,255,0.05)] hover:text-[var(--text-primary)]"
+                className="everyday-menu-row flex w-full items-center gap-2.5 px-3.5 py-1.5 text-left text-sm text-[var(--text-primary)] transition-colors hover:bg-[rgba(255,255,255,0.06)]"
               >
-                Video
+                <Video className="everyday-menu-icon" aria-hidden="true" />
+                <span>Video</span>
               </button>
               <button
                 type="button"
                 onClick={openFileUpload}
-                className="block w-full px-3 py-1.5 text-left text-sm text-[var(--text-secondary)] transition-colors hover:bg-[rgba(255,255,255,0.05)] hover:text-[var(--text-primary)]"
+                className="everyday-menu-row flex w-full items-center gap-2.5 px-3.5 py-1.5 text-left text-sm text-[var(--text-primary)] transition-colors hover:bg-[rgba(255,255,255,0.06)]"
               >
-                File
+                <FileText className="everyday-menu-icon" aria-hidden="true" />
+                <span>File</span>
               </button>
               {enableGifPicker && (
                 <button
                   type="button"
                   onClick={openGifPicker}
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-[var(--text-secondary)] transition-colors hover:bg-[rgba(255,255,255,0.05)] hover:text-[var(--text-primary)]"
+                  className="everyday-menu-row flex w-full items-center gap-2.5 px-3.5 py-1.5 text-left text-sm text-[var(--text-primary)] transition-colors hover:bg-[rgba(255,255,255,0.06)]"
                 >
-                  <Film className="h-3.5 w-3.5" />
+                  <Film className="everyday-menu-icon" aria-hidden="true" />
                   <span>GIF</span>
                 </button>
               )}
@@ -1261,9 +1265,10 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                   await startRecording()
                   setShowAttachmentMenu(false)
                 }}
-                className="block w-full px-3 py-1.5 text-left text-sm text-[var(--text-secondary)] transition-colors hover:bg-[rgba(255,255,255,0.05)] hover:text-[var(--text-primary)] md:hidden"
+                className="everyday-menu-row flex w-full items-center gap-2.5 px-3.5 py-1.5 text-left text-sm text-[var(--text-primary)] transition-colors hover:bg-[rgba(255,255,255,0.06)] md:hidden"
               >
-                Voice
+                <Mic className="everyday-menu-icon" aria-hidden="true" />
+                <span>Voice</span>
               </button>
               <button
                 type="button"
@@ -1271,18 +1276,19 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                   setShowEmojiPicker(true)
                   setShowAttachmentMenu(false)
                 }}
-                className="block w-full px-3 py-1.5 text-left text-sm text-[var(--text-secondary)] transition-colors hover:bg-[rgba(255,255,255,0.05)] hover:text-[var(--text-primary)] md:hidden"
+                className="everyday-menu-row flex w-full items-center gap-2.5 px-3.5 py-1.5 text-left text-sm text-[var(--text-primary)] transition-colors hover:bg-[rgba(255,255,255,0.06)] md:hidden"
               >
-                Emoji
+                <Smile className="everyday-menu-icon" aria-hidden="true" />
+                <span>Emoji</span>
               </button>
               {hype && (
                 <button
                   type="button"
                   onClick={() => void ringHypeFromMenu()}
                   disabled={!canLongPressHype}
-                  className="halo-menu-item flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors"
+                  className="halo-menu-item everyday-menu-row flex w-full items-center gap-2.5 px-3.5 py-1.5 text-left text-sm transition-colors"
                 >
-                  <HaloGlyph className="h-3.5 w-3.5" />
+                  <HaloGlyph className="h-[1.125rem] w-[1.125rem] shrink-0" />
                   <span>{formatHypeEntryLabel(cacheKey === 'general' ? 'Hype the chat' : 'Hype General Chat', hype.status)}</span>
                 </button>
               )}
@@ -1341,7 +1347,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             autoCapitalize="sentences"
             name={`message-composer-${cacheKey}`}
             rows={1}
-            className="no-scrollbar block max-h-32 min-h-12 w-full resize-none border-0 bg-transparent px-3.5 py-3 text-base leading-6 text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:ring-0 md:px-3 md:py-2 md:text-sm"
+            className="everyday-composer-input no-scrollbar block max-h-32 min-h-12 w-full resize-none border-0 bg-transparent px-3.5 py-3 text-base leading-6 text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:ring-0 md:px-3 md:py-2 md:text-sm"
           />
         </div>
 
@@ -1379,6 +1385,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             (hypePressing || hype?.ringing) && 'border-[rgba(var(--theme-accent-strong-rgb),0.76)] bg-[rgba(var(--theme-accent-rgb),0.16)] text-[var(--theme-accent-readable)] shadow-[0_0_24px_rgba(var(--theme-accent-rgb),0.26)]'
           )}
           data-halo-charge={hypeChargeState}
+          data-send-state={message.trim() || staged.items.length > 0 ? 'ready' : 'empty'}
           data-hype-surface={hype ? 'general' : undefined}
           aria-label={canLongPressHype ? `Send message. Hold for Hype ${hypeRemaining}/${hype?.status?.limit_per_day ?? 2}` : 'Send message'}
           title={canLongPressHype ? `Tap to send. Hold for Hype ${hypeRemaining}/${hype?.status?.limit_per_day ?? 2}.` : 'Send message'}
@@ -1393,7 +1400,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
           onClick={handleSendClick}
         >
           <HaloSendCharge state={hypeChargeState} remaining={hypeRemaining} />
-          {hype?.ringing ? <HaloGlyph className="h-5 w-5" /> : <Send className="w-5 h-5" />}
+          {hype?.ringing ? <HaloGlyph className="h-5 w-5" /> : <Send className="everyday-send-icon w-5 h-5" data-send-state={message.trim() || staged.items.length > 0 ? 'ready' : 'empty'} />}
         </Button>
       </form>
     </div>

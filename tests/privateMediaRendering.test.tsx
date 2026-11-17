@@ -168,3 +168,21 @@ test('access invalidation stops playback and only restores a paused recording af
   expect(audio.currentTime).toBe(0)
   expect(audio.play).not.toHaveBeenCalled()
 })
+
+test('a canceled playback owner cannot auto-resume when its signed source returns', () => {
+  let ownsPlayback = true
+  const policy = { canResumePlayback: () => ownsPlayback }
+  mockResolvedSources.set(audioUrl, 'https://project.supabase.co/signed/audio?token=first')
+  const view = render(<PrivateMediaAudio {...policy} src={audioUrl} aria-label="Owned recording" controls />)
+  const audio = screen.getByLabelText('Owned recording') as HTMLAudioElement
+  audio.currentTime = 42
+  Object.defineProperty(audio, 'paused', { configurable: true, value: false })
+  mockResolvedSources.delete(audioUrl)
+  view.rerender(<PrivateMediaAudio {...policy} src={audioUrl} aria-label="Owned recording" controls />)
+  ownsPlayback = false
+  mockResolvedSources.set(audioUrl, 'https://project.supabase.co/signed/audio?token=renewed')
+  view.rerender(<PrivateMediaAudio {...policy} src={audioUrl} aria-label="Owned recording" controls />)
+  fireEvent.loadedMetadata(audio)
+  expect(audio.currentTime).toBe(42)
+  expect(audio.play).not.toHaveBeenCalled()
+})

@@ -1,4 +1,5 @@
-import { PrivateMediaAudio } from '../../../../../src/components/ui/PrivateMediaPlayer'
+import { VoiceNotePlayer } from '../../../../../src/components/chat/VoiceNotePlayer'
+import '../../../../../src/components/chat/everyday-chat.css'
 import { PrivateMediaImage } from '../../../../../src/components/ui/PrivateMediaImage'
 import { isUnavailableKlipyUrl } from '../../../../../src/lib/klipyAvailability'
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react'
@@ -482,18 +483,23 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
             <>
               <div
                 className={cn(
-                  'relative inline-block max-w-[calc(100%-3rem)] group/message md:max-w-full',
+                  'everyday-bubble-shell relative inline-block max-w-[calc(100%-3rem)] group/message md:max-w-full',
                   usesBubbleHypeFrame && 'hype-message-shell'
                 )}
                 data-hype-tier={hypeTier || undefined}
+                data-message-own={isOwner ? 'true' : undefined}
                 data-testid="message-bubble-shell"
               >
                 {inlineReplyQuote && (
                   <InlineReplyQuote quote={inlineReplyQuote} onJump={onJumpToMessage} onRetry={onRetryReplyQuote} />
                 )}
+                {/* The line spans the shell so the actions control keeps one
+                    gutter while centring on the bubble, not on quotes or
+                    reactions. */}
+                <div className="everyday-bubble-line">
                 <div
                   ref={haloTargetRef}
-                  className={cn('relative', usesBubbleHypeFrame && 'halo-seal-host')}
+                  className={cn('everyday-bubble relative', usesBubbleHypeFrame && 'halo-seal-host')}
                   data-halo-strike={halo.strike ? (halo.strike.stampOnly ? 'stamp' : 'full') : undefined}
                   data-halo-pending={halo.pending ? 'true' : undefined}
                 >
@@ -512,6 +518,8 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                       ? 'border border-[var(--border-glow)] bg-[var(--theme-accent-softer)] text-[var(--text-primary)]'
                       : bubbleStyle
                       ? ''
+                      : isOwner
+                      ? 'border border-[rgb(var(--theme-accent-rgb)/0.42)] bg-[var(--bg-panel)] text-[var(--text-primary)]'
                       : 'border border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-primary)]'
                   )}
                   style={bubbleStyle}
@@ -519,7 +527,11 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                   {unavailableKlipySource ? (
                     <PrivateMediaImage src={unavailableKlipySource} alt="" className="mt-1 max-w-xs" />
                   ) : message.message_type === 'audio' ? (
-                    <PrivateMediaAudio controls src={message.audio_url ?? undefined} className="mt-1 max-w-full" />
+                    <VoiceNotePlayer
+                      src={message.audio_url ?? undefined}
+                      label={`Voice message from ${message.user?.display_name || message.user?.username || 'Unknown User'}`}
+                      className="mt-1"
+                    />
                   ) : isImageMessage ? (
                     <ChatImageRadialHeart
                       data-chat-media-frame="true"
@@ -600,6 +612,13 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                     />
                   )}
                 </div>
+                {!isFloatingMediaMessage && (
+                  <>
+                    <MessageHypeBadge count={hypeCount} users={hypeUsers} placement="corner" />
+                    <HaloMessageEffect strike={halo.strike} />
+                  </>
+                )}
+                </div>
                 {/* One coordinated owner for actions, quick reactions, the full
                     picker and reply focus; see MessageFocus. */}
                 <MessageFocus
@@ -613,16 +632,10 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                   onReact={emoji => void handleReaction(emoji)}
                   normalizeEmoji={normalizeEmojiValue}
                   replyFocus={replyFocus}
-                  className="absolute -right-12 top-0"
+                  className="absolute inset-y-0 left-full items-center"
                   buttonClassName="md:opacity-0 md:group-hover/message:opacity-70"
                   portalClassName={messageActionsPortalClassName}
                 />
-                {!isFloatingMediaMessage && (
-                  <>
-                    <MessageHypeBadge count={hypeCount} users={hypeUsers} placement="corner" />
-                    <HaloMessageEffect strike={halo.strike} />
-                  </>
-                )}
                 </div>
                 {!isImageMessage && (
                   <MessageReactions

@@ -2,6 +2,7 @@ import { Users } from 'lucide-react'
 import { useActiveUsers } from '../../../../../src/hooks/usePresence'
 import { ClientResetIndicator } from '../../../../../src/components/ui/ClientResetIndicator'
 import type { ClientResetStatus } from '../../../../../src/hooks/useClientResetStatus'
+import '../../../../../src/components/chat/everyday-chat.css'
 
 interface ActiveUsersButtonProps {
   resetStatus: ClientResetStatus
@@ -20,6 +21,7 @@ export function ActiveUsersButton({
 }: ActiveUsersButtonProps) {
   const activeUsers = useActiveUsers()
   const countLabel = activeUsers.length > 99 ? '99+' : activeUsers.length
+  const connectionNeedsAttention = resetStatus === 'resetting' || resetStatus === 'error'
 
   return (
     <button
@@ -36,10 +38,12 @@ export function ActiveUsersButton({
           <span className="relative mb-1 flex h-8 w-8 items-center justify-center rounded-full bg-[var(--nav-icon-bg)]">
             <Users className="h-[1.15rem] w-[1.15rem]" aria-hidden="true" />
             {showPresenceDot && <span className="absolute bottom-0.5 right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--bg-panel-strong)] bg-[#22c55e] shadow-[0_0_8px_rgba(34,197,94,0.7)]" aria-hidden="true" />}
-            {!showPresenceDot && <span className="absolute bottom-0 right-0 rounded-full bg-[var(--bg-panel-strong)] p-0.5 [&>div]:ml-0" aria-hidden="true"><ClientResetIndicator status={resetStatus} /></span>}
-            <span className="theme-unread-badge absolute -right-1 -top-1 rounded-full px-1 text-[0.625rem] leading-none" aria-hidden="true">
-              {countLabel}
-            </span>
+            {!showPresenceDot && connectionNeedsAttention && <span className="everyday-nav-status" aria-hidden="true"><ClientResetIndicator status={resetStatus} /></span>}
+            {activeUsers.length > 0 && (
+              <span className="everyday-nav-count" data-presence-count="true" aria-hidden="true">
+                {countLabel}
+              </span>
+            )}
           </span>
           <span>Active</span>
         </>

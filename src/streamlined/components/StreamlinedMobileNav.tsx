@@ -1,4 +1,4 @@
-import { Images, MessageSquare, Settings, Users } from 'lucide-react'
+import { Images, Mail, MessageSquare, Settings, Users } from 'lucide-react'
 import { useAppBadgeState } from '../../hooks/useAppBadgeState'
 import { useDirectMessages } from '../../../apps/streamlined/src-overrides/hooks/useDirectMessages'
 import { ActiveUsersButton } from '../../../apps/streamlined/src-overrides/components/chat/ActiveUsersButton'
@@ -6,6 +6,7 @@ import { useOptionalClientReset } from '../../hooks/ClientResetContext'
 import { cn } from '../../lib/utils'
 import { openSettingsMain } from '../../lib/settingsNavigation'
 import type { AppView } from '../../types/navigation'
+import '../../components/chat/everyday-chat.css'
 
 interface MobileNavProps {
   currentView: AppView
@@ -31,7 +32,7 @@ export function MobileNav({
   const dmUnread = conversations.reduce((sum, conversation) => sum + (conversation.unread_count || 0), 0)
   const items = [
     { id: 'chat' as const, icon: MessageSquare, label: 'Chat', badge: badgeState.group },
-    { id: 'dms' as const, icon: Users, label: 'DMs', badge: Math.max(dmUnread, badgeState.dm) },
+    { id: 'dms' as const, icon: Mail, label: 'DMs', badge: Math.max(dmUnread, badgeState.dm) },
     { id: 'active-users' as const, icon: Users, label: 'Active', badge: 0 },
     { id: 'pins' as const, icon: Images, label: 'ShadowPin', badge: badgeState.shadow_pin },
     { id: 'settings' as const, icon: Settings, label: 'Settings', badge: 0 },
@@ -48,10 +49,9 @@ export function MobileNav({
   return (
     <nav
       className={cn(
-        'shadowchat-mobile-nav overflow-hidden border-t border-[var(--border-panel)] md:hidden',
-        embedded
-          ? 'shadowchat-mobile-nav--embedded bg-transparent'
-          : 'shadowchat-mobile-nav--standalone glass-panel-strong',
+        // One opaque skin whether the tabs stand alone or sit under a composer.
+        'shadowchat-mobile-nav everyday-nav overflow-hidden border-t border-[var(--border-panel)] md:hidden',
+        embedded ? 'shadowchat-mobile-nav--embedded' : 'shadowchat-mobile-nav--standalone',
         className || 'fixed inset-x-0 bottom-0 z-50'
       )}
       aria-label="Primary navigation"

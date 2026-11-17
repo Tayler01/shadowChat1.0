@@ -29,6 +29,9 @@ const createMessagesState = () => ({
 
 let mockMessagesState = createMessagesState()
 let mockComposerSend: ((content: string) => Promise<unknown>) | undefined
+let mockIsDesktop = true
+
+jest.mock('../src/hooks/useIsDesktop', () => ({ useIsDesktop: () => mockIsDesktop }))
 
 jest.mock('../src/lib/moderation', () => ({ getBlockedActionMessage: jest.fn() }))
 jest.mock('../src/lib/toastNotifications', () => ({ showActionErrorToast: jest.fn() }))
@@ -148,8 +151,24 @@ jest.mock('../src/lib/sessionRecovery', () => ({
 
 beforeEach(() => {
   jest.clearAllMocks()
+  mockIsDesktop = true
   mockMessagesState = createMessagesState()
   mockComposerSend = undefined
+})
+
+test('offers a discreet phone search entry through the existing private Discover route', async () => {
+  mockIsDesktop = false
+  const onViewChange = jest.fn()
+  await act(async () => { render(<ChatView currentView="chat" onViewChange={onViewChange} />) })
+  fireEvent.click(screen.getByRole('button', { name: 'Search messages' }))
+  expect(onViewChange).toHaveBeenCalledWith('discover')
+  expect(screen.getAllByTestId('message-input')).toHaveLength(1)
+})
+
+test('the room search entry does not cover a full-web thread', async () => {
+  mockIsDesktop = false
+  await act(async () => { render(<ChatView currentView="chat" onViewChange={jest.fn()} initialThreadId="pinned-1" />) })
+  expect(screen.queryByRole('button', { name: 'Search messages' })).not.toBeInTheDocument()
 })
 
 test('passes the exact policy rejection back to the composer for draft restoration without a generic ban toast', async () => {

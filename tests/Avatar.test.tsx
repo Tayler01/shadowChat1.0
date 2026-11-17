@@ -15,6 +15,40 @@ test('renders conventional busy presence color on avatar indicator', () => {
   expect(indicator.className).toContain('bg-[#ef4444]')
 })
 
+test('small fallbacks are a plain disc with at most two readable initials', () => {
+  const { rerender } = render(<Avatar alt="Alice Bea Carter" size="md" />)
+  const initials = screen.getByText('AB')
+  expect(initials.parentElement).toHaveAttribute('data-avatar-fallback', 'plain')
+  expect(screen.queryByText('ABC')).not.toBeInTheDocument()
+
+  rerender(<Avatar alt="Alice Bea Carter" size="sm" />)
+  expect(screen.getByText('AB').parentElement).toHaveAttribute('data-avatar-fallback', 'plain')
+
+  // Larger avatars keep the decorated fallback and every initial.
+  rerender(<Avatar alt="Alice Bea Carter" size="lg" />)
+  expect(screen.getByText('ABC').parentElement).toHaveAttribute('data-avatar-fallback', 'decorated')
+})
+
+test('small fallback initials contrast with a member colour', () => {
+  const { rerender } = render(<Avatar alt="Alice Example" size="md" color="#f5e9c8" />)
+  expect(screen.getByText('AE').parentElement).toHaveStyle({ color: 'rgb(0, 0, 0)' })
+
+  rerender(<Avatar alt="Alice Example" size="md" color="#1b2a44" />)
+  expect(screen.getByText('AE').parentElement).toHaveStyle({ color: 'rgb(255, 255, 255)' })
+})
+
+test('a small photo is untouched by the fallback treatment until it fails, and status still shows', () => {
+  render(<Avatar src="https://example.com/a.png" alt="Alice Example" size="md" status="online" showStatus />)
+  const image = screen.getByAltText('Alice Example')
+  expect(image).toHaveAttribute('width', '32')
+  expect(image.parentElement).not.toHaveAttribute('data-avatar-fallback')
+  expect(screen.getByRole('img', { name: /online status/i })).toBeInTheDocument()
+
+  fireEvent.error(image)
+  expect(screen.getByText('AE').parentElement).toHaveAttribute('data-avatar-fallback', 'plain')
+  expect(screen.getByRole('img', { name: /online status/i })).toBeInTheDocument()
+})
+
 test('reserves avatar image dimensions and retries when the source changes', async () => {
   const { rerender } = render(
     <Avatar src="https://example.com/broken.png" alt="Alice Example" size="lg" />

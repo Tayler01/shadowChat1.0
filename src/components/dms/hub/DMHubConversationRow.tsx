@@ -14,6 +14,7 @@ import type { PresenceVisibility } from '../../../types'
 import { cn } from '../../../lib/utils'
 import { Avatar } from '../../ui/Avatar'
 import { DMHubBottomSheet } from './DMHubBottomSheet'
+import '../../chat/everyday-chat.css'
 
 export type DMHubMessageKind = 'text' | 'image' | 'video' | 'audio' | 'file' | 'gif'
 export type DMHubDeliveryState = 'sent' | 'sending' | 'failed'
@@ -69,6 +70,65 @@ const getPreview = (conversation: DMHubConversationRowData) => {
   return kindMeta[conversation.lastMessageKind ?? 'text'].label
 }
 
+const startOfLocalDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+
+// Whole local calendar days between two instants (DST-safe via rounding).
+const localDaysBetween = (earlier: Date, later: Date) => (
+  Math.round((startOfLocalDay(later) - startOfLocalDay(earlier)) / 86_400_000)
+)
+
+// One readable scale for the inbox: a time today, then Yesterday, a weekday
+// for the past week, and a short date beyond that.
+const getTimestampLabel = (timestamp?: string) => {
+  if (!timestamp) return ''
+  const date = new Date(timestamp)
+  if (Number.isNaN(date.getTime())) return ''
+  const now = new Date()
+  const age = localDaysBetween(date, now)
+  if (age <= 0) return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  if (age === 1) return 'Yesterday'
+  if (age < 7) return date.toLocaleDateString([], { weekday: 'short' })
+  return date.toLocaleDateString([], {
+    month: 'short',
+    day: 'numeric',
+    year: date.getFullYear() !== now.getFullYear() ? 'numeric' : undefined,
+  })
+}
+
+const getDayLabel = (date: Date) => {
+  const now = new Date()
+  const age = localDaysBetween(date, now)
+  if (age === 0) return 'Today'
+  if (age === 1) return 'Yesterday'
+  return date.toLocaleDateString([], {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: date.getFullYear() !== now.getFullYear() ? 'numeric' : undefined,
+  })
+}
+
+/**
+ * Day separator for a conversation. It appears before the first message and
+ * wherever the reader's own calendar day changes, never on a UTC boundary.
+ */
+export function DMHubDayBoundary({ previous, current }: { previous?: string; current: string }) {
+  const currentDate = new Date(current)
+  if (Number.isNaN(currentDate.getTime())) return null
+  if (previous) {
+    const previousDate = new Date(previous)
+    if (!Number.isNaN(previousDate.getTime()) && localDaysBetween(previousDate, currentDate) === 0) return null
+  }
+  const label = getDayLabel(currentDate)
+  return (
+    <div role="separator" aria-label={label} data-dm-day-boundary="true" className="flex justify-center py-1">
+      <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--theme-elevated)] px-3 py-1 text-xs text-[var(--text-muted)]">
+        {label}
+      </span>
+    </div>
+  )
+}
+
 function DMHubRowAction({
   label,
   description,
@@ -118,6 +178,7 @@ export function DMHubConversationRow({
   const unreadCount = Math.max(0, conversation.unreadCount ?? 0)
   const isUnread = unreadCount > 0 || conversation.manuallyUnread === true
   const preview = getPreview(conversation)
+  const timestampLabel = conversation.timestampLabel ?? getTimestampLabel(conversation.timestamp)
   const senderLabel = conversation.draftPreview
     ? 'Draft:'
     : conversation.lastMessageFromCurrentUser
@@ -167,7 +228,7 @@ export function DMHubConversationRow({
         type="button"
         onClick={() => onOpen(conversation.id)}
         aria-current={selected ? 'true' : undefined}
-        aria-label={`${conversation.displayName}${conversation.username ? `, @${conversation.username}` : ''}. ${senderLabel} ${preview}. ${accessibleState}${conversation.timestampLabel ? `, ${conversation.timestampLabel}` : ''}`}
+        aria-label={`${conversation.displayName}${conversation.username ? `, @${conversation.username}` : ''}. ${senderLabel} ${preview}. ${accessibleState}${timestampLabel ? `, ${timestampLabel}` : ''}`}
         className="flex min-h-[5.25rem] w-full items-center gap-3 rounded-[var(--radius-lg)] py-3 pl-3 pr-14 text-left focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[var(--theme-focus-ring)]"
       >
         <div className="relative shrink-0">
@@ -219,9 +280,9 @@ export function DMHubConversationRow({
         </div>
 
         <div className="flex min-w-[3rem] shrink-0 flex-col items-end gap-2 self-stretch py-0.5 text-right">
-          {conversation.timestampLabel && (
-            <time dateTime={conversation.timestamp} className="text-[0.68rem] text-[var(--text-muted)]">
-              {conversation.timestampLabel}
+          {timestampLabel && (
+            <time dateTime={conversation.timestamp} className="whitespace-nowrap text-[0.68rem] text-[var(--text-muted)]">
+              {timestampLabel}
             </time>
           )}
           {isUnread && (
@@ -249,6 +310,7 @@ export function DMHubConversationRow({
         title={conversation.displayName}
         eyebrow="Conversation actions"
         testId="dm-hub-row-actions"
+        className="everyday-opaque"
       >
         <div className="space-y-2">
           {onTogglePin && (

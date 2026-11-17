@@ -39,11 +39,12 @@ jest.mock('../src/components/chat/PinnedMessagesButton', () => ({
 }))
 jest.mock('../src/hooks/useAppBadgeState', () => ({ useAppBadgeState: () => ({ group: 2, dm: 1, shadow_pin: 0 }) }))
 jest.mock('../apps/streamlined/src-overrides/hooks/useDirectMessages', () => ({ useDirectMessages: () => ({ conversations: [{ unread_count: 3 }] }) }))
-jest.mock('../src/hooks/ClientResetContext', () => ({ useOptionalClientReset: () => ({ status: 'idle' }) }))
+let mockResetStatus = 'idle'
+jest.mock('../src/hooks/ClientResetContext', () => ({ useOptionalClientReset: () => ({ status: mockResetStatus }) }))
 jest.mock('../src/hooks/usePresence', () => ({ useActiveUsers: () => [{ id: 'member-1' }, { id: 'member-2' }] }))
 jest.mock('../src/components/ui/ClientResetIndicator', () => ({ ClientResetIndicator: () => <span data-testid="connection-indicator" /> }))
 
-beforeEach(() => { localStorage.clear(); jest.clearAllMocks(); mockDesktop = false; mockSendMessage.mockReset(); mockComposerSend = undefined; mockComposerProps = []; mockListProps = {} })
+beforeEach(() => { localStorage.clear(); jest.clearAllMocks(); mockDesktop = false; mockResetStatus = 'idle'; mockSendMessage.mockReset(); mockComposerSend = undefined; mockComposerProps = []; mockListProps = {} })
 
 test('Reply sets an inline composer target and focuses the composer without opening a thread surface', async () => {
   render(<ChatView currentView="chat" onViewChange={jest.fn()} onSearch={jest.fn()} initialMessageId="reply-1" />)
@@ -207,7 +208,38 @@ test('wheel gestures need directional travel, ignore small reversal noise and zo
   expect(screen.getByRole('search')).toBeVisible()
 })
 
-test('phone navigation has five equally sized destinations with one connection indicator and working active route', () => {
+test('phone chat offers a visible search entry that opens the existing search and steps aside', () => {
+  const props = { currentView: 'chat' as const, onViewChange: jest.fn(), onSearch: jest.fn() }
+  const { container, unmount } = render(<ChatView {...props} />)
+  const entry = screen.getByRole('button', { name: 'Search group chat' })
+  expect(entry).toHaveAttribute('data-search-entry', 'visible')
+  expect(entry).not.toHaveClass('sr-only')
+  // Still headerless: the entry is one button, not a search landmark or bar.
+  expect(container.querySelector('header')).toBeNull()
+  expect(screen.queryByRole('search')).not.toBeInTheDocument()
+
+  fireEvent.click(entry)
+  expect(screen.getByRole('search', { name: 'Group chat search' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Search group chat' })).not.toHaveAttribute('data-search-entry')
+  // The pinned-message control inside the revealed tools stays reachable.
+  expect(screen.getByRole('button', { name: 'Unpin saved message' })).toBeInTheDocument()
+
+  // Hiding search with the existing gesture brings the entry back.
+  drag(screen.getByTestId('message-scroll'), 128, 96)
+  expect(screen.queryByRole('search')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Search group chat' })).toHaveAttribute('data-search-entry', 'visible')
+
+  unmount()
+  mockDesktop = true
+  render(<ChatView {...props} />)
+  expect(screen.getByRole('search')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Search group chat' })).not.toHaveAttribute('data-search-entry')
+})
+
+// Build 37 expected a permanent connection indicator here. Group 3 hides the
+// always-healthy dot on purpose, so healthy now means no indicator at all and
+// the indicator is asserted only for a reset or failure.
+test('phone navigation has five equally sized destinations, a neutral presence count and no healthy connection dot', () => {
   const onViewChange = jest.fn()
   render(<MobileNav currentView="active-users" onViewChange={onViewChange} />)
   const nav = screen.getByRole('navigation', { name: 'Primary navigation' })
@@ -215,10 +247,26 @@ test('phone navigation has five equally sized destinations with one connection i
   expect(within(nav).getByRole('list')).toHaveClass('grid-cols-5')
   const active = within(nav).getByRole('button', { name: '2 active users' })
   expect(active).toHaveAttribute('aria-current', 'page')
-  expect(within(active).getAllByTestId('connection-indicator')).toHaveLength(1)
+  expect(within(active).queryByTestId('connection-indicator')).not.toBeInTheDocument()
+  const presenceCount = within(active).getByText('2')
+  expect(presenceCount).toHaveAttribute('data-presence-count', 'true')
+  expect(presenceCount).not.toHaveClass('theme-unread-badge')
+  // Settings has nothing unread, so it carries no badge and no "unread" name.
+  expect(within(nav).getByRole('button', { name: 'Settings' })).toBeInTheDocument()
   expect(within(nav).getByRole('button', { name: 'DMs, 3 unread' })).toBeInTheDocument()
   fireEvent.click(active)
   expect(onViewChange).toHaveBeenCalledWith('active-users')
   fireEvent.click(within(nav).getByRole('button', { name: 'Chat, 2 unread' }))
   expect(onViewChange).toHaveBeenLastCalledWith('chat')
+})
+
+test.each([
+  ['resetting', '2 active users, reconnecting'],
+  ['error', '2 active users, connection issue'],
+])('phone navigation still reports a %s connection visibly and by name', (status, name) => {
+  mockResetStatus = status
+  render(<MobileNav currentView="chat" onViewChange={jest.fn()} />)
+  const active = screen.getByRole('button', { name })
+  expect(within(active).getAllByTestId('connection-indicator')).toHaveLength(1)
+  expect(within(active).getByText('2')).toHaveAttribute('data-presence-count', 'true')
 })

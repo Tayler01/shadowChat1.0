@@ -46,7 +46,7 @@ export function DMHubInboxControls({
             type="search"
             value={query}
             onChange={event => onQueryChange(event.target.value)}
-            placeholder="Search conversations"
+            placeholder="Search"
             autoComplete="off"
             disabled={disabled}
             className="obsidian-input h-12 w-full rounded-2xl pl-11 pr-12 text-base text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none disabled:cursor-wait disabled:opacity-60"
@@ -82,7 +82,7 @@ export function DMHubInboxControls({
           <button
             type="button"
             onClick={onStartConversation}
-            className="theme-floating-action inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full md:hidden"
+            className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.035)] text-[var(--text-secondary)] transition-[border-color,background-color,color] hover:border-[var(--border-glow)] hover:bg-[var(--theme-accent-soft)] hover:text-[var(--theme-accent-readable)] focus:outline-none focus:ring-2 focus:ring-[var(--theme-focus-ring)] md:hidden"
             aria-label="Start new conversation"
           >
             <Plus className="h-5 w-5" />
@@ -112,11 +112,15 @@ export function DMHubInboxControls({
               )}
             >
               <span className="truncate">{item.label}</span>
-              {typeof count === 'number' && (
+              {/* Totals stay neutral and zero says nothing; gold is reserved
+                  for messages that are actually unread. */}
+              {typeof count === 'number' && count > 0 && (
                 <span className={cn(
-                  'inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-[0.65rem] leading-4',
-                  selected ? 'bg-[rgba(var(--theme-accent-rgb),0.16)]' : 'bg-[rgba(255,255,255,0.06)]'
-                )} aria-hidden="true">
+                  'inline-flex min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 py-0.5 text-[0.65rem] leading-4',
+                  item.id === 'unread'
+                    ? 'theme-unread-badge'
+                    : 'bg-[rgba(255,255,255,0.08)] text-[var(--text-secondary)]'
+                )} data-count-tone={item.id === 'unread' ? 'unread' : 'neutral'} aria-hidden="true">
                   {count > 99 ? '99+' : count}
                 </span>
               )}
