@@ -1,4 +1,4 @@
-import { optimizeImageFile } from './imageOptimization'
+import { optimizeImageFile } from './lazyImageOptimization'
 import { enqueuePendingUploadCleanup } from './pendingUploadCleanup'
 
 // These suffixes are reserved children of a uniquely generated upload path.

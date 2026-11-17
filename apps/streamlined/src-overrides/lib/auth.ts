@@ -16,7 +16,7 @@ import {
   pickPublicProfile,
   PUBLIC_PROFILE_SELECT,
 } from '../../../../supabase/functions/_shared/public-profile'
-import { optimizeImageFile } from '../../../../src/lib/imageOptimization'
+import { optimizeImageFile } from '../../../../src/lib/lazyImageOptimization'
 import { createStoredImageAsset } from '../../../../src/lib/mediaAssets'
 import {
   AVATAR_UPLOAD_RULE,

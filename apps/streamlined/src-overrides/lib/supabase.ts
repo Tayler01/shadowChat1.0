@@ -7,7 +7,7 @@ import {
   VITE_PRIVATE_REALTIME_ENABLED,
 } from './env'
 import { configurePrivateRealtimeChannels } from '../../../../src/lib/privateRealtimeChannels'
-import { optimizeImageFile } from '../../../../src/lib/imageOptimization'
+import { optimizeImageFile } from '../../../../src/lib/lazyImageOptimization'
 import { createStoredImageAsset, type MediaThumbnailProfile } from '../../../../src/lib/mediaAssets'
 import { getChatUploadCleanupPaths, uploadChatImageWithPreview } from '../../../../src/lib/chatImagePreview'
 import { getResumableStorageEndpoint } from '../../../../src/lib/resumableStorageEndpoint'
