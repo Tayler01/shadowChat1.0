@@ -1,4 +1,3 @@
-import { uploadUnsentVoice } from './voiceUpload'
 import { createClient } from '@supabase/supabase-js'
 import { invokeEdgeFunctionWithRetry } from './edgeFunctionRetry'
 import {
@@ -9,7 +8,7 @@ import {
 import { configurePrivateRealtimeChannels } from './privateRealtimeChannels'
 import { optimizeImageFile } from './lazyImageOptimization'
 import { createStoredImageAsset, type MediaThumbnailProfile } from './mediaAssets'
-import { getChatUploadCleanupPaths, uploadChatImageWithPreview } from './chatImagePreview'
+import { getChatUploadCleanupPaths } from './chatUploadPaths'
 import { getResumableStorageEndpoint } from './resumableStorageEndpoint'
 import {
   CHAT_FILE_UPLOAD_RULE,
@@ -749,6 +748,7 @@ export const uploadVoiceMessage = async (blob: Blob, mimeType = 'audio/webm', is
     ? 'mp3'
     : contentType.split('/')[1] || 'webm'
   const filePath = `${user.id}/${Date.now()}-${crypto.randomUUID()}.${ext}`
+  const { uploadUnsentVoice } = await import('./voiceUpload')
   await uploadUnsentVoice({ ownerId: user.id, path: filePath, isCurrent,
     upload: async () => {
       const { error } = await workingClient.storage.from(VOICE_BUCKET).upload(filePath, blob, { contentType, cacheControl: '31536000' })
@@ -834,6 +834,7 @@ export const uploadChatImageAsset = async (
   const filePath = `${user.id}/${Date.now()}_${crypto.randomUUID()}_${safeName}`
   if (options.signal?.aborted) throw new DOMException('Upload canceled', 'AbortError')
   if (thumbnailProfile === 'chat') {
+    const { uploadChatImageWithPreview } = await import('./chatImagePreview')
     const storage = workingClient.storage.from(UPLOADS_BUCKET)
     return uploadChatImageWithPreview({
       file: uploadFile, path: filePath, ownerId: user.id, signal: options.signal,

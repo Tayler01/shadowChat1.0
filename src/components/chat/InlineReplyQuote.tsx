@@ -2,6 +2,7 @@ import { PrivateMediaImage } from '../ui/PrivateMediaImage'
 import { useNearViewport } from './messageDisplay'
 import { cn } from '../../lib/utils'
 import './message-focus.css'
+import './inline-reply-quote.css'
 import {
   FAILED_REPLY_PARENT_LABEL,
   PENDING_REPLY_PARENT_LABEL,
