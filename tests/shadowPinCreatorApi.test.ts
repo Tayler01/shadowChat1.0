@@ -465,14 +465,22 @@ describe('ShadowPin Creator Studio API', () => {
   })
 
   test.each([
-    ['nested', (session: Record<string, unknown>) => ({ draft: rawDraft, asset: { ...rawAsset, state: 'uploading' }, upload: session })],
-    ['flattened', (session: Record<string, unknown>) => ({ draft: rawDraft, asset: { ...rawAsset, state: 'uploading' }, ...session })],
-  ])('accepts %s native-video upload sessions', async (_shape, shapeSession) => {
+    ['nested', (session: Record<string, unknown>) => ({ draft: rawDraft, asset: { ...rawAsset, state: 'uploading' }, upload: session }), 'legacy'],
+    ['flattened', (session: Record<string, unknown>) => ({ draft: rawDraft, asset: { ...rawAsset, state: 'uploading' }, ...session }), 'legacy'],
+    ['reserved nested', (session: Record<string, unknown>) => ({ draft: rawDraft, asset: { ...rawAsset, state: 'uploading' }, upload: session }), 'reserved'],
+    ['reserved flattened', (session: Record<string, unknown>) => ({ draft: rawDraft, asset: { ...rawAsset, state: 'uploading' }, ...session }), 'reserved'],
+    ['missing reserved URL', (session: Record<string, unknown>) => ({ draft: rawDraft, asset: { ...rawAsset, state: 'uploading' }, upload: session }), 'missing'],
+    ['foreign reserved URL', (session: Record<string, unknown>) => ({ draft: rawDraft, asset: { ...rawAsset, state: 'uploading' }, upload: session }), 'foreign'],
+    ['query in reserved URL', (session: Record<string, unknown>) => ({ draft: rawDraft, asset: { ...rawAsset, state: 'uploading' }, upload: session }), 'query'],
+  ] as const)('handles %s native-video upload sessions', async (_shape, shapeSession, flow) => {
+    const uploadUrl = flow === 'legacy' ? 'https://video.test/tus/upload-1'
+      : flow === 'missing' ? undefined : flow === 'foreign' ? 'https://other.test/tusupload/owned'
+        : `https://video.bunnycdn.com/tusupload/owned${flow === 'query' ? '?unexpected=1' : ''}`
     const invoke = jest.fn()
       .mockResolvedValueOnce({
         data: shapeSession({
           endpoint: 'https://video.test/tus',
-          uploadUrl: 'https://video.test/tus/upload-1',
+          uploadUrl,
           authorizationSignature: 'signature',
           authorizationExpire: 123,
           libraryId: 'library-1',
@@ -503,7 +511,7 @@ describe('ShadowPin Creator Studio API', () => {
 
     try {
       const file = new File(['video'], 'clip.mp4', { type: 'video/mp4', lastModified: 7 })
-      const result = await stageCreatorDraftMedia(normalizeCreatorDraft({ ...rawDraft, source_kind: 'video_upload' }), {
+      const pending = stageCreatorDraftMedia(normalizeCreatorDraft({ ...rawDraft, source_kind: 'video_upload', creation_workflow: flow === 'legacy' ? null : 'transient-v1' }), {
         ...values,
         sourceMode: 'file',
         sourceUrl: '',
@@ -511,12 +519,29 @@ describe('ShadowPin Creator Studio API', () => {
         fileFingerprint: null,
       })
 
+      if (['missing', 'foreign', 'query'].includes(flow)) {
+        await expect(pending).rejects.toThrow('This upload session could not be confirmed')
+        expect(mockTusUpload).not.toHaveBeenCalled()
+        expect(invoke).toHaveBeenCalledTimes(1)
+        return
+      }
+      const result = await pending
+
       expect(mockTusUpload).toHaveBeenCalledWith(file, expect.objectContaining({
-        endpoint: 'https://video.test/tus',
-        uploadUrl: 'https://video.test/tus/upload-1',
+        uploadUrl,
         removeFingerprintOnSuccess: true,
         headers: expect.objectContaining({ VideoId: 'video-1', LibraryId: 'library-1' }),
       }))
+      const options = mockTusUpload.mock.calls[0][1]
+      if (flow === 'legacy') expect(options.endpoint).toBe('https://video.test/tus')
+      else {
+        expect(options).not.toHaveProperty('endpoint')
+        for (const method of ['HEAD', 'PATCH']) {
+          expect(() => options.onBeforeRequest({ getMethod: () => method, getURL: () => uploadUrl })).not.toThrow()
+        }
+        expect(() => options.onBeforeRequest({ getMethod: () => 'POST', getURL: () => uploadUrl })).toThrow('Upload session changed')
+        expect(() => options.onBeforeRequest({ getMethod: () => 'PATCH', getURL: () => 'https://video.bunnycdn.com/tusupload/other' })).toThrow('Upload session changed')
+      }
       expect(mockTusFindPreviousUploads).not.toHaveBeenCalled()
       expect(mockTusResumeFromPreviousUpload).not.toHaveBeenCalled()
       expect(invoke).toHaveBeenNthCalledWith(2, 'shadow-pin-video', {

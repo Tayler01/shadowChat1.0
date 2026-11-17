@@ -539,6 +539,18 @@ async function uploadDraftVideo(
     ...asRecord(rawSession.upload),
     ...rawSession,
   } as TusSession
+  const serverOwned = draft.creationWorkflow === 'transient-v1'
+  let uploadUrl = session.uploadUrl
+  if (serverOwned) {
+    try {
+      const resource = new URL(uploadUrl || '')
+      if (resource.origin !== 'https://video.bunnycdn.com' || resource.username || resource.password || resource.search || resource.hash
+        || !/^\/tusupload\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(resource.pathname)) throw new Error('Invalid resource')
+      uploadUrl = resource.href
+    } catch {
+      throw new Error('This upload session could not be confirmed. Start over to try again.')
+    }
+  }
   const endpoint = session.endpoint || 'https://video.bunnycdn.com/tusupload'
   const { Upload } = await import('tus-js-client')
   throwIfCancelled(signal)
@@ -553,8 +565,14 @@ async function uploadDraftVideo(
       else resolve()
     }
     const upload = new Upload(file, {
-      endpoint,
-      uploadUrl: session.uploadUrl,
+      // A failed HEAD must not let tus-js-client POST an unrecorded resource.
+      ...(serverOwned ? { uploadUrl } : { endpoint, uploadUrl }),
+      onBeforeRequest: serverOwned ? request => {
+        throwIfCancelled(signal)
+        if (!['HEAD', 'PATCH'].includes(request.getMethod()) || request.getURL() !== uploadUrl) {
+          throw new Error('Upload session changed. Start over to try again.')
+        }
+      } : undefined,
       retryDelays: [0, 1000, 3000, 5000],
       removeFingerprintOnSuccess: true,
       metadata: { filetype: file.type || 'video/mp4', title: file.name, collection: 'shadow-pin-drafts' },
