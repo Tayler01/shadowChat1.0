@@ -644,10 +644,98 @@ test('shows an exploding heart burst when liking a ShadowPin category', async ()
     await Promise.resolve()
   })
 
-  fireEvent.click(screen.getByRole('button', { name: /like shadowpin item/i }))
+  const heart = screen.getByRole('button', { name: 'Heart Fam & Friends, 1 heart' })
+  expect(heart).toHaveAttribute('aria-pressed', 'false')
+  fireEvent.click(heart)
 
   expect(mockToggleCategoryHeart).toHaveBeenCalledWith(category.id)
   expect(screen.getByTestId('shadow-pin-heart-burst')).toBeInTheDocument()
+  // The heart never opens the collection it sits on.
+  expect(screen.queryByRole('list', { name: /shadowpin pin masonry grid/i })).not.toBeInTheDocument()
+})
+
+test('category cards read as collections with a keyboard-reachable opener', () => {
+  mockUseShadowPinCategories.mockReturnValue({
+    categories: [{ ...category, heart_count: 3, viewer_has_hearted: true }],
+    loading: false,
+    saving: false,
+    error: null,
+    refresh: jest.fn(),
+    createCategory: jest.fn(),
+    updateCategory: jest.fn(),
+    removeCategory: jest.fn(),
+    toggleHeart: mockToggleCategoryHeart,
+  })
+
+  render(<ShadowPin onBack={() => {}} />)
+
+  const card = screen.getByText('Fam & Friends').closest('article')!
+  expect(within(card).getByText('Collection')).toBeInTheDocument()
+  // No Pin total exists in category data, so the card must not show one.
+  expect(within(card).queryByText(/\bpins?\b/i)).not.toBeInTheDocument()
+  expect(within(card).getByRole('button', { name: 'Remove heart from Fam & Friends, 3 hearts' }))
+    .toHaveAttribute('aria-pressed', 'true')
+
+  fireEvent.click(within(card).getByRole('button', { name: 'Open Fam & Friends collection' }))
+
+  expect(screen.getByRole('list', { name: /shadowpin pin masonry grid/i })).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: 'Fam & Friends' })).toBeInTheDocument()
+})
+
+test('video tiles name external sources and show a duration only when it is known', () => {
+  mockShouldAutoplayMedia = false
+  mockUseShadowPinImages.mockReturnValue({
+    category,
+    images: [
+      {
+        ...image('timed', 1080, 1920),
+        media_type: 'video',
+        provider: 'bunny_stream',
+        video_preview_url: 'https://videos.example/timed-480.mp4',
+        duration_seconds: 75,
+        processing_status: 'ready',
+      },
+      {
+        ...image('untimed', 1080, 1920),
+        media_type: 'video',
+        provider: 'bunny_stream',
+        video_preview_url: 'https://videos.example/untimed-480.mp4',
+        processing_status: 'ready',
+      },
+      {
+        ...image('tube', 1920, 1080),
+        media_type: 'external_video',
+        provider: 'youtube',
+        video_embed_url: 'https://www.youtube.com/embed/abc123',
+        processing_status: 'ready',
+      },
+      image('still', 1200, 900),
+    ],
+    loading: false,
+    saving: false,
+    error: null,
+    hasMore: false,
+    refresh: jest.fn(),
+    loadMore: jest.fn(),
+    createImage: jest.fn(),
+    updateImage: jest.fn(),
+    removeImage: jest.fn(),
+    toggleHeart: mockToggleImageHeart,
+  })
+
+  render(<ShadowPin onBack={() => {}} />)
+  fireEvent.click(screen.getByText('Fam & Friends'))
+
+  const cardFor = (name: RegExp) => screen.getByRole('button', { name }).closest('article')!
+  const timed = cardFor(/^Open “Pin timed” by Pin Queen, video 1:15, /)
+  const untimed = cardFor(/^Open “Pin untimed” by Pin Queen, video, /)
+  const tube = cardFor(/^Open “Pin tube” by Pin Queen, YouTube video, /)
+  const still = cardFor(/^Open “Pin still” by Pin Queen, image, /)
+
+  expect(within(timed).getByTestId('shadow-pin-video-chip')).toHaveTextContent('1:15')
+  expect(within(untimed).getByTestId('shadow-pin-video-chip')).toHaveTextContent('')
+  expect(within(tube).getByTestId('shadow-pin-video-chip')).toHaveTextContent('YouTube')
+  expect(within(still).queryByTestId('shadow-pin-video-chip')).not.toBeInTheDocument()
 })
 
 test('renders the Shadow Pin top scorer badge only when active', () => {
@@ -1841,6 +1929,70 @@ test('opens uploaded Bunny videos with native renditions in the fullscreen viewe
   }
 })
 
+test('keeps exactly one mute control from branded bar to browser controls to the iframe fallback', async () => {
+  jest.useFakeTimers()
+  mockUseShadowPinImages.mockReturnValue({
+    category,
+    images: [
+      {
+        ...image('bunny-fallback', 1080, 1920),
+        media_type: 'video',
+        provider: 'bunny_stream',
+        video_preview_url: 'https://vz.example/video-guid/play_480p.mp4',
+        video_playback_url: 'https://vz.example/video-guid/play_1080p.mp4',
+        video_embed_url: 'https://iframe.mediadelivery.net/embed/123/video-guid',
+        processing_status: 'ready',
+      },
+    ],
+    loading: false,
+    saving: false,
+    error: null,
+    hasMore: false,
+    refresh: jest.fn(),
+    loadMore: jest.fn(),
+    createImage: jest.fn(),
+    updateImage: jest.fn(),
+    removeImage: jest.fn(),
+    toggleHeart: mockToggleImageHeart,
+  })
+  const play = jest.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+
+  try {
+    render(<ShadowPin onBack={() => {}} />)
+
+    fireEvent.click(screen.getByText('Fam & Friends'))
+    const videoCard = screen.getByAltText('Pin bunny-fallback').closest('article')
+    expect(videoCard).not.toBeNull()
+    openPinFromCard(videoCard!)
+
+    // Branded bar: its mute is the only one.
+    expect(screen.getByTestId('shadow-pin-media-controls')).toBeInTheDocument()
+    expect(screen.getAllByLabelText(/mute viewer media/i)).toHaveLength(1)
+
+    // The bar cannot start playback, so the browser's own controls take over and keep mute.
+    play.mockImplementation(() => {
+      const rejected = Promise.reject(Object.assign(new Error('no supported source'), { name: 'NotSupportedError' }))
+      rejected.catch(() => undefined)
+      return rejected
+    })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Play video' }))
+    })
+    const nativeVideo = document.body.querySelector('[data-viewer-active-media] video')
+    expect(nativeVideo).toHaveAttribute('controls')
+    expect(screen.queryByTestId('shadow-pin-media-controls')).not.toBeInTheDocument()
+    expect(screen.queryAllByLabelText(/mute viewer media/i)).toHaveLength(0)
+
+    // The video itself fails: nothing native owns mute any more, so Theater's returns.
+    fireEvent.error(nativeVideo!)
+    expect(document.body.querySelector('[data-viewer-active-media] video')).not.toBeInTheDocument()
+    expect(screen.getAllByLabelText(/mute viewer media/i)).toHaveLength(1)
+  } finally {
+    play.mockRestore()
+    jest.useRealTimers()
+  }
+})
+
 test('unmutes Bunny fullscreen players after the iframe player is ready', async () => {
   jest.useFakeTimers()
   const readyCallbacks: Array<() => void> = []
@@ -2536,7 +2688,7 @@ test('ShadowPin image single tap opens Theater with accessible engagement contro
     fireEvent.click(screen.getByText('Fam & Friends'))
 
     expect(screen.queryByTestId('shadow-pin-image-like-count')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /like shadowpin item/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^(heart|remove heart from) /i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /edit image/i })).not.toBeInTheDocument()
 
     const likedImageCard = screen.getByAltText('Pin one').closest('article')
@@ -2716,7 +2868,7 @@ test('ShadowPin liked images show a passive top-right heart badge only when like
   expect(unlikedImageCard).not.toBeNull()
 
   expect(within(likedImageCard!).getByTestId('shadow-pin-image-liked-badge').querySelector('svg')).toBeInTheDocument()
-  expect(within(likedImageCard!).queryByRole('button', { name: /like shadowpin item/i })).not.toBeInTheDocument()
+  expect(within(likedImageCard!).queryByRole('button', { name: /^(heart|remove heart from) /i })).not.toBeInTheDocument()
   expect(within(unlikedImageCard!).queryByTestId('shadow-pin-image-liked-badge')).not.toBeInTheDocument()
 })
 

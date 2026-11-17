@@ -140,6 +140,44 @@ test('deleting a root promotes its database-preserved replies in local state', a
 
   await waitFor(() => expect(screen.queryByText('Root comment')).not.toBeInTheDocument())
   expect(screen.getByText('Preserved reply').closest('article')).not.toHaveClass('ml-8')
+  expect(screen.queryByTestId('inline-reply-quote')).not.toBeInTheDocument()
+})
+
+test('a reply quotes its loaded parent and the quote links back to it', async () => {
+  const reply = {
+    ...rootComment,
+    id: 'reply-1',
+    author_id: 'viewer-1',
+    parent_comment_id: rootComment.id,
+    body: 'Quoted reply',
+    author: { id: 'viewer-1', username: 'viewer', display_name: 'Viewer' },
+  }
+  const orphanReply = { ...reply, id: 'reply-2', parent_comment_id: 'not-loaded', body: 'Reply to an older page' }
+  ;(fetchShadowPinComments as jest.Mock).mockResolvedValue({
+    comments: [rootComment, reply, orphanReply],
+    hasMore: false,
+    nextCursor: null,
+  })
+
+  render(
+    <ShadowPinCommentsDialog
+      image={image}
+      open
+      onClose={() => undefined}
+    />
+  )
+
+  const replyArticle = (await screen.findByText('Quoted reply')).closest('article')!
+  const quote = within(replyArticle).getByTestId('inline-reply-quote')
+  expect(quote).toHaveTextContent('Author “Root comment”')
+
+  fireEvent.click(quote)
+  expect(screen.getByText('Root comment').closest('article')).toHaveFocus()
+
+  // A parent that is not on the loaded page is never guessed at.
+  const orphanArticle = screen.getByText('Reply to an older page').closest('article')!
+  expect(orphanArticle).toHaveClass('ml-8')
+  expect(within(orphanArticle).queryByTestId('inline-reply-quote')).not.toBeInTheDocument()
 })
 
 test('uses the General Chat menu and tap quick-reaction pattern without an always-visible action row', async () => {
@@ -297,6 +335,28 @@ test('A -> B -> A ignores both prior fetch generations and reveals only the fina
   expect(screen.queryByText('Stale B')).not.toBeInTheDocument()
   expect(screen.queryByText('Stale A')).not.toBeInTheDocument()
   expect(screen.getByText('Current A')).toBeInTheDocument()
+})
+
+test('the composer marks Send empty or ready and keeps full-size attachment controls', async () => {
+  render(<ShadowPinCommentsDialog image={image} open onClose={() => undefined} />)
+  await screen.findByText('Root comment')
+  const send = screen.getByRole('button', { name: 'Post comment' })
+  const entry = screen.getByLabelText('Add a ShadowPin comment')
+
+  expect(send).toBeDisabled()
+  expect(send).toHaveAttribute('data-ready', 'false')
+  expect(screen.getByRole('button', { name: 'Attach files' })).toHaveClass('sp-comments-composer__tool')
+  expect(screen.getByRole('button', { name: 'Attach files' }).className).not.toMatch(/\bw-8\b/)
+
+  fireEvent.change(entry, { target: { value: '   ' } })
+  expect(send).toHaveAttribute('data-ready', 'false')
+
+  fireEvent.change(entry, { target: { value: 'Looks great' } })
+  expect(send).toBeEnabled()
+  expect(send).toHaveAttribute('data-ready', 'true')
+  // Styling the composer must not replace the element that holds the draft.
+  expect(screen.getByLabelText('Add a ShadowPin comment')).toBe(entry)
+  expect(entry).toHaveValue('Looks great')
 })
 
 test('a failed cursor/window load stays retryable without acknowledging comments', async () => {

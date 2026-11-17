@@ -8,6 +8,8 @@ import type { EmojiClickData } from '../../../../../../src/types'
 import { ChatMessageActionsMenu, type ChatMessageAction } from '../../../../../../src/components/chat/ChatMessageActionsMenu'
 import { EmojiPickerOverlay } from '../../../../../../src/components/chat/EmojiPickerOverlay'
 import { MessageReactions } from '../../../../../../src/components/chat/MessageReactions'
+import { InlineReplyQuote } from '../../../../../../src/components/chat/InlineReplyQuote'
+import '../../../../../../src/features/shadow-pin/components/shadow-pin-viewing.css'
 import { QuickReactionRail } from '../../../../../../src/components/chat/QuickReactionRail'
 import { Avatar } from '../../../../../../src/components/ui/Avatar'
 import { Button } from '../../../../../../src/components/ui/Button'
@@ -84,6 +86,7 @@ const isInteractiveTarget = (target: EventTarget | null) =>
 function CommentCard({
   comment,
   reply,
+  parent,
   canEdit,
   canDelete,
   canReport,
@@ -99,6 +102,8 @@ function CommentCard({
 }: {
   comment: ShadowPinComment
   reply?: boolean
+  // The loaded direct parent, when this reply's parent is on the current page.
+  parent?: ShadowPinComment | null
   canEdit: boolean
   canDelete: boolean
   canReport: boolean
@@ -261,6 +266,23 @@ function CommentCard({
             {formatCommentDate(comment.created_at)}
           </time>
         </div>
+        {parent && (
+          <InlineReplyQuote
+            className="sp-comment-quote"
+            quote={{
+              status: 'available',
+              parentId: parent.id,
+              authorName: authorLabel(parent),
+              excerpt: parent.body.trim() ? `“${parent.body.trim().slice(0, 140)}”` : parent.attachment ? 'Attachment' : '',
+              thumbnailSrc: null,
+            }}
+            onJump={parentId => {
+              const target = document.getElementById(`shadow-pin-comment-${parentId}`)
+              target?.scrollIntoView?.({ block: 'center' })
+              target?.focus({ preventScroll: true })
+            }}
+          />
+        )}
         <div
           ref={bubbleShellRef}
           className="group/comment relative inline-block max-w-[calc(100%-2.5rem)]"
@@ -273,13 +295,7 @@ function CommentCard({
           data-testid={`shadow-pin-comment-bubble-${comment.id}`}
         >
           <div className={`relative min-w-12 break-words rounded-[var(--radius-md)] border px-3 py-2 text-[var(--text-primary)] shadow-[var(--shadow-panel)] transition-[background-color,border-color,box-shadow] ${highlighted ? 'border-[var(--theme-accent-border-soft)] bg-[var(--theme-accent-soft)] shadow-[var(--shadow-accent-soft)]' : 'border-[var(--border-subtle)] bg-[var(--bg-panel)]'}`}>
-            <MessageReactions
-              reactions={comment.reactions}
-              currentUserId={currentUserId}
-              onReact={emoji => void react(emoji)}
-              className="float-right ml-2 text-[0.65rem]"
-            />
-            <p className="whitespace-pre-wrap break-words text-sm leading-6 text-[var(--text-secondary)]">{comment.body}</p>
+            <p className="whitespace-pre-wrap break-words text-sm leading-6 text-[var(--text-primary)]">{comment.body}</p>
             {comment.attachment && (comment.attachmentUrl ? (
               comment.attachment.kind === 'image' ? (
                 <a href={comment.attachmentUrl} target="_blank" rel="noreferrer" aria-label={`Open ${comment.attachment.name}`}>
@@ -289,13 +305,18 @@ function CommentCard({
                 <video controls playsInline preload="metadata" src={comment.attachmentUrl} className="mt-2 max-h-64 w-64 max-w-full rounded" style={{ aspectRatio: '16 / 9' }} />
               ) : <a href={comment.attachmentUrl} target="_blank" rel="noreferrer" className="mt-2 inline-flex min-h-11 items-center break-all text-[var(--theme-accent-readable)]">Download {comment.attachment.name}</a>
             ) : <p className="text-xs text-[var(--text-muted)]">Attachment unavailable. Reopen this discussion to refresh access.</p>)}
+            <MessageReactions
+              reactions={comment.reactions}
+              currentUserId={currentUserId}
+              onReact={emoji => void react(emoji)}
+              className="sp-comment-reactions text-[0.65rem]"
+            />
 
           </div>
           <ChatMessageActionsMenu
             actions={actions}
             containerRef={scrollContainerRef}
             className="absolute -right-10 -top-1"
-            buttonClassName="md:opacity-0 md:group-hover/comment:opacity-70"
             portalClassName="z-[125]"
             menuLabel={`Options for ${authorLabel(comment)}'s comment`}
             buttonLabel={`Actions for comment by ${authorLabel(comment)}`}
@@ -998,7 +1019,7 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
     <>
       <div
         ref={viewportFrameRef}
-        className="fixed inset-x-0 top-0 z-[110] flex items-end justify-center bg-black/48 backdrop-blur-[2px] sm:items-center sm:p-4"
+        className="fixed inset-x-0 top-0 z-[110] flex items-end justify-center bg-black/70 sm:items-center sm:p-4"
         data-testid="shadow-pin-comments-viewport"
       >
       <div
@@ -1007,9 +1028,9 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
         aria-modal="true"
         aria-labelledby="shadow-pin-comments-title"
         aria-hidden={profileUser ? true : undefined}
-        className="popup-surface flex h-[min(48rem,calc(100%_-_env(safe-area-inset-top)_-_0.5rem))] w-full flex-col rounded-t-[var(--radius-xl)] border border-[var(--border-panel)] sm:max-w-2xl sm:rounded-[var(--radius-xl)]"
+        className="sp-comments-sheet flex h-[min(48rem,calc(100%_-_env(safe-area-inset-top)_-_0.5rem))] w-full flex-col rounded-t-[var(--radius-xl)] shadow-[var(--shadow-panel)] sm:max-w-2xl sm:rounded-[var(--radius-xl)]"
       >
-        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--border-subtle)] p-4">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-4 py-3">
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <PrivateMediaImage
               src={pinPreviewUrl}
@@ -1017,9 +1038,8 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
               className="h-12 w-12 shrink-0 rounded-[var(--radius-md)] border border-[var(--border-subtle)] object-cover"
             />
             <div className="min-w-0">
-              <p className="text-[0.68rem] uppercase tracking-[0.18em] text-[var(--text-muted)]">ShadowPin conversation</p>
-              <h2 id="shadow-pin-comments-title" className="mt-1 truncate text-xl font-semibold text-[var(--text-primary)]">{image.title}</h2>
-              <p className="truncate text-xs text-[var(--text-muted)]">{pinCreator} · {commentCount} comments</p>
+              <h2 id="shadow-pin-comments-title" className="truncate text-base font-semibold text-[var(--text-primary)]">{image.title}</h2>
+              <p className="truncate text-xs text-[var(--text-secondary)]">{pinCreator} · {commentCount} {commentCount === 1 ? 'comment' : 'comments'}</p>
             </div>
           </div>
           <button
@@ -1038,7 +1058,7 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
           {loading ? (
             <div className="flex min-h-40 items-center justify-center gap-2" role="status" aria-label="Loading ShadowPin comments"><Loader2 className="h-6 w-6 animate-spin text-[var(--text-gold)]" /><span className="sr-only">Loading comments</span></div>
           ) : error && comments.length === 0 ? (
-            <div className="rounded-[var(--radius-md)] border border-red-400/30 bg-red-500/10 p-4 text-sm text-red-100" role="alert">
+            <div className="sp-comments-error p-4 text-sm" role="alert">
               {error}
               <Button type="button" variant="secondary" className="mt-3 w-full" onClick={() => void refresh()}>Try again</Button>
             </div>
@@ -1065,6 +1085,7 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
                 <div key={comment.id} className="space-y-2">
                   {comment.id === openingUnreadId && <div role="separator" className="py-2 text-center text-xs font-semibold text-[var(--theme-accent-readable)]">Unread comments</div>}
                   <CommentCard comment={comment} reply={Boolean(comment.parent_comment_id)}
+                    parent={comment.parent_comment_id ? comments.find(candidate => candidate.id === comment.parent_comment_id) ?? null : null}
                     highlighted={comment.id === initialCommentId}
                     canEdit={comment.author_id === user?.id}
                     canDelete={comment.author_id === user?.id || role === 'admin' || role === 'sub_admin'}
@@ -1082,22 +1103,22 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
         </div>
 
         {(!autoScroll || hasNewer || pendingCount > 0) && ready && <button type="button" disabled={loadingNewer} onClick={() => void jumpToLatest()} className="min-h-11 shrink-0 text-sm font-semibold text-[var(--theme-accent-readable)]">{pendingCount ? `${pendingCount} new comment${pendingCount === 1 ? '' : 's'} · ` : ''}Jump to latest</button>}
-        <div className="shrink-0 border-t border-[var(--border-subtle)] p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] sm:p-4">
+        <div className="sp-comments-composer shrink-0 p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] sm:p-4" data-testid="shadow-pin-comment-composer">
           {(replyTo || editing) && (
-            <div className="mb-2 flex items-center justify-between gap-2 rounded-[var(--radius-sm)] bg-[rgba(255,255,255,0.04)] px-3 py-2 text-xs text-[var(--text-muted)]">
+            <div className="sp-comments-composer__banner mb-2 flex items-center justify-between gap-2 rounded-[var(--radius-md)] pl-3 text-xs">
               <span className="truncate">{editing ? 'Editing your comment' : `Replying to ${authorLabel(replyTo!)}`}</span>
-              <button type="button" onClick={() => { setReplyTo(null); setEditing(null); setBody('') }} className="min-h-11 rounded-full px-3 text-[var(--text-gold)]">Cancel</button>
+              <button type="button" onClick={() => { setReplyTo(null); setEditing(null); setBody('') }} className="sp-touch rounded-full px-3 font-semibold text-[var(--theme-accent-readable)]">Cancel</button>
             </div>
           )}
-          {error && comments.length > 0 && <p className="mb-2 text-sm text-red-200" role="alert" aria-live="assertive">{error}</p>}
+          {error && comments.length > 0 && <p className="sp-comments-error mb-2 px-3 py-2 text-sm" role="alert" aria-live="assertive">{error}</p>}
           {pendingCleanup.map(attachment => <button key={attachment.path} type="button" onClick={() => void retryCleanup(attachment)} className="mb-2 min-h-11 text-sm text-[var(--theme-accent-readable)]">Retry file cleanup: {attachment.name || 'attachment'}</button>)}
           <div className="flex items-end gap-2" onDragOver={event => event.preventDefault()} onDrop={event => { const files = extractComposerFiles(event.dataTransfer); if (files.length) { event.preventDefault(); stageFiles(files) } }}>
             <input ref={fileRef} type="file" multiple className="hidden" aria-label="Attach files to comment" onChange={event => { stageFiles(Array.from(event.target.files ?? [])); event.target.value = '' }} />
-            <div className="flex h-12 shrink-0 items-center">
-              <button type="button" disabled={Boolean(editing) || saving || attachments.busy} onClick={() => fileRef.current?.click()} className={`inline-flex h-12 ${keyboard.keyboardVisible ? 'w-8' : 'w-11'} items-center justify-center rounded-full text-[var(--theme-accent-readable)]`} aria-label="Attach files"><Paperclip className="h-5 w-5" /></button>
-              {keyboard.keyboardVisible && <button type="button" onMouseDown={event => event.preventDefault()} onClick={keyboard.dismissKeyboard} className="flex h-12 w-8 items-center justify-center text-[var(--text-muted)]" aria-label="Hide keyboard"><ChevronDown className="h-3.5 w-3.5" /></button>}
+            <div className="flex min-h-12 shrink-0 items-center">
+              <button type="button" disabled={Boolean(editing) || saving || attachments.busy} onClick={() => fileRef.current?.click()} className="sp-comments-composer__tool sp-comments-composer__tool--accent" aria-label="Attach files"><Paperclip className="h-5 w-5" /></button>
+              {keyboard.keyboardVisible && <button type="button" onMouseDown={event => event.preventDefault()} onClick={keyboard.dismissKeyboard} className="sp-comments-composer__tool" aria-label="Hide keyboard"><ChevronDown className="h-5 w-5" /></button>}
             </div>
-            <div className="obsidian-input min-w-0 flex-1 rounded-[var(--radius-md)] px-2 py-1.5" data-composer-entry="true" data-testid="shadow-pin-comment-entry-box">
+            <div className="sp-comments-composer__entry min-w-0 flex-1 rounded-[var(--radius-md)] px-2 py-1.5" data-composer-entry="true" data-testid="shadow-pin-comment-entry-box">
               <StagedAttachmentList items={attachments.items} onRemove={attachments.remove} onRetry={() => { void submit() }} onCancel={attachments.cancel} />
               <textarea
               ref={composerRef}
@@ -1129,7 +1150,8 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
               onPointerCancel={() => { keyboard.cancelGesture(); suppressSendClickRef.current = true }}
               disabled={!keyboard.keyboardVisible && ((!body.trim() && attachments.items.length === 0) || saving || attachments.busy)}
               aria-disabled={saving || attachments.busy || undefined}
-              className="theme-floating-action inline-flex h-12 w-12 shrink-0 touch-none items-center justify-center rounded-full disabled:cursor-not-allowed disabled:opacity-45"
+              className="sp-comments-send theme-floating-action"
+              data-ready={Boolean(body.trim()) || attachments.items.length > 0}
               aria-label={editing ? 'Save edited comment' : replyTo ? 'Post reply' : 'Post comment'}
               aria-busy={saving}
             >

@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ShadowPinImmersiveViewer } from '../src/features/shadow-pin/components/ShadowPinImmersiveViewer'
 import type { ShadowPinImage } from '../src/features/shadow-pin/types'
 
@@ -259,6 +259,199 @@ test('comments become the only modal layer and unmount active media', () => {
   expect(theater).toHaveAttribute('aria-hidden', 'true')
   expect(theater.inert).toBe(true)
   expect(screen.queryByTestId('active-media')).not.toBeInTheDocument()
+  // The sheet's close control is the only visible one; Theater chrome is hidden by this marker.
+  expect(theater).toHaveAttribute('data-comments-open', 'true')
+  expect(within(theater).getByLabelText('Close ShadowPin Theater', { selector: 'button' }).closest('.sp-theater-chrome')).not.toBeNull()
+
+  props.rerenderViewer({ commentsOpen: false })
+  expect(theater).not.toHaveAttribute('data-comments-open')
+})
+
+function AudioOwningMedia({ owns, onOwnedChange }: { owns: boolean; onOwnedChange: (owned: boolean) => void }) {
+  const onOwnedChangeRef = useRef(onOwnedChange)
+  onOwnedChangeRef.current = onOwnedChange
+  useEffect(() => {
+    onOwnedChangeRef.current(owns)
+    return () => onOwnedChangeRef.current(false)
+  }, [owns])
+  return <div data-testid="active-media" />
+}
+
+test('Theater shows one mute control: its own for provider video, none while native media owns audio', () => {
+  const videoImages = [image('clip', '2026-07-11T12:00:00.000Z', 'bunny_stream'), images[1]]
+  const renderMedia = (owns: boolean) => (
+    _pin: ShadowPinImage,
+    controls: { onAudioControlOwnedChange: (owned: boolean) => void }
+  ) => <AudioOwningMedia owns={owns} onOwnedChange={controls.onAudioControlOwnedChange} />
+  const props = renderViewer({ images: videoImages, activeImageId: 'clip', renderActiveMedia: renderMedia(false) })
+
+  expect(screen.getByLabelText('Unmute viewer media')).toBeInTheDocument()
+
+  props.rerenderViewer({ renderActiveMedia: renderMedia(true) })
+  expect(screen.queryByLabelText('Unmute viewer media')).not.toBeInTheDocument()
+
+  // A control or playback failure hands audio back, and Theater's mute returns.
+  props.rerenderViewer({ renderActiveMedia: renderMedia(false) })
+  expect(screen.getByLabelText('Unmute viewer media')).toBeInTheDocument()
+})
+
+test('replacing the active Pin releases the previous Pin’s audio ownership without stealing the new one’s', () => {
+  const videoImages = [
+    image('clip', '2026-07-11T12:00:00.000Z', 'bunny_stream'),
+    image('reel', '2026-07-11T11:00:00.000Z', 'bunny_stream'),
+  ]
+  const renderMedia = (owningIds: string[]) => (
+    pin: ShadowPinImage,
+    controls: { onAudioControlOwnedChange: (owned: boolean) => void }
+  ) => <AudioOwningMedia owns={owningIds.includes(pin.id)} onOwnedChange={controls.onAudioControlOwnedChange} />
+  const props = renderViewer({ images: videoImages, activeImageId: 'clip', renderActiveMedia: renderMedia(['clip']) })
+
+  expect(screen.queryByLabelText('Unmute viewer media')).not.toBeInTheDocument()
+
+  // The next Pin plays through a provider iframe: the old owner's release must bring Theater's mute back.
+  props.rerenderViewer({ activeImageId: 'reel', renderActiveMedia: renderMedia(['clip']) })
+  expect(screen.getAllByLabelText('Unmute viewer media')).toHaveLength(1)
+
+  // Going back to a Pin that owns its mute hides Theater's again.
+  props.rerenderViewer({ activeImageId: 'clip', renderActiveMedia: renderMedia(['clip']) })
+  expect(screen.queryByLabelText('Unmute viewer media')).not.toBeInTheDocument()
+
+  // Both own: the outgoing Pin's late release cannot clear the incoming Pin's ownership.
+  props.rerenderViewer({ activeImageId: 'reel', renderActiveMedia: renderMedia(['clip', 'reel']) })
+  expect(screen.queryByLabelText('Unmute viewer media')).not.toBeInTheDocument()
+})
+
+const setFullscreenElement = (element: Element | null) => {
+  Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: element })
+}
+
+const pressEscape = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+
+describe('Escape with fullscreen video', () => {
+  const exitFullscreen = jest.fn()
+
+  beforeEach(() => {
+    exitFullscreen.mockReset()
+    Object.defineProperty(document, 'exitFullscreen', { configurable: true, value: exitFullscreen })
+  })
+
+  afterEach(() => {
+    delete (document as { fullscreenElement?: unknown }).fullscreenElement
+    delete (document as { exitFullscreen?: unknown }).exitFullscreen
+    jest.restoreAllMocks()
+  })
+
+  test('first leaves this Theater’s fullscreen and only the next Escape closes Theater', () => {
+    const props = renderViewer({
+      renderActiveMedia: () => <div data-testid="video-shell"><video aria-label="Current Pin video" /></div>,
+    })
+
+    setFullscreenElement(screen.getByTestId('video-shell'))
+    fireEvent(document, new Event('fullscreenchange'))
+    pressEscape()
+    expect(exitFullscreen).toHaveBeenCalledTimes(1)
+    expect(props.onClose).not.toHaveBeenCalled()
+    expect(screen.getByTestId('shadow-pin-theater')).toBeInTheDocument()
+
+    const now = jest.spyOn(performance, 'now')
+    now.mockReturnValue(10_000)
+    setFullscreenElement(null)
+    fireEvent(document, new Event('fullscreenchange'))
+    // A browser that already left fullscreen can still deliver the same key press.
+    now.mockReturnValue(10_100)
+    pressEscape()
+    expect(props.onClose).not.toHaveBeenCalled()
+
+    now.mockReturnValue(11_000)
+    pressEscape()
+    expect(props.onClose).toHaveBeenCalledTimes(1)
+    expect(exitFullscreen).toHaveBeenCalledTimes(1)
+  })
+
+  test('leaves the system video player through the WebKit path without closing Theater', () => {
+    const props = renderViewer({
+      renderActiveMedia: () => <video aria-label="Current Pin video" />,
+    })
+    const video = screen.getByLabelText('Current Pin video') as HTMLVideoElement & {
+      webkitDisplayingFullscreen?: boolean
+      webkitExitFullscreen?: () => void
+    }
+    video.webkitExitFullscreen = jest.fn()
+    video.webkitDisplayingFullscreen = true
+
+    pressEscape()
+    expect(video.webkitExitFullscreen).toHaveBeenCalledTimes(1)
+    expect(props.onClose).not.toHaveBeenCalled()
+
+    video.webkitDisplayingFullscreen = false
+    pressEscape()
+    expect(props.onClose).toHaveBeenCalledTimes(1)
+  })
+
+  test('still closes Theater when something outside it is fullscreen', () => {
+    const outsider = document.createElement('div')
+    document.body.appendChild(outsider)
+    const props = renderViewer()
+
+    try {
+      setFullscreenElement(outsider)
+      fireEvent(document, new Event('fullscreenchange'))
+      pressEscape()
+
+      expect(exitFullscreen).not.toHaveBeenCalled()
+      expect(props.onClose).toHaveBeenCalledTimes(1)
+    } finally {
+      outsider.remove()
+    }
+  })
+
+  test('removes its fullscreen listeners with Theater', () => {
+    const removeListener = jest.spyOn(document, 'removeEventListener')
+    const view = render(<ShadowPinImmersiveViewer {...createViewerProps()} />)
+
+    view.unmount()
+
+    expect(removeListener.mock.calls.map(call => call[0])).toEqual(
+      expect.arrayContaining(['fullscreenchange', 'webkitfullscreenchange', 'webkitendfullscreen'])
+    )
+  })
+})
+
+test('owners keep every Theater action in one wrapping group instead of a fixed column count', () => {
+  renderViewer({ canManageImage: () => true })
+  const actions = screen.getByTestId('shadow-pin-theater-actions')
+
+  expect(actions).toHaveClass('sp-theater-actions')
+  expect(actions.className).not.toMatch(/grid-cols-/)
+  expect(within(actions).getAllByRole('button')).toHaveLength(6)
+  ;[
+    'Remove heart from Pin two, 4 hearts',
+    '2 comments. Open comments.',
+    'Share',
+    'Details',
+    'Edit',
+    'Delete Pin two',
+  ].forEach(name => {
+    expect(within(actions).getByRole('button', { name })).toBeVisible()
+  })
+  within(actions).getAllByRole('button').forEach(button => {
+    expect(button.className).toMatch(/sp-theater-action|sp-heart--action/)
+  })
+})
+
+test('the Theater heart is an outline until hearted and reports the tap without changing state itself', () => {
+  const props = renderViewer({ activeImageId: 'one' })
+  const heart = screen.getByRole('button', { name: 'Heart Pin one, 0 hearts' })
+
+  expect(heart).toHaveAttribute('aria-pressed', 'false')
+  expect(heart).toHaveAttribute('data-hearted', 'false')
+  fireEvent.click(heart)
+
+  expect(props.onHeart).toHaveBeenCalledWith(images[0])
+  expect(heart).toHaveAttribute('aria-pressed', 'false')
+
+  props.rerenderViewer({ activeImageId: 'two' })
+  expect(screen.getByRole('button', { name: 'Remove heart from Pin two, 4 hearts' })).toHaveAttribute('data-hearted', 'true')
 })
 
 test('collapsed details do not leave the source link in the tab order', () => {

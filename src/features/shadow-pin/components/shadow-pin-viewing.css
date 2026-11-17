@@ -1,0 +1,603 @@
+/* ShadowPin browsing and viewing. Scoped to ShadowPin collections, tiles,
+   Theater, comments and the native video bar; no global theme rules.
+
+   Two surface recipes, never mixed:
+   - On media (chips over photos, Theater, the video bar): a fixed dark surface
+     with its own fixed light foreground, so it reads the same in every theme.
+   - On the page (collection caption, comments sheet, composer): the theme's
+     opaque shell/elevated tokens with the theme's own text tokens. */
+.sp-on-media,
+.sp-heart,
+.sp-heart-stat,
+.sp-heart-liked-badge,
+.sp-collection-mark,
+.sp-video-chip,
+.sp-theater,
+.sp-media-controls {
+  --sp-media-surface: rgb(10, 11, 14);
+  --sp-media-surface-raised: rgb(18, 19, 23);
+  --sp-media-border: rgba(255, 255, 255, 0.18);
+  --sp-media-text: #ffffff;
+  --sp-media-text-soft: rgba(255, 255, 255, 0.76);
+  --sp-media-gold: #f5cf74;
+  --sp-media-gold-surface: rgb(38, 30, 12);
+  --sp-media-gold-border: rgba(245, 207, 116, 0.62);
+}
+
+/* 44px touch targets, 48px when Comfort "Large controls" is on. */
+.sp-touch {
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  min-width: max(2.75rem, var(--comfort-control-min-size, 0px));
+}
+
+.sp-on-media {
+  border: 1px solid var(--sp-media-border);
+  background: var(--sp-media-surface);
+  color: var(--sp-media-text);
+}
+
+/* ---- Heart: outline when not hearted, filled gold when hearted. ---- */
+.sp-heart {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  overflow: visible;
+  border-radius: 999px;
+  color: var(--sp-media-text);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  transition:
+    background-color var(--dur-fast) var(--ease-premium),
+    border-color var(--dur-fast) var(--ease-premium),
+    color var(--dur-fast) var(--ease-premium);
+}
+
+.sp-heart:focus-visible {
+  outline: 2px solid var(--sp-media-gold);
+  outline-offset: 2px;
+}
+
+.sp-heart__icon {
+  flex: none;
+  height: 1.125rem;
+  width: 1.125rem;
+  fill: none;
+}
+
+.sp-heart[data-hearted='true'],
+.sp-heart-stat[data-hearted='true'] {
+  color: var(--sp-media-gold);
+}
+
+.sp-heart[data-hearted='true'] .sp-heart__icon,
+.sp-heart-stat[data-hearted='true'] .sp-heart__icon {
+  fill: currentColor;
+}
+
+.sp-heart--chip {
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  min-width: max(2.75rem, var(--comfort-control-min-size, 0px));
+  padding: 0 0.75rem;
+  border: 1px solid var(--sp-media-border);
+  background: var(--sp-media-surface);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.32);
+}
+
+.sp-heart--chip[data-hearted='true'] {
+  border-color: var(--sp-media-gold-border);
+  background: var(--sp-media-gold-surface);
+}
+
+.sp-heart--action {
+  flex-direction: column;
+  gap: 0.125rem;
+  min-height: max(3rem, var(--comfort-control-min-size, 0px));
+  min-width: 0;
+  color: var(--sp-media-text-soft);
+  font-size: 0.6875rem;
+}
+
+.sp-heart--action .sp-heart__icon {
+  height: 1.25rem;
+  width: 1.25rem;
+}
+
+.sp-heart--action[data-hearted='true'] {
+  background: var(--sp-media-gold-surface);
+  color: var(--sp-media-gold);
+}
+
+html[data-comfort-contrast='high'] .sp-heart--chip[data-hearted='true'],
+html[data-comfort-contrast='high'] .sp-heart--action[data-hearted='true'] {
+  outline: 1px solid var(--sp-media-gold);
+}
+
+.sp-heart__burst {
+  pointer-events: none;
+  position: absolute;
+  inset: 50% auto auto 50%;
+  height: 2.5rem;
+  width: 2.5rem;
+  border: 1px solid var(--sp-media-gold);
+  border-radius: 999px;
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.4);
+  animation: sp-heart-ring 520ms var(--ease-premium) both;
+}
+
+@keyframes sp-heart-ring {
+  0% {
+    opacity: 0.85;
+    transform: translate(-50%, -50%) scale(0.4);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.5);
+  }
+}
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .sp-heart__burst {
+  display: none;
+}
+
+.sp-heart-stat {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 2.75rem;
+  padding: 0 0.5rem;
+  border-radius: 999px;
+  color: var(--sp-media-text);
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.sp-heart-stat .sp-heart__icon {
+  height: 0.9375rem;
+  width: 0.9375rem;
+}
+
+/* Passive "you hearted this" marker on a tile. Bottom-right keeps it clear of
+   the unread badges (top-right) and the details toggle (top-left). */
+.sp-heart-liked-badge {
+  pointer-events: none;
+  position: absolute;
+  right: 0.5rem;
+  bottom: 0.5rem;
+  z-index: 15;
+  display: inline-flex;
+  height: 1.75rem;
+  width: 1.75rem;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--sp-media-gold-border);
+  border-radius: 999px;
+  background: var(--sp-media-gold-surface);
+  color: var(--sp-media-gold);
+}
+
+.sp-heart-liked-badge svg {
+  height: 0.9375rem;
+  width: 0.9375rem;
+  fill: currentColor;
+}
+
+/* ---- Tile action feedback: gold instead of the legacy pink wash. ---- */
+.shadow-pin-action-card.shadow-pin-action-card--active {
+  box-shadow:
+    0 24px 58px rgba(0, 0, 0, 0.36),
+    0 0 0 1px rgba(var(--theme-accent-strong-rgb), 0.24),
+    0 0 30px rgba(var(--theme-accent-strong-rgb), 0.16);
+}
+
+.shadow-pin-action-card .shadow-pin-action-feedback--heart {
+  background:
+    radial-gradient(circle at 50% 54%, rgba(245, 207, 116, 0.3), transparent 58%),
+    rgba(245, 207, 116, 0.08);
+}
+
+.shadow-pin-action-card .shadow-pin-action-feedback--heart .shadow-pin-action-wash {
+  background:
+    radial-gradient(ellipse at 48% 92%, rgba(245, 207, 116, 0.56), transparent 44%),
+    linear-gradient(0deg, rgba(245, 207, 116, 0.4), rgba(255, 255, 255, 0.1) 62%, transparent 78%);
+}
+
+.shadow-pin-action-card .shadow-pin-action-feedback--heart .shadow-pin-action-wash::before {
+  background: linear-gradient(90deg, transparent, rgba(245, 207, 116, 0.7), rgba(255, 255, 255, 0.4), transparent);
+}
+
+.shadow-pin-action-card .shadow-pin-action-feedback--heart .shadow-pin-action-wash::after {
+  background: linear-gradient(90deg, transparent, rgba(245, 207, 116, 0.86), rgba(255, 255, 255, 0.5), transparent);
+  box-shadow: 0 0 18px rgba(245, 207, 116, 0.36);
+}
+
+.shadow-pin-action-card .shadow-pin-action-heart-core,
+.shadow-pin-action-card .shadow-pin-action-heart-particle {
+  color: #f5cf74;
+  filter: drop-shadow(0 0 10px rgba(245, 207, 116, 0.55));
+}
+
+.shadow-pin-action-card .shadow-pin-action-heart-core svg {
+  display: block;
+  height: 1.7rem;
+  width: 1.7rem;
+  fill: currentColor;
+}
+
+.shadow-pin-action-card .shadow-pin-action-heart-particle svg {
+  display: block;
+  height: 0.88rem;
+  width: 0.88rem;
+  fill: currentColor;
+}
+
+/* ---- Collections: two sheet edges above the card say "more than one". ---- */
+.sp-collection-card {
+  background: var(--theme-shell);
+  box-shadow:
+    0 -0.5rem 0 -0.25rem rgba(var(--theme-accent-strong-rgb), 0.34),
+    0 -0.95rem 0 -0.5rem rgba(var(--theme-accent-strong-rgb), 0.18),
+    var(--shadow-panel);
+}
+
+.sp-collection-card__title,
+.sp-tile-title {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.sp-collection-mark,
+.sp-video-chip {
+  pointer-events: none;
+  position: absolute;
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: calc(100% - 3.5rem);
+  min-height: 1.75rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--sp-media-border);
+  border-radius: 999px;
+  background: var(--sp-media-surface);
+  color: var(--sp-media-text);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.sp-collection-mark {
+  left: 0.5rem;
+  top: 0.5rem;
+  color: var(--sp-media-gold);
+}
+
+.sp-video-chip {
+  left: 0.5rem;
+  bottom: 0.5rem;
+}
+
+.sp-video-chip svg,
+.sp-collection-mark svg {
+  flex: none;
+  height: 0.8125rem;
+  width: 0.8125rem;
+}
+
+.sp-video-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- Theater: always a dark stage, so it carries the on-media pair. ---- */
+.sp-theater-stage {
+  margin-top: env(safe-area-inset-top);
+}
+
+/* The stage ends above the bottom panel's measured height, so wrapped action
+   rows and the desktop panel never sit over the media. */
+.sp-theater .sp-theater-stage {
+  bottom: max(calc(9rem + env(safe-area-inset-bottom)), calc(var(--sp-theater-chrome-height, 0px) + 0.25rem));
+}
+
+@media (min-width: 768px) {
+  .sp-theater .sp-theater-stage {
+    bottom: max(calc(7rem + env(safe-area-inset-bottom)), calc(var(--sp-theater-chrome-height, 0px) + 0.25rem));
+  }
+}
+
+.sp-theater[data-comments-open='true'] .sp-theater-chrome {
+  visibility: hidden;
+}
+
+.sp-theater-surface {
+  border: 1px solid var(--sp-media-border);
+  background: var(--sp-media-surface-raised);
+  color: var(--sp-media-text);
+}
+
+.sp-theater-panel {
+  border: 1px solid var(--sp-media-border);
+  background: var(--sp-media-surface);
+  color: var(--sp-media-text);
+  box-shadow: var(--shadow-panel);
+}
+
+.sp-theater-nav__disc {
+  display: inline-flex;
+  height: 2.5rem;
+  width: 2.5rem;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--sp-media-border);
+  border-radius: 999px;
+  background: rgba(8, 9, 12, 0.78);
+  color: var(--sp-media-text);
+}
+
+html[data-comfort-transparency='solid'] .sp-theater-nav__disc {
+  background: var(--sp-media-surface-raised);
+}
+
+/* Actions wrap onto a second row rather than clip at narrow widths, 130% text
+   or with the owner's Edit and Delete present. */
+.sp-theater-actions {
+  display: grid;
+  gap: 0.25rem;
+  grid-template-columns: repeat(auto-fit, minmax(4rem, 1fr));
+}
+
+.sp-theater-action {
+  display: inline-flex;
+  min-height: max(3rem, var(--comfort-control-min-size, 0px));
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.125rem;
+  border-radius: 999px;
+  color: var(--sp-media-text-soft);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.sp-theater-action--danger {
+  color: #fecaca;
+}
+
+.sp-theater-action:focus-visible {
+  outline: 2px solid var(--sp-media-gold);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sp-theater-action:hover,
+  .sp-heart--action:not([data-hearted='true']):hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
+}
+
+/* ---- Native Pin video: the video and its bar share one fullscreen shell. ---- */
+.sp-video-shell {
+  display: flex;
+  height: 100%;
+  width: 100%;
+  min-height: 0;
+  flex-direction: column;
+  background: #000;
+  container-type: inline-size;
+}
+
+.sp-video-shell__video {
+  display: block;
+  min-height: 0;
+  width: 100%;
+  flex: 1 1 0%;
+  object-fit: contain;
+}
+
+.sp-video-shell:fullscreen {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.sp-video-shell:-webkit-full-screen {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.sp-media-controls {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.125rem;
+  padding: 0.125rem 0.375rem;
+  border-top: 1px solid var(--sp-media-gold-border);
+  background: var(--sp-media-surface);
+  color: var(--sp-media-text);
+}
+
+.sp-media-controls__button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  min-width: max(2.75rem, var(--comfort-control-min-size, 0px));
+  border-radius: 999px;
+  color: var(--sp-media-text);
+}
+
+.sp-media-controls__button--primary {
+  color: var(--sp-media-gold);
+}
+
+.sp-media-controls__button:focus-visible,
+.sp-media-controls__seek:focus-visible {
+  outline: 2px solid var(--sp-media-gold);
+  outline-offset: -2px;
+}
+
+.sp-media-controls__button svg {
+  height: 1.25rem;
+  width: 1.25rem;
+}
+
+.sp-media-controls__seek {
+  min-width: 6rem;
+  flex: 1 1 6rem;
+  height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  margin: 0 0.25rem;
+  accent-color: #d7aa46;
+  cursor: pointer;
+}
+
+.sp-media-controls__seek:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.sp-media-controls__time {
+  flex: none;
+  padding: 0 0.25rem;
+  color: var(--sp-media-text-soft);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Narrow shells (phones, 130% text, Large controls): seek takes its own full
+   row, and the buttons and time sit on a second row inside the viewport. */
+@container (max-width: 30rem) {
+  .sp-media-controls__seek {
+    order: -1;
+    flex-basis: 100%;
+    margin: 0 0.5rem;
+  }
+
+  .sp-media-controls__time {
+    margin-right: auto;
+  }
+}
+
+.sp-media-controls__notice {
+  position: absolute;
+  right: 0.5rem;
+  bottom: calc(100% + 0.375rem);
+  max-width: calc(100% - 1rem);
+  padding: 0.375rem 0.625rem;
+  border: 1px solid var(--sp-media-gold-border);
+  border-radius: var(--radius-md);
+  background: var(--sp-media-surface);
+  color: var(--sp-media-text);
+  font-size: 0.75rem;
+}
+
+/* ---- Comments sheet: the theme's opaque shell with the theme's text. ---- */
+.sp-comments-sheet {
+  border: 1px solid var(--border-panel);
+  background: var(--theme-shell);
+  color: var(--text-primary);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.sp-comment-quote {
+  margin: 0 0 0.125rem -0.25rem;
+}
+
+.sp-comment-reactions {
+  margin-top: 0.375rem;
+}
+
+.sp-comments-composer {
+  border-top: 1px solid var(--border-subtle);
+  background: var(--theme-elevated);
+}
+
+.sp-comments-composer__banner {
+  border: 1px solid var(--border-subtle);
+  background: var(--theme-shell);
+  color: var(--text-secondary);
+}
+
+.sp-comments-composer__entry {
+  border: 1px solid var(--border-panel);
+  background: var(--theme-shell);
+}
+
+.sp-comments-composer__entry:focus-within {
+  border-color: var(--theme-accent-border);
+}
+
+.sp-comments-composer__tool {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  min-width: max(2.75rem, var(--comfort-control-min-size, 0px));
+  border-radius: 999px;
+  color: var(--text-secondary);
+}
+
+.sp-comments-composer__tool--accent {
+  color: var(--theme-accent-readable);
+}
+
+.sp-comments-composer__tool:disabled {
+  opacity: 0.5;
+}
+
+.sp-comments-composer__tool:focus-visible,
+.sp-comments-send:focus-visible {
+  outline: 2px solid var(--theme-focus-ring);
+  outline-offset: 2px;
+}
+
+/* Send: quiet while there is nothing to post, the gold floating action once ready. */
+.sp-comments-send {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 3rem;
+  width: 3rem;
+  border-radius: 999px;
+  touch-action: none;
+}
+
+.sp-comments-send[data-ready='false'] {
+  border: 1px solid var(--border-subtle);
+  background: var(--theme-shell);
+  color: var(--text-muted);
+  box-shadow: none;
+}
+
+.sp-comments-send:disabled {
+  cursor: not-allowed;
+}
+
+.sp-comments-send[data-ready='true']:disabled {
+  opacity: 0.6;
+}
+
+/* An error carries its own background, so it reads on light and dark themes alike. */
+.sp-comments-error {
+  border: 1px solid rgba(252, 165, 165, 0.5);
+  border-radius: var(--radius-md);
+  background: rgb(69, 10, 10);
+  color: #fee2e2;
+}
