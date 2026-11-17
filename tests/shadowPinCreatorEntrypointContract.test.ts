@@ -76,7 +76,8 @@ describe('ShadowPin Create Pin entrypoint contracts', () => {
     const creatorApi = source('src/features/shadow-pin/creator/creatorApi.ts')
 
     expect(creatorApi).toMatch(/const session = \{\s*\.\.\.asRecord\(rawSession\.upload\),\s*\.\.\.rawSession,\s*\} as TusSession/)
-    expect(creatorApi).toContain('uploadUrl: session.uploadUrl')
+    expect(creatorApi).toContain('let uploadUrl = session.uploadUrl')
+    expect(creatorApi).toContain('...(serverOwned ? { uploadUrl } : { endpoint, uploadUrl })')
     expect(creatorApi).toContain('AuthorizationSignature: session.authorizationSignature')
     expect(creatorApi).toContain('bunnyVideoId: session.bunnyVideoId')
     expect(creatorApi).toContain("action: 'create-draft-upload'")

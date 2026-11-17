@@ -533,7 +533,7 @@ test('registered GUID crash before any TUS intent can be removed through global 
   expect((await fx.request({...pinUpload,action:'create-draft-upload',draftId:sourceId,expectedRevision:1,cleanupWorkflow:'transient-v1'})).ok).toBe(false)
   const asset=fx.tables.shadow_pin_draft_assets[0]
   expect(asset.provider_asset_id).toBe(assetId)
-  expect(Object.hasOwn(asset.provider_payload,'tus_v1')).toBe(false)
+  expect(Object.prototype.hasOwnProperty.call(asset.provider_payload,'tus_v1')).toBe(false)
   fx.tables.shadow_pin_creator_drafts[0].state='abandoned'
   await fx.serviceRequest()
   expect(asset.state).toBe('deleted')
