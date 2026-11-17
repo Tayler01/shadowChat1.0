@@ -182,8 +182,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
       onTouchCancelCapture={endTouchGesture}
     >
       <h1 className="sr-only">Group chat</h1>
-      {/* On phones the same action is also a small visible entry; it steps
-          aside once search is showing and never becomes a header. */}
+      {/* Reserve the icon's touch area so it never covers message content. */}
+      <div className={isDesktop ? 'contents' : 'everyday-search-slot'}>
       <button type="button" className={showSearchEntry ? 'everyday-search-entry' : 'sr-only focus:not-sr-only focus:min-h-11'} data-search-entry={showSearchEntry ? 'visible' : undefined} onClick={() => {
         setSearchVisible(true)
         window.requestAnimationFrame(() => searchRef.current?.querySelector('input')?.focus())
@@ -195,6 +195,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           </>
         ) : 'Search group chat'}
       </button>
+      </div>
       <div ref={searchRef} data-streamlined-chat-search="true" hidden={!isDesktop && !searchVisible} className={isDesktop ? 'shrink-0' : 'absolute inset-x-0 top-0 z-20'}>
         <GeneralChatRoomTools onSearch={onSearch} />
       </div>
@@ -221,7 +222,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         <MessageInput
           identityKey={profile?.id ?? null}
           onSendMessage={handleSendMessage}
-          placeholder='Try "@ai" to ask AI anything'
+          placeholder="Message or @ai"
           disabled={uploading}
           cacheKey="general"
           aiReplyDestination="general-chat"

@@ -520,7 +520,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                 <UserAchievementBadges user={message.user} />
                 <UserPresenceBadge userId={message.user?.id} presenceVisibility={message.user?.presence_visibility} />
               </span>
-              <span className="text-xs text-[var(--text-muted)]">
+              <span className="shrink-0 whitespace-nowrap text-xs text-[var(--text-muted)]">
                 {formatTime(message.created_at)}
               </span>
               {message.edited_at && (

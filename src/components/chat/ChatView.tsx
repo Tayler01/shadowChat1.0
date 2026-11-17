@@ -149,9 +149,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
   return (
     <div className="theme-app-surface relative flex h-full min-h-0 flex-col text-sm">
       {!isDesktop && !activeThreadId && (
+        <div className="everyday-search-slot">
         <button type="button" className="everyday-search-entry" aria-label="Search messages" onClick={() => onViewChange('discover')}>
           <span className="everyday-search-entry__dot"><Search className="h-4 w-4" aria-hidden="true" /></span>
         </button>
+        </div>
       )}
       <MobileAppHeader
         currentView={currentView}
@@ -188,7 +190,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         <MessageInput
           identityKey={profile?.id ?? null}
           onSendMessage={handleSendMessage}
-          placeholder='Try "@ai" to ask AI anything'
+          placeholder="Message or @ai"
           disabled={uploading}
           cacheKey="general"
           onUploadStatusChange={setUploading}

@@ -121,6 +121,12 @@
 }
 
 /* ---- Group search entry ---- */
+.everyday-search-slot {
+  position: relative;
+  flex-shrink: 0;
+  min-height: calc(max(2.75rem, var(--comfort-control-min-size, 0px)) + env(safe-area-inset-top) + 0.25rem);
+}
+
 .everyday-search-entry {
   position: absolute;
   left: 50%;
