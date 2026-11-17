@@ -2,7 +2,7 @@
 
 ## Build35 device acceptance pending
 
-The upcoming private build targets coordinated message menus/reactions, focused reply caret placement, first image hold, smaller linked-image previews and gray quote connectors. Browser and unit tests do not establish these native iPhone behaviors; Tayler should validate them on TestFlight, including rotation, background/return and photo/voice reply retries. Build34 feedback below remains the prior device evidence.
+Apple confirmed build35 available in the internal TestFlight group at2026-11-17T00:28:14Z. This private build targets coordinated message menus/reactions, focused reply caret placement, first image hold, smaller linked-image previews and gray quote connectors. Browser and unit tests do not establish these native iPhone behaviors; Tayler should validate them on TestFlight, including rotation, background/return and photo/voice reply retries. Build34 feedback below remains the prior device evidence.
 
 ## November 16 inline-reply build34: initial phone feedback
 

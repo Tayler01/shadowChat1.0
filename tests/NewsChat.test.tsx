@@ -344,7 +344,7 @@ test('news chat supports owner edits, deletes, and reactions', async () => {
   render(<NewsChat />)
 
   fireEvent.click(screen.getByRole('button', { name: /message actions/i }))
-  fireEvent.click(screen.getByRole('menuitem', { name: /^edit$/i }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: /^edit$/i }))
   fireEvent.change(screen.getByDisplayValue('Breaking link https://example.com/story'), {
     target: { value: 'updated news note' },
   })

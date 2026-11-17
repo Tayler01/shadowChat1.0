@@ -1,5 +1,14 @@
 # Full Codebase Audit Next Steps - 2026-06-01
 
+## November 16 message-interaction TestFlight35 delivered
+
+Apple confirmed1.0.1(35) VALID/IN_BETA_TESTING in the existing internal group at2026-11-17T00:28:14Z (November16 Eastern). Native EAS build d619209a-39c6-4c2c-a327-52d78a47b675, Apple build/upload a65b2867-582e-45e6-a291-fb593338c48a; IPA SHA2564ba74d5a3dd785df676a961aaf39f69e13f4b182cfd22c771ac4595d647aff96. Hosted source7f8d6a25; native source93349246. Exact App Store Connect readback confirms existing testers and builds31-34 preserved; public1.0(26) stays READY_FOR_SALE. English What to Test notes saved/read back.
+
+Codex completed the paused group1 implementation and necessary release repairs under explicit user authorization; Fable and groups2-6 remain paused. Final hosted WebKit/installed-Chrome run passed28 functional checks, with one WebKit auth transport warning and a recorded navigation-abort warning accepted/documented for this private checkpoint. Final16 messages/four objects removed and four sessions revoked; earlier failed QA attempts also performed exact cleanup. Hosted first/second image holds, action geometry, focused composer and draft probes pass, with WebKit synthetic-pointer limits. Three task-owned preview listeners stopped and verified3to0; no desktop capture used. Physical iPhone keyboard/caret/gesture/audio/push review remains pending.
+
+Full-web source builds with edition isolation, purposeful threads and extra features preserved. Read-only Chromium existing-message actions/first holds and the full-thread route work. Full-web long-message action taps in group/DM emulation remain an unclosed follow-up, so public web rollout remains held. Public member/demo/full aliases and GitHub are unchanged; only isolated native candidate origins were published. Evidence, limitations, check results and phone checklist: output/release35.
+
+
 ## November 16 message-interaction private release review
 
 Group1 Codex completion is explicitly authorized for TestFlight while Fable remains paused. Independent review found and repaired delayed-history ownership, stale access-check completion, voice scope/authorization across upload and definitely-unsent attachment cleanup. No schema/dependency changes or public rollout. Final verification/cleanup/candidate/Apple receipts are in output/release35. Existing activation literal-layout and SQL migration-catalog tests are baseline failures already reproduced before this batch; production dependency audit reports zero vulnerabilities, with existing dev-tool moderate advisories tracked separately. Physical native keyboard/push acceptance remains pending.
