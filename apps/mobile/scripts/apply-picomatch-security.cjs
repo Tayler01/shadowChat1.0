@@ -78,14 +78,31 @@ function verifyOrApply({ apply = false } = {}) {
 function classifyAudit(report) {
   const patches = verifyOrApply();
   const vulnerabilities = report.vulnerabilities || {};
-  function covered(name, stack = new Set()) {
-    assert(!stack.has(name), 'Unexpected advisory cycle.');
-    const row = vulnerabilities[name]; assert(row && Array.isArray(row.via) && row.via.length > 0);
-    const next = new Set(stack); next.add(name);
-    return row.via.every(item => typeof item === 'string' ? covered(item, next)
-      : name === 'picomatch' && item.name === 'picomatch' && item.url === advisory && item.range === '<=4.0.7');
+  const covered = new Set();
+  for (const [name, row] of Object.entries(vulnerabilities)) {
+    assert(Array.isArray(row.via) && row.via.length > 0);
+    for (const item of row.via) {
+      if (typeof item === 'string') assert(Object.hasOwn(vulnerabilities, item), 'Unresolved advisory dependency.');
+      else {
+        assert(name === 'picomatch' && item.name === 'picomatch' && item.url === advisory && item.range === '<=4.0.7',
+          'Unmitigated or additional advisory; release remains blocked.');
+        covered.add(name);
+      }
+    }
   }
-  for (const name of Object.keys(vulnerabilities)) assert(covered(name), 'Unmitigated or additional advisory; release remains blocked.');
+  // npm includes cyclic dependency effects (for example Metro <-> metro-config).
+  // Every reported node must reach the exact reviewed direct advisory; an
+  // unrelated cycle cannot make itself eligible without such a path.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [name, row] of Object.entries(vulnerabilities)) {
+      if (!covered.has(name) && row.via.some(item => typeof item === 'string' && covered.has(item))) {
+        covered.add(name); changed = true;
+      }
+    }
+  }
+  assert.equal(covered.size, Object.keys(vulnerabilities).length, 'Unrooted advisory effect; release remains blocked.');
   return { advisory, patches, rawAffectedPackages: Object.keys(vulnerabilities).sort(),
     sourceBackportVerified: true, unmitigatedAdvisories: [] };
 }

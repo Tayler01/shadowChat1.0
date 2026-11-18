@@ -54,4 +54,6 @@ test('audit gate rejects new advisories and admits only the exact source-mitigat
   assert.throws(() => classifyAudit({ vulnerabilities: { picomatch: { via: [{ ...advisory, url: 'https://github.com/advisories/UNKNOWN' }] } } }));
   assert.throws(() => classifyAudit({ vulnerabilities: { other: { via: [{ name: 'other', url: advisory.url, range: advisory.range }] } } }));
   assert.throws(() => classifyAudit({ vulnerabilities: { picomatch: { via: [advisory] }, other: { via: ['unresolved'] } } }));
+  assert.equal(classifyAudit({ vulnerabilities: { picomatch: { via: [advisory] }, metro: { via: ['config', 'picomatch'] }, config: { via: ['metro'] } } }).sourceBackportVerified, true);
+  assert.throws(() => classifyAudit({ vulnerabilities: { picomatch: { via: [advisory] }, a: { via: ['b'] }, b: { via: ['a'] } } }));
 });
