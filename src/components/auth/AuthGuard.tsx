@@ -1,16 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../../hooks/useAuth';
-import { StreamlinedLoadingView } from '../../streamlined/components/StreamlinedLoadingView';
+import { StartupLoadingView } from '../ui/StartupLoadingView';
 import { LoginForm } from './LoginForm';
 import { SHADOW_CIRCUIT_ENABLED } from '../../config/featureFlags';
 // The one startup lockup and handoff fade shared by every edition.
-import '../../../apps/streamlined/startup.css';
+import '../ui/startup-loading.css';
 
 interface AuthGuardProps {
   children: React.ReactNode;
 }
 
-// The fade is 180ms in startup.css; this only removes a cover whose fade never
+// The fade is 180ms in startup-loading.css; this only removes a cover whose fade never
 // ran (reduced/no motion hides it at once) or whose end event was missed.
 const HANDOFF_REMOVAL_MS = 400;
 
@@ -49,7 +49,7 @@ export function AuthGuard({ children }: AuthGuardProps) {
           aria-hidden={leaving || undefined}
           onAnimationEnd={event => { if (leaving && event.target === event.currentTarget) setCover('gone'); }}
         >
-          <StreamlinedLoadingView
+          <StartupLoadingView
             fullscreen
             message="Loading Shado..."
             note={error ? (isReconnecting ? error : `Error: ${error}`) : null}

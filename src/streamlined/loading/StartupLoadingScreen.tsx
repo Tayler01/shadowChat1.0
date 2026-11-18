@@ -17,7 +17,7 @@ export function StartupViewReady({ view }: { view: string }) {
   }, [loading, view])
   return null
 }
-// The fade is 180ms in startup.css; this only removes a cover whose fade never
+// The fade is 180ms in startup-loading.css; this only removes a cover whose fade never
 // ran (reduced/no motion hides it at once) or whose end event was missed.
 const HANDOFF_REMOVAL_MS = 400
 export function StartupLoadingScreen() {

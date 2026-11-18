@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { AuthGuard } from '../src/components/auth/AuthGuard'
 
@@ -44,6 +46,9 @@ test('startup shows the shared lockup with indeterminate progress and keeps reco
   const { rerender } = render(guarded())
 
   expect(screen.getByText('ShadoChat')).toBeInTheDocument()
+  const lockup = document.querySelector('.streamlined-startup-cover > .streamlined-loading--fullscreen > .streamlined-loading__content')!
+  expect(lockup.querySelector('img.streamlined-loading__mark')).toHaveAttribute('src', 'test-file-asset')
+  expect(screen.getByRole('status')).toHaveAttribute('aria-busy', 'true')
   const bar = screen.getByRole('progressbar', { name: 'Loading Shado...' })
   // Session restoration has no measurable progress, so none is announced.
   expect(bar).not.toHaveAttribute('aria-valuenow')
@@ -55,6 +60,22 @@ test('startup shows the shared lockup with indeterminate progress and keeps reco
   expect(screen.getByText('Error: Network unavailable')).toHaveAttribute('data-tone', 'error')
   expect(screen.getByRole('progressbar')).toBe(bar)
   expect(screen.queryByText('Private app')).toBeNull()
+})
+
+test('the full app reaches its loader, styles and mark without entering a streamlined edition folder', () => {
+  // The production build rejects any apps/streamlined or src/streamlined module in the full app.
+  const specifiers = (file: string) => {
+    const source = fs.readFileSync(path.join(process.cwd(), file), 'utf8')
+    return [...source.matchAll(/(?:from\s+|import\s+|@import\s+|url\()\s*['"]([^'"]+)['"]/g)].map(match => match[1])
+  }
+  const guard = specifiers('src/components/auth/AuthGuard.tsx')
+  expect(guard).toEqual(expect.arrayContaining(['../ui/StartupLoadingView', '../ui/startup-loading.css']))
+  const view = specifiers('src/components/ui/StartupLoadingView.tsx')
+  expect(view).toContain('../../assets/shado-round-mark.webp')
+  expect(fs.existsSync(path.join(process.cwd(), 'src/assets/shado-round-mark.webp'))).toBe(true)
+  for (const specifier of [...guard, ...view, ...specifiers('src/components/ui/startup-loading.css')]) {
+    expect(specifier).not.toMatch(/streamlined/i)
+  }
 })
 
 test('readiness mounts the app at once; the cover only fades over it and is then removed', () => {

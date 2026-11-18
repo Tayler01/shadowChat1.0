@@ -1,0 +1,95 @@
+/* The one startup lockup and handoff fade, shared by every edition and matching
+   the native loader. The streamlined document links it before JavaScript. */
+.streamlined-loading {
+  box-sizing: border-box;
+  display: flex;
+  flex: 1;
+  min-height: 12rem;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem 1.5rem;
+  background: var(--bg-shell, #0d0f10);
+  color: var(--text-primary, #f1f0ea);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  text-align: center;
+}
+.streamlined-loading__content { display: grid; justify-items: center; gap: 16px; width: 100%; max-width: 22rem; }
+.streamlined-loading__mark { display: block; width: 96px; height: 96px; margin: 0; object-fit: contain; }
+.streamlined-loading__name { margin: 0; font-size: 1.625rem; font-weight: 600; line-height: 1.25; letter-spacing: .4px; }
+.streamlined-loading__track { width: 200px; max-width: 100%; height: 6px; border-radius: 3px; overflow: hidden; background: #34332d; }
+.streamlined-loading__fill { display: block; width: 35%; height: 100%; border-radius: inherit; background: #4ade80; animation: streamlined-loading-indeterminate 1.2s ease-in-out infinite alternate; }
+.streamlined-loading__message { min-height: 40px; margin: 0; color: var(--text-muted, #c4bba6); font-size: .875rem; line-height: 20px; overflow-wrap: anywhere; }
+.streamlined-loading__note { margin: 0; color: var(--text-gold, #e9c766); font-size: .8125rem; line-height: 18px; overflow-wrap: anywhere; }
+.streamlined-loading__note[data-tone='error'] { color: #fca5a5; }
+.streamlined-loading--fullscreen .streamlined-loading__note { margin-top: 10px; }
+.streamlined-loading--compact { min-height: 6rem; padding: 1.5rem; }
+.streamlined-loading--compact .streamlined-loading__mark { width: 32px; height: 32px; }
+.streamlined-loading--compact .streamlined-loading__name { display: none; }
+@keyframes streamlined-loading-indeterminate { from { transform: translateX(0); } to { transform: translateX(185%); } }
+
+/* The fullscreen lockup is the same one the native app shows: the unframed mark
+   on a soft light field, the name, then the progress line and message as one
+   centered group. The light field is two empty pseudo-elements behind the mark
+   (a still wide glow and a tight breathing one, no outline); the dot grid before
+   the busy message is a third. It flows, so large text and short landscape
+   windows grow or scroll instead of clipping, and the extra bottom room lifts
+   the group to the optical center. */
+.streamlined-loading--fullscreen {
+  /* The native cover sizes its mark the same way, so the two line up. */
+  --sc-mark: clamp(80px, 31vmin, 132px);
+  --sc-wave: 14px;
+  min-height: 100dvh;
+  padding: calc(24px + env(safe-area-inset-top, 0px)) calc(24px + env(safe-area-inset-right, 0px)) calc(56px + env(safe-area-inset-bottom, 0px)) calc(24px + env(safe-area-inset-left, 0px));
+}
+.streamlined-loading--fullscreen .streamlined-loading__content { position: relative; display: flex; flex-direction: column; align-items: center; gap: 0; }
+.streamlined-loading--fullscreen .streamlined-loading__mark { position: relative; z-index: 1; width: var(--sc-mark); height: var(--sc-mark); }
+.streamlined-loading--fullscreen .streamlined-loading__name { position: relative; z-index: 1; margin-top: 28px; font-size: 2rem; line-height: 1.19; letter-spacing: .0125em; }
+.streamlined-loading--fullscreen .streamlined-loading__track { width: 100%; max-width: 232px; height: 3px; margin-top: 28px; border-radius: 2px; background: rgba(233, 199, 102, .16); }
+.streamlined-loading--fullscreen .streamlined-loading__fill { background: #e3bf5e; }
+.streamlined-loading--fullscreen .streamlined-loading__message { min-height: 20px; margin-top: 14px; font-weight: 500; }
+.streamlined-loading--fullscreen .streamlined-loading__content::before,
+.streamlined-loading--fullscreen .streamlined-loading__content::after { content: ''; position: absolute; z-index: 0; left: 50%; top: calc(var(--sc-mark) / 2); width: calc(var(--sc-mark) * .8); height: calc(var(--sc-mark) * .8); transform: translate(-50%, -50%); border-radius: 50%; pointer-events: none; }
+.streamlined-loading--fullscreen .streamlined-loading__content::before { box-shadow: 0 0 calc(var(--sc-mark) * 1.1) calc(var(--sc-mark) * .25) rgba(233, 199, 102, .08); }
+.streamlined-loading--fullscreen .streamlined-loading__content::after { box-shadow: 0 0 calc(var(--sc-mark) * .35) calc(var(--sc-mark) * .04) rgba(233, 199, 102, .22); opacity: .6; animation: shadowchat-loading-halo 3.2s cubic-bezier(.37, 0, .63, 1) infinite alternate; }
+@keyframes shadowchat-loading-halo { from { transform: translate(-50%, -50%) scale(1); opacity: .6; } to { transform: translate(-50%, -50%) scale(1.05); opacity: 1; } }
+.streamlined-loading--fullscreen[aria-busy='true'] .streamlined-loading__message::before { content: ''; display: inline-block; width: var(--sc-wave); height: var(--sc-wave); margin-right: 10px; vertical-align: -2px; background: radial-gradient(circle at center, #e9c766 0, #e9c766 1.4px, transparent 1.9px) 0 0 / 33.333% 33.333%; -webkit-mask-image: linear-gradient(to right, rgba(0, 0, 0, .2) 0%, #000 25%, rgba(0, 0, 0, .2) 50%, rgba(0, 0, 0, .2) 100%); mask-image: linear-gradient(to right, rgba(0, 0, 0, .2) 0%, #000 25%, rgba(0, 0, 0, .2) 50%, rgba(0, 0, 0, .2) 100%); -webkit-mask-size: 200% 100%; mask-size: 200% 100%; -webkit-mask-repeat: repeat; mask-repeat: repeat; -webkit-mask-position: 0 0; mask-position: 0 0; animation: shadowchat-loading-wave 1.6s linear infinite; }
+@keyframes shadowchat-loading-wave { from { -webkit-mask-position: 0 0; mask-position: 0 0; } to { -webkit-mask-position: calc(var(--sc-wave) * 2) 0; mask-position: calc(var(--sc-wave) * 2) 0; } }
+@media (max-height: 500px) {
+  .streamlined-loading--fullscreen { --sc-mark: 72px; padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
+  .streamlined-loading--fullscreen .streamlined-loading__name { margin-top: 14px; font-size: 1.5rem; }
+  .streamlined-loading--fullscreen .streamlined-loading__track { margin-top: 16px; }
+}
+
+/* The shared pre-paint Comfort policy is the only motion switch here: it has
+   already resolved the device setting against the member's own choice, so an
+   explicit Standard keeps motion and Calm/None stops it. Reduced/no motion
+   keeps a quiet, fixed segment, a still glow and dot grid, and the same
+   accessible message. */
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .streamlined-loading__fill { animation: none; margin-inline: auto; }
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .streamlined-loading__content::after,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .streamlined-loading__message::before { animation: none; }
+html[data-comfort-transparency='solid'] .streamlined-loading--fullscreen .streamlined-loading__content::before,
+html[data-comfort-transparency='solid'] .streamlined-loading--fullscreen .streamlined-loading__content::after { display: none; }
+html[data-comfort-contrast='high'] .streamlined-loading--fullscreen .streamlined-loading__message { color: var(--text-primary, #f0ede6); }
+html[data-comfort-contrast='high'] .streamlined-loading--fullscreen .streamlined-loading__track { background: rgba(233, 199, 102, .34); }
+html:has(#streamlined-document-startup), body:has(#streamlined-document-startup) { margin: 0; background: #0d0f10; font-family: system-ui, -apple-system, sans-serif; }
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .streamlined-work-fill { transition: none !important; }
+
+/* Handoff: once real startup work is complete and painted, the cover fades over
+   the app that is already ready beneath it. It stops taking input the moment it
+   starts to leave, so nothing waits on the fade; reduced/no motion skips it.
+   Inside the native app this cover does not fade on first startup: the native
+   launch cover above it is the one that does. */
+.streamlined-startup-cover { position: fixed; inset: 0; z-index: 10000; overflow-y: auto; }
+.streamlined-startup-cover[data-startup-handoff='leaving'] { pointer-events: none; animation: streamlined-startup-handoff 180ms ease-out both; }
+@keyframes streamlined-startup-handoff { to { opacity: 0; } }
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .streamlined-startup-cover[data-startup-handoff='leaving'] { display: none; }
+
+/* The app's global device reduced-motion reset shortens every animation to 1ms.
+   Where the member's resolved Comfort choice is full motion, these loader
+   animations, and only these, keep their own timing. */
+html[data-comfort-motion='full'] .streamlined-loading__fill { animation-duration: 1.2s !important; animation-iteration-count: infinite !important; }
+html[data-comfort-motion='full'] .streamlined-loading--fullscreen .streamlined-loading__content::after { animation-duration: 3.2s !important; animation-iteration-count: infinite !important; }
+html[data-comfort-motion='full'] .streamlined-loading--fullscreen[aria-busy='true'] .streamlined-loading__message::before { animation-duration: 1.6s !important; animation-iteration-count: infinite !important; }
+html[data-comfort-motion='full'] .streamlined-startup-cover[data-startup-handoff='leaving'] { animation-duration: 180ms !important; animation-iteration-count: 1 !important; }
