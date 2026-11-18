@@ -1,5 +1,5 @@
 import { useState, type Dispatch, type SetStateAction } from 'react'
-import { ImageOff, ImagePlus, Link as LinkIcon, Loader2, RefreshCw, Undo2, X } from 'lucide-react'
+import { ImageOff, ImagePlus, Link as LinkIcon, Loader2, RefreshCw, Undo2, Upload, X } from 'lucide-react'
 import { PrivateMediaImage } from '../../../components/ui/PrivateMediaImage'
 import { PrivateMediaVideo } from '../../../components/ui/PrivateMediaPlayer'
 import { cn } from '../../../lib/utils'
@@ -171,6 +171,8 @@ export function CreatorMediaPicker({
             <span className="cp-picker__icon" aria-hidden="true"><ImagePlus className="h-6 w-6" /></span>
             <span className="cp-picker__title">Add a photo or video</span>
             <span className="cp-picker__hint">Photos up to 15 MB. Videos up to 150 MB and 60 seconds.</span>
+            {/* The whole area opens the picker; this names the tap. */}
+            <span className="cp-picker__cta"><Upload className="h-4 w-4" aria-hidden="true" /> Choose from device</span>
             {fileInput}
           </label>
           <div className="mt-1 flex justify-center">

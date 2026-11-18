@@ -10,6 +10,13 @@
 // by a front moving right (adapted from the Beautiful UI LoadingState "Dots"
 // loader, MIT; see NativeLoadingAura.tsx). The fill only reflects reported
 // work. Compact/inline loaders keep their hosted layout and only take colors.
+// Once the page reports its startup work complete, the native launch cover is
+// the only one that fades: the page's own startup lockup goes blank on the same
+// background for the frames before the page removes it, so a second lockup
+// with different landscape or large-text geometry never shows through. That
+// applies to a page's first completion only, the one the launch cover can be
+// over; a later recovery in the same page keeps its own lockup and fade. A
+// failed startup releases the launch cover too, so a retry is such a recovery.
 export const NATIVE_LOADING_CSS = `
 html .streamlined-loading__fill { width:100%; margin-inline:0; transform-origin:left center; transform:scaleX(var(--shadowchat-loading-fill,0)); animation:none; background:#e3bf5e; }
 html:is([data-comfort-motion='reduced'],[data-comfort-motion='none']) .streamlined-loading__fill { transition:none!important; }
@@ -17,7 +24,7 @@ html:root .streamlined-loading { background:#0d0f10; color:#f4eedf; }
 html:root .streamlined-loading .streamlined-loading__track { height:3px; border-radius:2px; background:rgba(233,199,102,.16); }
 html:root .streamlined-loading .streamlined-loading__message { color:#d8ccb0; font-weight:500; }
 html:root .streamlined-loading .streamlined-loading__name { color:#f4eedf; letter-spacing:.0125em; }
-html:root .streamlined-loading.streamlined-loading--fullscreen { --sc-mark:120px; --sc-wave:14px; padding:calc(24px + env(safe-area-inset-top,0px)) calc(24px + env(safe-area-inset-right,0px)) calc(56px + env(safe-area-inset-bottom,0px)) calc(24px + env(safe-area-inset-left,0px)); background:#0d0f10; }
+html:root .streamlined-loading.streamlined-loading--fullscreen { --sc-mark:clamp(80px,31vmin,132px); --sc-wave:14px; padding:calc(24px + env(safe-area-inset-top,0px)) calc(24px + env(safe-area-inset-right,0px)) calc(56px + env(safe-area-inset-bottom,0px)) calc(24px + env(safe-area-inset-left,0px)); background:#0d0f10; }
 html:root .streamlined-loading.streamlined-loading--fullscreen .streamlined-loading__content { position:relative; top:auto; left:auto; transform:none; display:flex; flex-direction:column; align-items:center; gap:0; width:100%; max-width:22rem; margin:0; }
 html:root .streamlined-loading.streamlined-loading--fullscreen .streamlined-loading__mark { position:relative; z-index:1; width:var(--sc-mark); height:var(--sc-mark); margin:0; }
 html:root .streamlined-loading.streamlined-loading--fullscreen .streamlined-loading__name { position:relative; z-index:1; margin-top:28px; font-size:2rem; line-height:1.19; }
@@ -44,6 +51,7 @@ html:root[data-comfort-transparency='solid'] .streamlined-loading.streamlined-lo
 html:root[data-comfort-transparency='solid'] .streamlined-loading.streamlined-loading--fullscreen .streamlined-loading__content::after { display:none; }
 html:root[data-comfort-contrast='high'] .streamlined-loading .streamlined-loading__message { color:#f0ede6; }
 html:root[data-comfort-contrast='high'] .streamlined-loading .streamlined-loading__track { background:rgba(233,199,102,.34); }
+html:root[data-shadowchat-startup='complete'] .streamlined-startup-cover .streamlined-loading__content { visibility:hidden; }
 `;
 // New hosted editions report real work. Legacy pages stay indeterminate; no
 // timer pretends to know their module completion or remaining duration.
@@ -70,9 +78,13 @@ export const NATIVE_LOADING_PRESENTATION_SCRIPT = `
     window.addEventListener('pagehide',function(){if(document.documentElement)document.documentElement.setAttribute('data-shadowchat-loading-ripple','paused');});
     window.addEventListener('pageshow',syncRipple);
     window.addEventListener('shadowchat:startup-work',function(event){
-    var state=event.detail;
-    if(state && typeof state.progress==='number' && isFinite(state.progress) && state.progress>=0 && state.progress<=1 && document.documentElement)
-      document.documentElement.style.setProperty('--shadowchat-loading-fill',String(state.progress));
+    var state=event.detail,root=document.documentElement;
+    if(!state || !root)return;
+    if(typeof state.progress==='number' && isFinite(state.progress) && state.progress>=0 && state.progress<=1)
+      root.style.setProperty('--shadowchat-loading-fill',String(state.progress));
+    if(state.failed===true)window.__shadowchatStartupHandedOff=true;
+    if(state.complete!==true)root.removeAttribute('data-shadowchat-startup');
+    else if(!window.__shadowchatStartupHandedOff){window.__shadowchatStartupHandedOff=true;root.setAttribute('data-shadowchat-startup','complete');}
     });
   }
   if(document.documentElement)install();else{

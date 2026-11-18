@@ -2529,7 +2529,7 @@ test('reveals category search from the category scroller after pulling at the to
   })
 })
 
-test('opens category search from the floating trigger at any category scroll position', async () => {
+test('opens category search from the home bar trigger at any category scroll position', async () => {
   render(<ShadowPin onBack={() => {}} />)
 
   const categoryList = screen.getByRole('main')
@@ -2722,7 +2722,12 @@ test('ShadowPin image single tap opens Theater with accessible engagement contro
 
     fireEvent.click(screen.getByText('Fam & Friends'))
 
-    expect(screen.queryByTestId('shadow-pin-image-like-count')).not.toBeInTheDocument()
+    // Tiles show the heart total beside a passive heart; only Pins with hearts have one.
+    const tileHeartCounts = screen.getAllByTestId('shadow-pin-image-like-count')
+    expect(tileHeartCounts).toHaveLength(1)
+    expect(tileHeartCounts[0]).toHaveTextContent('4')
+    expect(tileHeartCounts[0]).toHaveAttribute('aria-label', '4 hearts')
+    expect(tileHeartCounts[0]).toHaveAttribute('data-hearted', 'false')
     expect(screen.queryByRole('button', { name: /^(heart|remove heart from) /i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /edit image/i })).not.toBeInTheDocument()
 
@@ -2874,7 +2879,7 @@ test('ShadowPin image opener launches the fullscreen Theater immediately', () =>
   }
 })
 
-test('ShadowPin liked images show a passive top-right heart badge only when liked', () => {
+test('ShadowPin tiles show a passive heart with its count, marked as yours only when hearted', () => {
   mockUseShadowPinImages.mockReturnValue({
     category,
     images: [
@@ -2902,9 +2907,14 @@ test('ShadowPin liked images show a passive top-right heart badge only when like
   expect(likedImageCard).not.toBeNull()
   expect(unlikedImageCard).not.toBeNull()
 
-  expect(within(likedImageCard!).getByTestId('shadow-pin-image-liked-badge').querySelector('svg')).toBeInTheDocument()
+  const likedStat = within(likedImageCard!).getByTestId('shadow-pin-image-like-count')
+  expect(likedStat.querySelector('svg')).toBeInTheDocument()
+  expect(likedStat).toHaveTextContent('4')
+  expect(likedStat).toHaveAttribute('data-hearted', 'true')
+  expect(likedStat).toHaveAttribute('aria-label', '4 hearts, including yours')
   expect(within(likedImageCard!).queryByRole('button', { name: /^(heart|remove heart from) /i })).not.toBeInTheDocument()
-  expect(within(unlikedImageCard!).queryByTestId('shadow-pin-image-liked-badge')).not.toBeInTheDocument()
+  // Nothing true to show yet: no heart and no zero.
+  expect(within(unlikedImageCard!).queryByTestId('shadow-pin-image-like-count')).not.toBeInTheDocument()
 })
 
 test('ShadowPin image long-press opens a radial thumb menu and slide-heart triggers feedback', () => {
@@ -3748,10 +3758,10 @@ test('ShadowPin edit category supports URL cover replacement', async () => {
     })
     fireEvent.pointerUp(categoryCard!)
 
-    const urlButton = screen.getByRole('button', { name: /^url$/i })
-    expect(urlButton).not.toBeDisabled()
-    fireEvent.click(urlButton)
-    fireEvent.change(screen.getByLabelText(/image url/i), {
+    const linkButton = within(screen.getByRole('dialog', { name: /edit category/i })).getByRole('button', { name: /use a link/i })
+    expect(linkButton).not.toBeDisabled()
+    fireEvent.click(linkButton)
+    fireEvent.change(screen.getByLabelText(/link to a cover image/i), {
       target: { value: 'https://images.example/new-cover.jpg' },
     })
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }))

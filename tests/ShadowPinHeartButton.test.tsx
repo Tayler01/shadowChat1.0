@@ -2,7 +2,6 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import {
   ShadowPinHeartButton,
   ShadowPinHeartStat,
-  ShadowPinLikedBadge,
 } from '../src/features/shadow-pin/components/ShadowPinHeartButton'
 
 test('names the item, the count and the action for a heart that is not set', () => {
@@ -78,9 +77,10 @@ test('passive tile heart info appears only when there is something true to show'
   rerender(<ShadowPinHeartStat count={1} />)
   expect(screen.getByLabelText('1 heart')).toHaveAttribute('data-hearted', 'false')
 
-  rerender(<ShadowPinLikedBadge active={false} />)
-  expect(screen.queryByTestId('shadow-pin-image-liked-badge')).not.toBeInTheDocument()
-
-  rerender(<ShadowPinLikedBadge active />)
-  expect(screen.getByLabelText('You hearted this Pin').querySelector('svg')).toBeInTheDocument()
+  // On a tile the number sits beside the heart, whether or not it is yours.
+  rerender(<ShadowPinHeartStat placement="tile" count={12} />)
+  const tileStat = screen.getByLabelText('12 hearts')
+  expect(tileStat).toHaveTextContent('12')
+  expect(tileStat.querySelector('svg')).toBeInTheDocument()
+  expect(tileStat).toHaveAttribute('data-hearted', 'false')
 })

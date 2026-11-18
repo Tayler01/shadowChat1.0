@@ -1,5 +1,5 @@
 import { startupWork } from '../../../../../src/streamlined/loading/startupWork'
-import React, { useMemo, useRef, useState, useCallback } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from 'react'
 import { Search } from 'lucide-react'
 import '../../../../../src/components/chat/everyday-chat.css'
 import { useMessages } from '../../hooks/useMessages'
@@ -71,75 +71,49 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const rootRef = useRef<HTMLDivElement>(null)
   const [searchVisible, setSearchVisible] = useState(false)
   const searchRef = useRef<HTMLDivElement>(null)
-  const touchGestureRef = useRef<{ id: number; x: number; y: number; vertical: boolean; travel: number } | null>(null)
-  const wheelGestureRef = useRef({ travel: 0, lastAt: 0 })
-
-  const isMessageScrollTarget = (target: EventTarget) => {
-    if (!(target instanceof Element)) return false
-    const scroll = target.closest('[data-testid="message-scroll"]')
-    if (!scroll) return false
-    for (let child: Element | null = target; child && child !== scroll; child = child.parentElement) {
-      const style = window.getComputedStyle(child)
-      if (/(auto|scroll|overlay)/.test(style.overflowY || style.overflow) && child.scrollHeight > child.clientHeight) return false
-    }
-    return true
-  }
-
-  const advanceSearchGesture = useCallback((previous: number, deltaY: number) => {
-    if (!deltaY) return previous
-    const travel = previous * deltaY < 0 ? deltaY : previous + deltaY
-    if (travel >= 16) {
-      setSearchVisible(true)
-      return 0
-    }
-    if (travel <= -24) {
-      if (!searchRef.current?.contains(document.activeElement) && !searchRef.current?.querySelector('input')?.value.trim()) setSearchVisible(false)
-      return 0
-    }
-    return travel
-  }, [])
+  const searchEntryRef = useRef<HTMLButtonElement>(null)
 
   const showSearchEntry = !isDesktop && !searchVisible
+  const searchOverlayOpen = !isDesktop && searchVisible
 
-  const endTouchGesture = () => { touchGestureRef.current = null }
+  // Opening and closing move focus in the same commit that shows or hides the
+  // card, never on a later frame, so focus the member has since moved stays put.
+  const searchFocusRef = useRef<'input' | 'entry' | null>(null)
+  useLayoutEffect(() => {
+    const target = searchFocusRef.current
+    searchFocusRef.current = null
+    if (target === 'input' && searchVisible) searchRef.current?.querySelector('input')?.focus()
+    else if (target === 'entry' && !searchVisible) searchEntryRef.current?.focus()
+  }, [searchVisible])
 
-  // Visibility follows finger/wheel intent, never scrollTop: Safari elastic
-  // rebound, inertial settling, and restored message anchors all emit scroll.
-  const handleTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
-    wheelGestureRef.current.travel = 0
-    const touch = event.touches[0]
-    touchGestureRef.current = event.touches.length === 1 && touch && isMessageScrollTarget(event.target)
-      ? { id: touch.identifier, x: touch.clientX, y: touch.clientY, vertical: false, travel: 0 }
-      : null
-  }
+  const closeSearch = useCallback((returnFocus: boolean) => {
+    searchFocusRef.current = returnFocus ? 'entry' : null
+    setSearchVisible(false)
+  }, [])
 
-  const handleTouchMove = (event: React.TouchEvent<HTMLDivElement>) => {
-    const gesture = touchGestureRef.current
-    if (!gesture) return
-    const touch = Array.from(event.touches).find(item => item.identifier === gesture.id)
-    if (event.touches.length !== 1 || !touch) { endTouchGesture(); return }
-    const deltaX = touch.clientX - gesture.x
-    const deltaY = touch.clientY - gesture.y
-    if (!gesture.vertical) {
-      if (Math.max(Math.abs(deltaX), Math.abs(deltaY)) < 8) return
-      // Horizontal message/radial gestures and pinch zoom do not open search.
-      if (Math.abs(deltaX) > Math.abs(deltaY)) { endTouchGesture(); return }
-      gesture.vertical = true
+  // Search opens only from its own control, never from scrolling. While it is
+  // open, touching the room puts it away without taking that touch, and Escape
+  // from inside it returns focus to the control that opened it.
+  useEffect(() => {
+    if (!searchOverlayOpen) return
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target
+      if (!(target instanceof Element)) return
+      // Pinned messages open from the card into their own dialog.
+      if (searchRef.current?.contains(target) || target.closest('[role="dialog"]')) return
+      closeSearch(false)
     }
-    gesture.x = touch.clientX
-    gesture.y = touch.clientY
-    gesture.travel = advanceSearchGesture(gesture.travel, deltaY)
-  }
-
-  const handleWheel = (event: React.WheelEvent<HTMLDivElement>) => {
-    if (event.ctrlKey || !isMessageScrollTarget(event.target) || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
-    const now = performance.now()
-    const gesture = wheelGestureRef.current
-    if (now - gesture.lastAt > 180) gesture.travel = 0
-    gesture.lastAt = now
-    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? event.currentTarget.clientHeight : 1
-    gesture.travel = advanceSearchGesture(gesture.travel, -event.deltaY * unit)
-  }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !searchRef.current?.contains(document.activeElement)) return
+      closeSearch(true)
+    }
+    document.addEventListener('pointerdown', handlePointerDown, true)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown, true)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [closeSearch, searchOverlayOpen])
 
   // Reply stays in the room: it sets the composer's reply target, exactly as
   // DMs do. The one real composer is focused inside the tap so the phone
@@ -174,19 +148,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
   }
 
   return (
-    <div ref={rootRef} data-streamlined-chat="true" className="theme-app-surface relative flex h-full min-h-0 flex-col text-sm"
-      onWheelCapture={handleWheel}
-      onTouchStartCapture={handleTouchStart}
-      onTouchMoveCapture={handleTouchMove}
-      onTouchEndCapture={endTouchGesture}
-      onTouchCancelCapture={endTouchGesture}
-    >
+    <div ref={rootRef} data-streamlined-chat="true" className="theme-app-surface relative flex h-full min-h-0 flex-col text-sm">
       <h1 className="sr-only">Group chat</h1>
-      {/* Reserve the icon's touch area so it never covers message content. */}
-      <div className={isDesktop ? 'contents' : 'everyday-search-slot'}>
-      <button type="button" className={showSearchEntry ? 'everyday-search-entry' : 'sr-only focus:not-sr-only focus:min-h-11'} data-search-entry={showSearchEntry ? 'visible' : undefined} onClick={() => {
+      {/* Floats over the corner of the room; no row is reserved for it. */}
+      <button ref={searchEntryRef} type="button" className={showSearchEntry ? 'everyday-search-entry' : 'sr-only focus:not-sr-only focus:min-h-11'} data-search-entry={showSearchEntry ? 'visible' : undefined} onClick={() => {
+        if (searchVisible) {
+          searchRef.current?.querySelector('input')?.focus()
+          return
+        }
+        searchFocusRef.current = 'input'
         setSearchVisible(true)
-        window.requestAnimationFrame(() => searchRef.current?.querySelector('input')?.focus())
       }}>
         {showSearchEntry ? (
           <>
@@ -195,9 +166,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
           </>
         ) : 'Search group chat'}
       </button>
-      </div>
-      <div ref={searchRef} data-streamlined-chat-search="true" hidden={!isDesktop && !searchVisible} className={isDesktop ? 'shrink-0' : 'absolute inset-x-0 top-0 z-20'}>
-        <GeneralChatRoomTools onSearch={onSearch} />
+      <div ref={searchRef} data-streamlined-chat-search="true" hidden={!isDesktop && !searchVisible} className={isDesktop ? 'shrink-0' : 'everyday-search-layer absolute inset-x-0 top-0 z-20'}>
+        <GeneralChatRoomTools onSearch={onSearch} onClose={isDesktop ? undefined : () => closeSearch(true)} />
       </div>
 
       {/* Messages, with replies inline */}

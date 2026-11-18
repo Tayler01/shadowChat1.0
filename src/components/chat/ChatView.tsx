@@ -149,11 +149,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
   return (
     <div className="theme-app-surface relative flex h-full min-h-0 flex-col text-sm">
       {!isDesktop && !activeThreadId && (
-        <div className="everyday-search-slot">
-        <button type="button" className="everyday-search-entry" aria-label="Search messages" onClick={() => onViewChange('discover')}>
-          <span className="everyday-search-entry__dot"><Search className="h-4 w-4" aria-hidden="true" /></span>
-        </button>
-        </div>
+        <>
+          <div className="everyday-search-slot" aria-hidden="true" />
+          {/* Floats over the corner of the room; no row is reserved for it. */}
+          <button type="button" className="everyday-search-entry" aria-label="Search messages" onClick={() => onViewChange('discover')}>
+            <span className="everyday-search-entry__dot"><Search className="h-4 w-4" aria-hidden="true" /></span>
+          </button>
+        </>
       )}
       <MobileAppHeader
         currentView={currentView}

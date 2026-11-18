@@ -8,11 +8,16 @@ const React = require('react');
 const { createRoot } = require('react-dom/client');
 const { JSDOM } = require('jsdom');
 
+// The launch handoff's removal timer is held here so the test decides when a fade has ended.
+const handoffTimers = [];
+const flushHandoff = () => { for (const run of handoffTimers.splice(0)) run?.(); };
+let reducedMotion = true;
 function load(file, imports) {
   const module = { exports: {} };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
   }).outputText, { module, exports: module.exports, URL, atob,
+    setTimeout: run => handoffTimers.push(run), clearTimeout: id => { handoffTimers[id - 1] = undefined; },
     require: name => { assert.ok(Object.hasOwn(imports, name), name); return imports[name]; },
   });
   return module.exports;
@@ -57,6 +62,10 @@ test('real React StrictMode mounts, retries startup and remounts a selected comm
         React.createElement('button', { onClick: () => onSelect('demo') }, 'Demo community'), error) },
       '../lib/nativeLaunch': load('src/lib/nativeLaunch.ts', {}),
       '../components/NativeLaunchLoader': load('src/components/NativeLaunchLoader.tsx',{
+        react: React,
+        'react-native-reanimated': { __esModule: true, default: { View: primitive('div') }, useSharedValue: value => ({ value }), useAnimatedStyle: style => style(),
+          withTiming: value => value, cancelAnimation: () => {}, Easing: { out: curve => curve, quad: value => value },
+          ReduceMotion: { System: 'system' }, useReducedMotion: () => reducedMotion },
         'react/jsx-runtime':require('react/jsx-runtime'),
         'react-native':{View:primitive('div'),ScrollView:primitive('div'),Text:primitive('span'),Image:()=>React.createElement('img',{alt:'Shado brand mark'}),StyleSheet:{create:value=>value},useWindowDimensions:()=>({width:390,height:844,fontScale:1})},
         'react-native-safe-area-context':{useSafeAreaInsets:()=>({top:59,bottom:34,left:0,right:0})},
@@ -119,7 +128,24 @@ test('real React StrictMode mounts, retries startup and remounts a selected comm
     assert.ok(document.querySelector('img'), 'a real boundary remount waits for page readiness');
     await React.act(async () => { currentBinding.reportLaunch(1, 'Ready'); });
     assert.equal(document.querySelector('img'), null);
+    // With motion allowed, the same loader stays mounted while it fades over the ready page, then is removed once.
+    reducedMotion = false;
+    await React.act(async () => { currentBinding.restartLaunch(); });
+    const fadingMark = document.querySelector('img');
+    assert.ok(fadingMark);
+    await React.act(async () => { currentBinding.reportLaunch(1, 'Ready'); });
+    assert.equal(document.querySelector('img'), fadingMark, 'readiness starts a fade instead of remounting or cutting');
+    assert.equal(document.querySelector('output').textContent, 'demo', 'the ready page is already mounted beneath the fade');
+    await React.act(async () => { flushHandoff(); });
+    assert.equal(document.querySelector('img'), null);
+    await React.act(async () => { currentBinding.reportLaunch(.8, 'Restoring your community'); flushHandoff(); });
+    assert.equal(document.querySelector('img'), null, 'a finished launch never fades twice');
+    // A failed load is never faded: the actionable error beneath shows at once.
+    await React.act(async () => { currentBinding.restartLaunch(); });
+    await React.act(async () => { currentBinding.reportLaunch(1, 'Connection interrupted'); });
+    assert.equal(document.querySelector('img'), null);
   } finally {
+    reducedMotion = true; handoffTimers.length = 0;
     await React.act(async () => { root.unmount(); });
     global.window = previousWindow; global.document = previousDocument;
     global.IS_REACT_ACT_ENVIRONMENT = previousAct; dom.window.close();

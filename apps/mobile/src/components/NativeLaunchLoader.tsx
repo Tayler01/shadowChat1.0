@@ -1,4 +1,8 @@
+import { useEffect, type ReactNode } from 'react';
 import { Image, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import Animated, {
+  cancelAnimation, Easing, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NativeLoadingAura } from './NativeLoadingAura';
 import { NativeLoadingFill } from './NativeLoadingFill';
@@ -69,7 +73,42 @@ export function NativeLaunchLoader({ stage, progress }: { stage: string; progres
   );
 }
 
+const HANDOFF_MS = 180;
+
+// Wraps the launch cover. Once the page beneath has reported it is ready, the
+// cover stops taking touches and leaves the accessibility tree at once, then
+// fades. The fade is presentation only: readiness is never held for it, and
+// reduced motion skips it. The cover keeps its place in the tree while it
+// leaves, so the lockup does not remount or move.
+export function NativeLaunchHandoff({ leaving, onLeft, children }: { leaving: boolean; onLeft: () => void; children: ReactNode }) {
+  const reduceMotion = useReducedMotion();
+  const opacity = useSharedValue(1);
+  useEffect(() => {
+    if (!leaving) return;
+    if (reduceMotion) {
+      onLeft();
+      return;
+    }
+    opacity.value = withTiming(0, { duration: HANDOFF_MS, easing: Easing.out(Easing.quad), reduceMotion: ReduceMotion.System });
+    // Removal only tidies up a cover that is already invisible and inert.
+    const removal = setTimeout(onLeft, HANDOFF_MS + 60);
+    return () => { clearTimeout(removal); cancelAnimation(opacity); opacity.value = 1; };
+  }, [leaving, onLeft, opacity, reduceMotion]);
+  const style = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  return (
+    <Animated.View
+      pointerEvents={leaving ? 'none' : 'auto'}
+      accessibilityElementsHidden={leaving}
+      importantForAccessibility={leaving ? 'no-hide-descendants' : 'auto'}
+      style={[styles.handoff, style]}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
 const styles = StyleSheet.create({
+  handoff: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 },
   panel: { flex: 1, alignSelf: 'stretch', backgroundColor: '#0d0f10' },
   content: { flexGrow: 1, alignItems: 'center', justifyContent: 'center' },
   lockup: { width: '100%', maxWidth: 360, alignItems: 'center' },

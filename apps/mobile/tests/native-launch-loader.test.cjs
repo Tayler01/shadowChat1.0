@@ -8,6 +8,9 @@ const ts = require('typescript');
 const source = fs.readFileSync(path.join(__dirname, '../src/components/NativeLaunchLoader.tsx'), 'utf8');
 const moduleStub = { exports: {} };
 const imports = {
+  react: require('react'),
+  // Only the handoff wrapper animates; the lockup below is called directly.
+  'react-native-reanimated': { __esModule: true, default: { View: 'Animated.View' } },
   'react/jsx-runtime': require('react/jsx-runtime'),
   './NativeLoadingFill': { NativeLoadingFill: 'NativeLoadingFill' },
   './NativeLoadingAura': { NativeLoadingAura: 'NativeLoadingAura' },

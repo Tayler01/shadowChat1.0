@@ -1,3 +1,26 @@
+## November 18: Group 6 final polish, private Build41 preparation
+
+Fable owns all application/design changes; root owns verification and release.
+On the final UI source, 26 search, 26 Pin/form and 24 loading browser cases pass
+across WebKit/Chromium, 320/390/430px phones, 1440px desktop, large/high-contrast
+controls, light theme and reduced motion. Stored full motion with OS reduction
+now computes a real 180ms handoff. Streamlined bootstrap/React mark geometry
+matches in the sampled phone cases. These are emulated browser results, not
+physical iPhone/native animation or keyboard proof.
+
+Focused web regressions pass 219 tests plus six startup checks. Four image
+cases measure 480px derived feed/reply media and intentional original viewing.
+Routed fixture cache timings are not live-cache evidence. Earlier failed helper
+receipts remain intact: paged full-web navigation, blob-response classification,
+and artificial hard-reload cross-origin teardown required bounded corrections;
+normal in-app Pin/creation navigation passes without suppressing app errors.
+
+Private alias health/auth/media, real demo two-account reload/notifications,
+exact test/session cleanup and native/security/build checks remain release
+gates. TestFlight41 is not yet uploaded at this checkpoint. Phone review steps
+are `output/ui-rebuild/group6/PHONE-CHECKLIST.md`. Settings is unchanged;
+older-history B35-03 and broader route-focus continuity remain follow-ups.
+
 ## November 17: Group 5 delivered in TestFlight 40
 
 Apple readback at 2026-11-18T02:50:03.990Z confirms ShadoChat 1.0.1 (40),

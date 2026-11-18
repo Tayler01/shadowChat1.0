@@ -9,8 +9,6 @@
 .sp-on-media,
 .sp-heart,
 .sp-heart-stat,
-.sp-heart-liked-badge,
-.sp-collection-mark,
 .sp-video-chip,
 .sp-theater,
 .sp-media-controls {
@@ -22,6 +20,10 @@
   --sp-media-gold: #f5cf74;
   --sp-media-gold-surface: rgb(38, 30, 12);
   --sp-media-gold-border: rgba(245, 207, 116, 0.62);
+  /* Hearts are rose, not gold: gold stays with badges and the app's identity. */
+  --sp-heart: #ff5d8f;
+  /* Keeps bare text and icons readable over light and dark photos alike. */
+  --sp-media-legible: 0 0 2px rgba(0, 0, 0, 0.95), 0 1px 3px rgba(0, 0, 0, 0.8), 0 0 10px rgba(0, 0, 0, 0.5);
 }
 
 /* 44px touch targets, 48px when Comfort "Large controls" is on. */
@@ -36,13 +38,15 @@
   color: var(--sp-media-text);
 }
 
-/* ---- Heart: outline when not hearted, filled gold when hearted. ---- */
+/* ---- Heart: a bare outline when not hearted, a filled rose heart when
+   hearted, with its count beside it. No circle, chip or band: the touch
+   target is there but invisible. The count stays neutral so it always reads. */
 .sp-heart {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.375rem;
+  gap: 0.3125rem;
   overflow: visible;
   border-radius: 999px;
   color: var(--sp-media-text);
@@ -50,15 +54,12 @@
   font-weight: 600;
   line-height: 1;
   font-variant-numeric: tabular-nums;
-  transition:
-    background-color var(--dur-fast) var(--ease-premium),
-    border-color var(--dur-fast) var(--ease-premium),
-    color var(--dur-fast) var(--ease-premium);
+  transition: color var(--dur-fast) var(--ease-premium);
 }
 
 .sp-heart:focus-visible {
-  outline: 2px solid var(--sp-media-gold);
-  outline-offset: 2px;
+  outline: 2px solid var(--theme-accent);
+  outline-offset: -2px;
 }
 
 .sp-heart__icon {
@@ -66,30 +67,37 @@
   height: 1.125rem;
   width: 1.125rem;
   fill: none;
-}
-
-.sp-heart[data-hearted='true'],
-.sp-heart-stat[data-hearted='true'] {
-  color: var(--sp-media-gold);
+  transition:
+    color var(--dur-fast) var(--ease-premium),
+    fill var(--dur-fast) var(--ease-premium);
 }
 
 .sp-heart[data-hearted='true'] .sp-heart__icon,
 .sp-heart-stat[data-hearted='true'] .sp-heart__icon {
+  color: var(--sp-heart);
   fill: currentColor;
 }
 
 .sp-heart--chip {
   min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
   min-width: max(2.75rem, var(--comfort-control-min-size, 0px));
-  padding: 0 0.75rem;
-  border: 1px solid var(--sp-media-border);
-  background: var(--sp-media-surface);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.32);
+  padding: 0 0.375rem;
+  text-shadow: var(--sp-media-legible);
 }
 
-.sp-heart--chip[data-hearted='true'] {
-  border-color: var(--sp-media-gold-border);
-  background: var(--sp-media-gold-surface);
+.sp-heart--chip .sp-heart__icon {
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.8));
+}
+
+/* On a page surface the heart follows the theme's text instead of a photo. */
+.sp-heart--page {
+  --sp-heart: #f0437b;
+  color: var(--text-secondary);
+  text-shadow: none;
+}
+
+.sp-heart--page .sp-heart__icon {
+  filter: none;
 }
 
 .sp-heart--action {
@@ -107,41 +115,40 @@
 }
 
 .sp-heart--action[data-hearted='true'] {
-  background: var(--sp-media-gold-surface);
-  color: var(--sp-media-gold);
-}
-
-html[data-comfort-contrast='high'] .sp-heart--chip[data-hearted='true'],
-html[data-comfort-contrast='high'] .sp-heart--action[data-hearted='true'] {
-  outline: 1px solid var(--sp-media-gold);
+  color: var(--sp-media-text);
 }
 
 .sp-heart__burst {
   pointer-events: none;
   position: absolute;
   inset: 50% auto auto 50%;
-  height: 2.5rem;
-  width: 2.5rem;
-  border: 1px solid var(--sp-media-gold);
+  height: 1.75rem;
+  width: 1.75rem;
+  border: 1px solid var(--sp-heart);
   border-radius: 999px;
   opacity: 0;
   transform: translate(-50%, -50%) scale(0.4);
-  animation: sp-heart-ring 520ms var(--ease-premium) both;
+  animation: sp-heart-ring 420ms var(--ease-premium) both;
 }
 
 @keyframes sp-heart-ring {
   0% {
-    opacity: 0.85;
+    opacity: 0.6;
     transform: translate(-50%, -50%) scale(0.4);
   }
   100% {
     opacity: 0;
-    transform: translate(-50%, -50%) scale(1.5);
+    transform: translate(-50%, -50%) scale(1.35);
   }
 }
 
 html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .sp-heart__burst {
   display: none;
+}
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .sp-heart,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .sp-heart__icon {
+  transition: none;
 }
 
 .sp-heart-stat {
@@ -151,10 +158,10 @@ html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .sp-heart
   gap: 0.25rem;
   min-height: 2.75rem;
   padding: 0 0.5rem;
-  border-radius: 999px;
   color: var(--sp-media-text);
   font-size: 0.75rem;
   font-weight: 600;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 
@@ -163,32 +170,33 @@ html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .sp-heart
   width: 0.9375rem;
 }
 
-/* Passive "you hearted this" marker on a tile. Bottom-right keeps it clear of
-   the unread badges (top-right) and the details toggle (top-left). */
-.sp-heart-liked-badge {
+/* Heart total directly on a tile's image: no surface, just legible marks. */
+.sp-heart-stat--tile {
   pointer-events: none;
   position: absolute;
   right: 0.5rem;
-  bottom: 0.5rem;
+  bottom: 0.4375rem;
   z-index: 15;
-  display: inline-flex;
-  height: 1.75rem;
-  width: 1.75rem;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--sp-media-gold-border);
+  min-height: 1.25rem;
+  padding: 0;
+  text-shadow: var(--sp-media-legible);
+}
+
+.sp-heart-stat--tile .sp-heart__icon {
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.85));
+}
+
+/* High contrast trades the bare marks for a solid surface behind them. */
+html[data-comfort-contrast='high'] .sp-heart-stat--tile {
+  min-height: 1.5rem;
+  padding: 0 0.4375rem;
+  border: 1px solid var(--sp-media-border);
   border-radius: 999px;
-  background: var(--sp-media-gold-surface);
-  color: var(--sp-media-gold);
+  background: var(--sp-media-surface);
+  text-shadow: none;
 }
 
-.sp-heart-liked-badge svg {
-  height: 0.9375rem;
-  width: 0.9375rem;
-  fill: currentColor;
-}
-
-/* ---- Tile action feedback: gold instead of the legacy pink wash. ---- */
+/* ---- Tile action feedback: a soft rose heart, without a band across the tile. ---- */
 .shadow-pin-action-card.shadow-pin-action-card--active {
   box-shadow:
     0 24px 58px rgba(0, 0, 0, 0.36),
@@ -197,30 +205,23 @@ html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .sp-heart
 }
 
 .shadow-pin-action-card .shadow-pin-action-feedback--heart {
-  background:
-    radial-gradient(circle at 50% 54%, rgba(245, 207, 116, 0.3), transparent 58%),
-    rgba(245, 207, 116, 0.08);
+  background: radial-gradient(circle at 50% 54%, rgba(255, 93, 143, 0.16), transparent 52%);
 }
 
 .shadow-pin-action-card .shadow-pin-action-feedback--heart .shadow-pin-action-wash {
-  background:
-    radial-gradient(ellipse at 48% 92%, rgba(245, 207, 116, 0.56), transparent 44%),
-    linear-gradient(0deg, rgba(245, 207, 116, 0.4), rgba(255, 255, 255, 0.1) 62%, transparent 78%);
+  background: radial-gradient(ellipse at 50% 60%, rgba(255, 93, 143, 0.18), transparent 46%);
 }
 
-.shadow-pin-action-card .shadow-pin-action-feedback--heart .shadow-pin-action-wash::before {
-  background: linear-gradient(90deg, transparent, rgba(245, 207, 116, 0.7), rgba(255, 255, 255, 0.4), transparent);
-}
-
+.shadow-pin-action-card .shadow-pin-action-feedback--heart .shadow-pin-action-wash::before,
 .shadow-pin-action-card .shadow-pin-action-feedback--heart .shadow-pin-action-wash::after {
-  background: linear-gradient(90deg, transparent, rgba(245, 207, 116, 0.86), rgba(255, 255, 255, 0.5), transparent);
-  box-shadow: 0 0 18px rgba(245, 207, 116, 0.36);
+  background: none;
+  box-shadow: none;
 }
 
 .shadow-pin-action-card .shadow-pin-action-heart-core,
 .shadow-pin-action-card .shadow-pin-action-heart-particle {
-  color: #f5cf74;
-  filter: drop-shadow(0 0 10px rgba(245, 207, 116, 0.55));
+  color: #ff5d8f;
+  filter: drop-shadow(0 0 8px rgba(255, 93, 143, 0.45));
 }
 
 .shadow-pin-action-card .shadow-pin-action-heart-core svg {
@@ -237,13 +238,126 @@ html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .sp-heart
   fill: currentColor;
 }
 
+/* ---- Home bar: feed tabs on the left, search and the two ways to add on the
+   right, in one row with no surface of its own. It wraps instead of clipping
+   at very narrow widths or large text. ---- */
+.sp-home-bar {
+  position: relative;
+  z-index: 40;
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 0.25rem;
+  padding: calc(env(safe-area-inset-top, 0px) + 0.125rem) 0.5rem 0;
+}
+
+@media (min-width: 768px) {
+  /* The desktop header above already clears the safe area. */
+  .sp-home-bar {
+    padding: 0.25rem 1rem 0;
+  }
+}
+
+.sp-home-bar__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.125rem;
+  margin-left: auto;
+}
+
+.sp-home-bar__icon,
+.sp-home-bar__add,
+.sp-home-filter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  border-radius: 999px;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.sp-home-bar__icon {
+  min-width: max(2.75rem, var(--comfort-control-min-size, 0px));
+}
+
+.sp-home-bar__add {
+  position: relative;
+  isolation: isolate;
+  gap: 0.1875rem;
+  padding: 0 0.5rem;
+  white-space: nowrap;
+}
+
+/* The primary add reads as a pill; its touch target is the full row height. */
+.sp-home-bar__add--primary {
+  margin-left: 0.125rem;
+  padding: 0 0.625rem;
+  color: var(--theme-accent-readable);
+}
+
+.sp-home-bar__add--primary::before {
+  position: absolute;
+  inset: 0.375rem 0;
+  z-index: -1;
+  border: 1px solid var(--theme-accent-border-soft, var(--border-glow));
+  border-radius: 999px;
+  background: var(--theme-accent-soft);
+  content: '';
+}
+
+.sp-home-filter {
+  justify-content: flex-start;
+  gap: 0.375rem;
+  max-width: 100%;
+  padding: 0 0.25rem;
+  color: var(--text-primary);
+  font-size: 0.875rem;
+}
+
+.sp-home-bar__icon:focus-visible,
+.sp-home-bar__add:focus-visible,
+.sp-home-filter:focus-visible {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sp-home-bar__icon:hover,
+  .sp-home-bar__add:hover {
+    color: var(--text-primary);
+  }
+}
+
+html[data-comfort-contrast='high'] .sp-home-bar__add--primary::before {
+  border-color: var(--text-primary);
+}
+
 /* ---- Collections: two sheet edges above the card say "more than one". ---- */
 .sp-collection-card {
   background: var(--theme-shell);
   box-shadow:
-    0 -0.5rem 0 -0.25rem rgba(var(--theme-accent-strong-rgb), 0.34),
-    0 -0.95rem 0 -0.5rem rgba(var(--theme-accent-strong-rgb), 0.18),
+    0 -0.5rem 0 -0.25rem var(--border-strong),
+    0 -0.95rem 0 -0.5rem var(--border-panel),
     var(--shadow-panel);
+}
+
+/* Title, heart and Pin total sit under the cover as plain text. */
+.sp-collection-card__meta {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The heart keeps its 44px target without making the caption taller. */
+.sp-collection-card__heart {
+  flex: none;
+  margin: -0.75rem -0.5rem -0.75rem 0;
 }
 
 .sp-collection-card__title,
@@ -255,7 +369,6 @@ html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .sp-heart
   -webkit-line-clamp: 2;
 }
 
-.sp-collection-mark,
 .sp-video-chip {
   pointer-events: none;
   position: absolute;
@@ -276,19 +389,12 @@ html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .sp-heart
   font-variant-numeric: tabular-nums;
 }
 
-.sp-collection-mark {
-  left: 0.5rem;
-  top: 0.5rem;
-  color: var(--sp-media-gold);
-}
-
 .sp-video-chip {
   left: 0.5rem;
   bottom: 0.5rem;
 }
 
-.sp-video-chip svg,
-.sp-collection-mark svg {
+.sp-video-chip svg {
   flex: none;
   height: 0.8125rem;
   width: 0.8125rem;

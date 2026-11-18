@@ -91,14 +91,16 @@ const drag = (target: HTMLElement, startY: number, endY: number) => {
   fireEvent.touchEnd(target, { touches: [] })
 }
 
-test('phone chat starts without a header and reveals existing search on an intentional upward scroll gesture, preserving pins', () => {
+const openSearch = () => fireEvent.click(screen.getByRole('button', { name: 'Search group chat' }))
+
+test('phone chat starts without a header; its floating entry opens the existing search, full search and pins', async () => {
   const onSearch = jest.fn()
   const { container } = render(<ChatView currentView="chat" onViewChange={jest.fn()} onSearch={onSearch} />)
   expect(container.querySelector('header')).toBeNull()
   expect(screen.queryByRole('search')).not.toBeInTheDocument()
-  const scroll = screen.getByTestId('message-scroll')
-  drag(scroll, 100, 128)
+  openSearch()
   expect(screen.getByRole('search', { name: 'Group chat search' })).toBeVisible()
+  await waitFor(() => expect(screen.getByRole('searchbox')).toHaveFocus())
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'harbor' } })
   fireEvent.click(screen.getByRole('button', { name: 'Search messages' }))
   expect(onSearch).toHaveBeenLastCalledWith('harbor', 'messages')
@@ -108,103 +110,133 @@ test('phone chat starts without a header and reveals existing search on an inten
   fireEvent.click(screen.getByRole('button', { name: 'React to saved message' }))
   expect(mockTogglePin).toHaveBeenCalledWith('pin-1')
   expect(mockToggleReaction).toHaveBeenCalledWith('pin-1', 'heart')
-  drag(scroll, 128, 96)
-  expect(screen.getByRole('search')).toBeVisible()
-  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } })
-  drag(scroll, 128, 96)
-  expect(screen.queryByRole('search')).not.toBeInTheDocument()
-})
-
-test('downward finger gesture reveals search even when all messages fit on screen and keeps focused search visible', () => {
-  render(<ChatView currentView="chat" onViewChange={jest.fn()} onSearch={jest.fn()} />)
-  const scroll = screen.getByTestId('message-scroll')
-  drag(scroll, 100, 125)
-  expect(screen.getByRole('search')).toBeVisible()
-  screen.getByRole('searchbox').focus()
-  drag(scroll, 125, 80)
+  // Using the card never dismisses it.
   expect(screen.getByRole('search')).toBeVisible()
 })
 
-test('iPhone bounce, inertia at rest, and programmatic anchor restoration cannot reveal hidden search', () => {
+test('scrolling, dragging, wheeling and overscroll in the room never open search', () => {
   render(<ChatView currentView="chat" onViewChange={jest.fn()} onSearch={jest.fn()} />)
   const scroll = screen.getByTestId('message-scroll')
-  drag(scroll, 100, 130)
-  drag(scroll, 130, 90)
-  expect(screen.queryByRole('search')).not.toBeInTheDocument()
+  const nested = screen.getByTestId('nested-message-scroll')
+  drag(scroll, 100, 150)
+  drag(scroll, 150, 80)
+  drag(nested, 100, 150)
+  fireEvent.touchStart(scroll, { touches: [touch(100)] })
+  fireEvent.touchMove(scroll, { touches: [touch(150), touch(160, 0, 2)] })
+  fireEvent.touchCancel(scroll)
+  fireEvent.wheel(scroll, { deltaY: -60 })
+  fireEvent.wheel(scroll, { deltaY: 60 })
+  fireEvent.wheel(nested, { deltaY: -50 })
   // Includes bottom rebound, top overscroll, and a restored older-message anchor.
   for (const scrollTop of [220, 250, 230, 220, 0, -30, 0, 400, 180, 160]) {
     fireEvent.scroll(scroll, { target: { scrollTop } })
   }
-  fireEvent.touchMove(scroll, { touches: [touch(150)] })
   expect(screen.queryByRole('search')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Search group chat' })).toHaveAttribute('data-search-entry', 'visible')
 })
 
-test('a deliberate reversal within one touch controls visibility without reopening from its original start position', () => {
+test('Close puts search away and returns focus to the entry that opened it', async () => {
   render(<ChatView currentView="chat" onViewChange={jest.fn()} onSearch={jest.fn()} />)
-  const scroll = screen.getByTestId('message-scroll')
-  fireEvent.touchStart(scroll, { touches: [touch(100)] })
-  fireEvent.touchMove(scroll, { touches: [touch(150)] })
-  expect(screen.getByRole('search')).toBeVisible()
-  fireEvent.touchMove(scroll, { touches: [touch(138)] })
-  expect(screen.getByRole('search')).toBeVisible()
-  fireEvent.touchMove(scroll, { touches: [touch(120)] })
+  openSearch()
+  fireEvent.click(screen.getByRole('button', { name: 'Close search' }))
   expect(screen.queryByRole('search')).not.toBeInTheDocument()
-  fireEvent.touchMove(scroll, { touches: [touch(124)] })
-  fireEvent.touchMove(scroll, { touches: [touch(127)] })
-  expect(screen.queryByRole('search')).not.toBeInTheDocument()
-  fireEvent.touchMove(scroll, { touches: [touch(145)] })
-  expect(screen.getByRole('search')).toBeVisible()
+  const entry = screen.getByRole('button', { name: 'Search group chat' })
+  expect(entry).toHaveAttribute('data-search-entry', 'visible')
+  await waitFor(() => expect(entry).toHaveFocus())
 })
 
-test('cancelled, horizontal, and multiple-finger gestures leave search hidden', () => {
+const nextFrame = () => act(async () => { await new Promise(resolve => window.requestAnimationFrame(resolve)) })
+
+test('search moves focus as it opens and closes, and never takes it back on a later frame', async () => {
+  const onSearch = jest.fn()
+  render(<ChatView currentView="chat" onViewChange={jest.fn()} onSearch={onSearch} />)
+  openSearch()
+  // Focus is already in the field, so typing can start at once.
+  expect(screen.getByRole('searchbox')).toHaveFocus()
+
+  // A keyboard member who moves straight to Close keeps that focus, so Enter there closes rather than searches.
+  const close = screen.getByRole('button', { name: 'Close search' })
+  close.focus()
+  await nextFrame()
+  expect(close).toHaveFocus()
+  fireEvent.click(close)
+  expect(onSearch).not.toHaveBeenCalled()
+  expect(screen.queryByRole('search')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Search group chat' })).toHaveFocus()
+
+  // The same holds after closing: focus moved on to the composer is not pulled back to the entry.
+  const composer = screen.getByRole('textbox', { name: 'Message' })
+  composer.focus()
+  await nextFrame()
+  expect(composer).toHaveFocus()
+
+  // Reopening still lands in the field every time.
+  openSearch()
+  expect(screen.getByRole('searchbox')).toHaveFocus()
+})
+
+test('Escape closes search only from inside it and returns focus to the entry', async () => {
   render(<ChatView currentView="chat" onViewChange={jest.fn()} onSearch={jest.fn()} />)
-  const scroll = screen.getByTestId('message-scroll')
-  fireEvent.touchStart(scroll, { touches: [touch(100)] })
-  fireEvent.touchCancel(scroll)
-  fireEvent.touchMove(scroll, { touches: [touch(150)] })
-  fireEvent.touchStart(scroll, { touches: [touch(100)] })
-  fireEvent.touchMove(scroll, { touches: [touch(110, 40)] })
-  fireEvent.touchMove(scroll, { touches: [touch(150, 60)] })
-  fireEvent.touchStart(scroll, { touches: [touch(100)] })
-  fireEvent.touchMove(scroll, { touches: [touch(150), touch(160, 0, 2)] })
-  fireEvent.touchMove(scroll, { touches: [touch(180)] })
-  expect(screen.queryByRole('search')).not.toBeInTheDocument()
-  drag(scroll, 100, 130)
+  openSearch()
+  await waitFor(() => expect(screen.getByRole('searchbox')).toHaveFocus())
+
+  // Escape pressed elsewhere, such as in the composer, belongs to that control.
+  const composer = screen.getByRole('textbox', { name: 'Message' })
+  composer.focus()
+  fireEvent.keyDown(composer, { key: 'Escape' })
   expect(screen.getByRole('search')).toBeVisible()
+
+  const searchbox = screen.getByRole('searchbox')
+  searchbox.focus()
+  fireEvent.keyDown(searchbox, { key: 'Enter' })
+  expect(screen.getByRole('search')).toBeVisible()
+  fireEvent.keyDown(searchbox, { key: 'Escape' })
+  expect(screen.queryByRole('search')).not.toBeInTheDocument()
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Search group chat' })).toHaveFocus())
 })
 
-test('scrolling a nested message attachment leaves the parent chat search hidden', () => {
+test('touching the room puts search away without taking the touch or moving focus; its own dialogs do not', () => {
   render(<ChatView currentView="chat" onViewChange={jest.fn()} onSearch={jest.fn()} />)
-  const nested = screen.getByTestId('nested-message-scroll')
-  Object.defineProperties(nested, { scrollHeight: { value: 500 }, clientHeight: { value: 100 } })
-  drag(nested, 100, 150)
-  fireEvent.wheel(nested, { deltaY: -50 })
-  fireEvent.scroll(nested, { target: { scrollTop: 40 } })
+  openSearch()
+
+  // Pinned messages open from the card into their own dialog.
+  const dialog = document.createElement('div')
+  dialog.setAttribute('role', 'dialog')
+  document.body.appendChild(dialog)
+  try {
+    fireEvent.pointerDown(dialog)
+    fireEvent.pointerDown(screen.getByRole('searchbox'))
+    expect(screen.getByRole('search')).toBeVisible()
+  } finally {
+    dialog.remove()
+  }
+
+  const scroll = screen.getByTestId('message-scroll')
+  // The room still receives the touch that dismissed search.
+  expect(fireEvent.pointerDown(scroll)).toBe(true)
   expect(screen.queryByRole('search')).not.toBeInTheDocument()
-  drag(screen.getByTestId('message-scroll'), 100, 130)
-  expect(screen.getByRole('search')).toBeVisible()
+  const entry = screen.getByRole('button', { name: 'Search group chat' })
+  expect(entry).toHaveAttribute('data-search-entry', 'visible')
+  expect(entry).not.toHaveFocus()
+
+  // The same holds for the composer, which keeps the tap that reaches it.
+  openSearch()
+  fireEvent.pointerDown(screen.getByRole('textbox', { name: 'Message' }))
+  expect(screen.queryByRole('search')).not.toBeInTheDocument()
 })
 
-test('wheel gestures need directional travel, ignore small reversal noise and zoom, and retain explicit accessible/desktop access', () => {
-  const props = { currentView: 'chat' as const, onViewChange: jest.fn(), onSearch: jest.fn() }
-  const { unmount } = render(<ChatView {...props} />)
-  const scroll = screen.getByTestId('message-scroll')
-  fireEvent.wheel(scroll, { deltaY: -3 })
-  fireEvent.wheel(scroll, { deltaY: -4 })
-  expect(screen.queryByRole('search')).not.toBeInTheDocument()
-  fireEvent.wheel(scroll, { deltaY: -20 })
-  expect(screen.getByRole('search')).toBeVisible()
-  fireEvent.wheel(scroll, { deltaY: 30 })
-  fireEvent.wheel(scroll, { deltaY: -3 })
-  fireEvent.wheel(scroll, { deltaY: -40, ctrlKey: true })
-  expect(screen.queryByRole('search')).not.toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: 'Search group chat' }))
-  expect(screen.getByRole('search')).toBeVisible()
-  unmount()
+test('desktop keeps its search row open with no close control, whatever happens in the room', () => {
   mockDesktop = true
-  render(<ChatView {...props} />)
-  expect(screen.getByRole('search')).toBeVisible()
-  drag(screen.getByTestId('message-scroll'), 130, 80)
+  render(<ChatView currentView="chat" onViewChange={jest.fn()} onSearch={jest.fn()} />)
+  expect(screen.getByRole('search', { name: 'Group chat search' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Close search' })).not.toBeInTheDocument()
+  const scroll = screen.getByTestId('message-scroll')
+  fireEvent.pointerDown(scroll)
+  drag(scroll, 130, 80)
+  fireEvent.wheel(scroll, { deltaY: 60 })
+  const searchbox = screen.getByRole('searchbox')
+  searchbox.focus()
+  fireEvent.keyDown(searchbox, { key: 'Escape' })
   expect(screen.getByRole('search')).toBeVisible()
 })
 
@@ -224,8 +256,8 @@ test('phone chat offers a visible search entry that opens the existing search an
   // The pinned-message control inside the revealed tools stays reachable.
   expect(screen.getByRole('button', { name: 'Unpin saved message' })).toBeInTheDocument()
 
-  // Hiding search with the existing gesture brings the entry back.
-  drag(screen.getByTestId('message-scroll'), 128, 96)
+  // Closing search brings the entry back.
+  fireEvent.click(screen.getByRole('button', { name: 'Close search' }))
   expect(screen.queryByRole('search')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Search group chat' })).toHaveAttribute('data-search-entry', 'visible')
 

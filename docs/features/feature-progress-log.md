@@ -1,3 +1,37 @@
+## November 18: Group 6 final polish candidate for TestFlight 41
+
+Fable5.2 completed the final cumulative polish on Build40's descendant, with
+all seven original screenshots and full code access. Settings stays unchanged.
+The floating group-chat search removes the reserved phone header. ShadowPin
+uses quiet outline/rose hearts with visible counts, subdued category totals,
+a compact action bar and related Create Category/New Pin forms with a clear
+device-upload target. The approved Build33 loading design is preserved with
+a Comfort-aware handoff and native first-launch/recovery presentation fixes.
+
+Root review accepted Fable's renders and scoped revisions. Focused web checks
+passed 219 tests plus six startup checks. Final component-browser QA passed
+26 search, 26 Pin/form and 24 loading cases across Chromium/WebKit, phone and
+desktop sizes, large/high-contrast controls, light theme and motion preferences.
+Four image-network cases verified compact feed/quote media and deliberate
+original viewing; routed fixtures do not prove real-network caching or RLS.
+Repeated hard-reload WebKit fixture errors are preserved separately; normal
+in-app navigation passes. Managed demo reload/media proof remains required.
+
+Build41 metadata targets new private member/demo aliases while retaining all
+33-40 changes and native dependency backports. Release checks, real managed
+app QA, signed build, Apple processing and beta assignment remain pending at
+this checkpoint. No TestFlight41 availability or public release is claimed.
+B35-03 older-history smoothness remains queued. Mobile full-page navigation
+still replaces its footer instance; in-room search Close/Escape focus is fixed,
+while broader route-focus continuity remains a separate follow-up. A fresh
+native page with no native launch cover can skip the two-frame web fade;
+physical portrait/landscape/large-text launch review remains required.
+
+Evidence: `output/ui-rebuild/group6/`, including Fable terminal results,
+`APP-FINAL-REVIEW7.md`, actual browser receipts and `PHONE-CHECKLIST.md`.
+The full-web source benefits from shared changes while retaining its deliberate
+extra features; public frontend/App Store/GitHub publication remains held.
+
 ## November 17: Group 5 delivered in TestFlight 40
 
 Apple readback at 2026-11-18T02:50:03.990Z confirms ShadoChat 1.0.1 (40),

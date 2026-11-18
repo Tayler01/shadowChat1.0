@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { StreamlinedLoadingView } from '../src/streamlined/components/StreamlinedLoadingView'
 
-test('account loading has a stable green-track progress element without invented percentages', () => {
+test('account loading has a stable progress element without invented percentages', () => {
   const { rerender, container } = render(<StreamlinedLoadingView fullscreen message="Checking your account" />)
   const bar = screen.getByRole('progressbar', { name: 'Checking your account' })
   expect(bar).not.toHaveAttribute('aria-valuenow')

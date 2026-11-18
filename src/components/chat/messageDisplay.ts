@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ChatMessageType, HypeUserSummary } from '../../lib/supabase'
-import { getSupabaseImageTransformUrl } from '../../lib/storageImageTransforms'
+import { getSupabaseImageTransformUrl, getSupabasePublicObjectUrl } from '../../lib/storageImageTransforms'
 
 // How far outside the viewport a quote thumbnail starts loading, so it is
 // ready before it scrolls in while distant history stays idle.
@@ -87,12 +87,29 @@ export const getChatMediaOrientation = (
 export const getChatMediaAspectClass = (orientation: ChatMediaOrientation) =>
   CHAT_MEDIA_ASPECT_CLASSES[orientation]
 
+// The preview derived at send time is stored beside its original as
+// `<original>.preview.<ext>` and is already feed-sized.
+const DERIVED_CHAT_PREVIEW_PATH = /\.preview\.(?:webp|png|jpg)$/
+
+const isDerivedChatPreview = (url: string) => {
+  try {
+    return DERIVED_CHAT_PREVIEW_PATH.test(new URL(url).pathname)
+  } catch {
+    return false
+  }
+}
+
 export const getImageMessageDisplaySrc = (
   fileUrl?: string | null,
   thumbnailUrl?: string | null
 ) => {
   const sourceUrl = thumbnailUrl || fileUrl
   if (!sourceUrl) return ''
+
+  // A derived preview is served as the stored object: one small cacheable
+  // file, not a second resize of an image that is already this size. Older
+  // and unsupported media have no preview and still go through the transform.
+  if (isDerivedChatPreview(sourceUrl)) return getSupabasePublicObjectUrl(sourceUrl)
 
   return getSupabaseImageTransformUrl(sourceUrl, {
     width: IMAGE_THUMBNAIL_DISPLAY_WIDTH,

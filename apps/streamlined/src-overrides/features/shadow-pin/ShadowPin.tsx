@@ -9,6 +9,8 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 
 import '../../../../../src/features/shadow-pin/shadow-pin-actions.css'
 import '../../../../../src/features/shadow-pin/components/shadow-pin-viewing.css'
+// Create Category shares the Create Pin composer's bar, fields and picker.
+import '../../../../../src/features/shadow-pin/creator/create-pin.css'
 import type {
   CSSProperties,
   FormEvent,
@@ -20,7 +22,7 @@ import type {
 import { createPortal } from 'react-dom'
 import {
   ArrowLeft,
-  ArrowRight,
+  ChevronDown,
   Copy,
   Edit3,
   ExternalLink,
@@ -29,7 +31,7 @@ import {
   FolderPlus,
   Heart,
   Image as ImageIcon,
-  Layers,
+  ImagePlus,
   Link as LinkIcon,
   Loader2,
   Maximize2,
@@ -59,6 +61,7 @@ import { ZoomableImageFrame } from '../../../../../src/components/ui/ZoomableIma
 import { useAuth } from '../../hooks/useAuth'
 import { useAdminAccess } from '../../../../../src/hooks/useAdminAccess'
 import { useComfortPreferences } from '../../../../../src/hooks/useComfortPreferences'
+import { useDialogAccessibility } from '../../../../../src/hooks/useDialogAccessibility'
 import { useAppBadgeState } from '../../../../../src/hooks/useAppBadgeState'
 import { useOptionalMessages } from '../../hooks/MessagesContext'
 import type { ShadowPinBadgeDestination } from '../../../../../src/lib/appBadge'
@@ -86,7 +89,7 @@ import { MEMBER_REPORTING_FEATURE_ENABLED } from '../../config/featureFlags'
 import { markNotificationDestinationRead } from '../../../../../src/features/notifications/notificationApi'
 import { rankShadowPinCategories } from '../../../../../src/features/shadow-pin/categorySearch'
 import { ShadowPinFeedModeTabs } from '../../../../../src/features/shadow-pin/components/ShadowPinFeedModeTabs'
-import { ShadowPinHeartButton, ShadowPinHeartStat, ShadowPinLikedBadge } from '../../../../../src/features/shadow-pin/components/ShadowPinHeartButton'
+import { ShadowPinHeartButton, ShadowPinHeartStat } from '../../../../../src/features/shadow-pin/components/ShadowPinHeartButton'
 import { ShadowPinMediaControls } from '../../../../../src/features/shadow-pin/components/ShadowPinMediaControls'
 import { formatShadowPinMediaTime } from '../../../../../src/features/shadow-pin/mediaTime'
 import { useShadowPinConnectionFeed } from '../../../../../src/features/shadow-pin/hooks/useShadowPinConnectionFeed'
@@ -1212,18 +1215,6 @@ function CategoryCard({
           className="absolute inset-0 z-10 h-full w-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--theme-accent)]"
           aria-label={`Open ${category.title} collection${category.visible_pin_count === undefined ? '' : `, ${category.visible_pin_count} ${category.visible_pin_count === 1 ? 'Pin' : 'Pins'}`}`}
         />
-        <span className="sp-collection-mark" aria-hidden="true">
-          <Layers />
-          {category.visible_pin_count === undefined ? 'Collection' : `${formatCount(category.visible_pin_count)} ${category.visible_pin_count === 1 ? 'Pin' : 'Pins'}`}
-        </span>
-        <span className="absolute bottom-2 right-2 z-20 inline-flex">
-          <ShadowPinHeartButton
-            active={category.viewer_has_hearted}
-            count={category.heart_count}
-            itemLabel={category.title}
-            onToggle={onHeart}
-          />
-        </span>
         <PrivateMediaImage
           src={getCategoryImageUrl(category)}
           alt={category.title}
@@ -1247,7 +1238,20 @@ function CategoryCard({
         )}
       </div>
       <div className="px-3 py-2.5">
-        <h3 className="sp-collection-card__title text-sm font-semibold leading-tight text-[var(--text-primary)]">{category.title}</h3>
+        <div className="flex items-start justify-between gap-2">
+          <h3 className="sp-collection-card__title min-w-0 text-sm font-semibold leading-tight text-[var(--text-primary)]">{category.title}</h3>
+          <ShadowPinHeartButton
+            active={category.viewer_has_hearted}
+            count={category.heart_count}
+            itemLabel={category.title}
+            onToggle={onHeart}
+            tone="page"
+            className="sp-collection-card__heart"
+          />
+        </div>
+        <p className="sp-collection-card__meta mt-1">
+          {category.visible_pin_count === undefined ? 'Collection' : `${formatCount(category.visible_pin_count)} ${category.visible_pin_count === 1 ? 'Pin' : 'Pins'}`}
+        </p>
         {category.description && (
           <p className="mt-1 truncate text-xs leading-snug text-[var(--text-secondary)]">
             {category.description}
@@ -1359,6 +1363,40 @@ function CategoryFormModal({
   const [file, setFile] = useState<File | null>(null)
   const [url, setUrl] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [filePreviewUrl, setFilePreviewUrl] = useState('')
+  const dialogRef = useDialogAccessibility<HTMLFormElement>({ open: true, onClose, dismissible: !saving })
+  const linkMode = sourceMode === 'url'
+  const currentCoverUrl = mode === 'edit' && category ? getCategoryImageUrl(category, 'medium') : ''
+
+  // A chosen cover previews from its own object URL, released when it changes.
+  useEffect(() => {
+    if (!file || typeof URL.createObjectURL !== 'function') {
+      setFilePreviewUrl('')
+      return
+    }
+    const objectUrl = URL.createObjectURL(file)
+    setFilePreviewUrl(objectUrl)
+    return () => URL.revokeObjectURL(objectUrl)
+  }, [file])
+
+  const chooseFile = (nextFile: File | null) => {
+    if (!nextFile) return
+    setFile(nextFile)
+    setSourceMode('file')
+    setUrl('')
+  }
+
+  const fileInput = (
+    <input
+      type="file"
+      accept="image/jpeg,image/png,image/webp,image/gif"
+      className="sr-only"
+      onChange={event => {
+        chooseFile(event.target.files?.[0] ?? null)
+        event.target.value = ''
+      }}
+    />
+  )
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -1376,63 +1414,119 @@ function CategoryFormModal({
     }
   }
 
+  // The same bar, picker, fields and footer as Create Pin, sized as a sheet.
   return (
-    <div className="fixed inset-0 z-[96] flex items-end justify-center bg-black/68 p-3 backdrop-blur-sm sm:items-center">
-      <form onSubmit={submit} className="popup-surface max-h-[calc(100dvh-1.5rem)] w-full max-w-xl overflow-y-auto rounded-[var(--radius-lg)] p-4">
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <div>
-            <h2 className="text-xl font-semibold text-[var(--text-primary)]">{mode === 'create' ? 'Create Category' : 'Edit Category'}</h2>
-            <p className="text-sm text-[var(--text-muted)]">{mode === 'create' ? 'Add a public visual category.' : 'Update the title, description, or cover image.'}</p>
-          </div>
-          <button type="button" onClick={onClose} className="rounded-full p-2 text-[var(--text-secondary)]">
-            <X className="h-5 w-5" />
+    <div className="cp-sheet-backdrop">
+      <form
+        ref={dialogRef}
+        onSubmit={submit}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="shadow-pin-category-form-title"
+        className="cp-sheet"
+        data-testid="shadow-pin-category-form"
+      >
+        <header className="cp-bar flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
+          <button type="button" onClick={onClose} disabled={saving} className="cp-touch inline-flex h-12 w-12 items-center justify-center rounded-full text-[var(--text-secondary)]" aria-label="Close">
+            <X className="h-5 w-5" aria-hidden="true" />
           </button>
-        </div>
-        <div className="space-y-4">
-          <Input label="Title" maxLength={60} value={title} onChange={event => setTitle(event.target.value)} required />
-          <label className="block space-y-1">
-            <span className="text-sm font-medium text-[var(--text-secondary)]">Description</span>
+          <div className="min-w-0 flex-1">
+            <p className="text-[0.62rem] font-semibold uppercase tracking-[0.18em] text-[var(--theme-accent-readable)]">ShadowPin</p>
+            <h2 id="shadow-pin-category-form-title" className="truncate text-lg font-semibold">{mode === 'create' ? 'New Category' : 'Edit Category'}</h2>
+          </div>
+        </header>
+        <fieldset disabled={saving} className="cp-sheet__body block min-w-0 space-y-5 border-0">
+          <section aria-label="Cover image">
+            {!linkMode && file && (
+              filePreviewUrl
+                ? <img src={filePreviewUrl} alt="" className="cp-cover-preview" />
+                : <p className="cp-preview__note">{file.name}</p>
+            )}
+            {!linkMode && !file && currentCoverUrl && (
+              <PrivateMediaImage src={currentCoverUrl} alt="" decoding="async" draggable={false} className="cp-cover-preview" />
+            )}
+            {!linkMode && !file && !currentCoverUrl && (
+              <>
+                <label className="cp-picker cp-picker--compact">
+                  <span className="cp-picker__icon" aria-hidden="true"><ImagePlus className="h-6 w-6" /></span>
+                  <span className="cp-picker__title">Add a cover image</span>
+                  <span className="cp-picker__hint">JPEG, PNG, WebP or GIF, up to 15 MB.</span>
+                  <span className="cp-picker__cta"><Upload className="h-4 w-4" aria-hidden="true" /> Choose from device</span>
+                  {fileInput}
+                </label>
+                <div className="mt-1 flex justify-center">
+                  <button type="button" className="cp-link" onClick={() => setSourceMode('url')}><LinkIcon className="h-4 w-4" aria-hidden="true" /> Use a link instead</button>
+                </div>
+              </>
+            )}
+            {!linkMode && (file || currentCoverUrl) && (
+              <>
+                <div className="cp-media-actions">
+                  <label className="cp-chip"><ImagePlus className="h-4 w-4" aria-hidden="true" /> {file ? 'Choose different' : 'Replace cover'}{fileInput}</label>
+                  <button type="button" className="cp-chip" onClick={() => { setSourceMode('url'); setFile(null) }}><LinkIcon className="h-4 w-4" aria-hidden="true" /> Use a link</button>
+                  {file && (
+                    <button type="button" className="cp-chip" onClick={() => setFile(null)}><X className="h-4 w-4" aria-hidden="true" /> {currentCoverUrl ? 'Keep current' : 'Remove'}</button>
+                  )}
+                </div>
+                {!file && <p className="cp-field__help">The current cover stays until you save a new one.</p>}
+              </>
+            )}
+            {linkMode && (
+              <>
+                <label className="cp-field">
+                  <span className="cp-field__label">Link to a cover image</span>
+                  <input
+                    value={url}
+                    onChange={event => setUrl(event.target.value)}
+                    className="obsidian-input cp-input"
+                    placeholder="https://"
+                    inputMode="url"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                  />
+                </label>
+                <div className="cp-media-actions">
+                  <label className="cp-chip"><ImagePlus className="h-4 w-4" aria-hidden="true" /> Choose a file instead{fileInput}</label>
+                  <button type="button" className="cp-chip" onClick={() => { setSourceMode('file'); setUrl('') }}><X className="h-4 w-4" aria-hidden="true" /> {currentCoverUrl ? 'Keep current' : 'Remove link'}</button>
+                </div>
+              </>
+            )}
+          </section>
+          <label className="cp-field">
+            <span className="cp-field__label">Title</span>
+            <input value={title} maxLength={60} onChange={event => setTitle(event.target.value)} className="obsidian-input cp-input" required />
+          </label>
+          <label className="cp-field">
+            <span className="cp-field__label">Description</span>
             <textarea
               value={description}
               maxLength={300}
               onChange={event => setDescription(event.target.value)}
-              className="obsidian-input min-h-24 w-full resize-none rounded-[var(--radius-sm)] px-3.5 py-2.5 text-sm"
+              className="obsidian-input cp-input"
+              placeholder="Optional"
             />
           </label>
-          <SourceInput
-            sourceMode={sourceMode}
-            setSourceMode={setSourceMode}
-            file={file}
-            setFile={setFile}
-            url={url}
-            setUrl={setUrl}
-            allowUrl
-          />
-          {mode === 'edit' && sourceMode === 'file' && !file && (
-            <p className="text-xs text-[var(--text-muted)]">Leave the image empty to keep the current cover.</p>
-          )}
-          {error && <p className="rounded-[var(--radius-sm)] border border-red-400/30 bg-red-500/10 p-3 text-sm text-red-200">{error}</p>}
-          <div className="space-y-3 border-t border-[var(--border-panel)] pt-4">
-            <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
-              <Button type="button" variant="secondary" className="w-full sm:w-auto" onClick={onClose} disabled={saving}>Cancel</Button>
-              <Button type="submit" className="w-full sm:w-auto" loading={saving}>{saving ? 'Processing image...' : mode === 'create' ? 'Create' : 'Save'}</Button>
+          {error && <p className="cp-alert" role="alert">{error}</p>}
+          {onDelete && (
+            <div className="flex justify-end border-t border-[var(--border-panel)] pt-2">
+              <button
+                type="button"
+                onClick={onDelete}
+                disabled={saving}
+                aria-label="Delete ShadowPin category"
+                className="inline-flex min-h-11 items-center justify-center rounded-[var(--radius-sm)] px-2.5 py-1.5 text-xs font-medium text-red-300/65 transition-colors hover:bg-red-500/10 hover:text-red-200 focus:outline-none focus:ring-2 focus:ring-red-300/30 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                Delete category
+              </button>
             </div>
-            {onDelete && (
-              <div className="flex justify-end border-t border-[var(--border-panel)] pt-2">
-                <button
-                  type="button"
-                  onClick={onDelete}
-                  disabled={saving}
-                  aria-label="Delete ShadowPin category"
-                  className="inline-flex min-h-8 items-center justify-center rounded-[var(--radius-sm)] px-2.5 py-1.5 text-xs font-medium text-red-300/65 transition-colors hover:bg-red-500/10 hover:text-red-200 focus:outline-none focus:ring-2 focus:ring-red-300/30 disabled:cursor-not-allowed disabled:opacity-45"
-                >
-                  <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-                  Delete category
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
+          )}
+        </fieldset>
+        <footer className="cp-bar grid shrink-0 grid-cols-2 gap-2 border-t px-3 py-2 sm:flex sm:justify-end">
+          <Button type="button" variant="secondary" className="w-full sm:w-auto" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button type="submit" className="w-full sm:w-auto" loading={saving}>{saving ? 'Processing image...' : mode === 'create' ? 'Create' : 'Save'}</Button>
+        </footer>
       </form>
     </div>
   )
@@ -1581,7 +1675,7 @@ function CategoryDetailsModal({
             </button>
           </div>
           {category.description && <p className="whitespace-pre-line text-sm leading-relaxed text-[var(--text-secondary)]">{category.description}</p>}
-          <ShadowPinHeartButton active={category.viewer_has_hearted} count={category.heart_count} itemLabel={category.title} onToggle={onHeart} />
+          <ShadowPinHeartButton active={category.viewer_has_hearted} count={category.heart_count} itemLabel={category.title} onToggle={onHeart} tone="page" className="-ml-1.5" />
         </div>
       </div>
     </div>
@@ -2650,7 +2744,9 @@ function ImageCard({
             {videoChipLabel && <span>{videoChipLabel}</span>}
           </span>
         )}
-        <ShadowPinLikedBadge active={image.viewer_has_hearted} />
+        {!overlayOpen && !isProcessingMedia(image.processing_status) && image.processing_status !== 'failed' && (
+          <ShadowPinHeartStat placement="tile" count={image.heart_count} active={image.viewer_has_hearted} />
+        )}
         <button
           type="button"
           onClick={event => {
@@ -3893,22 +3989,34 @@ function ShadowPinHome({
         logo
         className="hidden md:flex"
       />
-      <div className="absolute right-3 top-[calc(env(safe-area-inset-top)_+_0.5rem)] z-40 flex items-center gap-1.5 md:right-4 md:top-[calc(env(safe-area-inset-top)_+_3.85rem)]">
-        <button type="button" onClick={() => setCreatorOpen(true)} className="theme-floating-action inline-flex h-11 items-center justify-center gap-1.5 rounded-full px-3" aria-label="Create Pin"><Plus className="h-4 w-4" /><span className="text-xs font-semibold">Pin</span></button>
-        <button type="button" onClick={() => setModal({ type: 'create-category' })} className="theme-floating-action inline-flex h-11 min-w-11 items-center justify-center gap-1.5 rounded-full px-3" aria-label="Create category"><FolderPlus className="h-4 w-4" /><span className="hidden text-xs font-semibold min-[360px]:inline">Category</span></button>
+      {/* One row: where you are on the left, search and the two ways to add on
+          the right. It stays put while the feed scrolls under it. */}
+      <div className="sp-home-bar" data-testid="shadow-pin-home-bar">
+        <ShadowPinFeedModeTabs
+          mode={feedModeState.mode}
+          onChange={selectFeedMode}
+          disabled={feedModeState.loading}
+          discoverUnreadCount={unreadDestinations.reduce(
+            (total, destination) => total + destination.unreadCount,
+            0
+          )}
+        />
+        <div className="sp-home-bar__actions">
+          {shouldShowCategorySearchTrigger && (
+            <button
+              type="button"
+              onClick={showCategorySearchFromTrigger}
+              className="sp-home-bar__icon"
+              aria-label="Open category search"
+              data-testid="shadow-pin-category-search-trigger"
+            >
+              <Search className="h-5 w-5" aria-hidden="true" />
+            </button>
+          )}
+          <button type="button" onClick={() => setModal({ type: 'create-category' })} className="sp-home-bar__add" aria-label="Create category"><FolderPlus className="h-4 w-4" aria-hidden="true" /><span>Category</span></button>
+          <button type="button" onClick={() => setCreatorOpen(true)} className="sp-home-bar__add sp-home-bar__add--primary" aria-label="Create Pin"><Plus className="h-4 w-4" aria-hidden="true" /><span>Pin</span></button>
+        </div>
       </div>
-      {shouldShowCategorySearchTrigger && (
-        <button
-          type="button"
-          onClick={showCategorySearchFromTrigger}
-          className="theme-floating-action absolute left-3 top-[calc(env(safe-area-inset-top)_+_0.5rem)] z-40 inline-flex h-11 min-w-11 items-center justify-center gap-2 rounded-full px-3 md:left-4 md:top-[calc(env(safe-area-inset-top)_+_3.85rem)]"
-          aria-label="Open category search"
-          data-testid="shadow-pin-category-search-trigger"
-        >
-          <Search className="h-5 w-5" aria-hidden="true" />
-          <span className="text-sm font-semibold">Search</span>
-        </button>
-      )}
       <main
         ref={categoryScrollRef}
         data-testid="shadow-pin-category-list"
@@ -3918,19 +4026,8 @@ function ShadowPinHome({
         onPointerUp={handleCategoryPointerEnd}
         onPointerCancel={handleCategoryPointerEnd}
         onClickCapture={handleCategoryClickCapture}
-        className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-3 pb-[calc(env(safe-area-inset-bottom)_+_5.4rem)] pt-16 md:pb-6"
+        className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-3 pb-[calc(env(safe-area-inset-bottom)_+_5.4rem)] pt-2 md:pb-6"
       >
-        <div className="mb-3">
-          <ShadowPinFeedModeTabs
-            mode={feedModeState.mode}
-            onChange={selectFeedMode}
-            disabled={feedModeState.loading}
-            discoverUnreadCount={unreadDestinations.reduce(
-              (total, destination) => total + destination.unreadCount,
-              0
-            )}
-          />
-        </div>
         {feedModeState.mode === 'connections' && (
           <button
             type="button"
@@ -3938,20 +4035,18 @@ function ShadowPinHome({
               setCircleFilterOpen(true)
               if (!circlesState.loading) circlesState.refresh()
             }}
-            className="mb-3 flex min-h-12 w-full items-center gap-3 rounded-[var(--radius-lg)] border border-[var(--theme-accent-border-soft)] bg-[rgba(5,6,8,0.72)] px-4 text-left shadow-[var(--shadow-panel)] focus:outline-none focus:ring-2 focus:ring-[var(--theme-focus-ring)]"
+            className="sp-home-filter mb-2"
             aria-haspopup="dialog"
             data-testid="shadow-pin-circle-filter-trigger"
           >
             <UsersRound className="h-4 w-4 shrink-0 text-[var(--theme-accent-readable)]" aria-hidden="true" />
-            <span className="min-w-0 flex-1">
-              <span className="block text-xs font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">Connections filter</span>
-              <span className="block truncate text-sm font-semibold text-[var(--text-primary)]">
-                {initialCircleId
-                  ? selectedCircle?.name || (circlesState.loading ? 'Loading Circle' : 'Circle unavailable')
-                  : 'All Connections'}
-              </span>
+            <span className="sr-only">Connections filter: </span>
+            <span className="min-w-0 truncate">
+              {initialCircleId
+                ? selectedCircle?.name || (circlesState.loading ? 'Loading Circle' : 'Circle unavailable')
+                : 'All Connections'}
             </span>
-            <ArrowRight className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
+            <ChevronDown className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
           </button>
         )}
         {feedModeState.saveError && (
@@ -4093,7 +4188,7 @@ function ShadowPinHome({
           <div className="mx-auto max-w-md rounded-[var(--radius-lg)] border border-[var(--border-panel)] bg-[rgba(5,6,8,0.58)] p-5 text-center">
             <Pin className="mx-auto mb-3 h-8 w-8 text-[var(--theme-accent-readable)]" />
             <h2 className="text-lg font-semibold text-[var(--text-primary)]">No categories yet</h2>
-            <p className="mt-1 text-sm text-[var(--text-secondary)]">Use Create category above to start the first ShadowPin collection.</p>
+            <p className="mt-1 text-sm text-[var(--text-secondary)]">Use Category above to start the first ShadowPin collection.</p>
           </div>
         ) : (
           <div className="mx-auto grid w-full max-w-6xl grid-cols-2 gap-x-3 gap-y-6 pt-3 md:grid-cols-3 xl:grid-cols-4">

@@ -11,14 +11,16 @@ const getShadowPinHeartLabel = (active: boolean, count: number, itemLabel: strin
   `${active ? 'Remove heart from' : 'Heart'} ${itemLabel}, ${count} ${heartNoun(count)}`
 
 // One heart for collections, tiles and Theater: an outline when not hearted, a
-// filled gold heart when hearted. It only reports the tap; the caller keeps
-// its own optimistic update, rollback and error handling.
+// filled rose heart when hearted, with its count beside it and no surface of
+// its own. It only reports the tap; the caller keeps its own optimistic
+// update, rollback and error handling.
 export function ShadowPinHeartButton({
   active,
   count,
   itemLabel,
   onToggle,
   variant = 'chip',
+  tone = 'media',
   className,
 }: {
   active?: boolean
@@ -26,6 +28,8 @@ export function ShadowPinHeartButton({
   itemLabel: string
   onToggle: () => void | Promise<void>
   variant?: 'chip' | 'action'
+  // 'media' reads over photos and the dark Theater; 'page' follows the theme's text.
+  tone?: 'media' | 'page'
   className?: string
 }) {
   const hearted = Boolean(active)
@@ -60,7 +64,7 @@ export function ShadowPinHeartButton({
         }
         void onToggle()
       }}
-      className={cn('sp-heart', variant === 'chip' ? 'sp-heart--chip' : 'sp-heart--action', className)}
+      className={cn('sp-heart', variant === 'chip' ? 'sp-heart--chip' : 'sp-heart--action', tone === 'page' && 'sp-heart--page', className)}
       data-hearted={hearted ? 'true' : 'false'}
       aria-pressed={hearted}
       aria-label={getShadowPinHeartLabel(hearted, count, itemLabel)}
@@ -74,40 +78,31 @@ export function ShadowPinHeartButton({
   )
 }
 
+// Passive heart total. 'tile' sits directly on a Pin's image, bottom-right,
+// clear of the unread badges (top-right) and the details toggle (top-left).
 export function ShadowPinHeartStat({
   count,
   active,
+  placement = 'inline',
   className,
 }: {
   count: number
   active?: boolean
+  placement?: 'inline' | 'tile'
   className?: string
 }) {
   if (count <= 0) return null
 
   return (
     <span
-      className={cn('sp-heart-stat', className)}
+      role="img"
+      className={cn('sp-heart-stat', placement === 'tile' && 'sp-heart-stat--tile', className)}
       data-hearted={active ? 'true' : 'false'}
       data-testid="shadow-pin-image-like-count"
       aria-label={`${count} ${heartNoun(count)}${active ? ', including yours' : ''}`}
     >
       <Heart className="sp-heart__icon" aria-hidden="true" />
       <span>{formatShadowPinCount(count)}</span>
-    </span>
-  )
-}
-
-export function ShadowPinLikedBadge({ active }: { active?: boolean }) {
-  if (!active) return null
-
-  return (
-    <span
-      className="sp-heart-liked-badge"
-      data-testid="shadow-pin-image-liked-badge"
-      aria-label="You hearted this Pin"
-    >
-      <Heart aria-hidden="true" />
     </span>
   )
 }

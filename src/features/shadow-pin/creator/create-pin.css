@@ -29,19 +29,20 @@
   outline-offset: 2px;
 }
 
-/* ---- Media: a compact invitation before anything is chosen. ---- */
+/* ---- Media: a compact invitation before anything is chosen. The whole
+   area is the tap target and its pill says so. ---- */
 .cp-picker {
   display: flex;
   width: 100%;
-  min-height: 10.5rem;
+  min-height: 12rem;
   cursor: pointer;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 0.375rem;
-  border: 1.5px dashed var(--border-glow);
+  border: 1.5px dashed var(--theme-accent-readable);
   border-radius: var(--radius-lg);
-  background: var(--theme-accent-softer);
+  background: var(--theme-elevated, var(--bg-panel));
   padding: 1.25rem 1rem;
   text-align: center;
   transition:
@@ -50,7 +51,78 @@
 }
 
 .cp-picker:hover {
+  background: var(--theme-accent-softer);
+}
+
+.cp-picker--compact {
+  min-height: 9.5rem;
+}
+
+.cp-picker__cta {
+  display: inline-flex;
+  min-height: 2.25rem;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.625rem;
+  border: 1px solid var(--theme-accent-readable);
+  border-radius: 999px;
   background: var(--theme-accent-soft);
+  padding: 0 1rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--theme-accent-readable);
+}
+
+/* A chosen cover image, shown whole above its actions. */
+.cp-cover-preview {
+  display: block;
+  width: 100%;
+  max-height: min(34dvh, 16rem);
+  border: 1px solid var(--border-panel);
+  border-radius: var(--radius-lg);
+  background: rgb(10, 11, 14);
+  object-fit: contain;
+}
+
+/* ---- Sheet: Create Category shares the composer's bar, fields and picker. ---- */
+.cp-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 96;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.68);
+  padding: 0.75rem;
+  padding-bottom: calc(env(safe-area-inset-bottom) + 0.75rem);
+}
+
+.cp-sheet {
+  display: flex;
+  width: 100%;
+  max-width: 34rem;
+  max-height: calc(100dvh - 1.5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border-panel);
+  border-radius: var(--radius-lg);
+  background: var(--bg-app);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-panel);
+}
+
+.cp-sheet__body {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1rem;
+}
+
+@media (min-width: 640px) {
+  .cp-sheet-backdrop {
+    align-items: center;
+  }
 }
 
 .cp-picker__icon {
