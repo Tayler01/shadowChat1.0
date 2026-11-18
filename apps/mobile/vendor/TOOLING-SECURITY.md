@@ -1,3 +1,49 @@
+# Build40 native security checkpoint — November 18, 2026
+
+This section supersedes the historical version statements below. The isolated
+native dependency repair keeps Expo57, React Native0.86 and all app behavior.
+`node-forge` is overridden to upstream1.4.3. Its RSA source remains byte-identical
+to reviewed1.4.2 (`6632e195...95a87f`), preserving the malformed DigestInfo and PEM
+regressions. The new Ed25519 test verifies honest keys and rejects a forged
+identity-key signature. Upstream1.4.3 also fixes TLS/HTTP/name-constraint issues:
+https://github.com/digitalbazaar/forge/blob/v1.4.3/CHANGELOG.md
+
+Picomatch has **no published fixed release** for GHSA-fc5q-39xc-vjpf as of this
+checkpoint; registry latest is4.0.7 and4.0.8 is absent. Original package names,
+versions2.3.2/4.0.5 and lockfile provenance are preserved. The install hook applies
+a reviewed local parser backport only to exact known original source hashes;
+verification rejects missing, unexpected, changed or unpatched instances across
+the complete installed/locked package inventory. See the complete hashes in
+`scripts/apply-picomatch-security.cjs`.
+
+The backport marks repeated extglobs containing unescaped wildcard stars as
+risky and reuses the existing upstream literal-pattern fallback. It scans in
+linear time, honors quoted/escaped/class stars and `nobracket`, and prevents
+`maxExtglobRecursion:false` from disabling the existing nested-extglob fence.
+Unsafe patterns deliberately lose wildcard interpretation; this is a restricted
+glob-parser compatibility contract, not a claim that every valid glob or arbitrary
+caller-supplied `toRegex`/`compileRe` regex is safe. Ordinary native path patterns,
+quotes, escapes, classes and known safe nesting retain tested matching behavior.
+
+Advisory/source: https://github.com/advisories/GHSA-fc5q-39xc-vjpf and
+https://github.com/micromatch/picomatch/blob/4.0.7/lib/parse.js . Bounded isolated
+before/after parser checks reproduce catastrophic cases, including default
+options, on both installed versions; patched variants finish. Differential
+proof covers169 pattern/option cases and16 subjects per version through the
+matcher and parse/makeRe/compileRe paths; nested safety optimization under the old
+opt-out intentionally changes regex source. Persistent regression tests exercise
+all installed copies, dangerous-option cases and actual native matching patterns.
+
+`npm audit --omit=dev` still reports the picomatch advisory and its24 affected
+dependency nodes. **Raw audit is not zero.** `audit:release` reports
+`passed-with-verified-source-backport` only after exact patched source checks,
+bounded regression tests and a narrow classification proving every raw advisory
+node belongs to that one reviewed dependency closure. Any other/new advisory,
+version, missing copy or source-hash drift fails the release gate. This is an
+explicit source mitigation, not an advisory suppression or renamed package.
+
+## Historical native tooling security notes
+
 # Native build tooling security
 
 Reviewed October 23, 2026. These controls apply to clean local, CI and EAS

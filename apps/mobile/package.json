@@ -55,7 +55,7 @@
     "doctor": "expo-doctor",
     "test:dependency-security": "node --test tests/dependency-security.test.cjs",
     "test:streamlined": "node --test tests/streamlined-configuration.test.cjs",
-    "postinstall": "node scripts/apply-tooling-security.cjs && node scripts/apply-webview-navigation.cjs",
+    "postinstall": "node scripts/apply-tooling-security.cjs && node scripts/apply-webview-navigation.cjs && node scripts/apply-picomatch-security.cjs",
     "test:tooling-security": "node --test tests/tooling-security.test.cjs",
     "audit:release": "node scripts/audit-native-release.cjs"
   },
@@ -71,7 +71,8 @@
     },
     "deepmerge": "$deepmerge",
     "glob": "14.0.2",
-    "minimatch@>=9": "11.0.1"
+    "minimatch@>=9": "11.0.1",
+    "node-forge": "1.4.3"
   },
   "expo": {
     "doctor": {

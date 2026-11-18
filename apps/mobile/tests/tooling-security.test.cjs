@@ -9,7 +9,7 @@ const cliPath = path.dirname(expoRequire.resolve('@expo/cli/package.json'));
 const cliRequire = createRequire(path.join(cliPath, 'package.json'));
 
 test('the installed forge matches the reviewed upstream security release', () => {
-  assert.equal(verifyOrApply().version, '1.4.2');
+  assert.equal(verifyOrApply().version, '1.4.3');
   assert.equal(verifyOrApply().upstreamFixed, true);
 });
 
@@ -55,4 +55,14 @@ test('oversized constrained collections reject before collecting per-item issues
 test('PEM decoding preserves Buffer compatibility after the security update', () => {
   const encoded = forge.pem.encode({ type: 'PUBLIC KEY', body: 'synthetic-key' });
   assert.deepEqual(forge.pem.decode(Buffer.from(encoded)), forge.pem.decode(encoded));
+});
+
+test('Ed25519 verifies honest signatures and rejects a forged identity-key signature', () => {
+  const message = Buffer.from('Native release security regression');
+  const keys = forge.pki.ed25519.generateKeyPair();
+  const signature = forge.pki.ed25519.sign({ message, privateKey: keys.privateKey });
+  assert.equal(forge.pki.ed25519.verify({ message, signature, publicKey: keys.publicKey }), true);
+  const publicKey = Buffer.alloc(32); publicKey[0] = 1;
+  const forged = Buffer.alloc(64); forged[0] = 1;
+  assert.equal(forge.pki.ed25519.verify({ message, signature: forged, publicKey }), false);
 });
