@@ -1,3 +1,39 @@
+## November 18: Group 6 delivered in TestFlight 41
+
+Apple's two independent readbacks at 2026-11-18T07:21:59.605Z confirm
+ShadoChat1.0.1(41), VALID and IN_BETA_TESTING in the existing internal group.
+Apple build `e675d41b-e190-4779-b194-ee2d5dc857db`; EAS job
+`51d68b7d-5852-4719-901a-86e13a6e4f1c`; signed/hosted source `04ec894f`.
+All33-40 work, comparison builds/tester and public1.0/build26 are preserved.
+This supersedes the pending-delivery wording below; physical review is pending.
+
+Fable owns the final visual changes and the edition-neutral loader extraction.
+Both private41 hosts are ready with exact content/function/environment checks;
+public frontend/App Store/GitHub publication remains held. Four production builds,
+lint, both edition types,125 native tests, security gate, iOS export and128-path
+archive passed. The actual IPA's build/team/origins/notification extension were
+verified before upload. Raw24 native advisory entries remain correctly classified
+as covered by verified source backports, not misreported as zero raw advisories.
+
+All44 named two-account assertions pass in WebKit/Chromium, including search,
+replies/reload, real480px previews versus original viewing, reactions and DM
+unread/read persistence. The strict raw smoke remains failed for two WebKit
+navigation resource diagnostics: intentionally blocked test pushes and the
+unchanged read-through request during hard reload. Root accepted these as
+nonblocking for private TestFlight and retained follow-up WK-RELOAD-01; raw
+failures were not rewritten. Exact global verification found zero remaining
+owned messages/client IDs, linked events, Storage paths or auth sessions.
+
+Fable finished before its usage cap. Conditional reset heartbeats were removed;
+no further Fable batch is scheduled. Settings remains unchanged. B35-03 history
+smoothness, broader mobile route-focus continuity and physical launch/keyboard
+checks remain explicit follow-ups. Apple's processing report also contains a
+nonblocking future SDK advisory; no SDK/dependency upgrade was made in this batch.
+
+Evidence: `output/ui-rebuild/group6/release41/apple41/` contains the actual
+IPA/processing proof and `beta41-assign-1794986359572-ecd86cdd-7af9-46b4-895c-3796d6184632/availability-receipt.json`.
+Review steps: `output/ui-rebuild/group6/PHONE-CHECKLIST.md`.
+
 ## November 18: Group 6 final polish candidate for TestFlight 41
 
 Fable5.2 completed the final cumulative polish on Build40's descendant, with

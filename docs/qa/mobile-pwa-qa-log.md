@@ -1,3 +1,27 @@
+## November 18: TestFlight41 delivery and QA closeout
+
+Actual signed/hosted source `04ec894f` is available as1.0.1(41) in the existing
+internal group. Two Apple readbacks at07:21:59.605Z confirm VALID/IN_BETA_TESTING;
+comparison31-40/tester and public26 are unchanged. EAS51d68b7d completed and the
+IPA's identity, origins, team and notification extension match reviewed inputs.
+
+Final gates passed: lint, full/streamlined types, four production builds,125
+native tests/security gate/export/archive and actual private hosting validation.
+The edition-neutral loader preserves the accepted CSS rules/JSX/mark bytes;
+affected eight web tests and six startup checks pass after extraction.
+All44 named actual two-account checks pass across WebKit/Chromium. Strict raw
+smoke preserves two navigation resource errors (test-blocked send-push and
+unchanged read-through during hard reload); root accepted these for private beta
+with WK-RELOAD-01 follow-up, not a claim of zero diagnostics. Report-only CSP
+header diagnostics are also preserved; header source is unchanged from40.
+
+Exact global cleanup verified18 final-run messages, four derived/original Storage
+paths and four owned auth sessions absent, plus linked notification/activity
+rows; earlier failed helper attempts were independently cleaned too. Owned actor
+reservations and browser contexts are closed. No public frontend/App Store/GitHub
+release occurred. Physical iPhone/native launch/keyboard acceptance remains the
+user's TestFlight review; checklist is `output/ui-rebuild/group6/PHONE-CHECKLIST.md`.
+
 ## November 18: Group 6 final polish, private Build41 preparation
 
 Fable owns all application/design changes; root owns verification and release.
