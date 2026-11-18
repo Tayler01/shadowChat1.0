@@ -1,12 +1,13 @@
 # ShadowPin Creator Studio
 
-## November 17, 2026: Group 5 review candidate
+## November 17, 2026: Group 5 delivered in TestFlight 40
 
 The cumulative Build39 development line now has a shared **Create Pin**
-composer for the full web/PWA and streamlined editions. This is a local review
-candidate; deployment and TestFlight availability are not established by this
-section. The historical workflow below remains relevant to older deployed
-clients, but its four-step and resume behavior is superseded in this candidate.
+composer for the full web/PWA and streamlined editions. Private TestFlight
+1.0.1 (40) is VALID / IN_BETA_TESTING in the existing internal group, verified
+2026-11-18T02:50:03.990Z. Public frontend rollout remains separate. The historical workflow below remains
+relevant to older clients; its four-step and resume behavior is superseded in
+Build40.
 
 New creation uses one image-first composition screen: select media, enter the
 required title/category, optionally add description/tags, then select **Post
@@ -34,11 +35,18 @@ the global retention claim, terminates that resource and checks its absence
 before removing the video. Known videos with no upload intent can be removed
 after sealing; unresolved creation/receipt outcomes remain held for
 reconciliation. The closed-asset fence rejects publication after cleanup wins
-a race. Controlled-demo acceptance remains required.
+a race. Controlled-demo image/video publication, playback, cancellation and
+exact owned-resource cleanup have passed. The compatible migration, video
+function and existing cleanup timer are deployed; public frontend bytes remain
+unchanged.
 
-Independent Fable UI and backend source reviews are accepted for integration.
-Combined checks, managed Storage/provider/publication tests and private delivery
-remain required. Phone browser emulation does not establish physical iPhone
+Independent Fable UI/backend reviews, affected checks, managed lifecycle tests
+and private delivery are complete. Native source is `275d6e1e`, hosted UI
+acceptance source `3f44fc80`; earlier builds remain cumulative. Historical broad
+activation/catalog failures and the verified native dependency backport are
+recorded in the release evidence. See the November 17 Build40 entry in
+`docs/features/feature-progress-log.md` and `output/ui-rebuild/group5/`.
+Phone browser emulation does not establish physical iPhone
 picker/keyboard, background upload, playback, VoiceOver or TalkBack acceptance.
 
 ## Historical deployed workflow (before Group 5)

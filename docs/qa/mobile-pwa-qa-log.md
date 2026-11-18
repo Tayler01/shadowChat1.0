@@ -1,3 +1,38 @@
+## November 17: Group 5 delivered in TestFlight 40
+
+Apple readback at 2026-11-18T02:50:03.990Z confirms ShadoChat 1.0.1 (40),
+VALID and IN_BETA_TESTING in the existing internal group. Apple build
+`0d384383-ed8d-48cd-aecb-251219b90c6a`; native source `275d6e1e`, hosted UI
+acceptance source `3f44fc80`, backend main executor `ce53d863`. Builds 33-39
+remain cumulative ancestors; existing testers/comparison builds and public
+App Store 1.0/build26 are preserved. This supersedes the older local-candidate
+and pending-delivery wording below; physical-phone acceptance remains pending.
+
+Create Pin now uses one photo-first screen with optional details, no recurring
+resume prompt, and preserved video/share/edit/replacement paths. Final focused
+UI checks, both edition types/builds and browser matrices passed; broad suites
+retain documented historical activation/catalog failures. Native 123 tests,
+Hermes export, fresh install and reviewed dependency-backport gates passed;
+raw npm audit still reports the verified picomatch backport's inherited graph.
+
+Both private Build40 hosts passed health/auth/media checks. The additive
+transient-upload migration and exact video function were verified on demo and
+production. The existing single cleanup timer was updated from clean main,
+with all 528 public frontend files and the public media handler unchanged.
+Live demo image/video publication, playback and cancellation were exercised.
+All four owned test Pins, 18 Storage objects, provider video/resource and 16
+notification events were retired and checked; closed attempt tombstones remain.
+Task-owned sessions and the production release lock were released.
+
+Evidence: `output/ui-rebuild/group5/` in the cumulative checkout,
+`output/ui-rebuild/group5/native40/beta40/availability-receipt.json` in the
+native checkout, and `output/group5-backend-main/` in the clean main executor.
+Phone steps: `output/ui-rebuild/group5/PHONE-CHECKLIST.md`. Actual iPhone
+picker/keyboard, background upload, preview/playback and accessibility remain
+user review items. Group 6 (Settings, consistent wording/controls and loading
+handoff) and B35-03 older-history smoothness remain queued; no new Fable run.
+No GitHub push, public frontend redesign or public App Store release occurred.
+
 ## November 17: Group 5 creation review checkpoint
 
 The cumulative Build39-based Create Pin redesign is in local integration.
