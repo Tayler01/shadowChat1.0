@@ -17,6 +17,7 @@ import { useReadCursor } from '../../../../../src/hooks/useReadCursor'
 import { useUnreadScroll, type UnreadScrollFeedState } from '../../hooks/useUnreadScroll'
 import { UnreadDivider } from '../../../../../src/components/chat/UnreadDivider'
 import { compareMessageKey, isMessageAfterCursor, setUserReadCursor, type ReadSurface } from '../../../../../src/lib/readCursors'
+import { selectLatestSentGroupMessageId } from '../../../../../src/lib/messageDeliveryPresentation'
 import { useBlockedUsers } from '../../../../../src/hooks/useBlockedUsers'
 import { clearGroupNotifications, requestAppBadgeRefresh } from '../../../../../src/lib/appBadge'
 import {
@@ -148,7 +149,6 @@ export const MessageList: React.FC<MessageListProps> = ({
   onReply,
   onRetryFailed,
   onDiscardFailed,
-  sending = false,
   uploading = false,
   initialMessageId: routeInitialMessageId,
   readCursorSurface = 'general_chat',
@@ -306,6 +306,13 @@ export const MessageList: React.FC<MessageListProps> = ({
   }, [blockedUserIds, messages, profile?.id])
   const combinedMessagesRef = useRef(combinedMessages)
   combinedMessagesRef.current = combinedMessages
+
+  // Chosen from every loaded message, not the render window; only shows when
+  // that row is rendered.
+  const latestSentMessageId = useMemo(
+    () => selectLatestSentGroupMessageId(combinedMessages, { currentUserId: profile?.id, hasOlder: hasMore, hasNewer }),
+    [combinedMessages, hasMore, hasNewer, profile?.id]
+  )
 
   const { quotes: replyQuotes, isReply, threadIdOf, retryFailedParents } = useInlineReplyParents({
     messages: combinedMessages,
@@ -1324,6 +1331,7 @@ export const MessageList: React.FC<MessageListProps> = ({
                     avatarLoading={eagerAvatarMessageIds.has(message.id) ? 'eager' : 'lazy'}
                     avatarFetchPriority={eagerAvatarMessageIds.has(message.id) ? 'high' : undefined}
                     moderationScope={moderationScope}
+                    showSentStatus={message.id === latestSentMessageId}
                   />
                 </div>
               </React.Fragment>
@@ -1332,10 +1340,10 @@ export const MessageList: React.FC<MessageListProps> = ({
         </React.Fragment>
       ))}
 
-      {(uploading || sending) && (
+      {uploading && (
         <div className="flex items-center space-x-2 text-sm text-[var(--text-muted)]">
           <LoadingSpinner size="sm" />
-          <span>{uploading ? 'Uploading...' : 'Sending...'}</span>
+          <span>Uploading...</span>
         </div>
       )}
         </>

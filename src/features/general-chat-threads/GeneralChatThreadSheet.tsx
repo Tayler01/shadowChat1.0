@@ -25,6 +25,7 @@ import { useUnreadScroll } from '../../hooks/useUnreadScroll'
 import { useAuth } from '../../hooks/useAuth'
 import { getSavedMessageScrollAnchor, scrollMessageWithinContainer } from '../../lib/messageScrollAnchor'
 import { clearGroupNotifications, requestAppBadgeRefresh } from '../../lib/appBadge'
+import { selectLatestSentMessageId } from '../../lib/messageDeliveryPresentation'
 import { markGeneralNotificationEventsReadThrough, type ChatMessageType, type Message } from '../../lib/supabase'
 import { cn, shouldGroupMessage } from '../../lib/utils'
 import type { AppView } from '../../types/navigation'
@@ -108,6 +109,20 @@ export function GeneralChatThreadSheet({
     thread.replies.forEach(message => result.set(message.id, message))
     return result
   }, [thread.replies, thread.rootMessage])
+
+  // Chosen from replies only, so the root preview never repeats the receipt.
+  // Replies can still be the previous thread's until this one loads, and a
+  // pending reply count means newer replies arrived without being loaded.
+  const latestSentReplyId = useMemo(
+    () => (threadId && thread.loadedThreadId === threadId
+      ? selectLatestSentMessageId(thread.replies, {
+        currentUserId: user?.id,
+        getAuthorId: message => message.user_id,
+        hasNewer: thread.hasNewer || thread.pendingReplyCount > 0,
+      })
+      : null),
+    [thread.hasNewer, thread.loadedThreadId, thread.pendingReplyCount, thread.replies, threadId, user?.id]
+  )
 
   useEffect(() => {
     if (!open) setReplyingTo(undefined)
@@ -398,6 +413,7 @@ export function GeneralChatThreadSheet({
                             allowPin={false}
                             domIdPrefix="thread-message"
                             messageActionsPortalClassName="!z-[150]"
+                            showSentStatus={message.id === latestSentReplyId}
                           />
                         </div>
                       )

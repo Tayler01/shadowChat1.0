@@ -38,6 +38,7 @@ import { useToneAnalysisEnabled } from '../../hooks/useToneAnalysisEnabled'
 import { getBlockedActionMessage, type ChannelBanScope } from '../../lib/moderation'
 import { showActionErrorToast } from '../../lib/toastNotifications'
 import { MessageReactions } from './MessageReactions'
+import { MessageSentStatus } from './MessageSentStatus'
 import { ChatImageRadialHeart } from './ChatImageRadialHeart'
 import { useOptionalHype } from '../../hooks/useHype'
 import { HALO_MARKER_FRESH_MS, formatHypeEntryLabel, getHypeTier } from '../../lib/hypePresentation'
@@ -81,6 +82,8 @@ interface MessageItemProps {
   // Off by default: group Reply opens the Thread journey here. Surfaces whose
   // Reply targets their own composer can keep the message lifted above it.
   replyFocus?: boolean
+  // Set by the feed on the latest server-confirmed own message only.
+  showSentStatus?: boolean
 }
 
 const ImageModal = lazy(() => import('../ui/ImageModal').then(module => ({ default: module.ImageModal })))
@@ -218,6 +221,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
     moderationScope = 'general_chat',
     messageActionsPortalClassName,
     replyFocus = false,
+    showSentStatus = false,
   }) => {
     const { profile } = useAuth()
     const { isOperator } = useAdminAccess({ includeUsers: false })
@@ -528,14 +532,6 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                   (edited)
                 </span>
               )}
-              {isOwner && message.delivery_status && message.delivery_status !== 'sent' && (
-                <span className={cn(
-                  'text-xs',
-                  message.delivery_status === 'failed' ? 'text-red-300' : 'text-[var(--text-muted)]/80'
-                )}>
-                  {message.delivery_status === 'failed' ? 'Failed to send' : 'Sending...'}
-                </span>
-              )}
             </div>
           )}
 
@@ -730,6 +726,9 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                   />
                 )}
               </div>
+              {showSentStatus && isOwner && !isLocalDelivery && (
+                <MessageSentStatus className="pl-1" />
+              )}
               {threadSummary && threadSummary.reply_count > 0 && onOpenThread && (
                 <button
                   type="button"

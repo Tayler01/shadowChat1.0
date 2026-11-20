@@ -38,6 +38,8 @@ import { MessageRichText } from '../chat/MessageRichText'
 import type { ChatMessageAction } from '../chat/ChatMessageActionsMenu'
 import { MessageFocus } from '../chat/MessageFocus'
 import { MessageReactions } from '../chat/MessageReactions'
+import { MessageSentStatus } from '../chat/MessageSentStatus'
+import { selectLatestSentDirectMessageId } from '../../lib/messageDeliveryPresentation'
 import { buildMessageFocusPreview, MESSAGE_FOCUS_QUICK_REACTIONS } from '../chat/messageFocusModel'
 import { focusMessageComposer, useMessageFocusGestures } from '../chat/useMessageFocus'
 import { UserRoleBadge } from '../ui/UserRoleBadge'
@@ -164,6 +166,7 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
   onOpenProfile,
   avatarLoading = 'lazy',
   avatarFetchPriority,
+  showSentStatus = false,
 }: {
   message: DMMessage
   previousMessage?: DMMessage
@@ -180,6 +183,8 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
   containerRef?: React.RefObject<HTMLDivElement>
   avatarLoading?: 'eager' | 'lazy'
   avatarFetchPriority?: 'high' | 'low' | 'auto'
+  // Set by the view on the latest server-confirmed own message only.
+  showSentStatus?: boolean
 }) {
   const { openReport } = useModerationReport()
   const [editing, setEditing] = useState(false)
@@ -540,11 +545,6 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
                 {formatTime(message.created_at)}
                 </time>
                 {message.edited_at && ' (edited)'}
-                {isOwn && message.delivery_status && message.delivery_status !== 'sent' && (
-                  <span className={message.delivery_status === 'failed' ? 'ml-2 text-red-300' : 'ml-2'}>
-                    {message.delivery_status === 'failed' ? 'Failed to send' : 'Sending...'}
-                  </span>
-                )}
               </p>
               {isFailedLocalMessage && (
                 <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-red-300">
@@ -584,6 +584,9 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
             align={isOwn ? 'end' : 'start'}
             className={showIncomingAvatar ? 'ml-8' : undefined}
           />
+        )}
+        {!editing && showSentStatus && isOwn && !isLocalDelivery && (
+          <MessageSentStatus className="pr-1 text-right" />
         )}
       </div>
       <ImageModal
@@ -791,6 +794,15 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
   const selectedThreadLoaded = Boolean(currentConversation && messagesConversationId === currentConversation)
   const showThreadInitialLoading = !currentConv?.is_blocked && (!selectedThreadLoaded || messagesLoading) && messages.length === 0
   const showThreadEmpty = selectedThreadLoaded && !messagesLoading && messages.length === 0 && !loadingMore && !currentConv?.is_blocked
+  const latestSentMessageId = useMemo(
+    () => selectLatestSentDirectMessageId(messages, {
+      currentUserId: profile?.id,
+      conversationId: currentConversation,
+      loadedConversationId: messagesConversationId,
+      hasNewer,
+    }),
+    [currentConversation, hasNewer, messages, messagesConversationId, profile?.id]
+  )
   const hub = useDMConversationHub({ conversations, userId: profile?.id })
   const { summary: connectionSummary } = useConnectionSummary()
   const saveHubPreference = hub.updatePreference
@@ -1193,6 +1205,8 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
   })
 
   useEffect(() => { if (initialPositionReady) setPositionPresented(true) }, [initialPositionReady])
+
+  const showLatestControl = !autoScroll || hasNewer
 
   const previousFollowingRef = useRef(autoScroll)
   const followResumePendingRef = useRef(false)
@@ -1628,7 +1642,15 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
               data-loaded-count={messages.length}
               data-rendered-count={messages.length}
               data-has-newer={String(hasNewer)}
-              className="mobile-chat-message-viewport relative flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden overscroll-y-contain px-4 pb-[calc(env(safe-area-inset-bottom)_+_var(--shadowchat-mobile-chat-footer-height,9.5rem)_+_var(--shadowchat-mobile-scroll-keyboard-inset,0px)_+_0.75rem)] pt-[calc(env(safe-area-inset-top)+4rem)] scroll-pt-[calc(env(safe-area-inset-top)_+_4rem)] md:pb-[calc(env(safe-area-inset-bottom)_+_6rem)] md:pt-4 md:scroll-pt-4"
+              className={cn(
+                'mobile-chat-message-viewport relative flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden overscroll-y-contain px-4 pt-[calc(env(safe-area-inset-top)+4rem)] scroll-pt-[calc(env(safe-area-inset-top)_+_4rem)] md:pb-[calc(env(safe-area-inset-bottom)_+_6rem)] md:pt-4 md:scroll-pt-4',
+                // While the latest control floats above the composer, reserve
+                // its 2.75rem slot below the content, as the desktop gutter
+                // does, so the latest bubble and Sent caption rest above it.
+                showLatestControl
+                  ? 'pb-[calc(env(safe-area-inset-bottom)_+_var(--shadowchat-mobile-chat-footer-height,9.5rem)_+_var(--shadowchat-mobile-scroll-keyboard-inset,0px)_+_3.5rem)]'
+                  : 'pb-[calc(env(safe-area-inset-bottom)_+_var(--shadowchat-mobile-chat-footer-height,9.5rem)_+_var(--shadowchat-mobile-scroll-keyboard-inset,0px)_+_0.75rem)]'
+              )}
             >
               <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
                 {targetAnnouncement || (uploading
@@ -1693,14 +1715,15 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
                     onOpenProfile={setProfileUser}
                     avatarLoading={eagerDMAvatarMessageIds.has(message.id) ? 'eager' : 'lazy'}
                     avatarFetchPriority={eagerDMAvatarMessageIds.has(message.id) ? 'high' : undefined}
+                    showSentStatus={message.id === latestSentMessageId}
                   />
                 </React.Fragment>
               ))}
 
-              {(uploading || sending) && (
+              {uploading && (
                 <div className="flex items-center space-x-2 text-sm text-[var(--text-muted)]">
                   <LoadingSpinner size="sm" />
-                  <span>{uploading ? 'Uploading...' : 'Sending...'}</span>
+                  <span>Uploading...</span>
                 </div>
               )}
 
@@ -1734,7 +1757,7 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
                 )}
               </AnimatePresence>
 
-              {(!autoScroll || hasNewer) && (
+              {showLatestControl && (
                 <button
                   type="button"
                   onClick={() => void handleJumpToLatest()}

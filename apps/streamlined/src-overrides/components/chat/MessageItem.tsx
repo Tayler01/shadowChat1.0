@@ -39,6 +39,7 @@ import { useToneAnalysisEnabled } from '../../../../../src/hooks/useToneAnalysis
 import { getBlockedActionMessage, type ChannelBanScope } from '../../../../../src/lib/moderation'
 import { showActionErrorToast } from '../../../../../src/lib/toastNotifications'
 import { MessageReactions } from '../../../../../src/components/chat/MessageReactions'
+import { MessageSentStatus } from '../../../../../src/components/chat/MessageSentStatus'
 import { ChatImageRadialHeart } from '../../../../../src/components/chat/ChatImageRadialHeart'
 import { useOptionalHype } from '../../../../../src/hooks/useHype'
 import { HALO_MARKER_FRESH_MS, formatHypeEntryLabel, getHypeTier } from '../../../../../src/lib/hypePresentation'
@@ -89,6 +90,8 @@ interface MessageItemProps {
   // Reply keeps the message lifted above the surface's one real composer.
   // Turn off where the surface has no reply-aware composer.
   replyFocus?: boolean
+  // Set by the feed on the latest server-confirmed own message only.
+  showSentStatus?: boolean
 }
 
 const ImageModal = lazy(() => import('../ui/ImageModal').then(module => ({ default: module.ImageModal })))
@@ -137,6 +140,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
     moderationScope = 'general_chat',
     messageActionsPortalClassName,
     replyFocus = true,
+    showSentStatus = false,
   }) => {
     const { profile } = useAuth()
     const { isOperator } = useAdminAccess({ includeUsers: false })
@@ -445,14 +449,6 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                   (edited)
                 </span>
               )}
-              {isOwner && message.delivery_status && message.delivery_status !== 'sent' && (
-                <span className={cn(
-                  'text-xs',
-                  message.delivery_status === 'failed' ? 'text-red-300' : 'text-[var(--text-muted)]/80'
-                )}>
-                  {message.delivery_status === 'failed' ? 'Failed to send' : 'Sending...'}
-                </span>
-              )}
             </div>
           )}
 
@@ -645,6 +641,9 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                   />
                 )}
               </div>
+              {showSentStatus && isOwner && !isLocalDelivery && (
+                <MessageSentStatus className="pl-1" />
+              )}
               {isFailedLocalMessage && (
                 <div className="mt-1.5 flex flex-wrap items-center gap-2 pl-1 text-xs text-red-300">
                   <span>Failed to send</span>

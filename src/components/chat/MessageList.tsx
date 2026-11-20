@@ -19,6 +19,7 @@ import { useReadCursor } from '../../hooks/useReadCursor'
 import { useUnreadScroll, type UnreadScrollFeedState } from '../../hooks/useUnreadScroll'
 import { UnreadDivider } from './UnreadDivider'
 import { compareMessageKey, isMessageAfterCursor, type ReadSurface } from '../../lib/readCursors'
+import { selectLatestSentGroupMessageId } from '../../lib/messageDeliveryPresentation'
 import { useBlockedUsers } from '../../hooks/useBlockedUsers'
 import { clearGroupNotifications, requestAppBadgeRefresh } from '../../lib/appBadge'
 import { getSavedMessageScrollAnchor, saveMessageScrollAnchor, scrollMessageWithinContainer } from '../../lib/messageScrollAnchor'
@@ -118,7 +119,6 @@ export const MessageList: React.FC<MessageListProps> = ({
   onResend,
   onRetryFailed,
   onDiscardFailed,
-  sending = false,
   uploading = false,
   initialMessageId: routeInitialMessageId,
   readCursorSurface = 'general_chat',
@@ -223,6 +223,13 @@ export const MessageList: React.FC<MessageListProps> = ({
   }, [blockedUserIds, messages, profile?.id])
   const combinedMessagesRef = useRef(combinedMessages)
   combinedMessagesRef.current = combinedMessages
+
+  // Chosen from every loaded message, not the render window; only shows when
+  // that row is rendered.
+  const latestSentMessageId = useMemo(
+    () => selectLatestSentGroupMessageId(combinedMessages, { currentUserId: profile?.id, hasOlder: hasMore, hasNewer }),
+    [combinedMessages, hasMore, hasNewer, profile?.id]
+  )
 
   const readCursorMessages = useMemo(
     () => combinedMessages.filter(isReadCursorMessage),
@@ -1076,6 +1083,7 @@ export const MessageList: React.FC<MessageListProps> = ({
                     avatarLoading={eagerAvatarMessageIds.has(message.id) ? 'eager' : 'lazy'}
                     avatarFetchPriority={eagerAvatarMessageIds.has(message.id) ? 'high' : undefined}
                     moderationScope={moderationScope}
+                    showSentStatus={message.id === latestSentMessageId}
                   />
                 </div>
               </React.Fragment>
@@ -1088,10 +1096,10 @@ export const MessageList: React.FC<MessageListProps> = ({
         <FailedMessageItem key={msg.id} message={msg} onResend={onResend ?? (() => {})} />
       ))}
 
-      {(uploading || sending) && (
+      {uploading && (
         <div className="flex items-center space-x-2 text-sm text-[var(--text-muted)]">
           <LoadingSpinner size="sm" />
-          <span>{uploading ? 'Uploading...' : 'Sending...'}</span>
+          <span>Uploading...</span>
         </div>
       )}
         </>

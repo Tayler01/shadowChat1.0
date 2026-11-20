@@ -29,6 +29,26 @@ const mockReplyMessage = {
   user: { id: 'user-2', display_name: 'Reply author' },
 }
 
+type MockThreadMessage = typeof mockReplyMessage & {
+  optimistic?: boolean
+  delivery_status?: 'sending' | 'sent' | 'failed'
+}
+
+let mockRoot: typeof mockRootMessage = mockRootMessage
+let mockReplies: MockThreadMessage[] = [mockReplyMessage]
+let mockLoadedThreadId = 'root-1'
+let mockPendingReplyCount = 0
+
+const ownReply = (id: string, minute: number, extra: Partial<MockThreadMessage> = {}): MockThreadMessage => ({
+  ...mockReplyMessage,
+  id,
+  user_id: 'reader-1',
+  created_at: `2026-07-13T12:${String(minute).padStart(2, '0')}:00.000Z`,
+  updated_at: `2026-07-13T12:${String(minute).padStart(2, '0')}:00.000Z`,
+  user: { id: 'reader-1', display_name: 'Reader' },
+  ...extra,
+})
+
 jest.mock('../src/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'reader-1' } }) }))
 
 jest.mock('../src/hooks/useIsDesktop', () => ({
@@ -53,17 +73,17 @@ jest.mock('../src/hooks/MessagesContext', () => ({
 
 jest.mock('../src/features/general-chat-threads/useGeneralChatThread', () => ({
   useGeneralChatThread: () => ({
-    rootMessage: mockRootMessage,
-    replies: [mockReplyMessage],
+    rootMessage: mockRoot,
+    replies: mockReplies,
     loading: false,
-    loadedThreadId: 'root-1',
+    loadedThreadId: mockLoadedThreadId,
     firstUnreadMessageId: 'reply-1',
     hasNewer: mockHasNewer,
     loadNewer: mockLoadNewer,
     error: null,
     hasOlder: false,
     loadingOlder: false,
-    pendingReplyCount: 0,
+    pendingReplyCount: mockPendingReplyCount,
     loadOlder: jest.fn(),
     refresh: jest.fn().mockResolvedValue(undefined),
     setFollowingLatest: mockSetFollowingLatest,
@@ -71,13 +91,15 @@ jest.mock('../src/features/general-chat-threads/useGeneralChatThread', () => ({
 }))
 
 jest.mock('../src/components/chat/MessageItem', () => ({
-  MessageItem: ({ message, messageActionsPortalClassName }: {
+  MessageItem: ({ message, messageActionsPortalClassName, showSentStatus }: {
     message: { id: string }
     messageActionsPortalClassName?: string
+    showSentStatus?: boolean
   }) => (
     <div
       data-testid={`thread-message-${message.id}`}
       data-actions-layer={messageActionsPortalClassName || ''}
+      data-sent-status={showSentStatus ? 'true' : 'false'}
     />
   ),
 }))
@@ -107,6 +129,20 @@ const messagesApi = {
   discardFailedMessage: jest.fn(),
   sendMessage: jest.fn().mockResolvedValue(mockReplyMessage),
 }
+
+const sheet = () => (
+  <GeneralChatThreadSheet open threadId={mockRootMessage.id} currentView="chat" onViewChange={jest.fn()} onClose={jest.fn()} messagesApi={messagesApi as never} />
+)
+
+const captionedMessageIds = () =>
+  Array.from(document.querySelectorAll('[data-sent-status="true"]'), node => node.getAttribute('data-testid'))
+
+beforeEach(() => {
+  mockRoot = mockRootMessage
+  mockReplies = [mockReplyMessage]
+  mockLoadedThreadId = 'root-1'
+  mockPendingReplyCount = 0
+})
 
 describe('GeneralChatThreadSheet mobile shell', () => {
   beforeEach(() => {
@@ -172,5 +208,60 @@ describe('GeneralChatThreadSheet mobile shell', () => {
 
     expect(screen.queryByTestId('thread-mobile-footer')).not.toBeInTheDocument()
     expect(screen.getByLabelText('Thread composer')).toBeEnabled()
+  })
+})
+
+describe('GeneralChatThreadSheet Sent receipt', () => {
+  beforeEach(() => {
+    mockHasNewer = false
+  })
+
+  test('labels only the latest confirmed own reply, never the root or other members', () => {
+    mockRoot = { ...mockRootMessage, user_id: 'reader-1' }
+    mockReplies = [
+      ownReply('mine-latest', 3),
+      mockReplyMessage,
+      ownReply('mine-old', 2),
+      { ...mockReplyMessage, id: 'theirs-newest', created_at: '2026-07-13T12:04:00.000Z' },
+    ]
+    render(sheet())
+
+    expect(captionedMessageIds()).toEqual(['thread-message-mine-latest'])
+    expect(screen.getByTestId('thread-message-root-1')).toHaveAttribute('data-sent-status', 'false')
+  })
+
+  test('keeps the receipt on the last confirmed reply while a newer one is pending or failed', () => {
+    mockReplies = [ownReply('mine-confirmed', 2), ownReply('local-pending', 3, { optimistic: true, delivery_status: 'sending' })]
+    const { rerender } = render(sheet())
+    expect(captionedMessageIds()).toEqual(['thread-message-mine-confirmed'])
+
+    mockReplies = [ownReply('mine-confirmed', 2), ownReply('local-failed', 3, { optimistic: true, delivery_status: 'failed' })]
+    rerender(sheet())
+    expect(captionedMessageIds()).toEqual(['thread-message-mine-confirmed'])
+
+    mockReplies = [ownReply('mine-confirmed', 2), ownReply('server-retried', 3, { optimistic: false, delivery_status: 'sent' })]
+    rerender(sheet())
+    expect(captionedMessageIds()).toEqual(['thread-message-server-retried'])
+  })
+
+  test('stays quiet while newer replies are unloaded or another thread is still loaded', () => {
+    mockReplies = [ownReply('mine', 2)]
+    mockHasNewer = true
+    const { rerender } = render(sheet())
+    expect(captionedMessageIds()).toEqual([])
+
+    mockHasNewer = false
+    mockPendingReplyCount = 1
+    rerender(sheet())
+    expect(captionedMessageIds()).toEqual([])
+
+    mockPendingReplyCount = 0
+    mockLoadedThreadId = 'previous-thread'
+    rerender(sheet())
+    expect(captionedMessageIds()).toEqual([])
+
+    mockLoadedThreadId = 'root-1'
+    rerender(sheet())
+    expect(captionedMessageIds()).toEqual(['thread-message-mine'])
   })
 })
