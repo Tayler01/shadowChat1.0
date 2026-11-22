@@ -1,3 +1,9 @@
+## November 22, 2026 · ShadoChat 1.0.1 submitted for App Review
+
+Apple accepted Build 41 for review at 10:00 a.m. Eastern. The submission contains the same cumulative UI Tayler tested, including the small gray Sent label below the latest confirmed outgoing message in group chat and DMs. The previous label stays in place during a pending send or retry. Automatic release is enabled after approval. App Store Connect showed version 1.0 (Build 26) as the public release at verification.
+
+The signed Build 41 shell comes from `04ec894f`. Its member and review-demo hosts serve the verified UI from `f653e1c3`. The attempted Build 42 stopped at the EAS quota check before any build job was created. The submission used the existing TestFlight binary. See `output/ui-rebuild/sent-status/app-store-reviewed41/DELIVERY.md` for Apple's submission and release records.
+
 ## November 18: Group 6 delivered in TestFlight 41
 
 Apple's two independent readbacks at 2026-11-18T07:21:59.605Z confirm

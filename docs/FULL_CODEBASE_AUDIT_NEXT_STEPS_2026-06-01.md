@@ -1,3 +1,9 @@
+## November 22, 2026 · ShadoChat 1.0.1 (41) awaiting Apple review
+
+App Store Connect accepted submission `1c3ddab1-e765-424a-9f02-30625af8132e` for the reviewed TestFlight build. Automatic release follows approval. Version 1.0 (26) was still public at the final read. The existing listing screenshots, review account and other inherited metadata were verified. The change adds the version's release notes. This operation targeted App Store Connect only.
+
+The release handoff records the native and hosted revisions, live QA results and cleanup. WK-RELOAD-01 (WebKit navigation diagnostics) and B35-03 (older chat history smoothness) remain open. The next external milestone is Apple's review decision.
+
 ## November 17: everyday chat and navigation delivered in TestFlight 38
 
 Apple readback at 11/17/2026 13:17:51 confirms ShadoChat 1.0.1 (38), VALID and IN_BETA_TESTING in the existing internal group. Apple build: ded70b85-effa-401c-9b7a-bddce6ea6cd3. Hosted app source: 951dc242; native source: 66cf875f, with identical native inputs. Existing testers, comparison builds and the public App Store release are preserved. English test notes were saved and read back.

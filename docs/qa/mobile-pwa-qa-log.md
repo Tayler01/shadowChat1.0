@@ -1,3 +1,9 @@
+## November 22, 2026 · Build 41 App Review handoff
+
+The Sent update passed 87 focused tests, lint, both app type checks and all four production build variants. Browser coverage included 37 functional cases. Three full-web WebKit ResizeObserver diagnostics also reproduced on the comparison build. On the hosted Build 41 review demo, all 14 named checks passed. Two WebKit requests reported access-control errors during navigation from group chat to DMs, so the strict smoke result remains red. The cause is unresolved. Later DM delivery and unread checks passed. Cleanup verified removal of the 12 test messages and revocation of four test sessions.
+
+Tayler reviewed the current TestFlight version and approved submission. Both member and demo hosts still matched the tested revision on November 22. Apple accepted 1.0.1 (41) for review. The open follow-ups are the WebKit navigation diagnostics (WK-RELOAD-01) and older-history scrolling (B35-03).
+
 ## November 18: TestFlight41 delivery and QA closeout
 
 Actual signed/hosted source `04ec894f` is available as1.0.1(41) in the existing

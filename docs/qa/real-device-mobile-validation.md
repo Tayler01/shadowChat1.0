@@ -1,3 +1,7 @@
+## November 22, 2026 · TestFlight 41 approved by the tester
+
+Tayler reported reviewing the latest TestFlight UI and approved this version for the App Store. The reviewed Build 41 serves revision `sent-status-f653e1c3be99`, which displays Sent after the server confirms the most recent outgoing message. The phone report covers the tester's overall review. Individual hardware push, haptics and keyboard scenarios have no separate result in that report. Apple accepted this build for review on November 22 with automatic release after approval.
+
 ## November 17: Group 5 delivered in TestFlight 40
 
 Apple readback at 2026-11-18T02:50:03.990Z confirms ShadoChat 1.0.1 (40),
