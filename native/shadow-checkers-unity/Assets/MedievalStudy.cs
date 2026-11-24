@@ -29,7 +29,9 @@ public static class MedievalStudy
             var material=new Material(Resources.Load<Shader>("BakedStudy"));
             material.mainTexture=Resources.Load<Texture2D>("Textures/"+name+"Lightmap");
             material.SetTexture("_WoodDetail",Resources.Load<Texture2D>("Textures/OakColor"));
-            material.SetFloat("_Exposure",.95f);
+            // The grade now carries the mood; the baked shelves, panelling and
+            // mantel can afford to open up slightly behind the board.
+            material.SetFloat("_Exposure",1.04f);
             foreach(var renderer in model.GetComponentsInChildren<Renderer>()) {
                 renderer.sharedMaterial=material;
                 renderer.shadowCastingMode=ShadowCastingMode.Off;
@@ -41,20 +43,29 @@ public static class MedievalStudy
         var leatherGrain=Resources.Load<Texture2D>("Textures/LeatherRough");
         bindings.SetTexture("_LeatherGrain",leatherGrain);bindings.SetFloat("_LeatherWear",.65f);
         bindings.SetFloat("_Micrograin",.18f);Detail(parent,"StudyBindings",bindings,false);
-        var brass=Surface("Engraved aged brass",new Color(.54f,.39f,.20f),.82f,.65f);
-        brass.SetFloat("_Micrograin",.10f);Detail(parent,"StudyMetals",brass);
-        var wood=Surface("Close walnut grain",new Color(.80f,.75f,.67f),0,.52f,"OakColor");
+        // Worked brass: a little brighter and tighter so candle glints survive
+        // phone size, with warm patina held in the sheltered turnings.
+        var brass=Surface("Engraved aged brass",new Color(.60f,.44f,.21f),.82f,.70f);
+        brass.SetFloat("_Micrograin",.10f);brass.SetFloat("_EdgeSheen",.5f);
+        brass.SetColor("_SheenColor",new Color(1,.62f,.30f));Detail(parent,"StudyMetals",brass);
+        // Waxed walnut: deeper raised grain and a soft raking sheen along the
+        // desk toward the hearth, without returning to mirror-like highlights.
+        var wood=Surface("Close walnut grain",new Color(.80f,.75f,.67f),0,.55f,"OakColor");
         wood.SetTexture("_NormalMap",Resources.Load<Texture2D>("Textures/OakNormal"));
         wood.SetTexture("_RoughMap",Resources.Load<Texture2D>("Textures/OakRough"));wood.SetFloat("_UseWoodMaps",1);
+        wood.SetFloat("_WoodNormalStrength",.27f);wood.SetFloat("_WoodRoughVariation",.30f);
+        wood.SetFloat("_EdgeSheen",.22f);wood.SetColor("_SheenColor",new Color(1,.58f,.30f));
         Detail(parent,"StudyWood",wood);
         var paper=Surface("Layered vellum edges",new Color(.65f,.57f,.41f),0,.12f);paper.SetFloat("_PaperLines",1);
         Detail(parent,"StudyPaper",paper);
-        var leather=Surface("Embossed folio leather",Color.white,0,.30f);leather.SetFloat("_Micrograin",.30f);leather.SetFloat("_LeatherWear",1);
+        var leather=Surface("Embossed folio leather",Color.white,0,.32f);leather.SetFloat("_Micrograin",.30f);leather.SetFloat("_LeatherWear",1);
         leather.SetTexture("_LeatherGrain",leatherGrain);
+        // Handled leather polishes along its rounded backs and worn corners.
+        leather.SetFloat("_EdgeSheen",.30f);leather.SetColor("_SheenColor",new Color(.95f,.66f,.42f));
         Detail(parent,"StudyLeather",leather);
         var wax=new Material(Resources.Load<Shader>("StudyWax"));wax.name="Hand dipped beeswax";
-        wax.color=new Color(.76f,.65f,.44f);wax.SetFloat("_Glossiness",.38f);
-        wax.SetFloat("_Micrograin",.08f);wax.SetFloat("_WaxGlow",.055f);
+        wax.color=new Color(.78f,.66f,.44f);wax.SetFloat("_Glossiness",.40f);
+        wax.SetFloat("_Micrograin",.08f);wax.SetFloat("_WaxGlow",.085f);
         Detail(parent,"StudyWax",wax);
         Detail(parent,"StudyMaps",Surface("Engraved parchment",new Color(.9f,.85f,.74f),0,.13f,"StudyMap"));
         Detail(parent,"StudyWine",Surface("Wine in worked goblet",new Color(.065f,.008f,.014f),0,.94f),false);

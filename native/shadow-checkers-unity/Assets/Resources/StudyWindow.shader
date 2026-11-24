@@ -27,7 +27,17 @@ Shader "ShadowChat/StudyWindow"
                 // Small optical distortions and soot accumulate near the leadwork.
                 float wave=sin(uv.x*19+sin(uv.y*37))*sin(uv.y*53+uv.x*9);
                 float height=saturate(uv.y+wave*.009);
-                float3 sky=lerp(float3(.015,.028,.05),float3(.075,.12,.19),smoothstep(.05,.95,height));
+                float3 sky=lerp(float3(.018,.034,.062),float3(.085,.14,.22),smoothstep(.05,.95,height));
+                // A low moon behind the branches gives the room its one cool
+                // accent opposite the hearth, and a pale glint for the polished
+                // board to reflect. The opening is 2.6 x 9.3, hence the aspect.
+                float2 moonOffset=(uv-float2(.70,.71))*float2(1,3.577);
+                float moonDistance=length(moonOffset);
+                float moonEdge=max(.012,fwidth(moonDistance));
+                sky+=float3(.11,.15,.20)*exp(-moonDistance*moonDistance*22)
+                    +float3(.50,.56,.60)*(1-smoothstep(.105-moonEdge,.105+moonEdge,moonDistance));
+                // Thin cloud drifting below the disc keeps the glow from reading as a lamp.
+                sky*=1-.22*smoothstep(.2,.9,sin(uv.x*5.3+uv.y*17)*.5+.5)*exp(-moonDistance*moonDistance*9);
                 float2 edge=min(uv,1-uv);
                 float grime=smoothstep(0,.07,min(edge.x,edge.y*3.58));
                 sky*=lerp(.65,1,grime)*(1+wave*.02);

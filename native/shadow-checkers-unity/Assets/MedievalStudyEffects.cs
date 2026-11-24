@@ -32,7 +32,10 @@ public class MedievalStudyEffects : MonoBehaviour
         Flame(new Vector3(-11.65f,-3.48f,12.85f),new Vector2(1.85f,2.5f),false,2.6f);
         Flame(new Vector3(-9.45f,-3.47f,12.65f),new Vector2(1.65f,2.15f),false,5.1f);
         foreach(var p in new[]{new Vector3(7.6f,1.815f,-3.5f),new Vector3(-7.1f,1.415f,4.5f),new Vector3(-7.9f,1.065f,-5.8f),new Vector3(-8,4.9f,13.1f),new Vector3(-13.3f,4.45f,13.1f)}) Flame(p,new Vector2(.40f,.46f),true,p.x);
-        AddLight(new Vector3(-10.5f,-.2f,11.6f),new Color(1,.47f,.19f),2.2f,16);
+        // The existing hearth light now reaches across the desk (range 16 -> 23,
+        // same intensity and flicker). The board is 15.6 units away, so the
+        // pieces gain a faint warm back edge opposite the key; no light is added.
+        AddLight(new Vector3(-10.5f,-.2f,11.6f),new Color(1,.47f,.19f),2.2f,23);
         AddLight(new Vector3(7.6f,2,-3.5f),new Color(1,.67f,.35f),1.45f,10);
         AddLight(new Vector3(-7.1f,1.6f,4.5f),new Color(1,.67f,.35f),1.45f,10);
         AddLight(new Vector3(-7.9f,1.25f,-5.8f),new Color(1,.67f,.35f),1.1f,8);

@@ -27,12 +27,92 @@ public partial class ShadowBoard : MonoBehaviour
 
     [DllImport("__Internal")] static extern void ShadowChatEvent(string payload);
     readonly Dictionary<string, Token> tokens = new Dictionary<string, Token>();
-    readonly List<GameObject> highlights = new List<GameObject>();
     readonly List<Renderer> darkTiles = new List<Renderer>();
     readonly List<Renderer> lightTiles = new List<Renderer>();
     Camera view;
     Snapshot current;
-    Material gold, silver, whiteMarble, blackMarble, boardWhite, boardBlack, enamel, amberStone, darkStone, slateStone, blackStone, trim, felt, glow, blueGlow, redGlow;
+    Material silver, oldGold, whiteMarble, blackMarble, frameMarble, boardWhite, boardBlack, slateStone, blackStone, trim, markerMaterial;
+    // Static board dressing and every tactical marker are combined meshes:
+    // one renderer each instead of one renderer per strip, stud, letter or ring.
+    sealed class Parts
+    {
+        public readonly List<Vector3> vertices=new List<Vector3>(),normals=new List<Vector3>();
+        public readonly List<Color> colors=new List<Color>();
+        public readonly List<Vector2> uv=new List<Vector2>(),uv2=new List<Vector2>();
+        public readonly List<int> indices=new List<int>();
+        static readonly Vector3[] Faces={Vector3.right,Vector3.left,Vector3.up,Vector3.down,Vector3.forward,Vector3.back};
+        public void Clear() {vertices.Clear();normals.Clear();colors.Clear();uv.Clear();uv2.Clear();indices.Clear();}
+        public int Vertex(Vector3 position,Vector3 normal,Color color,Vector2 a,Vector2 b)
+        {
+            vertices.Add(position);normals.Add(normal);colors.Add(color);uv.Add(a);uv2.Add(b);
+            return vertices.Count-1;
+        }
+        public void Triangle(Vector3 a,Vector3 b,Vector3 c,Vector3 outward,Color color,float pulse=0)
+        {
+            var normal=Vector3.Cross(b-a,c-a).normalized;
+            if(Vector3.Dot(normal,outward)<0) {var swap=b;b=c;c=swap;normal=-normal;}
+            var weight=new Vector2(pulse,0);
+            int first=Vertex(a,normal,color,weight,weight);Vertex(b,normal,color,weight,weight);Vertex(c,normal,color,weight,weight);
+            indices.Add(first);indices.Add(first+1);indices.Add(first+2);
+        }
+        public void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Vector3 outward,Color color,float pulse=0)
+        {
+            Triangle(a,b,c,outward,color,pulse);Triangle(a,c,d,outward,color,pulse);
+        }
+        public void Box(Vector3 center,Vector3 size)
+        {
+            var extent=size*.5f;
+            foreach(var normal in Faces) {
+                var u=Mathf.Abs(normal.x)>.5f?Vector3.forward:Vector3.right;
+                var v=Vector3.Cross(normal,u);
+                var origin=center+Vector3.Scale(normal,extent);
+                var du=Vector3.Scale(u,extent);var dv=Vector3.Scale(v,extent);
+                Quad(origin-du-dv,origin+du-dv,origin+du+dv,origin-du+dv,normal,Color.white);
+            }
+        }
+        // A faceted, hand-forged nail head.
+        public void Stud(Vector3 foot,float half,float height)
+        {
+            var apex=foot+Vector3.up*height;
+            var corners=new[]{foot+Vector3.right*half,foot+Vector3.forward*half,foot+Vector3.left*half,foot+Vector3.back*half};
+            for(int i=0;i<4;i++) {
+                var a=corners[i];var b=corners[(i+1)%4];
+                Triangle(apex,a,b,(a+b)*.5f-foot+Vector3.up*half,Color.white);
+            }
+        }
+        // Flat regular polygon band on the board: a ring, disc, diamond or square.
+        public void Band(Vector3 center,float inner,float outer,int sides,float turn,Color color,float pulse)
+        {
+            inner=Mathf.Max(0,inner);
+            for(int i=0;i<sides;i++) {
+                float a=turn+i*Mathf.PI*2/sides,b=turn+(i+1)*Mathf.PI*2/sides;
+                var da=new Vector3(Mathf.Cos(a),0,Mathf.Sin(a));var db=new Vector3(Mathf.Cos(b),0,Mathf.Sin(b));
+                if(inner<=0) Triangle(center,center+da*outer,center+db*outer,Vector3.up,color,pulse);
+                else Quad(center+da*inner,center+da*outer,center+db*outer,center+db*inner,Vector3.up,color,pulse);
+            }
+        }
+        // Flat bar from a to b.
+        public void Bar(Vector3 a,Vector3 b,float width,Color color,float pulse)
+        {
+            var along=(b-a).normalized;var across=new Vector3(-along.z,0,along.x)*width*.5f;
+            Quad(a-across,a+across,b+across,b-across,Vector3.up,color,pulse);
+        }
+        public void Apply(Mesh mesh,bool secondUv=false)
+        {
+            mesh.Clear();
+            mesh.SetVertices(vertices);mesh.SetNormals(normals);mesh.SetColors(colors);mesh.SetUVs(0,uv);
+            if(secondUv) mesh.SetUVs(1,uv2);
+            mesh.SetTriangles(indices,0);mesh.RecalculateBounds();
+        }
+    }
+    readonly Parts markerParts=new Parts(),labelParts=new Parts();
+    Mesh markerMesh,labelMesh;
+    bool labelsDirty;int labelRetries;
+    const float MarkerY=.176f;
+    const string LabelGlyphs="ABCDEFGH12345678";
+    const int LabelFontSize=48;
+    const float LabelScale=.0042f;
+    static readonly Color MarkerGold=new Color(1,.70f,.20f,1),MarkerEmber=new Color(1,.34f,.10f,1);
     float cameraAngle;
     float cameraPitch=27.144f;
     float cameraZoom=1;
@@ -78,9 +158,49 @@ public partial class ShadowBoard : MonoBehaviour
         var m=new Material(Resources.Load<Material>("InstancedMarble")); m.name=name; m.color=color; m.SetColor("_Vein",color*1.2f);
         m.SetFloat("_Metallic",metallic); m.SetFloat("_Glossiness",smoothness); return m;
     }
-    Material Emission(string name, Color color)
+    Material Stone(string name,Color stone,Color vein,float polish,Color edgeLight,float contact)
     {
-        var m=Metal(name,color,0,.4f); m.EnableKeyword("_EMISSION"); m.SetColor("_EmissionColor",color*.7f); return m;
+        var m=new Material(Resources.Load<Material>("InstancedMarble")); m.name=name;
+        m.SetColor("_Color",stone); m.SetColor("_Vein",vein);
+        m.SetFloat("_Metallic",.02f); m.SetFloat("_Glossiness",polish);
+        m.SetTexture("_MainTex",Resources.Load<Texture2D>("Textures/BlackMarbleColor"));m.SetFloat("_UseTexture",1);
+        m.SetFloat("_VeinRemap",1);m.SetFloat("_PolishVariation",.025f);m.SetFloat("_StoneProjection",1);
+        m.SetColor("_RimLight",edgeLight);m.SetFloat("_ContactShade",contact);
+        return m;
+    }
+    // Piece presentation for the comfort setting. Only properties of the two
+    // shared stone materials and the two shared relief materials change, so
+    // no renderer is touched and instancing batches stay as they were.
+    bool pieceContrast;
+    void ApplyPieceContrast(bool strong)
+    {
+        pieceContrast=strong;
+        // Face sheen (alpha: share kept at grazing angles) and lip collar.
+        // Normal: a near-neutral graphite cap on the dark side, a faint blue
+        // return on silver. High contrast: silver becomes a bright cool disc inside an
+        // ink collar; graphite becomes a mid-grey disc inside a pale collar.
+        // Normal-mode values are calibrated through the study grade, whose
+        // shadow end multiplies by (.93,.99,1.09): the graphite sheen is set
+        // warm-of-neutral in linear so it lands as neutral charcoal, and the
+        // silver body carries more red under the candle key so it lands as
+        // neutral silver. High contrast keeps its own cooler silver stone.
+        whiteMarble.SetColor("_Color",strong?new Color(.63f,.72f,.84f):new Color(.69f,.77f,.81f));
+        whiteMarble.SetColor("_Vein",strong?new Color(.29f,.36f,.50f):new Color(.32f,.39f,.48f));
+        whiteMarble.SetColor("_FaceLight",strong?new Color(.40f,.46f,.56f,1):new Color(0,.14f,.30f,1));
+        whiteMarble.SetFloat("_FaceVein",strong?-.35f:0);
+        whiteMarble.SetColor("_Keyline",strong?new Color(.05f,.07f,.13f,1):Color.clear);
+        blackMarble.SetColor("_FaceLight",strong?new Color(.36f,.40f,.47f,.6f):new Color(.117f,.133f,.154f,.25f));
+        blackMarble.SetFloat("_FaceVein",.6f);
+        blackMarble.SetColor("_Keyline",strong?new Color(.70f,.76f,.86f,1):Color.clear);
+        PieceCarvings.SetHighContrast(strong);
+    }
+    GameObject Combined(string name,Mesh mesh,Material material,bool shadows)
+    {
+        var o=new GameObject(name);o.transform.SetParent(transform,false);
+        o.AddComponent<MeshFilter>().sharedMesh=mesh;
+        var renderer=o.AddComponent<MeshRenderer>();renderer.sharedMaterial=material;
+        renderer.shadowCastingMode=shadows?ShadowCastingMode.On:ShadowCastingMode.Off;renderer.receiveShadows=shadows;
+        return o;
     }
     GameObject Block(string name, Vector3 position, Vector3 scale, Material material)
     {
@@ -90,36 +210,39 @@ public partial class ShadowBoard : MonoBehaviour
     }
     void BuildScene()
     {
-        gold=Metal("Amber bronze",new Color(.82f,.48f,.14f),.63f,.62f);
-        silver=Metal("Moonlit steel",new Color(.36f,.48f,.61f),.66f,.66f);
-        silver.color=new Color(.76f,.8f,.86f);
-        whiteMarble=new Material(Resources.Load<Material>("InstancedMarble")); whiteMarble.name="Silver marble";
-        whiteMarble.SetColor("_Color",new Color(.58f,.68f,.80f)); whiteMarble.SetColor("_Vein",new Color(.14f,.19f,.27f));
-        whiteMarble.SetFloat("_Metallic",.03f); whiteMarble.SetFloat("_Glossiness",.84f);
-        whiteMarble.SetTexture("_MainTex",Resources.Load<Texture2D>("Textures/BlackMarbleColor"));whiteMarble.SetFloat("_UseTexture",1);
-        whiteMarble.SetFloat("_VeinRemap",1);whiteMarble.SetFloat("_PolishVariation",.025f);whiteMarble.SetFloat("_StoneProjection",1);
-        blackMarble=new Material(Resources.Load<Material>("InstancedMarble")); blackMarble.name="Black marble";
-        blackMarble.SetColor("_Color",new Color(.006f,.009f,.014f)); blackMarble.SetColor("_Vein",new Color(.40f,.46f,.51f));
-        blackMarble.SetFloat("_Metallic",.02f); blackMarble.SetFloat("_Glossiness",.86f);
-        blackMarble.SetTexture("_MainTex",Resources.Load<Texture2D>("Textures/BlackMarbleColor"));blackMarble.SetFloat("_UseTexture",1);
-        blackMarble.SetFloat("_VeinRemap",1);blackMarble.SetFloat("_PolishVariation",.025f);blackMarble.SetFloat("_StoneProjection",1);
-        boardWhite=new Material(whiteMarble); boardWhite.name="Pale marble squares";boardWhite.color=new Color(.65f,.68f,.70f);boardWhite.SetFloat("_PlanarStrength",.6f); boardWhite.SetFloat("_Glossiness",.88f);
-        boardBlack=new Material(blackMarble); boardBlack.name="Obsidian marble squares";boardBlack.SetFloat("_PlanarStrength",.72f); boardBlack.SetFloat("_Glossiness",.90f);
+        // Faction metal: cool polished steel on the silver stone, warm antique
+        // gold on the dark stone. The dark side keeps a metal edge against the
+        // dark squares it always stands on, in colour and in greyscale.
+        silver=Metal("Moonlit steel inlay",new Color(.80f,.84f,.90f),.70f,.72f);
+        oldGold=Metal("Antique gold inlay",new Color(.80f,.58f,.24f),.70f,.70f);
+        // Silver side: blue-grey statuary marble with slate-blue veining. The
+        // cool bias survives the candle key light, so the stone stays silver
+        // beside the warm pale squares instead of drifting to cream.
+        // ApplyPieceContrast owns the stone and vein colour for each mode.
+        whiteMarble=Stone("Silver marble",new Color(.69f,.77f,.81f),new Color(.32f,.39f,.48f),.82f,new Color(.035f,.045f,.06f),.35f);
+        // Dark side: graphite marble at a real black-stone reflectance (these
+        // colours are sRGB; the old value was about a tenth of it and read as a
+        // hole inside its gold ring). The squares below stay far deeper.
+        blackMarble=Stone("Black marble",new Color(.185f,.205f,.245f),new Color(.45f,.50f,.58f),.84f,new Color(.085f,.10f,.125f),.45f);
+        ApplyPieceContrast(false);
+        // Frame and plinth: deep Nero Marquina with bright calcite veins.
+        frameMarble=Stone("Nero Marquina frame",new Color(.006f,.009f,.014f),new Color(.40f,.46f,.51f),.86f,Color.black,0);
+        boardWhite=new Material(whiteMarble); boardWhite.name="Pale marble squares";boardWhite.color=new Color(.74f,.73f,.70f);
+        boardWhite.SetColor("_Vein",new Color(.30f,.32f,.36f));boardWhite.SetFloat("_PlanarStrength",.6f); boardWhite.SetFloat("_Glossiness",.88f);
+        boardWhite.SetColor("_RimLight",Color.black);boardWhite.SetFloat("_ContactShade",0);
+        // Piece-only treatments must not follow the copy onto the squares.
+        boardWhite.SetColor("_FaceLight",Color.clear);boardWhite.SetFloat("_FaceVein",0);boardWhite.SetColor("_Keyline",Color.clear);
+        boardBlack=new Material(frameMarble); boardBlack.name="Obsidian marble squares";boardBlack.color=new Color(.008f,.010f,.014f);
+        boardBlack.SetColor("_Vein",new Color(.34f,.39f,.44f));boardBlack.SetFloat("_PlanarStrength",.74f); boardBlack.SetFloat("_Glossiness",.92f);
         boardWhite.SetVector("_VeinRange",new Vector4(.015f,.20f,0,0));
         // Board UVs already encode individual stone cuts in two combined meshes.
         boardWhite.SetFloat("_StoneProjection",0);boardBlack.SetFloat("_StoneProjection",0);
-        enamel=Metal("Black enamel",new Color(.025f,.035f,.047f),.2f,.55f);
-        amberStone=Metal("Warm limestone",new Color(.43f,.31f,.18f),.12f,.38f);
-        darkStone=Metal("Obsidian",new Color(.028f,.041f,.058f),.28f,.55f);
         slateStone=Metal("Slate",new Color(.22f,.27f,.32f),.18f,.4f);
         blackStone=Metal("Basalt",new Color(.04f,.055f,.065f),.18f,.4f);
-        trim=Metal("Gilded edges",new Color(.61f,.37f,.105f),.65f,.65f);
-        felt=Metal("Midnight chamber",new Color(.013f,.023f,.032f),.02f,.2f);
-        glow=Emission("Legal gold",new Color(1,.69f,.16f));
-        blueGlow=Emission("Previous move blue",new Color(.22f,.65f,1));
-        redGlow=Emission("Capture crimson",new Color(.9f,.17f,.18f));
+        trim=Metal("Gilded edges",new Color(.66f,.42f,.13f),.68f,.68f);
+        markerMaterial=new Material(Resources.Load<Shader>("CandleGlow"));markerMaterial.name="Inlaid tactical markers";
         RenderSettings.ambientMode=AmbientMode.Trilight;
-        RenderSettings.ambientSkyColor=new Color(.17f,.15f,.13f);
+        ApplyViewLighting();
         RenderSettings.ambientEquatorColor=new Color(.07f,.055f,.04f);
         RenderSettings.ambientGroundColor=new Color(.025f,.020f,.014f);
         RenderSettings.reflectionIntensity=.8f;
@@ -137,40 +260,26 @@ public partial class ShadowBoard : MonoBehaviour
         // necessary because desktop captures do not reproduce every GPU artifact.
         light.shadowStrength=.82f; light.shadowBias=.05f; light.shadowNormalBias=.12f;
         var rim=new GameObject("Window fill").AddComponent<Light>(); rim.transform.SetParent(transform);
-        rim.type=LightType.Directional; rim.color=new Color(.72f,.82f,1); rim.intensity=.22f;
+        rim.type=LightType.Directional; rim.color=new Color(.70f,.82f,1); rim.intensity=.30f;
         rim.transform.rotation=Quaternion.Euler(32,150,0);rim.renderMode=LightRenderMode.ForceVertex;
         MedievalStudy.Build(transform);
         var baseSize=new Vector3(10.1f,.7f,10.1f);
-        var plinth=Block("Carved stone table",new Vector3(0,-.605f,0),Vector3.one,blackMarble);
+        var plinth=Block("Carved stone table",new Vector3(0,-.605f,0),Vector3.one,frameMarble);
         var baseMesh=StoneBaseMesh.Create(baseSize,.045f);boardMeshes.Add(baseMesh);
         plinth.GetComponent<MeshFilter>().sharedMesh=baseMesh;plinth.GetComponent<BoxCollider>().size=baseSize;
         var baseCut=new MaterialPropertyBlock();baseCut.SetVector("_SurfaceUV",new Vector4(.25f,.25f,0,0));
         plinth.GetComponent<Renderer>().SetPropertyBlock(baseCut);
-        Block("Lower brass course",new Vector3(0,-.23f,0),new Vector3(9.75f,.065f,9.75f),trim);
+        // The exported surround is a bolection frame: fascia, half-round bead,
+        // cove, then a flat coordinate band at y=.012 (see create_assets.py).
         var surround=Instantiate(Resources.Load<GameObject>("Models/MarbleSurround"),transform);
         surround.transform.position=new Vector3(0,-.16f,0);
-        foreach(var renderer in surround.GetComponentsInChildren<Renderer>()) renderer.sharedMaterial=blackMarble;
-        Block("Board underlay",new Vector3(0,.015f,0),new Vector3(8.16f,.06f,8.16f),trim);
+        foreach(var renderer in surround.GetComponentsInChildren<Renderer>()) renderer.sharedMaterial=frameMarble;
+        BuildMetalwork();
         BuildTiles();
-        // Border engraving, coordinate marks and brass corner studs are real geometry.
-        for(int i=0;i<8;i++)
-        {
-            Label(((char)('A'+i)).ToString(),new Vector3(i-3.5f,.045f,-4.36f),0);
-            Label((8-i).ToString(),new Vector3(-4.36f,.045f,3.5f-i),0);
-            Label(((char)('A'+7-i)).ToString(),new Vector3(i-3.5f,.045f,4.36f),180);
-        }
-        foreach(float x in new[]{-4.6f,4.6f}) foreach(float z in new[]{-4.6f,4.6f})
-        {
-            var stud=GameObject.CreatePrimitive(PrimitiveType.Sphere); stud.name="Corner brass rivet";
-            stud.transform.SetParent(transform); stud.transform.position=new Vector3(x,.03f,z); stud.transform.localScale=new Vector3(.16f,.08f,.16f);
-            stud.GetComponent<Renderer>().sharedMaterial=gold;
-        }
-        // Recessed accents frame the table without obscuring playable squares.
-        foreach(float side in new[]{-1f,1f})
-        {
-            Block("Inlaid edge",new Vector3(side*4.68f,.006f,0),new Vector3(.018f,.016f,8.9f),trim);
-            Block("Inlaid edge",new Vector3(0,.006f,side*4.68f),new Vector3(8.9f,.016f,.018f),trim);
-        }
+        BuildLabels();
+        markerMesh=new Mesh {name="Tactical board markers"};markerMesh.MarkDynamic();boardMeshes.Add(markerMesh);
+        // Layer 8 keeps flat board dressing out of the mirror and room probe.
+        Combined("Board markers",markerMesh,markerMaterial,false).layer=8;
         UpdateCamera();
         roomReflection=new GameObject("Study reflection probe").AddComponent<ReflectionProbe>();
         roomReflection.transform.SetParent(transform); roomReflection.transform.position=new Vector3(0,1,0);
@@ -214,21 +323,83 @@ public partial class ShadowBoard : MonoBehaviour
         }
         model.SetActive(false);Destroy(model);foreach(var mesh in copies) Destroy(mesh);
     }
-    void Label(string text, Vector3 position, float angle)
+    void BuildMetalwork()
     {
-        var label=new GameObject("Engraving "+text); label.transform.SetParent(transform); label.transform.position=position;
-        label.transform.rotation=Quaternion.Euler(90,angle,0);
-        var mesh=label.AddComponent<TextMesh>(); mesh.text=text; mesh.fontSize=48; mesh.characterSize=.035f;
-        mesh.anchor=TextAnchor.MiddleCenter; mesh.alignment=TextAlignment.Center; mesh.color=new Color(.67f,.51f,.29f);
-        if(engravingMaterial==null) {
-            engravingFont=mesh.font;
-            engravingFont.RequestCharactersInTexture("ABCDEFGH12345678",48,FontStyle.Normal);
-            engravingMaterial=new Material(Resources.Load<Shader>("BoardEngraving"));
-            RefreshEngravingAtlas(engravingFont);Font.textureRebuilt+=RefreshEngravingAtlas;
+        // Brass course under the frame, the underlay that shows as fine lines
+        // between the squares, two inlaid fillets framing the coordinate band
+        // and four forged corner studs: one mesh, one renderer.
+        var parts=new Parts();
+        parts.Box(new Vector3(0,-.23f,0),new Vector3(9.75f,.065f,9.75f));
+        parts.Box(new Vector3(0,.015f,0),new Vector3(8.16f,.06f,8.16f));
+        foreach(float d in new[]{4.13f,4.50f}) foreach(float side in new[]{-1f,1f}) {
+            parts.Box(new Vector3(side*d,.009f,0),new Vector3(.024f,.018f,2*d+.024f));
+            parts.Box(new Vector3(0,.009f,side*d),new Vector3(2*d-.024f,.018f,.024f));
         }
-        mesh.GetComponent<Renderer>().sharedMaterial=engravingMaterial;
+        foreach(float x in new[]{-4.315f,4.315f}) foreach(float z in new[]{-4.315f,4.315f})
+            parts.Stud(new Vector3(x,.012f,z),.095f,.055f);
+        var mesh=new Mesh {name="Board brass metalwork"};parts.Apply(mesh);boardMeshes.Add(mesh);
+        Combined("Board brass metalwork",mesh,trim,true);
     }
-    void RefreshEngravingAtlas(Font font) {if(font==engravingFont && engravingMaterial!=null) engravingMaterial.mainTexture=font.material.mainTexture;}
+    void BuildLabels()
+    {
+        // All coordinates share one mesh built from the font atlas. Files and
+        // ranks follow the viewer's seat, and the far files face the far seat.
+        if(engravingMaterial==null) {
+            var probe=new GameObject("Engraving font probe").AddComponent<TextMesh>();
+            engravingFont=probe.font;Destroy(probe.gameObject);
+            engravingMaterial=new Material(Resources.Load<Shader>("BoardEngraving"));
+            labelMesh=new Mesh {name="Engraved coordinates"};boardMeshes.Add(labelMesh);
+            Combined("Engraved coordinates",labelMesh,engravingMaterial,false).layer=8;
+            Font.textureRebuilt+=RefreshEngravingAtlas;
+        }
+        if(engravingFont==null) return;
+        engravingFont.RequestCharactersInTexture(LabelGlyphs,LabelFontSize,FontStyle.Normal);
+        engravingMaterial.mainTexture=engravingFont.material.mainTexture;
+        labelParts.Clear();
+        bool flipped=current!=null && current.viewerSlot=="player_two";
+        bool complete=true;
+        for(int i=0;i<8;i++) {
+            int logical=flipped?7-i:i;
+            char file=(char)('A'+logical),rank=(char)('0'+(8-logical));
+            complete&=Glyph(file,new Vector3(i-3.5f,.016f,-4.315f),false);
+            complete&=Glyph(file,new Vector3(i-3.5f,.016f,4.315f),true);
+            complete&=Glyph(rank,new Vector3(-4.315f,.016f,3.5f-i),false);
+            complete&=Glyph(rank,new Vector3(4.315f,.016f,3.5f-i),false);
+        }
+        labelParts.Apply(labelMesh,true);
+        // A glyph can be missing for one frame while the atlas regenerates.
+        if(complete) labelRetries=0;
+        else if(labelRetries++<8) labelsDirty=true;
+    }
+    bool Glyph(char letter,Vector3 center,bool turned)
+    {
+        if(!engravingFont.GetCharacterInfo(letter,out var info,LabelFontSize,FontStyle.Normal)) return false;
+        float width=Mathf.Max(1,info.maxX-info.minX),height=Mathf.Max(1,info.maxY-info.minY);
+        float scale=turned?-LabelScale:LabelScale;
+        // Atlas glyphs may be stored rotated; derive both axes from the corners.
+        Vector2 ex=(info.uvBottomRight-info.uvBottomLeft)/width,ey=(info.uvTopLeft-info.uvBottomLeft)/height;
+        // The shadowed wall of each cut falls away from the key light, which
+        // arrives from the near right for either seat.
+        Vector2 cut=(ex-ey)*(turned?-1.25f:1.25f);
+        const float pad=1;
+        int first=labelParts.vertices.Count;
+        for(int corner=0;corner<4;corner++) {
+            float x=corner==0||corner==3?-pad:width+pad,y=corner<2?-pad:height+pad;
+            var position=center+new Vector3((x-width*.5f)*scale,0,(y-height*.5f)*scale);
+            var uv=info.uvBottomLeft+ex*x+ey*y;
+            labelParts.Vertex(position,Vector3.up,Color.white,uv,uv+cut);
+        }
+        labelParts.indices.Add(first);labelParts.indices.Add(first+2);labelParts.indices.Add(first+1);
+        labelParts.indices.Add(first);labelParts.indices.Add(first+3);labelParts.indices.Add(first+2);
+        return true;
+    }
+    void RefreshEngravingAtlas(Font font) {if(font==engravingFont && engravingMaterial!=null) labelsDirty=true;}
+    void ApplyViewLighting()
+    {
+        // The overhead tactical view has no grazing highlights or reflections
+        // to separate the stones, so the room's sky bounce is lifted there.
+        RenderSettings.ambientSkyColor=new Color(.17f,.15f,.13f)*(tactical?1.8f:1);
+    }
     Vector3 Square(int row,int col,float y=.173f) {
         if(current!=null && current.viewerSlot=="player_two") {row=7-row;col=7-col;}
         return new Vector3(col-3.5f,y,3.5f-row);
@@ -239,6 +410,7 @@ public partial class ShadowBoard : MonoBehaviour
         var next=JsonUtility.FromJson<Snapshot>(json);
         if(next==null || next.version!=1 || next.pieces==null || next.pieces.Length>24) return;
         view.GetComponent<StudyColorGrade>().SetHighContrast(next.highContrast);
+        if(pieceContrast!=next.highContrast) ApplyPieceContrast(next.highContrast);
         bool flip=current==null || current.viewerSlot!=next.viewerSlot;
         // A multi-jump king can finish on its starting square. Detect a new
         // capture through removed victims, not just final coordinates or the
@@ -252,7 +424,7 @@ public partial class ShadowBoard : MonoBehaviour
         bool newRevision=current==null || current.revision!=next.revision;
         current=next;
         GetComponent<MedievalStudyEffects>()?.Configure(next.reducedMotion,presentationPaused);
-        if(flip) { StopCameraGestureMotion();cameraAngle=12; UpdateCamera(); }
+        if(flip) { StopCameraGestureMotion();cameraAngle=12; UpdateCamera(); BuildLabels(); }
         else if(next.reducedMotion && cameraGestureMotion!=null) { StopCameraGestureMotion();UpdateCamera(); }
         foreach(var t in lightTiles) t.sharedMaterial=next.highContrast?contrastLight:next.boardSkin=="cinematic"?boardWhite:slateStone;
         foreach(var t in darkTiles) t.sharedMaterial=next.highContrast?contrastDark:next.boardSkin=="cinematic"?boardBlack:blackStone;
@@ -328,7 +500,8 @@ public partial class ShadowBoard : MonoBehaviour
             var child=new GameObject((i>=2?"Crown ":"")+(i%2==0?"Carved marble":"Silver inlay"));child.transform.SetParent(token.root.transform,false);
             child.layer=MovingPieceLayer;
             child.AddComponent<MeshFilter>().sharedMesh=meshes[i];
-            child.AddComponent<MeshRenderer>().sharedMaterial=i%2==1?silver:piece.owner=="player_one"?whiteMarble:blackMarble;
+            bool silverSide=piece.owner=="player_one";
+            child.AddComponent<MeshRenderer>().sharedMaterial=i%2==1?(silverSide?silver:oldGold):silverSide?whiteMarble:blackMarble;
             if(i%2==0) {
                 // Stable mineral cuts survive movement and promotion without extra materials.
                 uint cut=2166136261;
@@ -340,7 +513,7 @@ public partial class ShadowBoard : MonoBehaviour
         }
         token.pickBounds.Encapsulate(PieceCarvings.Attach(token.root.transform, piece.king, piece.owner=="player_one"));
     }
-    void OnDestroy() {Font.textureRebuilt-=RefreshEngravingAtlas;Destroy(engravingMaterial);foreach(var meshes in tokenMeshes.Values) foreach(var mesh in meshes) Destroy(mesh);foreach(var mesh in boardMeshes) Destroy(mesh);PieceCarvings.Dispose();}
+    void OnDestroy() {Font.textureRebuilt-=RefreshEngravingAtlas;Destroy(engravingMaterial);Destroy(markerMaterial);foreach(var meshes in tokenMeshes.Values) foreach(var mesh in meshes) Destroy(mesh);foreach(var mesh in boardMeshes) Destroy(mesh);PieceCarvings.Dispose();}
     void FinishTokenMotion(Token token)
     {
         token.motion=null;
@@ -377,7 +550,7 @@ public partial class ShadowBoard : MonoBehaviour
                 }
                 token.root.transform.position=to;token.root.transform.localRotation=Quaternion.identity;
                 Sound("place");
-                if(capture && !current.reducedMotion) StartCoroutine(ImpactRing(to,.65f));
+                if(capture && !current.reducedMotion) StartCoroutine(ImpactRing(to,.65f,MarkerGold));
             }
             if(crowned) {if(current.reducedMotion) CreateTokenModel(token,piece);else yield return CrownReveal(token,piece);}
             // The final victim's flight can outlast the mover's landing.
@@ -386,23 +559,69 @@ public partial class ShadowBoard : MonoBehaviour
             FinishTokenMotion(token);
         }
     }
-    void Ring(int row,int col, Material material, float radius, bool diamond=false)
-    {
-        var o=new GameObject("Board marker"); o.transform.SetParent(transform); highlights.Add(o);
-        var line=o.AddComponent<LineRenderer>(); line.sharedMaterial=material; line.useWorldSpace=true;
-        int count=diamond?4:40; line.positionCount=count; line.loop=true; line.widthMultiplier=diamond?.034f:.028f;
-        line.shadowCastingMode=ShadowCastingMode.Off; line.receiveShadows=false;
-        for(int i=0;i<count;i++) { float a=i*2*Mathf.PI/count+(diamond?Mathf.PI/4:0); line.SetPosition(i,Square(row,col,.18f)+new Vector3(Mathf.Cos(a)*radius,0,Mathf.Sin(a)*radius)); }
-    }
-    void Mark(Position[] positions,Material material,float radius,bool diamond=false)
-    { if(positions!=null) foreach(var p in positions) Ring(p.row,p.col,material,radius,diamond); }
+    // Tactical vocabulary. Every meaning has its own shape as well as a hue,
+    // so it survives greyscale, high contrast and a 30-pixel square:
+    //   selected piece ........ bold breathing ring around the foot
+    //   legal landing ......... solid dot inside a fine ring
+    //   capture landing ....... solid diamond inside a diamond outline (ember)
+    //   reachable, unselected . small quiet dot
+    //   hint / obligation ..... heavy corner brackets
+    //   previous move ......... thin square outline (blue)
+    //   captured square ....... cross (red)
+    // Each shape is drawn twice: a dark keyline first, then the bright inlay.
     void RefreshHighlights()
     {
-        foreach(var o in highlights) Destroy(o); highlights.Clear(); if(current==null) return;
-        Mark(current.lastPath,blueGlow,.57f,true); Mark(current.lastCaptures,redGlow,.5f,true);
-        Mark(current.helpers,glow,.55f,true);
-        if(current.showHints) Mark(current.destinations,glow,.18f);
-        if(current.selectedPieceId!=null && tokens.TryGetValue(current.selectedPieceId,out var t)) Ring(t.piece.row,t.piece.col,glow,.43f);
+        markerParts.Clear();
+        if(current!=null) { DrawMarkers(true);DrawMarkers(false); }
+        markerParts.Apply(markerMesh);
+    }
+    void DrawMarkers(bool keyline)
+    {
+        bool strong=current.highContrast;
+        float grow=keyline?(strong?.032f:.017f):0,weight=strong?1.5f:1;
+        Color ink=new Color(0,0,0,strong?.96f:.62f);
+        Color gold=keyline?ink:strong?new Color(1,.92f,.25f,1):MarkerGold;
+        Color ember=keyline?ink:strong?new Color(1,.5f,.22f,1):MarkerEmber;
+        Color blue=keyline?ink:strong?new Color(.45f,.9f,1,1):new Color(.34f,.66f,1,.92f);
+        Color red=keyline?ink:strong?new Color(1,.3f,.3f,1):new Color(.95f,.2f,.16f,.95f);
+        const float corner=Mathf.PI/4;
+        if(current.lastPath!=null) foreach(var p in current.lastPath) {
+            // Square outline: a four-sided band whose corners sit on the diagonals.
+            float line=.022f*weight;
+            markerParts.Band(Square(p.row,p.col,MarkerY),(.455f-line-grow)*1.41421f,(.455f+grow)*1.41421f,4,corner,blue,0);
+        }
+        if(current.lastCaptures!=null) foreach(var p in current.lastCaptures) {
+            var c=Square(p.row,p.col,MarkerY);float reach=.23f+grow,width=.05f*weight+grow*2;
+            markerParts.Bar(c+new Vector3(-reach,0,-reach),c+new Vector3(reach,0,reach),width,red,0);
+            markerParts.Bar(c+new Vector3(-reach,0,reach),c+new Vector3(reach,0,-reach),width,red,0);
+        }
+        if(current.helpers!=null) foreach(var p in current.helpers) {
+            var c=Square(p.row,p.col,MarkerY);float edge=.455f,arm=.17f,width=.045f*weight+grow*2;
+            foreach(float sx in new[]{-1f,1f}) foreach(float sz in new[]{-1f,1f}) {
+                var tip=c+new Vector3(sx*edge,0,sz*edge);
+                markerParts.Bar(tip+new Vector3(sx*(width*.5f+grow),0,0),tip-new Vector3(sx*(arm+grow),0,0),width,gold,.6f);
+                markerParts.Bar(tip+new Vector3(0,0,sz*(width*.5f+grow)),tip-new Vector3(0,0,sz*(arm+grow)),width,gold,.6f);
+            }
+        }
+        Token selected=null;
+        if(current.selectedPieceId!=null) tokens.TryGetValue(current.selectedPieceId,out selected);
+        if(current.showHints && current.destinations!=null) foreach(var p in current.destinations) {
+            var c=Square(p.row,p.col,MarkerY);
+            if(selected==null) {
+                // Before a piece is chosen the board only whispers where play is.
+                var quiet=gold;if(!keyline && !strong) quiet.a=.72f;
+                markerParts.Band(c,0,.085f*weight+grow,20,0,quiet,0);
+            } else if(((p.row-selected.piece.row)&1)==0) {
+                // Every jump crosses two rows, so an even row distance is a capture.
+                markerParts.Band(c,0,.17f+grow,4,0,ember,1);
+                markerParts.Band(c,.30f-grow,.30f+.042f*weight+grow,4,0,ember,1);
+            } else {
+                markerParts.Band(c,0,.125f+grow,24,0,gold,1);
+                markerParts.Band(c,.235f-grow,.235f+.032f*weight+grow,32,0,gold,1);
+            }
+        }
+        if(selected!=null)
+            markerParts.Band(Square(selected.piece.row,selected.piece.col,MarkerY),.405f-grow,.405f+.062f*weight+grow,40,0,gold,1);
     }
     public void SetCamera(string command)
     {
@@ -413,7 +632,7 @@ public partial class ShadowBoard : MonoBehaviour
             StopCameraGestureMotion();
             if(command=="tactical") tactical=!tactical;
             else { cameraAngle=12; cameraPitch=27.144f;cameraZoom=1;tactical=false; }
-            UpdateCamera(); SendProjection();
+            ApplyViewLighting();UpdateCamera(); SendProjection();
         }
     }
     [Serializable] class CameraGestureDelta { public float turn;public float tilt;public float zoomRatio=1; }
@@ -424,7 +643,7 @@ public partial class ShadowBoard : MonoBehaviour
         cameraAngle=Mathf.Repeat(cameraAngle+Mathf.Clamp(delta.turn,-.25f,.25f)*90,360);
         cameraPitch=Mathf.Clamp(cameraPitch+Mathf.Clamp(delta.tilt,-.3f,.3f)*Mathf.Rad2Deg,20,65);
         cameraZoom=Mathf.Clamp(cameraZoom*Mathf.Clamp(delta.zoomRatio,.75f,1.25f),.75f,1.18f);
-        tactical=false;BeginCameraGestureMotion();
+        tactical=false;ApplyViewLighting();BeginCameraGestureMotion();
     }
     public void SetPaused(string value) { presentationPaused=value=="true";if(presentationPaused) pressed=false;Application.targetFrameRate=presentationPaused?5:60;GetComponent<MedievalStudyEffects>()?.Configure(current?.reducedMotion??false,presentationPaused); }
     void CameraPose(out Vector3 position,out Quaternion rotation)
@@ -493,6 +712,7 @@ public partial class ShadowBoard : MonoBehaviour
             presentedRevision=current.revision;
             Emit(new BoardEvent {type="presented",revision=current.revision});
         }
+        if(labelsDirty) {labelsDirty=false;BuildLabels();}
         if(Screen.width!=previousWidth || Screen.height!=previousHeight)
         { previousWidth=Screen.width; previousHeight=Screen.height;if(cameraMotion==null && cameraGestureMotion==null) UpdateCamera(); SendProjection(); }
         if(presentationPaused || current==null || current.disabled || cameraMotion!=null || movingCount>0) {pressed=false;return;}

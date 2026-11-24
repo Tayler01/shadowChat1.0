@@ -16,6 +16,8 @@ Shader "ShadowChat/StudySurface"
         _LeatherWear ("Leather pores and mottling", Range(0,1)) = 0
         _LeatherGrain ("Photographed leather grain", 2D) = "gray" {}
         _HearthSoot ("Localized chimney soot", Range(0,1)) = 0
+        _EdgeSheen ("Hand-polished grazing sheen", Range(0,1)) = 0
+        _SheenColor ("Sheen warmth", Color) = (1,.7,.45,1)
     }
     SubShader {
         Tags { "RenderType"="Opaque" }
@@ -23,9 +25,10 @@ Shader "ShadowChat/StudySurface"
         CGPROGRAM
         #pragma surface surf Standard fullforwardshadows
         #pragma target 3.0
-        struct Input { float2 uv_MainTex; float3 worldPos; fixed4 color : COLOR; };
+        struct Input { float2 uv_MainTex; float3 worldPos; float3 viewDir; fixed4 color : COLOR; };
         sampler2D _MainTex, _NormalMap, _RoughMap, _LeatherGrain;
-        fixed4 _Color;
+        fixed4 _Color, _SheenColor;
+        half _EdgeSheen;
         half _Metallic, _Glossiness, _UseWoodMaps, _Micrograin, _PaperLines, _WaxGlow, _LeatherWear;
         half _WoodNormalStrength, _WoodRoughVariation;
         half _HearthSoot;
@@ -76,6 +79,16 @@ Shader "ShadowChat/StudySurface"
                 float paperPhase=IN.worldPos.y*850;
                 float visibility=1-saturate(fwidth(paperPhase));
                 o.Albedo*=1-.12*(.5+.5*sin(paperPhase))*visibility;
+            }
+            if(_EdgeSheen>.001) {
+                // Waxed wood, handled leather and worked brass tighten their
+                // polish at glancing angles. Only the response to the room's
+                // existing lights and reflections changes; nothing self-glows.
+                // This shader writes a tangent-space normal, so viewDir matches it.
+                float edge=1-saturate(dot(normalize(IN.viewDir),o.Normal));
+                edge*=edge*_EdgeSheen;
+                o.Smoothness=saturate(o.Smoothness+edge*.4);
+                o.Albedo*=lerp(float3(1,1,1),_SheenColor.rgb*1.5,edge);
             }
             o.Emission=_Color.rgb*float3(1,.48,.13)*IN.color.a*_WaxGlow;
         }
