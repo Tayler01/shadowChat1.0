@@ -46,8 +46,9 @@ public static class MedievalStudy
         RenderSettings.fog=false;
         var bindings=Surface("Tooled library leather",new Color(.85f,.85f,.85f),.03f,.38f,"BookSpines");
         var leatherGrain=Resources.Load<Texture2D>("Textures/LeatherRough");
+        // Shelf spines take colour and finish from the hide photograph alone:
+        // at library distance its mips are even, so no relief is computed.
         bindings.SetTexture("_LeatherGrain",leatherGrain);bindings.SetFloat("_LeatherWear",.65f);
-        bindings.SetFloat("_Micrograin",.18f);
         // Spines rubbed by generations of hands return a little candlelight
         // at their rounded edges; the gilded atlas itself is left untouched.
         bindings.SetFloat("_EdgeSheen",.16f);bindings.SetColor("_SheenColor",new Color(.95f,.68f,.44f));
@@ -73,11 +74,21 @@ public static class MedievalStudy
         wood.SetFloat("_GrainContrast",.55f);
         Detail(parent,"StudyWood",wood);
         var paper=Surface("Layered vellum edges",new Color(.65f,.57f,.41f),0,.12f);paper.SetFloat("_PaperLines",1);
-        // Matte tooth on the cut edges; fades with distance like the leaves.
-        paper.SetFloat("_Micrograin",.10f);
+        // The page blocks sit where ArtSource/study_details.py stacks the four
+        // folios: each rests on the one below, .395 of its own height scale
+        // tall, from the tabletop. The shader counts gatherings from these.
+        var folioBase=new Vector4();var folioRise=new Vector4();float seat=-.955f;
+        var folioHeight=new[]{1.1f,.85f,1.03f,.9f};
+        for(int index=0;index<4;index++) {
+            folioBase[index]=seat;folioRise[index]=1/(.395f*folioHeight[index]);seat+=.395f*folioHeight[index];
+        }
+        paper.SetVector("_FolioBase",folioBase);paper.SetVector("_FolioRise",folioRise);
         Detail(parent,"StudyPaper",paper);
-        var leather=Surface("Embossed folio leather",Color.white,0,.32f);leather.SetFloat("_Micrograin",.30f);leather.SetFloat("_LeatherWear",1);
+        // Pebbled goatskin: the hide photograph is laid so one pebble is about
+        // .04 units, with real relief on the table folios and the chair.
+        var leather=Surface("Embossed folio leather",Color.white,0,.32f);leather.SetFloat("_LeatherWear",1);
         leather.SetTexture("_LeatherGrain",leatherGrain);
+        leather.SetFloat("_HideScale",.24f);leather.SetFloat("_HideRelief",.006f);
         // Handled leather polishes along its rounded backs and worn corners.
         leather.SetFloat("_EdgeSheen",.30f);leather.SetColor("_SheenColor",new Color(.95f,.66f,.42f));
         Detail(parent,"StudyLeather",leather);
@@ -85,11 +96,12 @@ public static class MedievalStudy
         wax.color=new Color(.78f,.66f,.44f);wax.SetFloat("_Glossiness",.40f);
         wax.SetFloat("_Micrograin",.08f);wax.SetFloat("_WaxGlow",.085f);
         Detail(parent,"StudyWax",wax);
-        // Parchment is skin: a trace of the shared hide grain and handling
-        // mottle gives the sheets tooth without touching the engraved lines.
+        // Parchment is skin: a finer, shallower lay of the shared hide grain
+        // gives the sheet tooth and a faint cockle under the candle. The
+        // engraved lines are only multiplied, so the ink stays as dark.
         var parchment=Surface("Engraved parchment",new Color(.9f,.85f,.74f),0,.13f,"StudyMap");
-        parchment.SetTexture("_LeatherGrain",leatherGrain);parchment.SetFloat("_LeatherWear",.10f);
-        parchment.SetFloat("_Micrograin",.12f);
+        parchment.SetTexture("_LeatherGrain",leatherGrain);parchment.SetFloat("_LeatherWear",.28f);
+        parchment.SetFloat("_HideScale",.30f);parchment.SetFloat("_HideRelief",.0025f);
         Detail(parent,"StudyMaps",parchment);
         Detail(parent,"StudyWine",Surface("Wine in worked goblet",new Color(.065f,.008f,.014f),0,.94f),false);
         var ink=Surface("Glazed ink stoneware",new Color(.018f,.022f,.024f),.05f,.56f);ink.SetFloat("_Micrograin",.2f);
