@@ -25,10 +25,12 @@ Shader "ShadowChat/StudyToneMap"
                 float luma=dot(graded,float3(.2126,.7152,.0722));
                 graded*=lerp(float3(.93,.99,1.09),float3(1.05,1.0,.92),smoothstep(.02,.42,luma));
                 graded=lerp(luma.xxx,graded,1.08);
-                // A shallow oval falloff seats the board in the pool of light.
-                // It stays weakest along the bottom edge where the near row sits.
+                // Only a trace of the former oval falloff remains (about 6% at
+                // the corners, was 23%): the room's own pools of light now
+                // order the depth, and the entrance, seated and overhead
+                // views keep the same exposure out to the frame edge.
                 float2 d=i.uv-.5;
-                graded*=1-saturate(d.x*d.x*.62+d.y*d.y*.30);
+                graded*=1-saturate(d.x*d.x*.16+d.y*d.y*.08);
                 scene.rgb=saturate(graded);
                 return scene;
             }

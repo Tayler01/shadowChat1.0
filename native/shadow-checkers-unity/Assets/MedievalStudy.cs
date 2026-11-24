@@ -72,6 +72,9 @@ public static class MedievalStudy
         // the polish, so the grain reads in both colour and reflection. One
         // material serves the desk, the chair frame and the portrait frame.
         wood.SetFloat("_GrainContrast",.55f);
+        // The two desk candles that are vertex lights pool their own shade
+        // around their sticks; the shader reads the moving flame positions.
+        wood.SetFloat("_CandleContact",.42f);
         Detail(parent,"StudyWood",wood);
         var paper=Surface("Layered vellum edges",new Color(.65f,.57f,.41f),0,.12f);paper.SetFloat("_PaperLines",1);
         // The page blocks sit where ArtSource/study_details.py stacks the four

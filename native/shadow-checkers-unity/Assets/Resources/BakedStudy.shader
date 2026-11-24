@@ -36,6 +36,19 @@ Shader "ShadowChat/BakedStudy" {
      float sheen=gloss*facing*(1+_StudyRoomFlicker[0].w)/(1+reach*.012);
      c.rgb*=1+sheen*wood*_WoodSheen*saturate(grain*1.4-.4)*float3(1.6,1.25,.9);
     }
+    // The wrought-iron grate is baked nearly black. Its five bars stand
+    // between the viewer and the fire, so their rounded sides catch a thin
+    // warm edge that follows the hearth's energy. Bounded to the bars
+    // (x -12.3..-8.3, y -4.1..-2.35, z 12.1); nothing else is touched.
+    float3 bar=abs(i.world-float3(-10.3,-3.22,12.1));
+    if(bar.x<2.25 && bar.y<.98 && bar.z<.16) {
+     float3 toEye=normalize(_WorldSpaceCameraPos-i.world);
+     float3 iron=normalize(i.normal);
+     float3 toFlame=normalize(float3(-10.5,-3.0,13.0)-i.world);
+     float graze=1-saturate(dot(iron,toEye));graze*=graze;
+     float lit=saturate(dot(iron,toFlame)*.5+.5);
+     c.rgb+=float3(.9,.36,.10)*graze*lit*lit*(1+_StudyRoomFlicker[0].w)*.55;
+    }
     // Modulate the existing warm baked radiance rather than adding unoccluded
     // light to dark crevices. This approximates bounce; it is not realtime GI.
     [unroll] for(int source=0;source<6;source++) {

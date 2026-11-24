@@ -22,6 +22,7 @@ Shader "ShadowChat/StudySurface"
         _GrainContrast ("Photographed grain depth", Range(0,1)) = 0
         _Patina ("Tarnish held in sheltered metal", Range(0,1)) = 0
         _HearthSoot ("Localized chimney soot", Range(0,1)) = 0
+        _CandleContact ("Self-shade pooled at candle feet", Range(0,1)) = 0
         _EdgeSheen ("Hand-polished grazing sheen", Range(0,1)) = 0
         _SheenColor ("Sheen warmth", Color) = (1,.7,.45,1)
     }
@@ -48,7 +49,9 @@ Shader "ShadowChat/StudySurface"
         half _EdgeSheen;
         half _Metallic, _Glossiness, _UseWoodMaps, _Micrograin, _PaperLines, _WaxGlow, _LeatherWear;
         half _WoodNormalStrength, _WoodRoughVariation;
-        half _HearthSoot, _GrainContrast, _Patina;
+        half _HearthSoot, _GrainContrast, _Patina, _CandleContact;
+        // Flame positions (xyz) and energy offsets (w) shared by the room.
+        float4 _StudyRoomFlicker[6];
         // Hide, vellum and parchment no longer call this; they read the photograph.
         float surfaceNoise(float2 p) {
             float2 cell=floor(p),f=frac(p); f=f*f*(3-2*f);
@@ -97,14 +100,46 @@ Shader "ShadowChat/StudySurface"
                 o.Smoothness*=1-.42*tarnish;
                 o.Metallic*=1-.30*tarnish;
             }
+            float3 bedGlow=0;
             if(_HearthSoot>.001) {
                 float3 p=IN.worldPos;
                 float center=(p.x+10.5)/2.25;
-                float plume=exp(-center*center)*saturate((p.y+3.3)/4.4);
+                // The fireback is already blackened behind the flames and
+                // darkens further up the throat, so the tongues keep dark
+                // gaps between them instead of standing on bright brick.
+                float plume=exp(-center*center)*lerp(.42,1,saturate((p.y+3.3)/4.4));
                 float back=smoothstep(13.1,13.8,p.z);
                 float mottling=.8+.2*surfaceNoise(p.xy*3.7);
                 o.Albedo*=1-plume*back*mottling*.92*_HearthSoot;
                 o.Smoothness*=1-plume*back*.6;
+                // Heat from the ember bed itself: strongest on the slab and
+                // the stone that faces the fuel, gone within a few courses.
+                // It scales the stone's own colour, so joints, pits and soot
+                // stay visible, and it follows the hearth's energy signal.
+                float3 toBed=float3(-10.5,-3.75,12.9)-p;
+                float3 reachBed=toBed*float3(.45,1,1);
+                float3 stoneNormal=WorldNormalVector(IN,o.Normal);
+                float facingBed=saturate(dot(stoneNormal,normalize(toBed))*.8+.2);
+                bedGlow=o.Albedo*float3(1.5,.46,.11)*facingBed*(1+_StudyRoomFlicker[0].w)
+                    *.6*_HearthSoot/(1+dot(reachBed,reachBed)*1.6);
+            }
+            if(_CandleContact>.001) {
+                // The two desk candles without a shadow map still shade their
+                // own feet: a candle's shaft hides the tabletop around its
+                // stick from the flame above. The pool sits under the same
+                // moving source position the light uses, so it drifts and
+                // breathes with that flame. The third candle casts real shadows.
+                float pool=0;
+                [unroll] for(int source=2;source<4;source++) {
+                    float3 lamp=_StudyRoomFlicker[source].xyz;
+                    float below=lamp.y-IN.worldPos.y;
+                    float spread=below*.32;
+                    float span=length(IN.worldPos.xz-lamp.xz);
+                    pool+=(1-smoothstep(spread*.5,spread*1.15,span))*step(1.6,below)*step(below,3.4)
+                        *(1-.25*_StudyRoomFlicker[source].w);
+                }
+                float3 deskNormal=WorldNormalVector(IN,o.Normal);
+                o.Albedo*=1-saturate(pool)*saturate(deskNormal.y)*_CandleContact;
             }
             if(_Micrograin>.001) {
                 float3 p=IN.worldPos*150;
@@ -188,7 +223,7 @@ Shader "ShadowChat/StudySurface"
                 o.Smoothness=saturate(o.Smoothness+edge*.4);
                 o.Albedo*=lerp(float3(1,1,1),_SheenColor.rgb*1.5,edge);
             }
-            o.Emission=_Color.rgb*float3(1,.48,.13)*IN.color.a*_WaxGlow;
+            o.Emission=_Color.rgb*float3(1,.48,.13)*IN.color.a*_WaxGlow+bedGlow;
         }
         ENDCG
     }

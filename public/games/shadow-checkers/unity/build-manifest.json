@@ -1,6 +1,6 @@
 {
     "loaderUrl": "Build/0a5f56a0026e6a93a4294e21b00333a4.loader.js?v=126b4793bc8c5dbe31e0eacb834993fc967865432644b7c84e2dbc7017108c87",
-    "dataUrl": "Build/2a150c80d709a39994eccd1e38720216.data.unityweb?v=98e431fc61d1412dfa7055cb32a1ec285c7d63e7d36b2ac52f206d167ac7ac22",
-    "frameworkUrl": "Build/2ed7a5150f3fb8099880a0dccbbebaf0.framework.js.unityweb?v=ea9e402403bd7b848223268afcc970e593805a542f7a2e665998bd851aa28440",
-    "codeUrl": "Build/c26fb408777faa88d42905c9c93ab34a.wasm.unityweb?v=c8fcc3acc225c2886b004b8ef1e0684f1554e666e0430360bbff695d0e530e82"
+    "dataUrl": "Build/ab032928a22a1f85d282af210b6bb570.data.unityweb?v=ef662b3e7e690eb3ed409758fdd9923e9d955f065a8ab9f637b48ff5387343e9",
+    "frameworkUrl": "Build/1749b9642c24e82b6180112f7871a68a.framework.js.unityweb?v=31ff9d3d8ac62356848022a8dd6022644e0b7c32cf86434227f0151792ae4c00",
+    "codeUrl": "Build/9503952ce23b3eaadc90e33251b4c726.wasm.unityweb?v=ac8de56b08edbc51090288b18a0fd4904ed215273b1aae42cafa258123bfb982"
 }
