@@ -3,7 +3,9 @@ using UnityEngine.Rendering;
 using System.Collections.Generic;
 
 // A framed night view with shallow exterior depth and tapered bare branches.
-// No additional light, shadow map, texture download or animation is required.
+// Rain on the outer glass is drawn by the same two materials from the shared,
+// pause-aware study clock. No additional light, shadow map, texture download,
+// render pass or per-frame script work is required.
 public sealed class StudyWindow : MonoBehaviour
 {
     Material glass;

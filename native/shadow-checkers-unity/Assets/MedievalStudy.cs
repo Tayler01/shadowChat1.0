@@ -32,6 +32,11 @@ public static class MedievalStudy
             // The grade now carries the mood; the baked shelves, panelling and
             // mantel can afford to open up slightly behind the board.
             material.SetFloat("_Exposure",1.04f);
+            // Panelling, shelf rails and mantel: deeper fibre from the same
+            // oak photograph, and a low waxed sheen toward the hearth that
+            // scales the baked radiance (shadowed wood stays shadowed).
+            material.SetFloat("_WoodDetailStrength",.72f);
+            material.SetFloat("_WoodSheen",.30f);
             foreach(var renderer in model.GetComponentsInChildren<Renderer>()) {
                 renderer.sharedMaterial=material;
                 renderer.shadowCastingMode=ShadowCastingMode.Off;
@@ -42,21 +47,34 @@ public static class MedievalStudy
         var bindings=Surface("Tooled library leather",new Color(.85f,.85f,.85f),.03f,.38f,"BookSpines");
         var leatherGrain=Resources.Load<Texture2D>("Textures/LeatherRough");
         bindings.SetTexture("_LeatherGrain",leatherGrain);bindings.SetFloat("_LeatherWear",.65f);
-        bindings.SetFloat("_Micrograin",.18f);Detail(parent,"StudyBindings",bindings,false);
+        bindings.SetFloat("_Micrograin",.18f);
+        // Spines rubbed by generations of hands return a little candlelight
+        // at their rounded edges; the gilded atlas itself is left untouched.
+        bindings.SetFloat("_EdgeSheen",.16f);bindings.SetColor("_SheenColor",new Color(.95f,.68f,.44f));
+        Detail(parent,"StudyBindings",bindings,false);
         // Worked brass: a little brighter and tighter so candle glints survive
         // phone size, with warm patina held in the sheltered turnings.
         var brass=Surface("Engraved aged brass",new Color(.60f,.44f,.21f),.82f,.70f);
         brass.SetFloat("_Micrograin",.10f);brass.SetFloat("_EdgeSheen",.5f);
-        brass.SetColor("_SheenColor",new Color(1,.62f,.30f));Detail(parent,"StudyMetals",brass);
+        brass.SetColor("_SheenColor",new Color(1,.62f,.30f));
+        // Uneven tarnish breaks the uniform gilt: duller brown patches between
+        // the handled, still-bright faces. Shared by the chair tacks and frame.
+        brass.SetFloat("_Patina",.55f);Detail(parent,"StudyMetals",brass);
         // Waxed walnut: deeper raised grain and a soft raking sheen along the
         // desk toward the hearth, without returning to mirror-like highlights.
         var wood=Surface("Close walnut grain",new Color(.80f,.75f,.67f),0,.55f,"OakColor");
         wood.SetTexture("_NormalMap",Resources.Load<Texture2D>("Textures/OakNormal"));
         wood.SetTexture("_RoughMap",Resources.Load<Texture2D>("Textures/OakRough"));wood.SetFloat("_UseWoodMaps",1);
-        wood.SetFloat("_WoodNormalStrength",.27f);wood.SetFloat("_WoodRoughVariation",.30f);
+        wood.SetFloat("_WoodNormalStrength",.32f);wood.SetFloat("_WoodRoughVariation",.36f);
         wood.SetFloat("_EdgeSheen",.22f);wood.SetColor("_SheenColor",new Color(1,.58f,.30f));
+        // Deepen the photographed figure and let open pores stay dull under
+        // the polish, so the grain reads in both colour and reflection. One
+        // material serves the desk, the chair frame and the portrait frame.
+        wood.SetFloat("_GrainContrast",.55f);
         Detail(parent,"StudyWood",wood);
         var paper=Surface("Layered vellum edges",new Color(.65f,.57f,.41f),0,.12f);paper.SetFloat("_PaperLines",1);
+        // Matte tooth on the cut edges; fades with distance like the leaves.
+        paper.SetFloat("_Micrograin",.10f);
         Detail(parent,"StudyPaper",paper);
         var leather=Surface("Embossed folio leather",Color.white,0,.32f);leather.SetFloat("_Micrograin",.30f);leather.SetFloat("_LeatherWear",1);
         leather.SetTexture("_LeatherGrain",leatherGrain);
@@ -67,7 +85,12 @@ public static class MedievalStudy
         wax.color=new Color(.78f,.66f,.44f);wax.SetFloat("_Glossiness",.40f);
         wax.SetFloat("_Micrograin",.08f);wax.SetFloat("_WaxGlow",.085f);
         Detail(parent,"StudyWax",wax);
-        Detail(parent,"StudyMaps",Surface("Engraved parchment",new Color(.9f,.85f,.74f),0,.13f,"StudyMap"));
+        // Parchment is skin: a trace of the shared hide grain and handling
+        // mottle gives the sheets tooth without touching the engraved lines.
+        var parchment=Surface("Engraved parchment",new Color(.9f,.85f,.74f),0,.13f,"StudyMap");
+        parchment.SetTexture("_LeatherGrain",leatherGrain);parchment.SetFloat("_LeatherWear",.10f);
+        parchment.SetFloat("_Micrograin",.12f);
+        Detail(parent,"StudyMaps",parchment);
         Detail(parent,"StudyWine",Surface("Wine in worked goblet",new Color(.065f,.008f,.014f),0,.94f),false);
         var ink=Surface("Glazed ink stoneware",new Color(.018f,.022f,.024f),.05f,.56f);ink.SetFloat("_Micrograin",.2f);
         Detail(parent,"StudyInk",ink);
@@ -76,6 +99,8 @@ public static class MedievalStudy
         stone.SetFloat("_UseWoodMaps",1);stone.SetFloat("_WoodNormalStrength",.65f);
         stone.SetFloat("_WoodRoughVariation",0);stone.SetFloat("_Micrograin",.16f);
         stone.SetFloat("_HearthSoot",1);
+        // Pits, tool marks and joints deepen from the stone photograph itself.
+        stone.SetFloat("_GrainContrast",.40f);
         Detail(parent,"StudyStone",stone);
         var chair=new GameObject("Old study armchair");chair.transform.SetParent(parent,false);
         chair.AddComponent<StudyChair>().Build(wood,leather,brass);
