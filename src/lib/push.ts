@@ -32,6 +32,9 @@ export interface NotificationPreferences {
   // A community on the previous schema cannot save this choice.
   notification_quick_actions_enabled?: boolean
   notification_foreground_sounds_enabled: boolean
+  // Older communities do not return these keys and cannot persist their controls.
+  notification_push_sounds_enabled?: boolean
+  notification_push_vibration_enabled?: boolean
   general_chat_muted: boolean
   quiet_hours_start: string | null
   quiet_hours_end: string | null
@@ -87,6 +90,8 @@ const DEFAULT_PREFERENCES = {
   notification_media_enabled: true,
   notification_quick_actions_enabled: false,
   notification_foreground_sounds_enabled: true,
+  notification_push_sounds_enabled: true,
+  notification_push_vibration_enabled: true,
   general_chat_muted: false,
   quiet_hours_start: null,
   quiet_hours_end: null,

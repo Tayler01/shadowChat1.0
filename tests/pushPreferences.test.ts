@@ -51,6 +51,11 @@ test('upserts only the changed preference and preserves the missing capability o
 
   expect(getDefaultNotificationPreferences('user-1').notification_quick_actions_enabled).toBe(false)
   expect(row).not.toHaveProperty('notification_quick_actions_enabled')
+  expect(row).not.toHaveProperty('notification_push_sounds_enabled')
+  expect(row).not.toHaveProperty('notification_push_vibration_enabled')
+  expect(getDefaultNotificationPreferences('user-1')).toMatchObject({
+    notification_push_sounds_enabled: true, notification_push_vibration_enabled: true,
+  })
   expect(mockSelect).toHaveBeenCalledWith('*')
 
   expect(mockFrom).toHaveBeenCalledWith('notification_preferences')

@@ -16,6 +16,15 @@ import {
 } from '../src/lib/comfortPreferences'
 
 describe('comfort preference contract', () => {
+  test('restores legacy switches, bounds volume, and preserves independent feedback styles', () => {
+    expect(parseComfortPreferences({ preset: 'custom', uiSounds: false })).toMatchObject({
+      uiSounds: false, inAppAlertSounds: false, celebrationSounds: true, soundVolume: 0.8, uiSoundStyle: 'glass', celebrationSoundStyle: 'halo', hapticStyle: 'standard',
+    })
+    expect(parseComfortPreferences({ preset: 'calm' })).toMatchObject({ inAppAlertSounds: false, haptics: false })
+    expect(parseComfortPreferences({ soundVolume: 2, hapticStyle: 'unknown' })).toMatchObject({ soundVolume: 1, hapticStyle: 'standard' })
+    expect(parseComfortPreferences({ soundVolume: -1 }).soundVolume).toBe(0)
+    expect(parseComfortPreferences({ soundVolume: NaN }).soundVolume).toBe(0.8)
+  })
   test('normalizes presets, partial overrides, and corrupt values safely', () => {
     expect(parseComfortPreferences(null)).toEqual(DEFAULT_COMFORT_PREFERENCES)
     expect(parseComfortPreferences('{not json')).toEqual(DEFAULT_COMFORT_PREFERENCES)
@@ -30,6 +39,7 @@ describe('comfort preference contract', () => {
       ...COMFORT_PRESETS.calm,
       textScale: 130,
       uiSounds: true,
+      inAppAlertSounds: true,
     })
     expect(parseComfortPreferences({
       preset: 'custom',
@@ -144,10 +154,15 @@ describe('comfort preference contract', () => {
       'data-comfort-touch-target': 'large',
       'data-comfort-autoplay': 'muted',
       'data-comfort-ui-sounds': 'on',
+      'data-comfort-in-app-alert-sounds': 'on',
       'data-comfort-celebration-sounds': 'on',
       'data-comfort-game-music': 'on',
       'data-comfort-game-sfx': 'on',
       'data-comfort-haptics': 'on',
+      'data-comfort-ui-sound-style': 'glass',
+      'data-comfort-celebration-sound-style': 'halo',
+      'data-comfort-sound-volume': '0.8',
+      'data-comfort-haptic-style': 'standard',
     })
 
     const setAttribute = jest.fn()
@@ -164,6 +179,10 @@ describe('comfort preference contract', () => {
       contrast: 'system' as const,
       textScale: 130 as const,
       uiSounds: false,
+      soundVolume: 0.35,
+      hapticStyle: 'light',
+      uiSoundStyle: 'soft',
+      celebrationSoundStyle: 'spark',
     }
     const system = {
       reducedMotion: true,
