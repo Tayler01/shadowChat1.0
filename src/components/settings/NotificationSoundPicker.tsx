@@ -29,6 +29,7 @@ export function NotificationSoundPicker({
   const [draft, setDraft] = useState(value)
   const [playing, setPlaying] = useState<NotificationSoundId | null>(null)
   const [saving, setSaving] = useState(false)
+  const requestRef = useRef(0)
   const previewTimerRef = useRef<number | null>(null)
 
   const clearPreviewTimer = () => {
@@ -39,6 +40,7 @@ export function NotificationSoundPicker({
   }
 
   const stopPreview = () => {
+    requestRef.current += 1
     clearPreviewTimer()
     stopNotificationCuePreview()
     setPlaying(null)
@@ -49,6 +51,7 @@ export function NotificationSoundPicker({
     setDraft(value)
     setSaving(false)
     return () => {
+      requestRef.current += 1
       clearPreviewTimer()
       stopNotificationCuePreview()
     }
@@ -60,8 +63,9 @@ export function NotificationSoundPicker({
       return
     }
     stopPreview()
+    const request = requestRef.current
     const started = await previewNotificationCue(soundId)
-    if (!started) return
+    if (!started || request !== requestRef.current) return
     setPlaying(soundId)
     previewTimerRef.current = window.setTimeout(() => {
       setPlaying(null)

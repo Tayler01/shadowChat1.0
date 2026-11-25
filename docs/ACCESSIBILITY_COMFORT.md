@@ -52,8 +52,20 @@ Members can independently choose:
 - control size: standard or large;
 - message spacing: compact, comfortable, or spacious;
 - automatic media playback: muted autoplay or play on request;
-- interface and celebration sounds; and
-- optional haptics on supported devices.
+- interface, Hype celebration, and in-app alert sounds independently;
+- Glass or Soft interface tones, Halo or Spark celebration tones, and effects
+  volume from silent to 100% (80% by default);
+- optional haptics with Light or Standard strength on supported devices.
+
+Under **Sensory feedback**, **Sound and haptic options** lets a member try
+each setting. Choosing a style does not automatically play a sample. Calm
+turns all three automatic sound families and haptics off. Existing device
+mutes carry forward when first upgrading.
+
+**Notifications** holds account-wide alert tones, the in-app alert switch,
+push sounds and Android push vibration. An in-app alert plays only when both
+the account and this device allow it. The device controls background alert
+volume and iPhone push haptics; Comfort's effects volume applies inside the app.
 
 Changing a control applies immediately and is announced to assistive
 technology. Reset returns the device to Follow device. In the streamlined app,

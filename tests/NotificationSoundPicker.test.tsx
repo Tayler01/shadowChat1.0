@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { NotificationSoundPicker } from '../src/components/settings/NotificationSoundPicker'
 
 const mockPreviewNotificationCue = jest.fn().mockResolvedValue(true)
@@ -13,6 +13,19 @@ jest.mock('../src/hooks/useSoundEffects', () => ({
 
 beforeEach(() => {
   jest.clearAllMocks()
+})
+
+test('a slow earlier preview cannot replace the current sample indicator', async () => {
+  let finishFirst: (started: boolean) => void = () => undefined
+  mockPreviewNotificationCue.mockImplementationOnce(() => new Promise<boolean>(resolve => { finishFirst = resolve }))
+  render(<NotificationSoundPicker open title="Direct message" description="A new private message"
+    value="system_default" onClose={jest.fn()} onApply={jest.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: /play gold signal sample/i }))
+  fireEvent.click(screen.getByRole('button', { name: /play pin shutter sample/i }))
+  expect(await screen.findByRole('button', { name: /stop pin shutter sample/i })).toBeInTheDocument()
+  await act(async () => finishFirst(true))
+  expect(screen.getByRole('button', { name: /stop pin shutter sample/i })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /play gold signal sample/i })).toBeInTheDocument()
 })
 
 test('sound picker previews without saving and applies one exact event sound', async () => {
