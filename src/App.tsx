@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Toaster } from 'react-hot-toast'
+import { NotificationFeedbackToaster } from './components/notifications/NotificationFeedbackToaster'
 import { AuthGuard } from './components/auth/AuthGuard'
 import { Sidebar } from './components/layout/Sidebar'
 import { ChatView } from './components/chat/ChatView'
@@ -961,60 +961,7 @@ function App() {
           </ClientResetProvider>
           </ShadowCheckersInvitationsProvider>
         </AuthGuard>
-      <Toaster
-      position={isDesktop ? 'top-right' : 'top-center'}
-      containerStyle={
-        isDesktop
-          ? undefined
-          : {
-              top: 'var(--shadowchat-toast-top, calc(env(safe-area-inset-top) + 4.5rem))',
-              left: '1rem',
-              right: '1rem',
-              maxHeight: 'calc(var(--shadowchat-visual-viewport-height, 100vh) - var(--shadowchat-toast-top-space, 5rem) - 1rem)',
-            }
-      }
-      toastOptions={{
-        duration: 4000,
-        style: {
-          background: 'var(--bg-panel-strong)',
-          color: 'var(--text-primary)',
-          border: '1px solid var(--border-panel)',
-          boxShadow: 'var(--shadow-panel-strong)',
-          backdropFilter: 'blur(18px)',
-          borderRadius: '18px',
-        },
-        success: {
-          iconTheme: {
-            primary: 'var(--state-success)',
-            secondary: 'var(--bg-shell)',
-          },
-          style: {
-            border: '1px solid var(--theme-accent-border-soft)',
-          },
-        },
-        error: {
-          iconTheme: {
-            primary: 'var(--state-danger)',
-            secondary: 'var(--bg-shell)',
-          },
-          style: {
-            border: '1px solid rgba(180,90,99,0.18)',
-          },
-        },
-        loading: {
-          iconTheme: {
-            primary: 'var(--theme-accent)',
-            secondary: 'var(--bg-shell)',
-          },
-        },
-        blank: {
-          iconTheme: {
-            primary: 'var(--theme-accent)',
-            secondary: 'var(--bg-shell)',
-          },
-        },
-      }}
-      />
+        <NotificationFeedbackToaster />
       </NotificationCoordinatorProvider>
     </SoundEffectsProvider>
   )

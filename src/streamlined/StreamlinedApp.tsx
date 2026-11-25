@@ -1,7 +1,7 @@
 import { StartupViewReady } from './loading/StartupLoadingScreen'
 import { startupWork } from './loading/startupWork'
 import { lazy, Suspense, useCallback, useEffect, useState, useTransition } from 'react'
-import { Toaster } from 'react-hot-toast'
+import { NotificationFeedbackToaster } from '../components/notifications/NotificationFeedbackToaster'
 import { AuthGuard } from '../../apps/streamlined/src-overrides/components/auth/AuthGuard'
 import { SoundEffectsProvider } from '../hooks/useSoundEffects'
 import { ClientResetProvider } from '../hooks/ClientResetContext'
@@ -184,6 +184,6 @@ export default function StreamlinedApp() {
       </MembershipGate>
       </Suspense>
     </AuthGuard>
-      <Toaster position="top-center" containerStyle={{ top: 'var(--shadowchat-toast-top, calc(env(safe-area-inset-top) + 1rem))' }} toastOptions={{ style: { background: 'var(--bg-panel-strong)', color: 'var(--text-primary)', border: '1px solid var(--border-panel)' } }} />
+      <NotificationFeedbackToaster />
   </SoundEffectsProvider>
 }
