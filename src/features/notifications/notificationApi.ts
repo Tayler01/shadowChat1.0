@@ -60,6 +60,17 @@ export const fetchNotificationCoordinatorPreferences = async (
     .maybeSingle()
 
   if (error) throw error
+  if (!data) {
+    // Registration normally creates this row. Until it exists there is no
+    // confirmed recipient policy, just as on the background delivery path.
+    return {
+      ...getDefaultNotificationPreferences(userId),
+      notifications_enabled: false,
+      notification_preview_mode: 'private',
+      notification_media_enabled: false,
+      notification_foreground_sounds_enabled: false,
+    }
+  }
   const [notificationSoundMap, mutedConversations] = await Promise.all([
     fetchNotificationCategoryPresentationPreferences(userId),
     loadMutedConversations(userId),
@@ -68,7 +79,9 @@ export const fetchNotificationCoordinatorPreferences = async (
     await fetchNotificationEventPresentationPreferences(userId, notificationSoundMap)
   return {
     ...getDefaultNotificationPreferences(userId),
-    ...(data ?? {}),
+    ...data,
+    notification_preview_mode: data.notification_preview_mode ?? 'private',
+    notification_media_enabled: data.notification_media_enabled === true,
     muted_conversations: mutedConversations,
     notification_sound_map: notificationSoundMap,
     notification_event_sound_map: notificationEventSoundMap,

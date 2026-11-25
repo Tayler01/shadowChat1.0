@@ -309,7 +309,7 @@ test('settings exposes the real rich-notification preview and saves presentation
   fireEvent.click(screen.getByRole('button', { name: /notifications & audio/i }))
 
   expect(screen.getByRole('heading', { name: /presentation & privacy/i })).toBeInTheDocument()
-  expect(screen.getByTestId('notification-banner-v2')).toHaveTextContent(
+  expect(screen.getByTestId('notification-preview-sample')).toHaveTextContent(
     'JJ commented on your ShadowPin',
   )
   expect(screen.getByRole('button', {

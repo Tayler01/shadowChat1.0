@@ -621,7 +621,7 @@ for (const profile of profiles) {
     await soundPicker.getByRole('button', { name: 'Cancel' }).click()
     await soundPicker.waitFor({ state: 'hidden' })
 
-    const banner = page.getByTestId('notification-banner-v2')
+    const banner = page.getByTestId('notification-preview-sample')
     await banner.scrollIntoViewIfNeeded()
     const bannerGeometry = await banner.evaluate((element, viewport) => {
       const rect = element.getBoundingClientRect()
@@ -645,13 +645,13 @@ for (const profile of profiles) {
       bannerGeometry.controls.every(control => control.height >= 44),
       JSON.stringify(bannerGeometry),
     )
-    const previewOpen = banner.getByRole('button', {
-      name: /JJ commented on your ShadowPin.*View Comment/i,
-    })
-    await previewOpen.click()
-    const previewConfirmation = page.getByText('The real banner opens its exact source')
-    await previewConfirmation.waitFor()
-    assert.equal(await banner.isVisible(), true)
+    await banner.getByText('JJ commented on your ShadowPin', { exact: true }).waitFor()
+    assert.equal(await banner.getByRole('button').count(), 0, 'Preview must not send actions')
+    const previewModes = page.getByRole('radio', { name: /^(Sender and message|Sender only|Private)\b/i })
+    assert.equal(await previewModes.count(), 3)
+    for (const mode of await previewModes.all()) {
+      assert.ok((await mode.boundingBox())?.height >= 44, 'Preview mode requires a full touch target')
+    }
 
     const settingsArtifact = path.join(artifactDir, `${profile.id}-notification-settings.png`)
     await page.screenshot({
@@ -659,7 +659,6 @@ for (const profile of profiles) {
       fullPage: false,
     })
     artifacts.push(settingsArtifact)
-    await previewConfirmation.waitFor({ state: 'hidden', timeout: 10_000 })
 
     await page.evaluate(() => {
       window.__shadowchatNotificationV2Qa.armed = true
