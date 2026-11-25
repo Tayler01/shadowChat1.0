@@ -29,6 +29,7 @@ export interface NotificationPreferences {
   badge_games_enabled: boolean
   notification_preview_mode: 'full' | 'sender_only' | 'private'
   notification_media_enabled: boolean
+  notification_quick_actions_enabled: boolean
   notification_foreground_sounds_enabled: boolean
   general_chat_muted: boolean
   quiet_hours_start: string | null
@@ -83,6 +84,7 @@ const DEFAULT_PREFERENCES = {
   badge_games_enabled: true,
   notification_preview_mode: 'full' as const,
   notification_media_enabled: true,
+  notification_quick_actions_enabled: false,
   notification_foreground_sounds_enabled: true,
   general_chat_muted: false,
   quiet_hours_start: null,
@@ -90,40 +92,6 @@ const DEFAULT_PREFERENCES = {
   quiet_hours_timezone: 'UTC',
   mute_until: null,
 }
-
-const NOTIFICATION_PREFERENCE_SELECT = [
-  'user_id',
-  'notifications_enabled',
-  'dm_enabled',
-  'mention_enabled',
-  'reply_enabled',
-  'reaction_enabled',
-  'group_enabled',
-  'hype_enabled',
-  'shadow_pin_new_post_enabled',
-  'shadow_pin_comment_enabled',
-  'shadow_pin_reply_enabled',
-  'connection_notifications_enabled',
-  'checkers_turn_enabled',
-  'shado_live_in_app_enabled',
-  'presence_in_app_enabled',
-  'presence_push_enabled',
-  'presence_notification_scope',
-  'badge_dm_enabled',
-  'badge_group_enabled',
-  'badge_interactions_enabled',
-  'badge_connections_enabled',
-  'badge_shadow_pin_enabled',
-  'badge_games_enabled',
-  'notification_preview_mode',
-  'notification_media_enabled',
-  'notification_foreground_sounds_enabled',
-  'general_chat_muted',
-  'quiet_hours_start',
-  'quiet_hours_end',
-  'quiet_hours_timezone',
-  'mute_until',
-].join(', ')
 
 const SW_PATH = '/sw.js'
 let serviceWorkerRegistrationPromise: Promise<ServiceWorkerRegistration | null> | null = null
@@ -426,7 +394,9 @@ export const fetchNotificationPreferences = async (userId: string) => {
   const workingClient = await getWorkingClient()
   const { data, error } = await workingClient
     .from('notification_preferences')
-    .select(NOTIFICATION_PREFERENCE_SELECT)
+    // Read the account's singleton row like the foreground coordinator. An older
+    // community can keep all existing settings until its action migration lands.
+    .select('*')
     .eq('user_id', userId)
     .maybeSingle()
 
@@ -435,7 +405,7 @@ export const fetchNotificationPreferences = async (userId: string) => {
   }
 
   if (data) {
-    return data as NotificationPreferences
+    return { notification_quick_actions_enabled: false, ...data } as NotificationPreferences
   }
 
   return upsertNotificationPreferences(userId, {})
@@ -456,7 +426,7 @@ export const upsertNotificationPreferences = async (
   const { data, error } = await workingClient
     .from('notification_preferences')
     .upsert(payload, { onConflict: 'user_id' })
-    .select(NOTIFICATION_PREFERENCE_SELECT)
+    .select('*')
     .single()
 
   if (error) {
@@ -466,7 +436,7 @@ export const upsertNotificationPreferences = async (
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(NOTIFICATION_PREFERENCES_CHANGED_EVENT, { detail: { userId } }))
   }
-  return data as NotificationPreferences
+  return { notification_quick_actions_enabled: false, ...data } as NotificationPreferences
 }
 
 export const fetchConversationNotificationMute = async (

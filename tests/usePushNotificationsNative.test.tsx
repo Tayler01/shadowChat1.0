@@ -10,6 +10,7 @@ import {
 } from '../src/lib/push'
 import {
   createNativeNotificationRequestId,
+  postNativeAppMessage,
   prepareNativeNotificationEnrollment,
   requestNativeNotificationEnable,
   requestNativeNotificationState,
@@ -45,6 +46,7 @@ jest.mock('../src/lib/nativeAppBridge', () => ({
   createNativeNotificationRequestId: jest.fn(),
   isNativeAppWebView: jest.fn(() => true),
   openNativeNotificationSettings: jest.fn(() => true),
+  postNativeAppMessage: jest.fn(() => true),
   prepareNativeNotificationEnrollment: jest.fn(),
   requestNativeNotificationDisable: jest.fn(),
   requestNativeNotificationEnable: jest.fn(),
@@ -293,6 +295,53 @@ describe('usePushNotifications preference loading and saving', () => {
     expect(result.current.preferences).toMatchObject({ dm_enabled: true, mention_enabled: false })
     expect(result.current.pendingKeys.size).toBe(0)
     expect(result.current.saving).toBe(false)
+  })
+
+  it('tightens native privacy before saving and waits for every privacy choice before requesting a confirmed refresh', async () => {
+    const account = { id: 'native-privacy-account' }
+    const row = { user_id: account.id, notifications_enabled: true, notification_preview_mode: 'full',
+      notification_media_enabled: true, notification_quick_actions_enabled: true }
+    mockedUseAuth.mockReturnValue({ user: account })
+    mockedFetchNotificationPreferences.mockResolvedValue(row)
+    const first = deferred<typeof row>()
+    const second = deferred<typeof row>()
+    mockedUpsertNotificationPreferences.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const { result } = renderHook(() => usePushNotifications())
+    await waitFor(() => expect(result.current.preferences).toMatchObject(row))
+    let disableMedia!: Promise<void>
+    let privateMode!: Promise<void>
+    act(() => {
+      disableMedia = result.current.updatePreferences({ notification_media_enabled: false })
+      privateMode = result.current.updatePreferences({ notification_preview_mode: 'private' })
+    })
+    const expected = {version: 1, type: 'notification_preferences_changed', userId: account.id,
+      previewMode: 'private', mediaEnabled: false, quickActionsEnabled: false, pending: true}
+    expect(postNativeAppMessage).toHaveBeenLastCalledWith(expected)
+    await act(async () => { first.resolve({ ...row, notification_media_enabled: false }); await disableMedia })
+    expect(postNativeAppMessage).toHaveBeenLastCalledWith(expected)
+    await act(async () => {
+      second.resolve({ ...row, notification_media_enabled: false, notification_preview_mode: 'private' })
+      await privateMode
+    })
+    expect(postNativeAppMessage).toHaveBeenLastCalledWith({ ...expected, pending: false })
+  })
+
+  it('requests a confirmed scoped refresh if a native privacy save fails', async () => {
+    const account = { id: 'native-failed-privacy-account' }
+    mockedUseAuth.mockReturnValue({ user: account })
+    mockedFetchNotificationPreferences.mockResolvedValue({ user_id: account.id, notifications_enabled: true,
+      notification_preview_mode: 'sender_only', notification_media_enabled: true, notification_quick_actions_enabled: true })
+    const failed = deferred<Record<string, unknown>>()
+    mockedUpsertNotificationPreferences.mockReturnValueOnce(failed.promise)
+    const { result } = renderHook(() => usePushNotifications())
+    await waitFor(() => expect(result.current.preferences?.notification_preview_mode).toBe('sender_only'))
+    let save!: Promise<void>
+    act(() => { save = result.current.updatePreferences({ notifications_enabled: false }) })
+    expect(postNativeAppMessage).toHaveBeenLastCalledWith(expect.objectContaining({userId: account.id,
+      previewMode: 'private', mediaEnabled: false, quickActionsEnabled: false, pending: true}))
+    await act(async () => { failed.reject(new Error('offline')); await expect(save).rejects.toThrow('offline') })
+    expect(postNativeAppMessage).toHaveBeenLastCalledWith(expect.objectContaining({userId: account.id,
+      previewMode: 'sender_only', mediaEnabled: false, quickActionsEnabled: true, pending: false}))
   })
 
   it('returns a row to its last saved value when the save fails', async () => {

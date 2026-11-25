@@ -34,6 +34,15 @@ export type NativeNotificationState = {
 type NativeAppOutboundMessage =
   | { version: 1; type: 'community_choose' }
   | { version: 1; type: 'notifications_badge_refresh' }
+  | {
+      version: 1
+      type: 'notification_preferences_changed'
+      userId: string
+      previewMode: 'full' | 'sender_only' | 'private'
+      mediaEnabled: boolean
+      quickActionsEnabled: boolean
+      pending: boolean
+    }
   | { version: 1; type: 'bridge_ready' }
   | {
       version: 1

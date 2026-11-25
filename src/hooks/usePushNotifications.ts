@@ -18,6 +18,7 @@ import {
   createNativeNotificationRequestId,
   isNativeAppWebView,
   openNativeNotificationSettings,
+  postNativeAppMessage,
   prepareNativeNotificationEnrollment,
   requestNativeNotificationDisable,
   requestNativeNotificationEnable,
@@ -75,6 +76,10 @@ const loadPushState = async (userId: string, force = false) => {
 type PreferenceUpdates = Partial<Omit<NotificationPreferences, 'user_id'>>
 type PendingPreferenceSave = { id: number; userId: string; updates: PreferenceUpdates }
 
+const affectsNativePrivacy = (changes: PreferenceUpdates) =>
+  changes.notification_preview_mode !== undefined || changes.notification_media_enabled !== undefined ||
+  changes.notification_quick_actions_enabled !== undefined || changes.notifications_enabled !== undefined
+
 const NO_PENDING_KEYS: ReadonlySet<string> = new Set<string>()
 
 const updateCachedPushState = (userId: string, partial: Partial<PushNotificationState>) => {
@@ -125,16 +130,34 @@ export function usePushNotifications(options: UsePushNotificationsOptions = {}) 
   const saveSequenceRef = useRef(0)
   const preferenceEpochRef = useRef(0)
 
-  const projectPreferences = useCallback(() => {
+  const projectPreferences = useCallback((syncNativePrivacy = false) => {
     const confirmed = confirmedPreferencesRef.current
     const pending = pendingSavesRef.current
-    setProjectedPreferences(confirmed
+    const projected = confirmed
       ? pending.reduce<NotificationPreferences>((next, save) => ({ ...next, ...save.updates }), confirmed)
-      : null)
+      : null
+    setProjectedPreferences(projected)
     setPendingKeys(pending.length
       ? new Set(pending.flatMap(save => Object.keys(save.updates)))
       : NO_PENDING_KEYS)
-  }, [])
+    if (syncNativePrivacy && nativeApp && userIdRef.current) {
+      // Pending choices may tighten the extension immediately. Only a settled
+      // signal may trigger widening, after native re-fetches the signed-in row.
+      const full = projected?.notifications_enabled && projected.notification_preview_mode === 'full'
+      try {
+        postNativeAppMessage({
+          version: 1, type: 'notification_preferences_changed', userId: userIdRef.current,
+          previewMode: projected?.notifications_enabled ? projected.notification_preview_mode : 'private',
+          mediaEnabled: !!full && projected?.notification_media_enabled === true,
+          quickActionsEnabled: !!projected?.notifications_enabled && projected.notification_preview_mode !== 'private' &&
+            projected.notification_quick_actions_enabled === true,
+          pending: pending.some(save => affectsNativePrivacy(save.updates)),
+        })
+      } catch {
+        // Keep persisting the account setting if the native view is detaching.
+      }
+    }
+  }, [nativeApp])
 
   const setPreferences = useCallback((next: NotificationPreferences | null) => {
     confirmedPreferencesRef.current = next
@@ -322,7 +345,8 @@ export function usePushNotifications(options: UsePushNotificationsOptions = {}) 
       // one at a time in the order they were made, so responses cannot cross.
       preferenceEpochRef.current += 1
       pendingSavesRef.current = [...pendingSavesRef.current, save]
-      projectPreferences()
+      const privacyChange = affectsNativePrivacy(updates)
+      projectPreferences(privacyChange)
       setError(null)
 
       const run = async () => {
@@ -334,12 +358,12 @@ export function usePushNotifications(options: UsePushNotificationsOptions = {}) 
           settle()
           confirmedPreferencesRef.current = next
           setPreferencesLoadFailed(false)
-          projectPreferences()
+          projectPreferences(privacyChange)
         } catch (err) {
           if (stillQueued()) {
             // Drop only this choice; the row returns to its last saved value.
             settle()
-            projectPreferences()
+            projectPreferences(privacyChange)
             setError(err instanceof Error ? err.message : 'Failed to save notification preference.')
           }
           throw err
