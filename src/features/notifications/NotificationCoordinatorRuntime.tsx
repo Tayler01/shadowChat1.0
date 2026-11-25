@@ -56,10 +56,9 @@ import {
   type NotificationCoordinatorPreferences,
   type NotificationEventRecord,
 } from './notificationModel'
-import {
-  buildNotificationEnvelopeV2,
-  getNotificationTypePolicyV2,
-  type NotificationEnvelopeV2,
+import type {
+  NotificationEnvelopeV2,
+  NotificationMediaUrlPolicy,
 } from './notificationEnvelopeV2'
 import {
   dispatchConnectionsChanged,
@@ -77,7 +76,6 @@ const PublicProfileDialog = lazy(() =>
 type BannerProps = ComponentProps<typeof NotificationBannerV2> & {
   onMarkRead?: (envelope: NotificationEnvelopeV2) => void
 }
-type MediaPolicy = NonNullable<Parameters<typeof buildNotificationEnvelopeV2>[2]>['mediaUrlPolicy']
 
 interface NotificationCoordinatorContextValue {
   dismissAll: () => void
@@ -140,7 +138,7 @@ export function NotificationCoordinatorRuntime({ children, Banner, omitPaused = 
   children: ReactNode
   Banner: ComponentType<BannerProps>
   omitPaused?: boolean
-  mediaUrlPolicy?: MediaPolicy
+  mediaUrlPolicy?: NotificationMediaUrlPolicy
 }) {
   const { user } = useAuth()
   const isDesktop = useIsDesktop()
@@ -297,7 +295,11 @@ export function NotificationCoordinatorRuntime({ children, Banner, omitPaused = 
     const finishPresentationTiming = beginChatTiming('present', 'notifications')
     try {
       let preferencesVersion = preferencesVersionRef.current
-      let preferences = await refreshPreferences()
+      const [initialPreferences, { buildNotificationEnvelopeV2, getNotificationTypePolicyV2 }] = await Promise.all([
+        refreshPreferences(),
+        import('./notificationEnvelopeV2'),
+      ])
+      let preferences = initialPreferences
       if (!isCurrentSession()) return
       while (preferencesVersion !== preferencesVersionRef.current) {
         preferencesVersion = preferencesVersionRef.current
@@ -349,7 +351,7 @@ export function NotificationCoordinatorRuntime({ children, Banner, omitPaused = 
         mediaUrlPolicy,
         soundId: preferences.notification_event_sound_map?.[event.type] ??
           preferences.notification_sound_map?.[getNotificationTypePolicyV2(event.type).category],
-      } as Parameters<typeof buildNotificationEnvelopeV2>[2])
+      })
       const member = { presentation, envelope, audible: preferences.notification_foreground_sounds_enabled !== false }
       setQueue(current => enqueueForegroundMember(current, member))
       if (event.type === 'hype_event') {
