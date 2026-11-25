@@ -1,3 +1,12 @@
+## November 25, 2026 · Notification rebuild candidate
+
+Fable redesigned the notification banners, feedback toasts, preview settings
+and expanded iPhone view. Foreground presentation now acknowledges events per
+installation. Scoped native delivery adds recipient-controlled sender portraits,
+previews and authenticated actions. The code builds on the cumulative Settings
+candidate. See the [notification rollout contract](../NOTIFICATION_PRESENTATION_V2_2026-07-18.md)
+and the [device checklist](../qa/real-device-mobile-validation.md).
+
 ## November 22, 2026 · ShadoChat 1.0.1 submitted for App Review
 
 Apple accepted Build 41 for review at 10:00 a.m. Eastern. The submission contains the same cumulative UI Tayler tested, including the small gray Sent label below the latest confirmed outgoing message in group chat and DMs. The previous label stays in place during a pending send or retry. Automatic release is enabled after approval. App Store Connect showed version 1.0 (Build 26) as the public release at verification.
