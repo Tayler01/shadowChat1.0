@@ -10,6 +10,8 @@ let installationKeyMemory: string | null = null
 let activeInstallationUserId: string | null = null
 let installationGeneration = 0
 let installationRegistration: { userId: string; loadedAt: number; result: { id: string | null; key: string } } | null = null
+let foregroundRequestSequence = 0
+let foregroundRequestQueue: Promise<unknown> = Promise.resolve()
 let registrationRequest: { userId: string; promise: Promise<{ id: string | null; key: string } | null> } | null = null
 
 export const resetWebNotificationInstallationForUser = (userId: string | null) => {
@@ -114,29 +116,45 @@ export const registerWebNotificationInstallation = async (userId = activeInstall
   return request
 }
 
-export const updateWebNotificationInstallationForeground = async (
+export const updateWebNotificationInstallationForeground = (
   foreground: boolean,
+  shouldSend: () => boolean = () => true,
 ) => {
   const generation = installationGeneration
-  const client = await getWorkingClient()
-  if (generation !== installationGeneration) return false
-  const installationKey = getNotificationInstallationKey()
-  const { data, error } = await client.rpc(
-    'set_my_notification_installation_foreground_v2',
-    {
-      target_installation_key: installationKey,
-      target_foreground_until: foreground
-        ? new Date(Date.now() + 90_000).toISOString()
-        : null,
-    },
+  const sequence = ++foregroundRequestSequence
+  const isCurrent = () => (
+    generation === installationGeneration &&
+    sequence === foregroundRequestSequence &&
+    shouldSend() &&
+    (!foreground || typeof document === 'undefined' || document.visibilityState === 'visible')
   )
+  const update = async () => {
+    if (!isCurrent()) return false
+    const client = await getWorkingClient()
+    if (!isCurrent()) return false
+    const installationKey = getNotificationInstallationKey()
+    const { data, error } = await client.rpc(
+      'set_my_notification_installation_foreground_v2',
+      {
+        target_installation_key: installationKey,
+        target_foreground_until: foreground
+          ? new Date(Date.now() + 90_000).toISOString()
+          : null,
+      },
+    )
 
-  if (generation !== installationGeneration) return false
-  if (error) {
-    if (isMissingV2Rpc(error)) return false
-    throw error
+    if (error) {
+      if (isMissingV2Rpc(error)) return false
+      throw error
+    }
+    return data === true
   }
-  return data === true
+
+  // Serialize server writes so a delayed hidden-state clear cannot arrive
+  // after a newer foreground renewal. Superseded, not-yet-sent states are skipped.
+  const request = foregroundRequestQueue.then(update)
+  foregroundRequestQueue = request.catch(() => undefined)
+  return request
 }
 
 export const claimWebNotificationPresentation = async (eventId: string) => {

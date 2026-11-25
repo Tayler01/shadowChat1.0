@@ -464,6 +464,11 @@ export const setConversationNotificationMute = async (
   muted: boolean
 ) => {
   const workingClient = await getWorkingClient()
+  const notifyMuteChanged = () => {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(NOTIFICATION_PREFERENCES_CHANGED_EVENT, { detail: { userId } }))
+    }
+  }
 
   if (!muted) {
     const { error } = await workingClient
@@ -473,6 +478,7 @@ export const setConversationNotificationMute = async (
       .eq('conversation_id', conversationId)
 
     if (error) throw error
+    notifyMuteChanged()
     return false
   }
 
@@ -488,6 +494,7 @@ export const setConversationNotificationMute = async (
     )
 
   if (error) throw error
+  notifyMuteChanged()
   return true
 }
 

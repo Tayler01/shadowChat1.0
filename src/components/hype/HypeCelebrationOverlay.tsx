@@ -273,7 +273,7 @@ function HaloEdgePill({
 
   if (placement === 'unloaded') {
     return (
-      <div className="halo-pill-slot" data-halo-edge="above" data-testid="hype-edge-pill">
+      <div className="halo-pill-slot" data-halo-edge="above" data-hype-event-ids={notice.eventId} data-testid="hype-edge-pill">
         <div className="halo-pill" role="status">{content}</div>
       </div>
     )
@@ -281,7 +281,7 @@ function HaloEdgePill({
 
   const Arrow = placement === 'above' ? ArrowUp : ArrowDown
   return (
-    <div className="halo-pill-slot" data-halo-edge={placement} data-testid="hype-edge-pill">
+    <div className="halo-pill-slot" data-halo-edge={placement} data-hype-event-ids={notice.eventId} data-testid="hype-edge-pill">
       <button
         type="button"
         className="halo-pill"
