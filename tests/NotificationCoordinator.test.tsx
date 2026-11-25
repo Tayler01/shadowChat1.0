@@ -575,6 +575,18 @@ describe('NotificationCoordinatorProvider', () => {
       expect(screen.queryByTestId('notification-banner-v2')).toBeNull()
       expect(mockPlayCue).toHaveBeenCalledTimes(1)
     })
+    it('does not replay the incoming account’s events from before an account switch', async () => {
+      permit.mockResolvedValue('granted')
+      const view = await start()
+      const beforeSwitch = new Date(Date.now() - 3_000).toISOString()
+      ;(useAuth as jest.Mock).mockReturnValue({ user: { id: 'second-user' } })
+      view.rerender(<StreamlinedNotificationCoordinatorProvider><main>App</main></StreamlinedNotificationCoordinatorProvider>)
+      await waitFor(() => expect(client.channel).toHaveBeenCalledTimes(2))
+      await receive('prior-other-account', 'c', { user_id: 'second-user', created_at: beforeSwitch })
+      expect(permit).not.toHaveBeenCalled()
+      await receive('after-switch', 'c', { user_id: 'second-user' })
+      expect(await screen.findByText('Preview after-switch')).toBeInTheDocument()
+    })
     it('recovers arrivals after native activation but before WebView mount and waits for real lifecycle state', async () => {
       const activation = Date.now() - 20_000
       lifecycle.mockReturnValue(null)
