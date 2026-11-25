@@ -145,6 +145,8 @@ const createDeliveryFaultBackend = (provider: () => Promise<Response>, receipt =
   quickActions?: boolean
   badge?: number | null
   policyChanged?: boolean
+  androidSibling?: boolean
+  foregroundOwnsAtSubmission?: boolean
   runtime?: typeof canaryRuntime & { audience_mode?: string }
 } = {}) => {
   const userId = String(overrides.claim?.user_id || canaryRuntime.canary_user_ids[0])
@@ -154,6 +156,9 @@ const createDeliveryFaultBackend = (provider: () => Promise<Response>, receipt =
     status: receipt ? 'accepted' : 'pending', attempt_count: 0,
     provider_message_id: receipt ? 'ticket-one' : null,
     receipt_attempt_count: receipt ? 2 : 0, receipt_expires_at: new Date(Date.now() + 60_000).toISOString() }
+  const siblingId = '44444444-4444-4444-8444-444444444444'
+  const sibling: Record<string, unknown> = { ...target, id: 'sibling-target', installation_id: siblingId }
+  const targets = overrides.androidSibling ? [target,sibling] : [target]
   let providerCalls = 0
   const providerMessages: Record<string, unknown>[][] = []
   let installationSelect = ''
@@ -184,20 +189,45 @@ const createDeliveryFaultBackend = (provider: () => Promise<Response>, receipt =
       installationSelect = url.searchParams.get('select') || ''
       assert.equal(url.searchParams.get('user_id'), `eq.${userId}`)
       assert.equal(url.searchParams.get('revoked_at'), 'is.null')
-      return Response.json([{ id: installationId, platform: 'ios', environment: 'preview', foreground_until: null, channel_schema_version: 2, ...overrides.installation }])
+      return Response.json([{ id: installationId, platform: 'ios', environment: 'preview', foreground_until: null, channel_schema_version: 2, ...overrides.installation },
+        ...(overrides.androidSibling ? [{ id: siblingId, platform: 'android', environment:'preview', foreground_until:null, channel_schema_version:2 }] : [])])
     }
     if (name === 'user_blocks') return Response.json(overrides.blocks || [])
-    if (name === 'list_notification_native_delivery_tokens_v2') return Response.json([{ id: 'token', installation_id: installationId, provider: 'expo', environment: 'preview', token: 'ExponentPushToken[test]', ...overrides.token }])
+    if (name === 'list_notification_native_delivery_tokens_v2') return Response.json([{ id: 'token', installation_id: installationId, provider: 'expo', environment: 'preview', token: 'ExponentPushToken[test]', ...overrides.token },
+      ...(overrides.androidSibling ? [{ id:'sibling-token', installation_id:siblingId, provider:'expo', environment:'preview', token:'ExponentPushToken[sibling]' }] : [])])
+    if (name === 'begin_native_notification_submissions_v1') {
+      const body = JSON.parse(String(init?.body))
+      const decisions = body.target_targets.map((requested: { id: string; attempt: number }) => {
+        const selected = targets.find(item => item.id === requested.id)!
+        if (requested.attempt !== selected.attempt_count || selected.status !== 'pending') {
+          return { target_id: selected.id, disposition: 'stale' }
+        }
+        if (overrides.foregroundOwnsAtSubmission && selected === target) {
+          selected.status = 'cancelled'
+          return { target_id: selected.id, disposition: 'foreground' }
+        }
+        selected.status = 'failed'
+        selected.attempt_count = requested.attempt + 1
+        const managed = selected === target && overrides.installation?.ios_presentation_arbitration_version === 1
+        if (managed) selected.presentation_retry_safe = false
+        return { target_id: selected.id, disposition: managed ? 'submit_managed' : 'submit' }
+      })
+      return Response.json(decisions)
+    }
     if (name === 'notification_delivery_targets_v2') {
       if (receipt && url.searchParams.get('receipt_expires_at')?.startsWith('lte.')) return Response.json([])
-      if (init?.method === 'PATCH') Object.assign(target, JSON.parse(String(init.body)))
-      return Response.json([target])
+      if (init?.method === 'PATCH') {
+        const matching = targets.filter(row => !url.searchParams.has('id') || url.searchParams.get('id') === 'eq.' + row.id)
+        matching.forEach(row => Object.assign(row,JSON.parse(String(init.body))))
+        return Response.json(matching)
+      }
+      return Response.json(targets)
     }
     if (name === 'get_app_badge_state_v2') return Response.json({ total: overrides.badge === null ? null : overrides.badge ?? 0 })
     if (name === 'notification_event_presentation_preferences' || name === 'notification_category_presentation_preferences') return Response.json([])
     throw new Error(`Unexpected test backend call: ${name}`)
   }
-  return { fetchMock, target, providerMessages, installationSelect: () => installationSelect, calls: () => providerCalls }
+  return { fetchMock, target, sibling, providerMessages, installationSelect: () => installationSelect, calls: () => providerCalls }
 }
 
 const scopedInstallation = {
@@ -372,6 +402,16 @@ Deno.test('confirmed foreground is installation-specific and a stale lease gets 
   }
 })
 
+Deno.test('a native foreground grant acquired after the early receipt snapshot still prevents Expo submission', async () => {
+  const backend = createDeliveryFaultBackend(accepted,false,{foregroundOwnsAtSubmission:true})
+  await withWorkerMock(backend.fetchMock, async () => {
+    const response = await handleNotificationDeliveryRequest(canaryRequest())
+    assert.equal(response.status,200)
+  })
+  assert.equal(backend.calls(),0)
+  assert.equal(backend.target.status,'cancelled')
+})
+
 Deno.test('a settings change after enrichment but before provider submit defers the original preview', async () => {
   const backend = createDeliveryFaultBackend(accepted,false,{
     installation:scopedInstallation, preferences:{updated_at:'2026-11-25T14:00:00Z'}, policyChanged:true,
@@ -497,6 +537,47 @@ Deno.test('explicit provider throttling permits a bounded retry', async () => {
     assert.equal(backend.target.status, 'accepted')
   })
   assert.equal(backend.calls(), 2)
+})
+
+Deno.test('managed iPhone keeps ambiguous acceptance terminal while a sibling retains its own retry policy', async () => {
+  const success = { status:'ok', id:'sibling-ticket' }
+  const scenarios = [
+    { label:'uncertain HTTP 503', provider: async () => new Response('',{status:503}), iphone:'failed', safe:false, sibling:'pending' },
+    { label:'rate limited', provider: async () => new Response('',{status:429}), iphone:'pending', safe:true, sibling:'pending' },
+    { label:'explicit retryable ticket', provider: async () => Response.json({data:[{status:'error',details:{error:'MessageRateExceeded'}},success]}), iphone:'pending', safe:true, sibling:'accepted' },
+    { label:'missing ticket', provider: async () => Response.json({data:[null,success]}), iphone:'failed', safe:false, sibling:'accepted' },
+    { label:'missing ticket ID', provider: async () => Response.json({data:[{status:'ok',id:42},success]}), iphone:'failed', safe:false, sibling:'accepted' },
+    { label:'incomplete batch cannot identify which target succeeded', provider: async () => Response.json({data:[success]}), iphone:'failed', safe:false, sibling:'failed' },
+    { label:'lost response', provider: async () => { throw new Error('Connection lost') }, iphone:'failed', safe:false, sibling:'failed' },
+  ]
+  for (const scenario of scenarios) {
+    const backend = createDeliveryFaultBackend(scenario.provider,false,{
+      installation:{ios_presentation_arbitration_version:1}, androidSibling:true,
+    })
+    await withWorkerMock(backend.fetchMock, async () => {
+      assert.equal((await handleNotificationDeliveryRequest(canaryRequest())).status,200,scenario.label)
+      assert.equal(backend.providerMessages[0].length,2,scenario.label)
+      assert.equal(backend.target.status,scenario.iphone,scenario.label)
+      assert.equal(backend.sibling.status,scenario.sibling,scenario.label)
+      assert.equal(backend.target.presentation_retry_safe,scenario.safe,scenario.label)
+      if (scenario.iphone==='failed') {
+        await handleNotificationDeliveryRequest(canaryRequest())
+        const subsequentMessages = backend.providerMessages.slice(1).flat()
+        assert.ok(subsequentMessages.every(message => message.to === 'ExponentPushToken[sibling]'),scenario.label)
+      }
+    })
+  }
+})
+
+Deno.test('late foreground ownership on one phone preserves the other eligible Expo submission and ticket mapping', async () => {
+  const backend = createDeliveryFaultBackend(accepted,false,{foregroundOwnsAtSubmission:true,androidSibling:true})
+  await withWorkerMock(backend.fetchMock, async () => {
+    assert.equal((await handleNotificationDeliveryRequest(canaryRequest())).status,200)
+    assert.equal(backend.target.status,'cancelled')
+    assert.equal(backend.sibling.status,'accepted')
+    assert.equal(backend.sibling.provider_message_id,'ticket-one')
+    assert.deepEqual(backend.providerMessages[0].map(item => item.to),['ExponentPushToken[sibling]'])
+  })
 })
 
 Deno.test('a stalled database request aborts within the invocation deadline', async () => {

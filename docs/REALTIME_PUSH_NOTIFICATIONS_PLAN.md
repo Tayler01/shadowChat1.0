@@ -6,6 +6,10 @@ Install the notification migrations on each community before deploying the deliv
 
 Scoped native enrollment v3 and credential-bound reconciliation explicitly register `rich_notification_version = 1`. Older registrations clear that capability on re-enrollment. Full previews can include a photo from the sender's public profile folder and an authorized signed ShadowPin thumbnail from the same community. Private mode omits sender details and actions. The actions opt-in is separate from media. An unread event can still reach background devices after its foreground sibling presents it. The worker treats a foreground lease as a brief opportunity to present and checks the exact installation's confirmed receipt before suppression.
 
+A newer iPhone can separately enroll in presentation arbitration using its scoped installation credential. Just before the app paints an alert or the worker submits to Expo, the database reserves one surface for that event on that phone. Other phones retain their own delivery decisions. An iPhone that explicitly suppresses an incoming system alert while active can hand that event to its app. The same pending app request can recover a lost reply using its request ID until the app confirms display.
+
+For an enrolled iPhone, a lost response, HTTP 5xx, or incomplete Expo ticket leaves delivery uncertain. The worker keeps the system reservation and skips an automatic resend. A definite rate limit or individual retryable rejection permits a bounded retry. A crash between reservation and presentation can leave the event visible only in unread history. Earlier native clients retain their existing retry policy. Verify foreground, lock-screen transitions and two-device behavior on a signed iPhone build before rollout.
+
 ## Documentation Status - September 30, 2026
 
 The August 4 containment remains the permanent boundary for the old database
