@@ -129,6 +129,43 @@ function usePublishedBannerClearance(ref: RefObject<HTMLElement>) {
   }, [ref])
 }
 
+type ImageStatus = 'pending' | 'loaded' | 'failed'
+
+/**
+ * Load state for one picture, recorded against the exact URL it was observed
+ * for and read back only for that URL. Nothing here runs after mount, so a
+ * picture that finishes loading before React's passive effects flush (WebKit
+ * does this for fast and cached responses) can never be put back to pending.
+ * A different URL, or no URL, is pending by construction: an earlier picture's
+ * result cannot be shown for the next one.
+ */
+function useImageStatus(url: string | null) {
+  const [outcome, setOutcome] = useState<{ url: string; status: 'loaded' | 'failed' } | null>(null)
+  // Forget a result as soon as its URL is no longer the rendered one, so the
+  // same URL coming back later (privacy toggled off and on) starts clean.
+  if (outcome && outcome.url !== url) setOutcome(null)
+
+  const currentUrlRef = useRef(url)
+  currentUrlRef.current = url
+
+  const settle = useCallback((settledUrl: string, status: 'loaded' | 'failed') => {
+    // A late event from a replaced element must not touch the current picture.
+    if (currentUrlRef.current !== settledUrl) return
+    setOutcome(current => (
+      current?.url === settledUrl && current.status === status ? current : { url: settledUrl, status }
+    ))
+  }, [])
+
+  // Covers a picture that is already complete when the element is attached,
+  // where no load event is guaranteed to follow.
+  const imageRef = useCallback((node: HTMLImageElement | null) => {
+    if (node && url && node.complete && node.naturalWidth > 0) settle(url, 'loaded')
+  }, [settle, url])
+
+  const status: ImageStatus = url && outcome?.url === url ? outcome.status : 'pending'
+  return { status, settle, imageRef }
+}
+
 function Portrait({
   actor,
   Icon,
@@ -141,9 +178,11 @@ function Portrait({
   samplePicture?: boolean
   onOpenProfile?: (profileId: string) => void
 }) {
-  const [imageState, setImageState] = useState<'pending' | 'loaded' | 'failed'>('pending')
-  const avatarUrl = actor?.avatarUrl ?? null
-  useEffect(() => setImageState('pending'), [avatarUrl])
+  const avatarUrl = actor && !samplePicture ? actor.avatarUrl : null
+  const pictureUrl = avatarUrl
+    ? getSupabaseImageTransformUrl(avatarUrl, { width: 132, height: 132, resize: 'cover', quality: 80 }) || null
+    : null
+  const { status: imageState, settle, imageRef } = useImageStatus(pictureUrl)
 
   if (!actor) {
     return (
@@ -161,9 +200,7 @@ function Portrait({
     )
   }
 
-  const src = avatarUrl && imageState !== 'failed'
-    ? getSupabaseImageTransformUrl(avatarUrl, { width: 132, height: 132, resize: 'cover', quality: 80 })
-    : ''
+  const src = pictureUrl && imageState !== 'failed' ? pictureUrl : ''
   // The initial is always drawn; the picture covers it only once it has
   // really loaded, so a slow or broken image never shows a browser placeholder.
   const disc = (
@@ -172,6 +209,7 @@ function Portrait({
       {src && (
         <PrivateMediaImage
           key={src}
+          ref={imageRef}
           src={src}
           alt=""
           width={44}
@@ -180,8 +218,8 @@ function Portrait({
           decoding="async"
           draggable={false}
           data-loaded={imageState === 'loaded' ? 'true' : 'false'}
-          onLoad={() => setImageState('loaded')}
-          onError={() => setImageState('failed')}
+          onLoad={() => settle(src, 'loaded')}
+          onError={() => settle(src, 'failed')}
         />
       )}
     </span>
@@ -209,29 +247,26 @@ function Thumbnail({
   media: { kind: 'image' | 'video'; thumbnailUrl: string; alt: string }
   sample: boolean
 }) {
-  const [failed, setFailed] = useState(false)
-  const [loaded, setLoaded] = useState(false)
-  useEffect(() => {
-    setFailed(false)
-    setLoaded(false)
-  }, [media.thumbnailUrl])
+  const thumbnailUrl = sample ? null : media.thumbnailUrl || null
+  const { status, settle, imageRef } = useImageStatus(thumbnailUrl)
 
   if (sample) {
     return <span className="sc-notify__thumb" data-sample="true" aria-hidden="true"><Images /></span>
   }
-  if (failed) return null
+  if (!thumbnailUrl || status === 'failed') return null
   return (
     <span className="sc-notify__thumb">
       <PrivateMediaImage
-        key={media.thumbnailUrl}
-        src={media.thumbnailUrl}
+        key={thumbnailUrl}
+        ref={imageRef}
+        src={thumbnailUrl}
         alt={media.alt}
         loading="eager"
         decoding="async"
         draggable={false}
-        data-loaded={loaded ? 'true' : 'false'}
-        onLoad={() => setLoaded(true)}
-        onError={() => setFailed(true)}
+        data-loaded={status === 'loaded' ? 'true' : 'false'}
+        onLoad={() => settle(thumbnailUrl, 'loaded')}
+        onError={() => settle(thumbnailUrl, 'failed')}
       />
       {media.kind === 'video' && (
         <span className="sc-notify__thumb-play" aria-hidden="true"><Play /></span>
