@@ -256,8 +256,30 @@ test('foundation and activation preserve the complete pre-split SQL catalog', as
   const transientCreatorCleanup = "20261117204157_shadow_pin_transient_upload_cleanup.sql"
   assert.equal(canonicalSha(await readSql(transientCreatorCleanup)),
     "0eef77b29e2d94e0bb63897fb2abdc83de7dd41e08c120cc9afc97c4225441ab", "Reviewed transient creator cleanup SQL changed; rerun PostgreSQL lifecycle tests")
-  assert.deepEqual(securityEraFiles.filter(name=>name>securityActivationName),
-    [...followupNames, scopedNativeCapability, nativeRevocationProof, pendingEnrollmentSettlement, pendingEnrollmentLintAlignment, immediateNativeWake, transientCreatorCleanup], 'Every migration after activation needs explicit follow-up review')
+  // Separate from the immutable October release. The November snapshots are
+  // covered by the local media deletion, native audience, account deletion,
+  // membership, foreground receipt, delivery and authenticated action SQL suites.
+  const reviewedNovemberMigrations = {
+    '20261101232759_creator_published_video_deletion.sql': '5c40f6496e2ad6714e0d592c027d8fcde07df9345cdd9a076fb623e872dfd027',
+    '20261102010152_bounded_native_production_audience.sql': '90dce0e17fa43b6c273e0eb75b760250199a0d747d70a2fbe3a4a6a9b53b19c4',
+    '20261102011356_account_deletion_notification_cleanup.sql': '5bc6b8df2c426fabe9d1b67d1fa0284e304a65bb0031e1903906cf3a96c3628a',
+    '20261102020000_streamlined_final_policy_acknowledgement.sql': '5bced30e7d1b1d409f29485ec7ef1171c91efed321f35b931bc87ba5e8b0f66c',
+    '20261125010000_authenticated_notification_reply.sql': '299ade088ae88208b8b42c13f76f1f493cdac3a5ad26b5d8f25d932d66547caf',
+    '20261125144500_scoped_rich_notification_transport.sql': '7277b043bbf3e19befa025a4b9647d6267dd373b32f9cf95a11528d6c055b1cd',
+    '20261125144600_notification_foreground_delivery_arbitration.sql': '146b2c8bc5f47742df0b38a44470f802cf61dc97a2765e9439903a886f753351',
+    '20261125144700_credential_scoped_notification_read.sql': '814bf749b7f97150f85d4c85d8f8ad367607ea6626b0f1d131947d229082f70a',
+    '20261125150100_confirm_foreground_notification_presentation.sql': '34dd1873f933836abe0e3dc4117ae9bfdca835adf519e532d4fa3e4131d2b17e',
+  }
+  for (const [name, digest] of Object.entries(reviewedNovemberMigrations)) {
+    assert.equal(canonicalSha(await readSql(name)), digest, `Reviewed SQL changed: ${name}`)
+  }
+  const reviewedAfterActivation = [
+    ...followupNames, scopedNativeCapability, nativeRevocationProof, pendingEnrollmentSettlement,
+    pendingEnrollmentLintAlignment, immediateNativeWake, transientCreatorCleanup,
+    ...Object.keys(reviewedNovemberMigrations),
+  ].sort()
+  assert.deepEqual(securityEraFiles.filter(name => name > securityActivationName),
+    reviewedAfterActivation, 'Every migration after activation needs explicit follow-up review')
   for(const entry of followup.migrations)assert.equal(canonicalSha(await readSql(entry.path.split('/').at(-1))),entry.sha256,`Reviewed follow-up SQL changed: ${entry.path}`)
   const expectedFiles = [...manifest.map(({ name }) => name).filter(name => !name.startsWith('20261022231052_')),
     ...companionMigrations, securityActivationName].sort()

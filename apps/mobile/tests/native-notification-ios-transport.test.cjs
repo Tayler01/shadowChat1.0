@@ -14,6 +14,7 @@ function load(relative, imports = {}) {
       require: name => { assert.ok(Object.hasOwn(imports,name), name); return imports[name]; } });
   return module.exports;
 }
+const noopClear=()=>{};
 const transport = load('src/lib/notifications/transportData.ts');
 const parser = load('src/types/notification-envelope-v2.ts');
 const bindings = load('src/community/communityBindings.ts', {
@@ -61,16 +62,16 @@ test('real provider consumes iOS Notifee PRESS after auth restoration and routes
     }},
   };
   const registration={getNativeNotificationInstallationCredential:async()=>identity,getNativeNotificationDeviceOptOut:async()=>false,reconcileNativeNotificationInstallation:async()=>false,updateNativeNotificationForegroundLease:noop};
-  const presenter=load('src/lib/notifications/androidPresenter.ts',{'@notifee/react-native':{__esModule:true,default:notifee},'./config':{},'./transportData':transport,'../appRuntime':{appRuntime},'../../community/communityBindings':{currentTransportScope:()=>scope,readTransportScope:bindings.readTransportScope},'@/types/notification-envelope-v2':parser});
+  const presenter=load('src/lib/notifications/androidPresenter.ts',{'./richPolicy':{},'@notifee/react-native':{__esModule:true,default:notifee},'./config':{},'./transportData':transport,'../appRuntime':{appRuntime},'../../community/communityBindings':{currentTransportScope:()=>scope,readTransportScope:bindings.readTransportScope},'@/types/notification-envelope-v2':parser});
   const provider=load('src/hooks/useNativeNotifications.tsx',{
     react:React,'react/jsx-runtime':require('react/jsx-runtime'),'@notifee/react-native':{__esModule:true,default:notifee,EventType:{PRESS:1,ACTION_PRESS:2}},
     'expo-notifications':{getPermissionsAsync:async()=>({status:'denied'}),addPushTokenListener:removable,addNotificationReceivedListener:removable,addNotificationResponseReceivedListener:fn=>{sdkResponse=fn;return removable()},getLastNotificationResponseAsync:async()=>null,clearLastNotificationResponseAsync:noop,getPresentedNotificationsAsync:async()=>[],setBadgeCountAsync:noop,getBadgeCountAsync:async()=>0,dismissNotificationAsync:noop},
-    'react-native':{AppState:{currentState:'active',addEventListener:removable},StyleSheet:{create:v=>v}},'react-native-safe-area-context':{useSafeAreaInsets:()=>({top:0})},
+    'react-native':{Platform:{OS:'ios'},AppState:{currentState:'active',addEventListener:removable},StyleSheet:{create:v=>v}},'react-native-safe-area-context':{useSafeAreaInsets:()=>({top:0})},
     '@/lib/supabase':{getSupabase:()=>client,isSupabaseConfigured:true,nativeRealtimeTopic:v=>v},'@/lib/appRuntime':{appRuntime},'@/community/NativeCommunityBoundary':{useCommunityBinding:()=>({context})},
     '@/community/communityBindings':{isCurrentCommunity:()=>true,runCommunityOperation:(_c,fn)=>fn(),scopeMatchesInstallation:bindings.scopeMatchesInstallation,rememberedInstallation:()=>identity},
     '@/lib/notifications/config':{configureNativeNotifications:noop},'@/lib/notifications/registration':{bindCommunityRegistration:()=>registration,isNativeNotificationCredentialRejectedError:()=>false},
     '@/lib/notifications/androidPresenter':presenter,'@/lib/nativeAppBridge':{publishNativeNotificationRoute:url=>routes.push(url)},'@/lib/notifications/routes':load('src/lib/notifications/routes.ts',{'../appRuntime':{appRuntime}}),
-    '@/lib/notifications/transportData':transport,'@/types/notification-envelope-v2':parser,'@/lib/notifications/registrationPipeline':{},'@/lib/notifications/badgeSynchronizer':load('src/lib/notifications/badgeSynchronizer.ts'),
+    '@/lib/notifications/androidResponses':{},'@/lib/notifications/richPolicy':{readRichBinding:()=>null},'@/lib/notifications/replyDraft':{}, './useRichNotificationPolicy':{useRichNotificationPolicy:()=>({clear:noopClear,change:noopClear})},'@/lib/notifications/actionLedger':load('src/lib/notifications/actionLedger.ts'),'@/lib/notifications/transportData':transport,'@/types/notification-envelope-v2':parser,'@/lib/notifications/registrationPipeline':{},'@/lib/notifications/badgeSynchronizer':load('src/lib/notifications/badgeSynchronizer.ts'),
     '@/lib/notifications/badgeLifecycle':load('src/lib/notifications/badgeLifecycle.ts'), '@/lib/notifications/badgeDiagnostics':load('src/lib/notifications/badgeDiagnostics.ts'),
   });
   try{

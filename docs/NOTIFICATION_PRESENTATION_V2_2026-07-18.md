@@ -1,5 +1,55 @@
 # Notification Presentation v2
 
+## November 25, 2026 · Notification rebuild candidate
+
+The cumulative Settings candidate is the base for this rebuild. Fable 5.2 audited
+delivery and designed the shared incoming banner, feedback toasts, preview choices
+and expanded iPhone notification. This section describes the candidate source.
+
+| Recipient choice | New streamlined iPhone |
+| --- | --- |
+| Full preview | Shows message text. Enabling photos allows a verified sender portrait and an eligible authorized ShadowPin thumbnail. Communication notifications use the system sender portrait for genuine incoming messages. |
+| Sender only | Shows the sender and a generic prompt. Sender photos and message content stay hidden. |
+| Private | Shows the app name and generic copy. |
+| Quick actions | Off initially. Eligible Full and Sender only alerts can offer Mark Read. Eligible Full message previews can also offer a text reply after unlock. A retry uses the existing message receipt. The app can recover a failed reply for the same signed-in account on the same installation. |
+| Sound and grouping | Existing notification sounds and quiet hours apply. System alert settings and Focus control presentation. Group messages use the General Chat group and DMs use their conversation. |
+
+The native push uses generic outer text. The new notification service extension
+checks account, community, installation and local privacy preferences before
+enrichment. The expanded view consumes the final title, body and local attachment.
+An unavailable extension, missing account binding or older installation falls
+back to a generic notification. Credential storage stays in the host app.
+
+Foreground delivery now records the event and installation after the banner or
+its exact source appears. A foreground lease by itself has no such authority.
+Pending delivery can recover for a background device even if a sibling device
+displays the event. The streamlined WebView presents foreground alerts. Status
+feedback uses its own toast, with spacing determined from the actual banner.
+
+### Rollout and device evidence
+
+Apply the five November 25 notification migrations to the intended community
+in version order, then deploy `send-push` and `deliver-notifications-v2` and
+the matched hosted UI. The new binary must carry the host, service and content
+extensions with the shared App Group entitlement. Retain the separate archived
+binary paths. A read-only check on November 25 found basic bounded native delivery
+already active in both communities. The new
+`notification_v2_runtime_config.rich_presentation_enabled` switch defaults to
+false and is independent of basic delivery. Enable it on the selected test
+community for signed-device verification. Only installations registered with
+`rich_notification_version = 1` receive the rich payload. Turning the switch
+off restores generic transport on subsequent scoped pushes.
+
+For ShadowPin attachment testing, the delivery worker also needs its existing
+`PRIVATE_NOTIFICATION_MEDIA_ENABLED` setting. It authorizes the recipient
+against the Pin and signs an expiring thumbnail from that community. The phone
+uses the local attachment when expanded. DM and group attachment notifications
+can show their sender and a media description.
+
+Use the [phone acceptance procedure](qa/real-device-mobile-validation.md) before
+enabling rich delivery more broadly. A generated Xcode project, local browser
+checks and Expo acceptance receipts do not establish physical display.
+
 ## Status - July 18, 2026
 
 This document is the implementation and rollout contract for the next

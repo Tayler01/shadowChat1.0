@@ -7,6 +7,7 @@ function fixture({current=true,response=true,streamlined=true,build='22',transpo
  const store=sharedStore??new Map(),calls=[],writes=[];let nonce=0;
  const noop={};
  const imports={
+  './richPolicy':{supportsRichNotifications:()=>false,replaceRichBinding:()=>{}},
   'expo-application':{nativeApplicationVersion:'1.0.0',nativeBuildVersion:build},'expo-constants':{__esModule:true,default:{easConfig:{projectId:uuid}}},'expo-crypto':{randomUUID:()=>nonce++?user:uuid},'expo-device':{isDevice:true},'expo-notifications':{getPermissionsAsync:async()=>({status:'granted'}),getExpoPushTokenAsync:async()=>({data:'synthetic-expo-token'})},
   'expo-secure-store':{WHEN_UNLOCKED_THIS_DEVICE_ONLY:'device',getItemAsync:async key=>store.get(key)??null,setItemAsync:async(key,value,options)=>{writes.push({key,options});store.set(key,value);},deleteItemAsync:async key=>store.delete(key)},
   'react-native':{Platform:{OS:'ios'}},'./background':{registerNativeNotificationBackgroundTask:async()=>{}},'./config':{NOTIFICATION_CHANNEL_SCHEMA_VERSION:2},'./freshDevicePushToken':{getFreshDevicePushTokenAsync:async()=>({data:'synthetic-device-token'})},'./registrationPipeline':{runNotificationStage:async({operation})=>operation()},

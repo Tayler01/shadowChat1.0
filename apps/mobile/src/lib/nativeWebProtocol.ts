@@ -8,6 +8,20 @@ export type NativeWebSession = {
 export type NativeWebMessage =
   | { version: 1; type: 'community_choose' }
   | { version: 1; type: 'notifications_badge_refresh' }
+  | {
+      version: 1;
+      type: 'notification_preferences_changed';
+      userId: string;
+      previewMode: 'private' | 'sender_only' | 'full';
+      mediaEnabled: boolean;
+      quickActionsEnabled: boolean;
+      pending: boolean;
+    }
+  | {
+      version: 1;
+      type: 'notifications_foreground_displayed' | 'notifications_clear_events';
+      eventIds: string[];
+    }
   | { version: 1; type: 'bridge_ready' }
   | { version: 1; type: 'auth_session'; session: NativeWebSession | null }
   | {
@@ -94,6 +108,42 @@ export const parseNativeWebMessage = (raw: string): NativeWebMessage | null => {
     return { version: 1, type: value.type };
   }
 
+  if (
+    value.type === 'notifications_foreground_displayed' ||
+    value.type === 'notifications_clear_events'
+  ) {
+    const ids = value.eventIds;
+    if (
+      !Array.isArray(ids) ||
+      ids.length < 1 ||
+      ids.length > 32 ||
+      !ids.every((id: unknown) => typeof id === 'string' && UUID_PATTERN.test(id)) ||
+      new Set(ids).size !== ids.length
+    )
+      return null;
+    return { version: 1, type: value.type, eventIds: ids };
+  }
+  if (value.type === 'notification_preferences_changed') {
+    const { userId, previewMode, mediaEnabled, quickActionsEnabled, pending } = value;
+    if (
+      typeof userId !== 'string' ||
+      !UUID_PATTERN.test(userId) ||
+      !(previewMode === 'private' || previewMode === 'sender_only' || previewMode === 'full') ||
+      typeof mediaEnabled !== 'boolean' ||
+      typeof quickActionsEnabled !== 'boolean' ||
+      typeof pending !== 'boolean'
+    )
+      return null;
+    return {
+      version: 1,
+      type: value.type,
+      userId,
+      previewMode,
+      mediaEnabled,
+      quickActionsEnabled,
+      pending,
+    };
+  }
   if (value.type === 'notifications_disable') {
     return {
       version: 1,

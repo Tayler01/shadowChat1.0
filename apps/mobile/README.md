@@ -1,5 +1,15 @@
 # ShadowChat Mobile
 
+## November 25, 2026 · Streamlined notification candidate
+
+The new streamlined configuration includes the notification service extension
+and an expanded notification content extension. The host and both extensions
+require the App Group `group.com.shadowchat.mobile.notifications`. Basic push
+and rich presentation have separate rollout controls. See the
+[presentation and rollout contract](../../docs/NOTIFICATION_PRESENTATION_V2_2026-07-18.md)
+and the [physical phone checks](../../docs/qa/real-device-mobile-validation.md).
+The October configuration below describes the previous generic streamlined push.
+
 ## Documentation Status - October 23, 2026
 
 The native workspace is the signed iPhone/Android notification companion for

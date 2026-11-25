@@ -32,6 +32,7 @@ import {
   subscribeCommunity,
 } from './communityBindings';
 import { createScopedRegistration } from '../lib/notifications/registration';
+import { replaceRichBinding, supportsRichNotifications } from '../lib/notifications/richPolicy';
 import { abortCommunityRequests, disposeCommunityClient } from '../lib/supabase';
 
 const SELECTION = 'shadowchat-community-selection-v1';
@@ -73,6 +74,8 @@ export function NativeCommunityBoundary({ children }: { children: ReactNode }) {
         } else
           next = await communityController.switchCommunity(id, {
             abortAndDrainCommands: async (old) => {
+              if (baseAppRuntime.streamlined && supportsRichNotifications())
+                replaceRichBinding(null);
               abortCommunityRequests(old);
               await drainCommunity(old);
             },

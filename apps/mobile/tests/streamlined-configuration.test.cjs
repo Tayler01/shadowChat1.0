@@ -139,13 +139,16 @@ test('native routes preserve exact chat/DM/Pin destinations and reject cross-ori
   }
 });
 
-test('only the streamlined build selects the media-free iOS extension', () => {
+test('streamlined extension fails closed and keeps its shared group separate from the full build', () => {
   const plugin = fs.readFileSync(path.resolve(__dirname, '../plugins/with-shadowchat-notification-service-extension.js'), 'utf8');
-  assert.match(plugin, /dangerousConfig\.extra\?\.appEdition === 'streamlined'/);
-  const streamlined = fs.readFileSync(path.resolve(__dirname, '../plugins/NotificationService.streamlined.swift'), 'utf8');
-  assert.doesNotMatch(streamlined, /URLSession|download\(|UNNotificationAttachment\(/);
-  const full = fs.readFileSync(path.resolve(__dirname, '../plugins/notification-service-extension/NotificationService.swift'), 'utf8');
-  assert.match(full, /URLSession/);
+  assert.ok(plugin.includes("config.extra?.appEdition === 'streamlined'"));
+  const scoped = fs.readFileSync(path.resolve(__dirname, '../plugins/NotificationService.streamlined.swift'), 'utf8');
+  assert.ok(scoped.indexOf('ScopedNotificationPresentation.validated(safe.userInfo)') < scoped.indexOf('async let avatarFile'));
+  assert.match(scoped, /ScopedNotificationPresentation.binding\(\) == binding/);
+  assert.match(scoped, /completionHandler\(nil\)/);
+  const plist = fs.readFileSync(path.resolve(__dirname,'../plugins/notification-content-extension/ShadowChatNotificationContent-Info.plist'),'utf8');
+  assert.match(plist,/shadowchat_scoped_reply_read_v1/);
+  assert.match(plist,/UNNotificationExtensionDefaultContentHidden/);
 });
 
 test('streamlined marketing override cannot change the full native edition', () => {

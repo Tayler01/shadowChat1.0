@@ -1,3 +1,11 @@
+## November 25, 2026 · Notification audit and rebuild candidate
+
+The audit reproduced stale foreground claims, conflicting feedback toasts and
+generic native pushes despite full preview settings. Candidate code addresses
+these paths. The signed-phone checks and rich delivery activation remain open.
+See the [notification presentation contract](NOTIFICATION_PRESENTATION_V2_2026-07-18.md)
+and [physical phone checklist](qa/real-device-mobile-validation.md).
+
 ## November 22, 2026 · ShadoChat 1.0.1 (41) awaiting Apple review
 
 App Store Connect accepted submission `1c3ddab1-e765-424a-9f02-30625af8132e` for the reviewed TestFlight build. Automatic release follows approval. Version 1.0 (26) was still public at the final read. The existing listing screenshots, review account and other inherited metadata were verified. The change adds the version's release notes. This operation targeted App Store Connect only.

@@ -1815,7 +1815,6 @@ const sendShadowPinPostPush = async (
       data: JSON.stringify({
         title,
         body,
-        icon: deliveryThumbnail || undefined,
         image: deliveryThumbnail || undefined,
         tag: `shadow-pin-post:${image.id}`,
         badgeCount,
@@ -2564,7 +2563,6 @@ const sendNotificationDeliveryRecovery = async (
           data: JSON.stringify({
             title,
             body,
-            icon: deliveryThumbnail,
             image: deliveryThumbnail,
             tag,
             badgeCount,

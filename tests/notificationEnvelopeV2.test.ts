@@ -231,8 +231,9 @@ describe('notification envelope v2', () => {
       const serialized = JSON.stringify(redacted)
       expect(serialized).not.toContain('Sensitive')
       expect(serialized).not.toContain(notificationMediaBase)
-      expect(redacted.actions).toEqual(['open'])
     }
+    expect(sender.actions).toEqual(['open', 'mark_read'])
+    expect(privateEnvelope.actions).toEqual(['open'])
     expect(privateEnvelope.actor).toBeNull()
     const oldEnvelope = buildNotificationEnvelopeV2(source, message, fullPolicy)
     const visible = getEnvelopeVisibleContent({ ...oldEnvelope, privacy: 'sender_only' })

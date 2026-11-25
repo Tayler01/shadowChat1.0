@@ -1,3 +1,32 @@
+## November 25, 2026 · Rich notifications, awaiting signed-phone verification
+
+Use two designated test accounts in the same community, a newly signed native
+build, and a test environment with rich delivery enabled. Start with notifications
+enabled in iOS Settings. Use ordinary test text and a disposable image.
+
+1. From the second account, send a DM while the receiver is reading it, then
+   while viewing a different tab. Expect the first message to appear in place and
+   one in-app banner on the other tab. Trigger a local confirmation while the
+   banner is visible. Both should remain readable.
+2. Background the app, lock the phone, and send two DMs plus a General Chat
+   mention. Repeat after terminating the app. Check sender portrait, actual
+   preview, distinct conversation groups, sound, and the exact destination on tap.
+   Test an eligible ShadowPin thumbnail by pressing and holding its notification.
+3. Try Full with photos off, Sender only, then Private. Check each compact
+   and expanded alert, including after switching account or community. With
+   previews hidden in iOS Settings, test while locked and after Face ID unlock.
+4. Turn on quick actions and return to Full. Press and hold a DM, send a reply,
+   and check from the other account that exactly one linked reply appeared.
+   Try Mark Read on one of two unread DMs. Only that message should clear. Repeat
+   with a failed connection and after switching accounts before retrying.
+5. Compare Focus, silent mode, a muted DM, quiet hours and all alerts off. Check
+   a foreground-to-lock transition, two installations for the same test account,
+   and the app badge after reopening. With VoiceOver and large text enabled, check
+   expanded content, navigation order, labels and tap targets.
+
+Record the build number, iOS version and which states actually displayed.
+Remove the test content and its derived media when finished.
+
 ## November 22, 2026 · TestFlight 41 approved by the tester
 
 Tayler reported reviewing the latest TestFlight UI and approved this version for the App Store. The reviewed Build 41 serves revision `sent-status-f653e1c3be99`, which displays Sent after the server confirms the most recent outgoing message. The phone report covers the tester's overall review. Individual hardware push, haptics and keyboard scenarios have no separate result in that report. Apple accepted this build for review on November 22 with automatic release after approval.

@@ -11,34 +11,26 @@ import { parseNotificationEnvelopeV2 } from '@/types/notification-envelope-v2';
 export const NATIVE_NOTIFICATION_TASK =
   'shadowchat-native-notification-background-v2';
 
-export const presentationFromTaskPayload = (payload: unknown) => {
-  const record = (
-    payload && typeof payload === 'object'
-      ? payload as Record<string, unknown>
-      : {}
-  );
-  const notification = (
+export const presentationFromTaskPayload = (payload: unknown, projectRef?: string) => {
+  const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
+  const notification =
     record.notification && typeof record.notification === 'object'
-      ? record.notification as Record<string, unknown>
-      : record
-  );
-  const request = (
+      ? (record.notification as Record<string, unknown>)
+      : record;
+  const request =
     notification.request && typeof notification.request === 'object'
-      ? notification.request as Record<string, unknown>
-      : {}
-  );
-  const content = (
+      ? (notification.request as Record<string, unknown>)
+      : {};
+  const content =
     request.content && typeof request.content === 'object'
-      ? request.content as Record<string, unknown>
-      : {}
-  );
-  const data = (
+      ? (request.content as Record<string, unknown>)
+      : {};
+  const data =
     content.data && typeof content.data === 'object'
-      ? content.data as Record<string, unknown>
+      ? (content.data as Record<string, unknown>)
       : record.data && typeof record.data === 'object'
-        ? record.data as Record<string, unknown>
-        : record
-  );
+        ? (record.data as Record<string, unknown>)
+        : record;
   let decodedData = data;
   if (typeof data.dataString === 'string') {
     try {
@@ -47,21 +39,19 @@ export const presentationFromTaskPayload = (payload: unknown) => {
         decodedData = parsed as Record<string, unknown>;
       }
     } catch {
-      return { envelope: null, badgeCount: 0,scope:null };
+      return { envelope: null, badgeCount: 0, scope: null, transport: null };
     }
   }
   const envelope = parseNotificationEnvelopeV2(
-    decodedData.envelopeV2 ??
-    decodedData.notificationEnvelopeV2 ??
-    decodedData
+    decodedData.envelopeV2 ?? decodedData.notificationEnvelopeV2 ?? decodedData,
+    { scopedProjectRef: projectRef }
   );
   const badge = Number(decodedData.badgeCount ?? 0);
   return {
     envelope,
-    scope:readTransportScope(decodedData),
-    badgeCount: Number.isFinite(badge)
-      ? Math.max(0, Math.min(99, Math.floor(badge)))
-      : 0,
+    transport: decodedData,
+    scope: readTransportScope(decodedData),
+    badgeCount: Number.isFinite(badge) ? Math.max(0, Math.min(99, Math.floor(badge))) : 0,
   };
 };
 
@@ -82,7 +72,10 @@ if (Platform.OS === 'android') {
       if(baseAppRuntime.streamlined && await SecureStore.getItemAsync(credentialKey+'.pending-enrollment'))return;
       const raw=await SecureStore.getItemAsync(credentialKey);if(!raw)return;
       let identity:InstallationIdentity;try{identity=JSON.parse(raw);if((identity as InstallationIdentity & {enrollmentPending?:boolean}).enrollmentPending)return;}catch{return;}
-      const presentation = presentationFromTaskPayload(data);
+      const presentation = presentationFromTaskPayload(
+        data,
+        baseAppRuntime.streamlined ? community.projectRef : undefined
+      );
       if(baseAppRuntime.streamlined && !scopeMatchesInstallation(community,identity,{communityScope:presentation.scope}))return;
       if(await SecureStore.getItemAsync(baseAppRuntime.streamlined?communityStorageKeys(community).optOut:'shadowchat-native-notification-device-opt-out-v2')==='true')return;
       if(baseAppRuntime.streamlined && await SecureStore.getItemAsync('shadowchat-community-selection-v1')!==selected)return;
@@ -91,6 +84,7 @@ if (Platform.OS === 'android') {
           presentation.envelope,
           presentation.badgeCount,
           presentation.scope,
+          presentation.transport
         );
       }
     });
