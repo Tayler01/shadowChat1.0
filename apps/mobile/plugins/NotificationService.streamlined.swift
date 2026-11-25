@@ -70,7 +70,7 @@ final class NotificationService: UNNotificationServiceExtension, URLSessionTaskD
     let showMedia = mode == "full" && binding.mediaEnabled
     content.title = mode == "full" ? String((text["title"] as? String ?? name ?? safe.title).prefix(160)) : name ?? safe.title
     content.body = mode == "full" ? String((text["body"] as? String ?? safe.body).prefix(512)) : safe.body
-    content.subtitle = category == "dm" ? "" : String((text["eyebrow"] as? String ?? "").prefix(64))
+    content.subtitle = mode != "full" || category == "dm" ? "" : String((text["eyebrow"] as? String ?? "").prefix(64))
     let thread = binding.projectRef + ":" + binding.userId.uuidString + ":" + groupKey
     content.threadIdentifier = thread
     content.categoryIdentifier = reply ? "shadowchat_scoped_reply_read_v1" : markRead ? "shadowchat_scoped_read_v1" : "shadowchat_scoped_view_v1"
@@ -81,21 +81,28 @@ final class NotificationService: UNNotificationServiceExtension, URLSessionTaskD
     async let avatarFile = download(avatar, limit: 1_500_000)
     async let mediaFile = download(media, limit: 4_000_000)
     let (profile, preview) = await (avatarFile, mediaFile)
+    var attachedFiles = Set<URL>()
     defer {
-      for file in [profile, preview].compactMap({ $0 }) { try? FileManager.default.removeItem(at: file) }
+      // The system may finish importing attachments after the callback returns.
+      // Leave handed-off files available; prune any unclaimed files on a later delivery.
+      for file in [profile, preview].compactMap({ $0 }) where !attachedFiles.contains(file) {
+        try? FileManager.default.removeItem(at: file)
+      }
     }
     guard !Task.isCancelled, ScopedNotificationPresentation.binding() == binding else { finish(nil, binding: nil); return }
     if let preview, let attachment = try? UNNotificationAttachment(identifier: "shadowchat-media", url: preview) {
+      attachedFiles.insert(preview)
       content.attachments = [attachment]
     }
     let profileImage = profile.flatMap { try? Data(contentsOf: $0) }.map { INImage(imageData: $0) }
     if let profile, let attachment = try? UNNotificationAttachment(identifier: "shadowchat-actor", url: profile, options: [UNNotificationAttachmentOptionsThumbnailHiddenKey: true]) {
+      attachedFiles.insert(profile)
       content.attachments.append(attachment)
     }
     guard message, let actorID, let name, !name.isEmpty,
       let uuid = UUID(uuidString: actorID), uuid != binding.userId else { finish(content, binding: binding); return }
     let sender = INPerson(personHandle: INPersonHandle(value: binding.projectRef + ":" + actorID, type: .unknown), nameComponents:nil, displayName:name, image:profileImage, contactIdentifier:nil, customIdentifier:binding.projectRef + ":" + actorID, isMe:false, suggestionType:.none)
-    let group = category == "dm" ? nil : INSpeakableString(spokenPhrase: "General Chat")
+    let group = mode != "full" || category == "dm" ? nil : INSpeakableString(spokenPhrase: "General Chat")
     let intent = INSendMessageIntent(recipients:nil, outgoingMessageType:.outgoingMessageText, content:content.body, speakableGroupName:group, conversationIdentifier:thread, serviceName:"ShadoChat", sender:sender, attachments:nil)
     let interaction = INInteraction(intent:intent, response:nil)
     interaction.direction = .incoming
@@ -138,7 +145,14 @@ final class NotificationService: UNNotificationServiceExtension, URLSessionTaskD
         data.append(byte)
       }
       guard !data.isEmpty else { return nil }
-      let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+      let directory = FileManager.default.temporaryDirectory.appendingPathComponent("shadochat-notification-assets-v1", isDirectory: true)
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+      for old in files {
+        if let modified = try? old.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+           modified.timeIntervalSinceNow < -3600 { try? FileManager.default.removeItem(at: old) }
+      }
+      let file = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
       try data.write(to:file, options:.atomic)
       return file
     } catch { return nil }
