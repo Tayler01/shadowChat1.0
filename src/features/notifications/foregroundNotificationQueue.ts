@@ -78,7 +78,9 @@ export function settleForegroundPermission(queue: ForegroundGroup[], id: string,
     : group)
 }
 
-export function enqueueForegroundMember(queue: ForegroundGroup[], member: ForegroundMember, now = Date.now()) {
+export function enqueueForegroundMember(
+  queue: ForegroundGroup[], member: ForegroundMember, now = Date.now(), keepRequested?: (id: string) => boolean,
+) {
   const current = filterForegroundQueue(queue, item => Date.parse(item.envelope.expiresAt) > now)
   const envelope = member.envelope
   if (current.some(group => group.envelope.eventIds.includes(envelope.eventId))) return current
@@ -86,8 +88,15 @@ export function enqueueForegroundMember(queue: ForegroundGroup[], member: Foregr
     group.envelope.type === envelope.type && group.envelope.privacy === envelope.privacy &&
     Math.abs(Date.parse(group.envelope.createdAt) - Date.parse(envelope.createdAt)) <= groupWindowMs)
   const group = makeGroup(match?.key ?? envelope.eventId, [...(match?.members ?? []), member])
-  return [...current.filter(item => item !== match), group]
+  const ranked = [...current.filter(item => item !== match), group]
     .sort((a, b) => priority[b.envelope.priority] - priority[a.envelope.priority] ||
       Date.parse(a.envelope.createdAt) - Date.parse(b.envelope.createdAt))
-    .slice(0, maxGroups)
+  if (ranked.length > maxGroups && keepRequested) {
+    // An in-flight native grant could already have prevented APNs dispatch.
+    // Keep that member queued when higher-priority arrivals fill the tray.
+    const discard = [...ranked].reverse().find(item =>
+      !item.members.some(candidate => keepRequested(candidate.envelope.eventId)))
+    if (discard) return ranked.filter(item => item !== discard)
+  }
+  return ranked.slice(0, maxGroups)
 }

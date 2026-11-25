@@ -416,7 +416,8 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
           preferences.notification_sound_map?.[getNotificationTypePolicyV2(event.type).category],
       })
       const member = { presentation, envelope, audible: preferences.notification_foreground_sounds_enabled !== false }
-      setQueue(current => enqueueForegroundMember(current, member))
+      const keepRequested = managed ? (id: string) => admission.current?.holds(id) === true : undefined
+      setQueue(current => enqueueForegroundMember(current, member, Date.now(), keepRequested))
       if (event.type === 'hype_event') {
         void waitForDisplayedSource(event, 6_000, signal).then(displayed => {
           if (!displayed || !isCurrentSession()) return

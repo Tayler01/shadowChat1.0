@@ -8,7 +8,7 @@ interface Entry { id: string; expires: number }
 export class NativeForegroundAdmission {
   private front = new Map<string, Entry>()
   private requests = new Set<string>()
-  private resolved = new Set<string>()
+  private decisions = new Map<string, 'requested' | 'resolved'>()
   private retried = new Map<string, number>()
   private stopped = false
 
@@ -24,8 +24,12 @@ export class NativeForegroundAdmission {
       }
     }
     for (const { id } of entries) {
-      if (!this.resolved.has(id) && !this.requests.has(id) && !this.retried.has(id)) void this.request(id, 250)
+      if (this.decisions.get(id) !== 'resolved' && !this.requests.has(id) && !this.retried.has(id)) void this.request(id, 250)
     }
+  }
+
+  holds(id: string) {
+    return this.decisions.has(id)
   }
 
   stop() {
@@ -39,6 +43,11 @@ export class NativeForegroundAdmission {
     const entry = this.front.get(id)
     if (this.stopped || !this.current() || !entry || entry.expires <= Date.now()) return
     this.requests.add(id)
+    this.decisions.set(id, 'requested')
+    if (this.decisions.size > 500) {
+      const oldest = this.decisions.keys().next().value
+      if (oldest) this.decisions.delete(oldest)
+    }
     let outcome: 'granted' | 'system' | 'wait' | 'unmanaged' = 'wait'
     try {
       outcome = await requestNativeForegroundPresentation(this.userId, id)
@@ -55,11 +64,7 @@ export class NativeForegroundAdmission {
       // A higher-priority row may have overtaken this request. Preserve an
       // irrevocable result for this member if it is still queued in this epoch.
       this.front.delete(id)
-      this.resolved.add(id)
-      if (this.resolved.size > 500) {
-        const oldest = this.resolved.values().next().value
-        if (oldest) this.resolved.delete(oldest)
-      }
+      this.decisions.set(id, 'resolved')
       this.settle(id, outcome === 'granted')
     } else if (this.front.has(id)) {
       const timer = window.setTimeout(() => {

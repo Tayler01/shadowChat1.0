@@ -502,6 +502,25 @@ describe('NotificationCoordinatorProvider', () => {
       expect(claimWebNotificationPresentation).toHaveBeenCalledWith('no-native-target')
       expect(claimNotificationEvent).not.toHaveBeenCalled()
     })
+    it('retains an in-flight native winner across more high-priority arrivals than the queue can hold', async () => {
+      window.history.replaceState({}, '', '/?view=settings')
+      let resolveLow!: (status: string) => void
+      let resolveHigh!: (status: string) => void
+      permit.mockImplementation(async (_userId, eventId) => {
+        if (eventId === 'low') return new Promise(resolve => { resolveLow = resolve })
+        if (eventId === 'high-1') return new Promise(resolve => { resolveHigh = resolve })
+        return 'system'
+      })
+      await start()
+      await receive('low', 'c', { type: 'group_message', category: 'group', conversation_id: null, route: '/?view=chat' })
+      await waitFor(() => expect(resolveLow).toBeDefined())
+      for (let number = 1; number <= 5; number += 1) await receive(`high-${number}`, `different-${number}`)
+      await waitFor(() => expect(resolveHigh).toBeDefined())
+      await act(async () => resolveLow('granted'))
+      await act(async () => resolveHigh('system'))
+      expect(await screen.findByText('Preview low')).toBeInTheDocument()
+      expect(permit.mock.calls.filter(([, id]) => id === 'low')).toHaveLength(1)
+    })
     it('neither requests nor announces the next group before it reaches the front', async () => {
       permit.mockResolvedValue('granted')
       await start()
