@@ -1,0 +1,487 @@
+/* eslint-disable react-refresh/only-export-components */
+import './notifications.css'
+import {
+  Bell,
+  ChevronRight,
+  CloudLightning,
+  Gamepad2,
+  Images,
+  MessageCircle,
+  Play,
+  RadioTower,
+  ShieldAlert,
+  UserRoundPlus,
+  Users,
+  X,
+  type LucideIcon,
+} from 'lucide-react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FocusEvent,
+  type KeyboardEvent,
+  type PointerEvent,
+  type RefObject,
+} from 'react'
+import { PrivateMediaImage } from '../../components/ui/PrivateMediaImage'
+import { useComfortPreferences } from '../../hooks/useComfortPreferences'
+import { getSupabaseImageTransformUrl } from '../../lib/storageImageTransforms'
+import {
+  getEnvelopeVisibleContent,
+  getNotificationPrimaryActionLabel,
+  type NotificationEnvelopeV2,
+  type NotificationPresentationCategory,
+} from './notificationEnvelopeV2'
+
+const PRESENTATION_DURATION_MS = 6_500
+/** After a hold ends the banner stays long enough to finish reading or act. */
+const MIN_RESUME_MS = 2_000
+const ANNOUNCE_DELAY_MS = 150
+const BANNER_GAP_PX = 8
+
+/**
+ * Height of the live banner plus its gap, published on <html> while a banner is
+ * mounted. The feedback toaster adds it to the shared top anchor, so a toast
+ * can never sit on the banner whatever the banner's content or text size.
+ */
+export const NOTIFICATION_BANNER_CLEARANCE_VAR = '--shadowchat-notification-banner-clearance'
+
+const CATEGORY_ICONS: Record<NotificationPresentationCategory, LucideIcon> = {
+  dm: Users,
+  general_chat: MessageCircle,
+  mentions_replies: MessageCircle,
+  reactions_hype: MessageCircle,
+  shadow_pin: Images,
+  connections: UserRoundPlus,
+  presence: RadioTower,
+  shado_live: RadioTower,
+  shadow_checkers: Gamepad2,
+  shadow_war: Gamepad2,
+  weather: CloudLightning,
+  security: ShieldAlert,
+  system: Bell,
+}
+
+type PauseReason = 'hover' | 'pointer' | 'focus' | 'hidden'
+type MotionLevel = 'full' | 'reduced' | 'none'
+
+const toMotionLevel = (value: unknown): MotionLevel => (
+  value === 'none' ? 'none' : value === 'reduced' ? 'reduced' : 'full'
+)
+
+const firstGlyph = (value: string) => (Array.from(value.trim())[0] ?? '?').toUpperCase()
+
+/** What the banner may show for this envelope. Private mode stays fully generic. */
+const getBannerCopy = (envelope: NotificationEnvelopeV2) => {
+  const content = getEnvelopeVisibleContent(envelope)
+  const isPrivate = envelope.privacy === 'private'
+  return {
+    ...content,
+    isPrivate,
+    eyebrow: isPrivate ? null : envelope.content.eyebrow,
+    actionLabel: isPrivate ? 'Open' : getNotificationPrimaryActionLabel(envelope.type),
+    Icon: isPrivate ? Bell : CATEGORY_ICONS[envelope.category] ?? Bell,
+  }
+}
+
+let clearanceOwner: symbol | null = null
+
+function usePublishedBannerClearance(ref: RefObject<HTMLElement>) {
+  useLayoutEffect(() => {
+    const element = ref.current
+    if (!element || typeof document === 'undefined') return
+    const root = document.documentElement
+    const owner = Symbol('notification-banner')
+    clearanceOwner = owner
+    let frame: number | null = null
+
+    const publish = () => {
+      frame = null
+      if (clearanceOwner !== owner) return
+      const value = `${Math.ceil(element.offsetHeight) + BANNER_GAP_PX}px`
+      if (root.style.getPropertyValue(NOTIFICATION_BANNER_CLEARANCE_VAR) !== value) {
+        root.style.setProperty(NOTIFICATION_BANNER_CLEARANCE_VAR, value)
+      }
+    }
+    const schedule = () => {
+      if (frame === null) frame = window.requestAnimationFrame(publish)
+    }
+
+    publish()
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null
+    observer?.observe(element)
+    window.addEventListener('resize', schedule)
+
+    return () => {
+      if (frame !== null) window.cancelAnimationFrame(frame)
+      observer?.disconnect()
+      window.removeEventListener('resize', schedule)
+      if (clearanceOwner === owner) {
+        clearanceOwner = null
+        root.style.removeProperty(NOTIFICATION_BANNER_CLEARANCE_VAR)
+      }
+    }
+  }, [ref])
+}
+
+function Portrait({
+  actor,
+  Icon,
+  onOpenProfile,
+}: {
+  actor: { id: string; label: string; avatarUrl: string | null } | null
+  Icon: LucideIcon
+  onOpenProfile?: (profileId: string) => void
+}) {
+  const [failed, setFailed] = useState(false)
+  const avatarUrl = actor?.avatarUrl ?? null
+  useEffect(() => setFailed(false), [avatarUrl])
+
+  if (!actor) {
+    return (
+      <span className="sc-notify__portrait" aria-hidden="true">
+        <span className="sc-notify__disc" data-kind="glyph"><Icon /></span>
+      </span>
+    )
+  }
+
+  const src = avatarUrl && !failed
+    ? getSupabaseImageTransformUrl(avatarUrl, { width: 132, height: 132, resize: 'cover', quality: 80 })
+    : ''
+  const disc = (
+    <span className="sc-notify__disc" data-kind={src ? 'photo' : 'initial'}>
+      {src ? (
+        <PrivateMediaImage
+          src={src}
+          alt=""
+          width={44}
+          height={44}
+          loading="eager"
+          decoding="async"
+          draggable={false}
+          onError={() => setFailed(true)}
+        />
+      ) : firstGlyph(actor.label)}
+    </span>
+  )
+
+  if (!onOpenProfile) {
+    return <span className="sc-notify__portrait" aria-hidden="true">{disc}</span>
+  }
+  return (
+    <button
+      type="button"
+      className="sc-notify__portrait"
+      onClick={() => onOpenProfile(actor.id)}
+      aria-label={`Open ${actor.label}'s profile`}
+    >
+      {disc}
+    </button>
+  )
+}
+
+function Thumbnail({
+  media,
+  sample,
+}: {
+  media: { kind: 'image' | 'video'; thumbnailUrl: string; alt: string }
+  sample: boolean
+}) {
+  const [failed, setFailed] = useState(false)
+  useEffect(() => setFailed(false), [media.thumbnailUrl])
+
+  if (sample) {
+    return <span className="sc-notify__thumb" data-sample="true" aria-hidden="true"><Images /></span>
+  }
+  if (failed) return null
+  return (
+    <span className="sc-notify__thumb">
+      <PrivateMediaImage
+        src={media.thumbnailUrl}
+        alt={media.alt}
+        loading="eager"
+        decoding="async"
+        draggable={false}
+        onError={() => setFailed(true)}
+      />
+      {media.kind === 'video' && (
+        <span className="sc-notify__thumb-play" aria-hidden="true"><Play /></span>
+      )}
+    </span>
+  )
+}
+
+export interface NotificationBannerProps {
+  envelope: NotificationEnvelopeV2
+  desktop: boolean
+  queuedCount: number
+  autoDismiss?: boolean
+  onDismiss: (eventId: string) => void
+  onOpen: (envelope: NotificationEnvelopeV2) => void
+  onOpenProfile: (profileId: string) => void
+  /** Rendered only when wired, and never for private or already-read envelopes. */
+  onMarkRead?: (envelope: NotificationEnvelopeV2) => void
+}
+
+/** The single in-app notification banner for the full and streamlined editions. */
+export function NotificationBanner({
+  envelope,
+  desktop,
+  queuedCount,
+  autoDismiss = true,
+  onDismiss,
+  onOpen,
+  onOpenProfile,
+  onMarkRead,
+}: NotificationBannerProps) {
+  const { effectivePreferences } = useComfortPreferences()
+  const motion = toMotionLevel(effectivePreferences.motion)
+  const anchorRef = useRef<HTMLDivElement>(null)
+  const articleRef = useRef<HTMLElement>(null)
+  const bodyId = useId()
+  const copy = getBannerCopy(envelope)
+  const { eventId } = envelope
+  const urgent = envelope.priority === 'urgent'
+  const canMarkRead = Boolean(onMarkRead) &&
+    !copy.isPrivate &&
+    !envelope.autoRead &&
+    envelope.actions.includes('mark_read')
+
+  usePublishedBannerClearance(anchorRef)
+
+  // Independent hold reasons: releasing a pointer never cancels a focus hold.
+  const [held, setHeld] = useState<Record<PauseReason, boolean>>(() => ({
+    hover: false,
+    pointer: false,
+    focus: false,
+    hidden: typeof document !== 'undefined' && document.visibilityState !== 'visible',
+  }))
+  const hold = useCallback((reason: PauseReason, active: boolean) => {
+    setHeld(current => (current[reason] === active ? current : { ...current, [reason]: active }))
+  }, [])
+  const paused = held.hover || held.pointer || held.focus || held.hidden
+
+  useEffect(() => {
+    const sync = () => hold('hidden', document.visibilityState !== 'visible')
+    document.addEventListener('visibilitychange', sync)
+    return () => document.removeEventListener('visibilitychange', sync)
+  }, [hold])
+
+  useEffect(() => {
+    if (!held.pointer) return
+    const release = () => hold('pointer', false)
+    window.addEventListener('pointerup', release)
+    window.addEventListener('pointercancel', release)
+    return () => {
+      window.removeEventListener('pointerup', release)
+      window.removeEventListener('pointercancel', release)
+    }
+  }, [held.pointer, hold])
+
+  useEffect(() => {
+    // A focused control can be removed without a blur event when content changes.
+    hold('focus', Boolean(articleRef.current?.contains(document.activeElement)))
+  }, [canMarkRead, eventId, hold])
+
+  const remainingRef = useRef(PRESENTATION_DURATION_MS)
+  const onDismissRef = useRef(onDismiss)
+  onDismissRef.current = onDismiss
+  const [rail, setRail] = useState<{ run: number; from: number; duration: number } | null>(null)
+
+  // Declared before the timer so new content always starts with the full time.
+  useEffect(() => {
+    remainingRef.current = PRESENTATION_DURATION_MS
+  }, [eventId])
+
+  useEffect(() => {
+    if (!autoDismiss || paused) return
+    const remaining = remainingRef.current
+    setRail(current => ({
+      run: (current?.run ?? 0) + 1,
+      from: remaining / PRESENTATION_DURATION_MS,
+      duration: remaining,
+    }))
+    const startedAt = Date.now()
+    const timer = window.setTimeout(() => onDismissRef.current(eventId), remaining)
+    return () => {
+      window.clearTimeout(timer)
+      remainingRef.current = Math.max(MIN_RESUME_MS, remaining - (Date.now() - startedAt))
+    }
+  }, [autoDismiss, eventId, paused])
+
+  // The live region exists before its text changes so desktop and mobile
+  // screen readers both announce the alert; it is never focus-stealing.
+  const announcementText = [copy.eyebrow, copy.title, copy.body].filter(Boolean).join('. ')
+  const [announcement, setAnnouncement] = useState('')
+  useEffect(() => {
+    setAnnouncement('')
+    const timer = window.setTimeout(() => setAnnouncement(announcementText), ANNOUNCE_DELAY_MS)
+    return () => window.clearTimeout(timer)
+  }, [announcementText, eventId])
+
+  const handleBlur = (event: FocusEvent<HTMLElement>) => {
+    const next = event.relatedTarget
+    if (!(next instanceof Node) || !event.currentTarget.contains(next)) hold('focus', false)
+  }
+  const handlePointerEnter = (event: PointerEvent<HTMLElement>) => {
+    if (event.pointerType === 'mouse') hold('hover', true)
+  }
+  const handlePointerLeave = (event: PointerEvent<HTMLElement>) => {
+    if (event.pointerType === 'mouse') hold('hover', false)
+  }
+  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== 'Escape') return
+    event.stopPropagation()
+    onDismiss(eventId)
+  }
+
+  return (
+    <div ref={anchorRef} className="sc-notify-anchor">
+      <article
+        ref={articleRef}
+        className="sc-notify"
+        aria-label={`${copy.title}. Notification.`}
+        data-testid="notification-banner-v2"
+        data-surface={desktop ? 'desktop' : 'phone'}
+        data-privacy={envelope.privacy}
+        data-media={copy.media ? 'true' : 'false'}
+        data-motion={motion}
+        data-paused={paused ? 'true' : 'false'}
+        onPointerEnter={handlePointerEnter}
+        onPointerLeave={handlePointerLeave}
+        onPointerDown={() => hold('pointer', true)}
+        onPointerUp={() => hold('pointer', false)}
+        onPointerCancel={() => hold('pointer', false)}
+        onFocus={() => hold('focus', true)}
+        onBlur={handleBlur}
+        onKeyDown={handleKeyDown}
+      >
+        <div className="sc-notify__grid">
+          <Portrait actor={copy.actor} Icon={copy.Icon} onOpenProfile={onOpenProfile} />
+
+          <button
+            type="button"
+            className="sc-notify__main"
+            onClick={() => onOpen(envelope)}
+            aria-label={`${copy.title}. ${copy.actionLabel}.`}
+            aria-describedby={copy.body ? bodyId : undefined}
+          >
+            {copy.eyebrow && <span className="sc-notify__eyebrow">{copy.eyebrow}</span>}
+            <span className="sc-notify__title">{copy.title}</span>
+          </button>
+
+          <button
+            type="button"
+            className="sc-notify__dismiss"
+            onClick={() => onDismiss(eventId)}
+            aria-label="Dismiss notification"
+          >
+            <X aria-hidden="true" />
+          </button>
+
+          {copy.body && <p id={bodyId} className="sc-notify__body">{copy.body}</p>}
+          {copy.media && <Thumbnail media={copy.media} sample={false} />}
+
+          <div className="sc-notify__footer">
+            <span className="sc-notify__hint" aria-hidden="true">
+              {copy.actionLabel}<ChevronRight />
+            </span>
+            {(queuedCount > 0 || canMarkRead) && (
+              <span className="sc-notify__footer-end">
+                {queuedCount > 0 && (
+                  <span className="sc-notify__queue">
+                    +{queuedCount}<span className="sr-only"> more waiting</span>
+                  </span>
+                )}
+                {canMarkRead && (
+                  <button
+                    type="button"
+                    className="sc-notify__secondary"
+                    onClick={() => onMarkRead?.(envelope)}
+                  >
+                    Mark read
+                  </button>
+                )}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {autoDismiss && rail && (
+          <span
+            key={rail.run}
+            className="sc-notify__rail"
+            style={{
+              '--sc-rail-from': rail.from,
+              '--sc-rail-duration': `${rail.duration}ms`,
+            } as CSSProperties}
+            aria-hidden="true"
+          />
+        )}
+
+        <span
+          className="sr-only"
+          role={urgent ? 'alert' : 'status'}
+          aria-live={urgent ? 'assertive' : 'polite'}
+          aria-atomic="true"
+        >
+          {announcement}
+        </span>
+      </article>
+    </div>
+  )
+}
+
+/**
+ * The same card with nothing interactive, for Settings. It renders through the
+ * real privacy rules, so the sample cannot drift from what a banner shows.
+ * Sample media is a drawn tile; no image is ever requested.
+ */
+export function NotificationBannerSample({
+  envelope,
+  testId = 'notification-preview-sample',
+}: {
+  envelope: NotificationEnvelopeV2
+  testId?: string
+}) {
+  const copy = getBannerCopy(envelope)
+  const description = [
+    copy.title,
+    copy.body,
+    copy.media ? 'Includes a photo thumbnail' : null,
+  ].filter(Boolean).join('. ')
+
+  return (
+    <div className="sc-notify-anchor">
+      <div
+        className="sc-notify"
+        role="img"
+        aria-label={`Example notification: ${description}.`}
+        data-testid={testId}
+        data-static="true"
+        data-privacy={envelope.privacy}
+        data-media={copy.media ? 'true' : 'false'}
+        data-motion="none"
+      >
+        <div className="sc-notify__grid" aria-hidden="true">
+          <Portrait actor={copy.actor ? { ...copy.actor, avatarUrl: null } : null} Icon={copy.Icon} />
+          <div className="sc-notify__main">
+            {copy.eyebrow && <span className="sc-notify__eyebrow">{copy.eyebrow}</span>}
+            <span className="sc-notify__title">{copy.title}</span>
+          </div>
+          <span className="sc-notify__dismiss"><X /></span>
+          {copy.body && <p className="sc-notify__body">{copy.body}</p>}
+          {copy.media && <Thumbnail media={copy.media} sample />}
+          <div className="sc-notify__footer">
+            <span className="sc-notify__hint">{copy.actionLabel}<ChevronRight /></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

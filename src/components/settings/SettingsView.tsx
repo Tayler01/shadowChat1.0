@@ -59,7 +59,12 @@ import type { AppView } from '../../types/navigation'
 import { getBrowserTimeZone } from '../../lib/push'
 import { COMFORT_RESET_EVENT } from '../../lib/comfortPreferences'
 import { requestAppBadgeRefresh } from '../../lib/appBadge'
-import { NotificationBannerV2 } from '../../features/notifications/NotificationBannerV2'
+import {
+  NotificationPreviewChoices,
+  hasNativeNotificationQuickActions,
+  readNotificationQuickActionsPreference,
+  toNotificationQuickActionsUpdate,
+} from './NotificationPreviewChoices'
 import {
   NOTIFICATION_EVENT_PRESENTATION_OPTIONS,
   fetchNotificationCategoryPresentationPreferences,
@@ -72,10 +77,7 @@ import type {
   ActiveNotificationEventType,
   NotificationSoundSection,
 } from '../../features/notifications/notificationPresentationPreferences'
-import type {
-  NotificationEnvelopeV2,
-  NotificationSoundId,
-} from '../../features/notifications/notificationEnvelopeV2'
+import type { NotificationSoundId } from '../../features/notifications/notificationEnvelopeV2'
 
 const ShadowPinActivityAdmin = React.lazy(() =>
   import('./ShadowPinActivityAdmin').then(module => ({ default: module.ShadowPinActivityAdmin }))
@@ -476,49 +478,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const snoozedUntil = preferences?.mute_until && new Date(preferences.mute_until).getTime() > Date.now()
     ? new Date(preferences.mute_until)
     : null
-  const notificationPreviewEnvelope = useMemo<NotificationEnvelopeV2>(() => ({
-    schemaVersion: 2,
-    eventId: 'settings-preview',
-    eventIds: ['settings-preview'],
-    type: 'shadow_pin_comment',
-    category: 'shadow_pin',
-    entityId: 'settings-preview',
-    route: '/?view=pins',
-    groupKey: 'settings:preview',
-    priority: 'normal',
-    privacy: preferences?.notification_preview_mode ?? 'full',
-    actor: {
-      id: currentUser?.id ?? 'shadowchat-preview',
-      label: 'JJ',
-      avatarUrl: null,
-    },
-    content: {
-      eyebrow: 'ShadowPin conversation',
-      title: 'JJ commented on your ShadowPin',
-      body: 'This is how a rich foreground notification will look.',
-      privateTitle: 'New ShadowChat notification',
-      privateBody: 'Open ShadowChat to view it.',
-    },
-    media: preferences?.notification_media_enabled === false
-      ? null
-      : {
-          kind: 'image',
-          thumbnailUrl: '/icons/app-icon-192.png',
-          alt: 'ShadowPin preview',
-        },
-    actions: ['open', 'mark_read'],
-    soundId: notificationSoundMap.shadow_pin_comment,
-    androidChannelKey: 'social_v1',
-    badgeCategory: 'shadow_pin',
-    autoRead: false,
-    createdAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + 90_000).toISOString(),
-  }), [
-    currentUser?.id,
-    notificationSoundMap.shadow_pin_comment,
-    preferences?.notification_media_enabled,
-    preferences?.notification_preview_mode,
-  ])
+  // Offered only where the native build reports system actions and the saved
+  // row carries the opt-in; otherwise the control does not exist.
+  const notificationQuickActions = hasNativeNotificationQuickActions()
+    ? readNotificationQuickActionsPreference(preferences)
+    : null
   const visibleSections = useMemo(
     () => sections.filter(section => section.id !== 'admin' || isAdminOperator),
     [isAdminOperator]
@@ -989,70 +953,51 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               Presentation & Privacy
             </h2>
             <p className="mt-1 text-sm leading-5 text-[var(--text-muted)]">
-              Control what appears in rich notifications. Your phone's lock-screen privacy, silent mode, Focus, and Do Not Disturb still have final control.
+              Choose what a notification shows, both in banners inside the app and on your lock screen. Your phone's own preview, silent mode and Focus settings still apply.
             </p>
           </div>
 
-          <div className="space-y-3">
+          <h3 id="notification-preview-mode-heading" className="text-sm font-semibold text-[var(--text-primary)]">
+            What notifications show
+          </h3>
+          <div className="mt-2">
+            <NotificationPreviewChoices
+              variant="panel"
+              labelledBy="notification-preview-mode-heading"
+              mode={preferences.notification_preview_mode}
+              mediaEnabled={preferences.notification_media_enabled !== false}
+              disabled={pushSaving}
+              onModeChange={mode => void updatePreference('notification_preview_mode', mode)}
+            />
+          </div>
+
+          <div className="mt-4 space-y-3">
+            <ToggleRow
+              label="Media Previews"
+              description={preferences.notification_preview_mode === 'full'
+                ? 'Show a small thumbnail when a notification is about an eligible photo or video.'
+                : 'Photos only appear with “Sender and message”.'}
+              enabled={preferences.notification_media_enabled}
+              disabled={pushSaving}
+              onChange={enabled => updatePreference('notification_media_enabled', enabled)}
+            />
+            {notificationQuickActions !== null && (
+              <ToggleRow
+                label="Reply and mark read from notifications"
+                description={preferences.notification_preview_mode === 'private'
+                  ? 'Private notifications never carry actions. Choose another preview to use them.'
+                  : 'Press and hold a notification on this device to reply or mark it read without opening the app.'}
+                enabled={notificationQuickActions}
+                disabled={pushSaving}
+                onChange={enabled => updatePreferences(toNotificationQuickActionsUpdate(enabled))}
+              />
+            )}
             <ToggleRow
               label="Foreground Obsidian Sounds"
               description="Play the selected branded cue while ShadowChat is open. Background PWA sound is controlled by your phone."
               enabled={preferences.notification_foreground_sounds_enabled}
               disabled={pushSaving}
               onChange={enabled => updatePreference('notification_foreground_sounds_enabled', enabled)}
-            />
-            <ToggleRow
-              label="Media Previews"
-              description="Show eligible public ShadowPin and event thumbnails in rich notifications."
-              enabled={preferences.notification_media_enabled}
-              disabled={pushSaving}
-              onChange={enabled => updatePreference('notification_media_enabled', enabled)}
-            />
-          </div>
-
-          <fieldset className="mt-4">
-            <legend className="text-sm font-semibold text-[var(--text-primary)]">Preview privacy</legend>
-            <div className="mt-2 grid gap-2 sm:grid-cols-3">
-              {([
-                ['full', 'Full', 'Member, message, and media'],
-                ['sender_only', 'Sender only', 'Member with private content'],
-                ['private', 'Private', 'Generic lock-screen copy'],
-              ] as const).map(([value, label, description]) => {
-                const selected = preferences.notification_preview_mode === value
-                return (
-                  <button
-                    key={value}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    disabled={pushSaving}
-                    onClick={() => void updatePreference('notification_preview_mode', value)}
-                    className={`min-h-12 rounded-[var(--radius-sm)] border px-3 py-2 text-left transition-[background-color,border-color,color] ${
-                      selected
-                        ? 'border-[var(--border-glow)] bg-[var(--theme-accent-soft)] text-[var(--theme-accent-readable)]'
-                        : 'border-[var(--border-subtle)] bg-[rgba(0,0,0,0.18)] text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    <span className="block text-sm font-semibold">{label}</span>
-                    <span className="mt-0.5 block text-[0.6875rem] leading-4 opacity-80">{description}</span>
-                  </button>
-                )
-              })}
-            </div>
-          </fieldset>
-
-          <div className="mt-5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(0,0,0,0.18)] p-3">
-            <p className="mb-3 text-[0.6875rem] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">
-              Live preview
-            </p>
-            <NotificationBannerV2
-              envelope={notificationPreviewEnvelope}
-              desktop={false}
-              queuedCount={2}
-              autoDismiss={false}
-              onDismiss={() => toast.success('Foreground dismiss keeps the source unread')}
-              onOpen={() => toast.success('The real banner opens its exact source')}
-              onOpenProfile={() => toast.success('The real PFP opens the member profile')}
             />
           </div>
         </section>

@@ -3,6 +3,12 @@ import { useEffect, useState } from 'react'
 import { AlertCircle, AlertTriangle, BellOff, BellRing, Loader2, MoonStar, TimerOff, type LucideIcon } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { NotificationSetupModal } from '../../components/settings/NotificationSetupModal'
+import {
+  NotificationPreviewChoices,
+  hasNativeNotificationQuickActions,
+  readNotificationQuickActionsPreference,
+  toNotificationQuickActionsUpdate,
+} from '../../components/settings/NotificationPreviewChoices'
 import { usePwaInstallPrompt } from '../../hooks/usePwaInstallPrompt'
 import { usePushNotifications } from '../../hooks/usePushNotifications'
 import { getBrowserTimeZone, type NotificationPreferences } from '../../lib/push'
@@ -126,9 +132,9 @@ export function StreamlinedNotificationsSettings() {
 
   const enablePush = async () => {
     try {
+      // The "This device" status line confirms the change; no second toast.
       await push.enablePush()
       setSetupOpen(false)
-      toast.success('Notifications enabled on this device')
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not enable notifications')
     }
@@ -144,7 +150,6 @@ export function StreamlinedNotificationsSettings() {
     try {
       if (push.subscribed) {
         await push.disablePush()
-        toast.success('Notifications disabled on this device')
       } else if (push.nativeApp && push.permission === 'denied') {
         // Only the operating system can lift a denial; the status line says so.
         if (!push.openDeviceNotificationSettings()) throw new Error('Could not open device notification settings')
@@ -179,6 +184,9 @@ export function StreamlinedNotificationsSettings() {
     : <SettingsNoticeAction onClick={() => setSetupOpen(true)}>Notification setup</SettingsNoticeAction>
   const quietHoursEnabled = Boolean(preferences?.quiet_hours_start && preferences?.quiet_hours_end)
   const loadFailed = Boolean(push.preferencesLoadFailed) && !preferences
+  // Offered only where the native build reports system actions and the saved
+  // row carries the opt-in; otherwise the control does not exist.
+  const quickActions = hasNativeNotificationQuickActions() ? readNotificationQuickActionsPreference(preferences) : null
 
   return <SettingsSheet>
     <SettingsGroup label="This device" labelId="streamlined-device-notifications">
@@ -244,17 +252,23 @@ export function StreamlinedNotificationsSettings() {
           pending={isPending(key)} onChange={value => void savePreferences({ [key]: value })} />)}
       </SettingsGroup>
 
-      <SettingsGroup label="Lock screen" caption="Your phone's lock-screen privacy and Focus settings also apply.">
-        <label className="streamlined-settings-field">
-          <span>Notification previews</span>
-          <select value={preferences.notification_preview_mode} aria-busy={isPending('notification_preview_mode') || undefined}
-            onChange={event => void savePreferences({ notification_preview_mode: event.target.value as NotificationPreferences['notification_preview_mode'] })}
-            className="obsidian-input streamlined-settings-input">
-            <option value="full">Show sender and message</option>
-            <option value="sender_only">Show sender only</option>
-            <option value="private">Keep sender and message private</option>
-          </select>
-        </label>
+      <SettingsGroup label="What notifications show" labelId="streamlined-preview-settings"
+        caption="Applies to banners inside the app and to your lock screen. Your phone's own preview and Focus settings still apply.">
+        <NotificationPreviewChoices mode={preferences.notification_preview_mode} mediaEnabled={preferences.notification_media_enabled !== false}
+          labelledBy="streamlined-preview-settings" pending={isPending('notification_preview_mode')}
+          onModeChange={mode => void savePreferences({ notification_preview_mode: mode })} />
+        <SettingsSwitchRow label="Photos in notifications"
+          description={preferences.notification_preview_mode === 'full'
+            ? 'Show a small thumbnail when a notification is about a photo or video.'
+            : 'Photos only appear with “Sender and message”.'}
+          checked={preferences.notification_media_enabled !== false} pending={isPending('notification_media_enabled')}
+          onChange={value => void savePreferences({ notification_media_enabled: value })} />
+        {quickActions !== null && <SettingsSwitchRow label="Reply and mark read from notifications"
+          description={preferences.notification_preview_mode === 'private'
+            ? 'Private notifications never carry actions. Choose another preview to use them.'
+            : 'Press and hold a notification on this device to reply or mark it read without opening the app.'}
+          checked={quickActions} pending={isPending('notification_quick_actions_enabled')}
+          onChange={value => void savePreferences(toNotificationQuickActionsUpdate(value))} />}
       </SettingsGroup>
     </>}
 
