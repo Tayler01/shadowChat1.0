@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
   Accessibility,
@@ -56,13 +56,16 @@ import {
   SHADO_LIVE_REAL_ENABLED,
 } from '../../config/featureFlags'
 import type { AppView } from '../../types/navigation'
-import { getBrowserTimeZone } from '../../lib/push'
+import { getBrowserTimeZone, type NotificationPreferences } from '../../lib/push'
 import { COMFORT_RESET_EVENT } from '../../lib/comfortPreferences'
 import { requestAppBadgeRefresh } from '../../lib/appBadge'
 import {
+  NOTIFICATION_PREFERENCE_ERROR_TOAST_ID,
   NotificationPreviewChoices,
-  hasNativeNotificationQuickActions,
-  readNotificationQuickActionsPreference,
+  getNotificationMediaDescription,
+  getNotificationPreferenceHookError,
+  getNotificationPreferenceSaveFailureMessage,
+  getNotificationQuickActionsControl,
   toNotificationQuickActionsUpdate,
 } from './NotificationPreviewChoices'
 import {
@@ -340,7 +343,8 @@ function ToggleRow({
   description: string
   enabled: boolean
   disabled?: boolean
-  onChange: (enabled: boolean) => void | Promise<void>
+  /** Handlers own their failures; nothing returned here is awaited. */
+  onChange: (enabled: boolean) => unknown
 }) {
   return (
     <div className="flex items-center justify-between gap-4 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] px-4 py-3">
@@ -465,12 +469,55 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     updatePreferences,
   } = usePushNotifications({ enabled: shouldLoadPushSettings })
 
+  // The hook's own text for the last failed preference save. That failure is
+  // reported once, by name, in a toast; this keeps it out of the status panel.
+  const [preferenceSaveFailure, setPreferenceSaveFailure] = useState<string | null>(null)
+
+  // Every notification preference write on this page goes through one of the
+  // three helpers below, so a refused save can never be an unhandled
+  // rejection. The hook has already returned the control to its saved value.
+  const reportPreferenceSaveFailure = useCallback((label: string, error: unknown) => {
+    setPreferenceSaveFailure(getNotificationPreferenceHookError(error))
+    toast.error(getNotificationPreferenceSaveFailureMessage(label), {
+      id: NOTIFICATION_PREFERENCE_ERROR_TOAST_ID,
+    })
+  }, [])
+
+  const savePreference = useCallback(async <K extends keyof Omit<NotificationPreferences, 'user_id'>>(
+    label: string,
+    key: K,
+    value: NotificationPreferences[K],
+  ) => {
+    setPreferenceSaveFailure(null)
+    try {
+      await updatePreference(key, value)
+      return true
+    } catch (error) {
+      reportPreferenceSaveFailure(label, error)
+      return false
+    }
+  }, [reportPreferenceSaveFailure, updatePreference])
+
+  const savePreferenceGroup = useCallback(async (
+    label: string,
+    updates: Partial<Omit<NotificationPreferences, 'user_id'>>,
+  ) => {
+    setPreferenceSaveFailure(null)
+    try {
+      await updatePreferences(updates)
+      return true
+    } catch (error) {
+      reportPreferenceSaveFailure(label, error)
+      return false
+    }
+  }, [reportPreferenceSaveFailure, updatePreferences])
+
   const updateBadgePreference = async (
+    label: string,
     key: 'badge_dm_enabled' | 'badge_group_enabled' | 'badge_interactions_enabled' | 'badge_connections_enabled' | 'badge_shadow_pin_enabled' | 'badge_games_enabled',
     enabled: boolean
   ) => {
-    await updatePreference(key, enabled)
-    requestAppBadgeRefresh()
+    if (await savePreference(`${label} badge`, key, enabled)) requestAppBadgeRefresh()
   }
 
   const devicePushEnabled = subscribed
@@ -478,11 +525,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const snoozedUntil = preferences?.mute_until && new Date(preferences.mute_until).getTime() > Date.now()
     ? new Date(preferences.mute_until)
     : null
-  // Offered only where the native build reports system actions and the saved
-  // row carries the opt-in; otherwise the control does not exist.
-  const notificationQuickActions = hasNativeNotificationQuickActions()
-    ? readNotificationQuickActionsPreference(preferences)
-    : null
+  // Offered wherever the saved row can hold the opt-in, including web-only
+  // members: it also drives the in-app Mark read button, which needs no push
+  // permission. The wording follows what this surface can really do.
+  const notificationQuickActions = getNotificationQuickActionsControl(preferences)
+  const deviceStatusError = pushError && pushError !== preferenceSaveFailure ? pushError : null
   const visibleSections = useMemo(
     () => sections.filter(section => section.id !== 'admin' || isAdminOperator),
     [isAdminOperator]
@@ -523,37 +570,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   label: 'Direct Messages',
                   description: 'Notify when you get a new direct message.',
                   enabled: preferences.dm_enabled,
-                  onChange: (enabled: boolean) => updatePreference('dm_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('Direct Messages', 'dm_enabled', enabled),
                 },
                 {
                   label: 'Group Chat',
                   description: 'Notify for every General Chat message, not only targeted activity.',
                   enabled: preferences.group_enabled,
-                  onChange: (enabled: boolean) => updatePreference('group_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('Group Chat', 'group_enabled', enabled),
                 },
                 {
                   label: 'Mentions',
                   description: 'Notify when someone @mentions you in General Chat.',
                   enabled: preferences.mention_enabled,
-                  onChange: (enabled: boolean) => updatePreference('mention_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('Mentions', 'mention_enabled', enabled),
                 },
                 {
                   label: 'Replies',
                   description: 'Notify when someone replies to your General Chat message.',
                   enabled: preferences.reply_enabled,
-                  onChange: (enabled: boolean) => updatePreference('reply_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('Replies', 'reply_enabled', enabled),
                 },
                 {
                   label: 'Reactions',
                   description: 'Notify when someone reacts to your General Chat or DM messages.',
                   enabled: preferences.reaction_enabled,
-                  onChange: (enabled: boolean) => updatePreference('reaction_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('Reactions', 'reaction_enabled', enabled),
                 },
                 {
                   label: 'Hype',
                   description: 'Notify when the room starts celebrating.',
                   enabled: preferences.hype_enabled,
-                  onChange: (enabled: boolean) => updatePreference('hype_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('Hype', 'hype_enabled', enabled),
                 },
               ],
             },
@@ -565,25 +612,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   label: 'New ShadowPin Posts',
                   description: 'Notify when another member publishes a new pin.',
                   enabled: preferences.shadow_pin_new_post_enabled,
-                  onChange: (enabled: boolean) => updatePreference('shadow_pin_new_post_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('New ShadowPin Posts', 'shadow_pin_new_post_enabled', enabled),
                 },
                 {
                   label: 'ShadowPin Comments',
                   description: 'Notify when someone comments on one of your pins.',
                   enabled: preferences.shadow_pin_comment_enabled,
-                  onChange: (enabled: boolean) => updatePreference('shadow_pin_comment_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('ShadowPin Comments', 'shadow_pin_comment_enabled', enabled),
                 },
                 {
                   label: 'ShadowPin Replies',
                   description: 'Notify when someone replies to your ShadowPin comment.',
                   enabled: preferences.shadow_pin_reply_enabled,
-                  onChange: (enabled: boolean) => updatePreference('shadow_pin_reply_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('ShadowPin Replies', 'shadow_pin_reply_enabled', enabled),
                 },
                 {
                   label: 'Connections',
                   description: 'Notify when someone sends or accepts a connection request.',
                   enabled: preferences.connection_notifications_enabled,
-                  onChange: (enabled: boolean) => updatePreference('connection_notifications_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('Connections', 'connection_notifications_enabled', enabled),
                 },
               ],
             },
@@ -595,13 +642,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   label: 'Shado Live',
                   description: 'Notify for eligible room starts, stage changes, and room endings.',
                   enabled: preferences.shado_live_in_app_enabled,
-                  onChange: (enabled: boolean) => updatePreference('shado_live_in_app_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('Shado Live', 'shado_live_in_app_enabled', enabled),
                 }] : []),
                 {
                   label: 'Shadow Checkers Turns',
                   description: 'Notify when an active match is waiting for your move.',
                   enabled: preferences.checkers_turn_enabled,
-                  onChange: (enabled: boolean) => updatePreference('checkers_turn_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('Shadow Checkers Turns', 'checkers_turn_enabled', enabled),
                 },
               ],
             },
@@ -611,22 +658,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               settings: [
                 {
                   label: 'In-app alerts',
-                  description: 'Show a banner while ShadowChat is in the foreground.',
+                  description: 'Show a banner while ShadoChat is in the foreground.',
                   enabled: preferences.presence_in_app_enabled,
-                  onChange: (enabled: boolean) => updatePreference('presence_in_app_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('Active Users in-app alerts', 'presence_in_app_enabled', enabled),
                 },
                 {
                   label: 'Phone alerts',
-                  description: 'Send a push while ShadowChat is in the background or closed.',
+                  description: 'Send a push while ShadoChat is in the background or closed.',
                   enabled: preferences.presence_push_enabled,
-                  onChange: (enabled: boolean) => updatePreference('presence_push_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('Active Users phone alerts', 'presence_push_enabled', enabled),
                 },
               ],
             },
           ]
         : []
     ),
-    [preferences, updatePreference]
+    [preferences, savePreference]
   )
 
   useEffect(() => {
@@ -776,32 +823,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }
 
   const handleQuietHoursToggle = async (enabled: boolean) => {
-    try {
-      await updatePreferences(enabled
-        ? {
-            quiet_hours_start: '22:00',
-            quiet_hours_end: '07:00',
-            quiet_hours_timezone: getBrowserTimeZone(),
-          }
-        : {
-            quiet_hours_start: null,
-            quiet_hours_end: null,
-          })
-      toast.success(enabled ? 'Quiet hours enabled' : 'Quiet hours disabled')
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to update quiet hours')
-    }
+    const saved = await savePreferenceGroup('Quiet Hours', enabled
+      ? {
+          quiet_hours_start: '22:00',
+          quiet_hours_end: '07:00',
+          quiet_hours_timezone: getBrowserTimeZone(),
+        }
+      : {
+          quiet_hours_start: null,
+          quiet_hours_end: null,
+        })
+    if (saved) toast.success(enabled ? 'Quiet hours enabled' : 'Quiet hours disabled')
   }
 
   const handleNotificationSnooze = async (hours: number | null) => {
-    try {
-      await updatePreference(
-        'mute_until',
-        hours === null ? null : new Date(Date.now() + (hours * 60 * 60 * 1000)).toISOString()
-      )
+    const saved = await savePreference(
+      hours === null ? 'Resume now' : `Snooze ${hours} hour${hours === 1 ? '' : 's'}`,
+      'mute_until',
+      hours === null ? null : new Date(Date.now() + (hours * 60 * 60 * 1000)).toISOString()
+    )
+    if (saved) {
       toast.success(hours === null ? 'Notification snooze cleared' : `Notifications snoozed for ${hours} hour${hours === 1 ? '' : 's'}`)
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to update notification snooze')
     }
   }
 
@@ -818,11 +860,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       return
     }
 
-    try {
-      await updatePreference(key, value)
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to update quiet hours')
-    }
+    await savePreference(key === 'quiet_hours_start' ? 'Quiet hours start' : 'Quiet hours end', key, value)
   }
 
   const handleInstallApp = async (): Promise<'accepted' | 'dismissed' | null> => {
@@ -900,7 +938,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div>
             <h2 className="text-lg font-semibold text-[var(--text-primary)]">Delivery on this device</h2>
             <p className="mt-1 text-sm leading-5 text-[var(--text-muted)]">
-              While you are using ShadowChat, alerts stay in the app. When it is in the background or closed, eligible alerts use phone push - never both for the same event.
+              While you are using ShadoChat, alerts stay in the app. When it is in the background or closed, eligible alerts use phone push - never both for the same event.
             </p>
           </div>
         </div>
@@ -936,7 +974,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {supportReason && (!supported || !canPrompt) && (
               <p className="mt-2 text-[var(--gold-4)]">{supportReason}</p>
             )}
-            {pushError && <p className="mt-2 text-red-200/90">{pushError}</p>}
+            {deviceStatusError && <p className="mt-2 text-red-200/90">{deviceStatusError}</p>}
             <div className="mt-4">
               <Button onClick={() => setShowNotificationSetup(true)} variant="secondary" size="sm" className="justify-center">
                 Notification Setup
@@ -953,7 +991,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               Presentation & Privacy
             </h2>
             <p className="mt-1 text-sm leading-5 text-[var(--text-muted)]">
-              Choose what a notification shows, both in banners inside the app and on your lock screen. Your phone's own preview, silent mode and Focus settings still apply.
+              Choose what a notification shows, both in banners inside the app and on your lock screen. Your device's own preview, silent mode and Focus settings still apply.
             </p>
           </div>
 
@@ -967,37 +1005,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               mode={preferences.notification_preview_mode}
               mediaEnabled={preferences.notification_media_enabled !== false}
               disabled={pushSaving}
-              onModeChange={mode => void updatePreference('notification_preview_mode', mode)}
+              onModeChange={mode => void savePreference('What notifications show', 'notification_preview_mode', mode)}
             />
           </div>
 
           <div className="mt-4 space-y-3">
             <ToggleRow
               label="Media Previews"
-              description={preferences.notification_preview_mode === 'full'
-                ? 'Show a small thumbnail when a notification is about an eligible photo or video.'
-                : 'Photos only appear with “Sender and message”.'}
+              description={getNotificationMediaDescription(preferences.notification_preview_mode)}
               enabled={preferences.notification_media_enabled}
               disabled={pushSaving}
-              onChange={enabled => updatePreference('notification_media_enabled', enabled)}
+              onChange={enabled => savePreference('Media Previews', 'notification_media_enabled', enabled)}
             />
-            {notificationQuickActions !== null && (
+            {notificationQuickActions && (
               <ToggleRow
-                label="Reply and mark read from notifications"
-                description={preferences.notification_preview_mode === 'private'
-                  ? 'Private notifications never carry actions. Choose another preview to use them.'
-                  : 'Press and hold a notification on this device to reply or mark it read without opening the app.'}
-                enabled={notificationQuickActions}
+                label={notificationQuickActions.label}
+                description={notificationQuickActions.description}
+                enabled={notificationQuickActions.enabled}
                 disabled={pushSaving}
-                onChange={enabled => updatePreferences(toNotificationQuickActionsUpdate(enabled))}
+                onChange={enabled => savePreferenceGroup(
+                  notificationQuickActions.label,
+                  toNotificationQuickActionsUpdate(enabled),
+                )}
               />
             )}
             <ToggleRow
               label="Foreground Obsidian Sounds"
-              description="Play the selected branded cue while ShadowChat is open. Background PWA sound is controlled by your phone."
+              description="Play the selected branded cue while ShadoChat is open. Background PWA sound is controlled by your phone."
               enabled={preferences.notification_foreground_sounds_enabled}
               disabled={pushSaving}
-              onChange={enabled => updatePreference('notification_foreground_sounds_enabled', enabled)}
+              onChange={enabled => savePreference('Foreground Obsidian Sounds', 'notification_foreground_sounds_enabled', enabled)}
             />
           </div>
         </section>
@@ -1048,7 +1085,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     role="radio"
                     aria-checked={selected}
                     disabled={pushSaving}
-                    onClick={() => void updatePreference('presence_notification_scope', value)}
+                    onClick={() => void savePreference('Active User notification audience', 'presence_notification_scope', value)}
                     className={`min-h-11 rounded-[var(--radius-sm)] border px-3 py-2 text-sm font-semibold transition-[background-color,border-color,color] ${
                       selected
                         ? 'border-[var(--border-glow)] bg-[var(--theme-accent-soft)] text-[var(--theme-accent-readable)]'
@@ -1078,42 +1115,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               description="Count unread messages in your DM conversations."
               enabled={preferences.badge_dm_enabled}
               disabled={pushSaving}
-              onChange={enabled => updateBadgePreference('badge_dm_enabled', enabled)}
+              onChange={enabled => updateBadgePreference('Direct Messages', 'badge_dm_enabled', enabled)}
             />
             <ToggleRow
               label="General Chat"
               description="Count unread General Chat messages when Group Chat notifications are enabled."
               enabled={preferences.badge_group_enabled}
               disabled={pushSaving}
-              onChange={enabled => updateBadgePreference('badge_group_enabled', enabled)}
+              onChange={enabled => updateBadgePreference('General Chat', 'badge_group_enabled', enabled)}
             />
             <ToggleRow
               label="Mentions & Interactions"
               description="Count unread mentions, replies, reactions, and Hype activity."
               enabled={preferences.badge_interactions_enabled}
               disabled={pushSaving}
-              onChange={enabled => updateBadgePreference('badge_interactions_enabled', enabled)}
+              onChange={enabled => updateBadgePreference('Mentions & Interactions', 'badge_interactions_enabled', enabled)}
             />
             <ToggleRow
               label="Connections"
               description="Count unread connection requests and accepted connections."
               enabled={preferences.badge_connections_enabled}
               disabled={pushSaving}
-              onChange={enabled => updateBadgePreference('badge_connections_enabled', enabled)}
+              onChange={enabled => updateBadgePreference('Connections', 'badge_connections_enabled', enabled)}
             />
             <ToggleRow
               label="ShadowPin"
               description="Count unread ShadowPin posts, comments, and replies."
               enabled={preferences.badge_shadow_pin_enabled}
               disabled={pushSaving}
-              onChange={enabled => updateBadgePreference('badge_shadow_pin_enabled', enabled)}
+              onChange={enabled => updateBadgePreference('ShadowPin', 'badge_shadow_pin_enabled', enabled)}
             />
             <ToggleRow
               label="Games"
               description="Count active Shadow Checkers matches waiting for your move."
               enabled={preferences.badge_games_enabled}
               disabled={pushSaving}
-              onChange={enabled => updateBadgePreference('badge_games_enabled', enabled)}
+              onChange={enabled => updateBadgePreference('Games', 'badge_games_enabled', enabled)}
             />
           </div>
         </div>
@@ -1132,17 +1169,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="grid gap-3 sm:grid-cols-2">
             <ToggleRow
               label="Mute All Notifications"
-              description="Stop every push alert across ShadowChat until you turn this off."
+              description="Stop every push alert across ShadoChat until you turn this off."
               enabled={!preferences.notifications_enabled}
               disabled={pushSaving}
-              onChange={muted => updatePreference('notifications_enabled', !muted)}
+              onChange={muted => savePreference('Mute All Notifications', 'notifications_enabled', !muted)}
             />
             <ToggleRow
               label="Mute General Chat"
               description="Suppress General Chat messages, mentions, replies, reactions, and Hype."
               enabled={preferences.general_chat_muted}
               disabled={pushSaving}
-              onChange={muted => updatePreference('general_chat_muted', muted)}
+              onChange={muted => savePreference('Mute General Chat', 'general_chat_muted', muted)}
             />
             <ToggleRow
               label="Quiet Hours"

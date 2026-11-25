@@ -10,6 +10,7 @@ import {
   Play,
   RadioTower,
   ShieldAlert,
+  UserRound,
   UserRoundPlus,
   Users,
   X,
@@ -132,15 +133,18 @@ function usePublishedBannerClearance(ref: RefObject<HTMLElement>) {
 function Portrait({
   actor,
   Icon,
+  samplePicture = false,
   onOpenProfile,
 }: {
   actor: { id: string; label: string; avatarUrl: string | null } | null
   Icon: LucideIcon
+  /** Settings sample only: a drawn stand-in for a profile picture. */
+  samplePicture?: boolean
   onOpenProfile?: (profileId: string) => void
 }) {
-  const [failed, setFailed] = useState(false)
+  const [imageState, setImageState] = useState<'pending' | 'loaded' | 'failed'>('pending')
   const avatarUrl = actor?.avatarUrl ?? null
-  useEffect(() => setFailed(false), [avatarUrl])
+  useEffect(() => setImageState('pending'), [avatarUrl])
 
   if (!actor) {
     return (
@@ -150,13 +154,25 @@ function Portrait({
     )
   }
 
-  const src = avatarUrl && !failed
+  if (samplePicture) {
+    return (
+      <span className="sc-notify__portrait" aria-hidden="true">
+        <span className="sc-notify__disc" data-kind="sample"><UserRound /></span>
+      </span>
+    )
+  }
+
+  const src = avatarUrl && imageState !== 'failed'
     ? getSupabaseImageTransformUrl(avatarUrl, { width: 132, height: 132, resize: 'cover', quality: 80 })
     : ''
+  // The initial is always drawn; the picture covers it only once it has
+  // really loaded, so a slow or broken image never shows a browser placeholder.
   const disc = (
-    <span className="sc-notify__disc" data-kind={src ? 'photo' : 'initial'}>
-      {src ? (
+    <span className="sc-notify__disc" data-kind={src && imageState === 'loaded' ? 'photo' : 'initial'}>
+      {firstGlyph(actor.label)}
+      {src && (
         <PrivateMediaImage
+          key={src}
           src={src}
           alt=""
           width={44}
@@ -164,9 +180,11 @@ function Portrait({
           loading="eager"
           decoding="async"
           draggable={false}
-          onError={() => setFailed(true)}
+          data-loaded={imageState === 'loaded' ? 'true' : 'false'}
+          onLoad={() => setImageState('loaded')}
+          onError={() => setImageState('failed')}
         />
-      ) : firstGlyph(actor.label)}
+      )}
     </span>
   )
 
@@ -193,7 +211,11 @@ function Thumbnail({
   sample: boolean
 }) {
   const [failed, setFailed] = useState(false)
-  useEffect(() => setFailed(false), [media.thumbnailUrl])
+  const [loaded, setLoaded] = useState(false)
+  useEffect(() => {
+    setFailed(false)
+    setLoaded(false)
+  }, [media.thumbnailUrl])
 
   if (sample) {
     return <span className="sc-notify__thumb" data-sample="true" aria-hidden="true"><Images /></span>
@@ -202,11 +224,14 @@ function Thumbnail({
   return (
     <span className="sc-notify__thumb">
       <PrivateMediaImage
+        key={media.thumbnailUrl}
         src={media.thumbnailUrl}
         alt={media.alt}
         loading="eager"
         decoding="async"
         draggable={false}
+        data-loaded={loaded ? 'true' : 'false'}
+        onLoad={() => setLoaded(true)}
         onError={() => setFailed(true)}
       />
       {media.kind === 'video' && (
@@ -440,7 +465,7 @@ export function NotificationBanner({
 /**
  * The same card with nothing interactive, for Settings. It renders through the
  * real privacy rules, so the sample cannot drift from what a banner shows.
- * Sample media is a drawn tile; no image is ever requested.
+ * Sample pictures are drawn tiles; no image is ever requested.
  */
 export function NotificationBannerSample({
   envelope,
@@ -450,10 +475,13 @@ export function NotificationBannerSample({
   testId?: string
 }) {
   const copy = getBannerCopy(envelope)
+  // The sample envelope carries media only when pictures would really show
+  // (full preview with photos on), which is also when a profile picture would.
+  const showsPictures = Boolean(copy.media)
   const description = [
     copy.title,
     copy.body,
-    copy.media ? 'Includes a photo thumbnail' : null,
+    showsPictures ? 'Includes the sender’s profile picture and a ShadowPin thumbnail' : null,
   ].filter(Boolean).join('. ')
 
   return (
@@ -461,7 +489,7 @@ export function NotificationBannerSample({
       <div
         className="sc-notify"
         role="img"
-        aria-label={`Example notification: ${description}.`}
+        aria-label={`Example in-app banner: ${description}.`}
         data-testid={testId}
         data-static="true"
         data-privacy={envelope.privacy}
@@ -469,7 +497,11 @@ export function NotificationBannerSample({
         data-motion="none"
       >
         <div className="sc-notify__grid" aria-hidden="true">
-          <Portrait actor={copy.actor ? { ...copy.actor, avatarUrl: null } : null} Icon={copy.Icon} />
+          <Portrait
+            actor={copy.actor ? { ...copy.actor, avatarUrl: null } : null}
+            Icon={copy.Icon}
+            samplePicture={showsPictures}
+          />
           <div className="sc-notify__main">
             {copy.eyebrow && <span className="sc-notify__eyebrow">{copy.eyebrow}</span>}
             <span className="sc-notify__title">{copy.title}</span>

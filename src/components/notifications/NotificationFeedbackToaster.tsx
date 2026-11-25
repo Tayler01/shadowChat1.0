@@ -3,9 +3,16 @@ import type { CSSProperties } from 'react'
 import { ToastBar, Toaster, type Toast } from 'react-hot-toast'
 import { useComfortPreferences } from '../../hooks/useComfortPreferences'
 import { useIsDesktop } from '../../hooks/useIsDesktop'
-import { NOTIFICATION_BANNER_CLEARANCE_VAR } from '../../features/notifications/NotificationBannerContent'
 
-const CLEARANCE = `var(${NOTIFICATION_BANNER_CLEARANCE_VAR}, 0px)`
+// Same custom property the banner publishes (NOTIFICATION_BANNER_CLEARANCE_VAR
+// in NotificationBannerContent). Named here as a literal so the app shell does
+// not load the banner and its media renderer just to read a CSS variable.
+const CLEARANCE = 'var(--shadowchat-notification-banner-clearance, 0px)'
+
+// react-hot-toast stamps every toast with polite status props, and those win
+// over the Toaster's per-type defaults. Errors are re-stamped at render so the
+// element that is really in the DOM is an assertive alert.
+const ERROR_ARIA_PROPS = { role: 'alert', 'aria-live': 'assertive' } as const
 
 // Phones: the same top anchor the notification tray uses, pushed below a live
 // banner by its measured height. The bottom of a phone belongs to the composer,
@@ -62,7 +69,7 @@ export function NotificationFeedbackToaster() {
         error: {
           duration: 5000,
           className: 'sc-feedback-toast sc-feedback-toast--error',
-          ariaProps: { role: 'alert', 'aria-live': 'assertive' },
+          ariaProps: ERROR_ARIA_PROPS,
           iconTheme: { primary: 'var(--state-danger)', secondary: 'var(--bg-shell)' },
         },
         loading: {
@@ -75,7 +82,7 @@ export function NotificationFeedbackToaster() {
     >
       {toast => (
         <ToastBar
-          toast={toast}
+          toast={toast.type === 'error' ? { ...toast, ariaProps: ERROR_ARIA_PROPS } : toast}
           position={toast.position ?? position}
           style={getMotionStyle(motion, toast)}
         />
