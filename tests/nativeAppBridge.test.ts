@@ -2,6 +2,7 @@ import {
   createNativeNotificationRequestId,
   NATIVE_APP_MESSAGE_EVENT,
   prepareNativeNotificationEnrollment,
+  requestNativeForegroundPresentation,
   requestNativeNotificationEnable,
 } from '../src/lib/nativeAppBridge'
 
@@ -232,5 +233,85 @@ describe('native app notification bridge', () => {
 
   it('creates bridge-safe request ids', () => {
     expect(createNativeNotificationRequestId()).toMatch(/^[A-Za-z0-9._:-]{16,160}$/)
+  })
+})
+
+describe('foreground authorization on iPhone', () => {
+  const eventId = '33333333-3333-4333-8333-333333333333'
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+  afterEach(() => {
+    delete window.__SHADOWCHAT_NATIVE_FOREGROUND_ARBITRATION__
+    delete window.__SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__
+    delete window.ReactNativeWebView
+  })
+  it('keeps older native and ordinary web clients unmanaged', async () => {
+    expect(await requestNativeForegroundPresentation(userId, eventId)).toBe('unmanaged')
+  })
+  it('waits through startup, coalesces candidate requests and accepts only the bound native response', async () => {
+    window.__SHADOWCHAT_NATIVE_FOREGROUND_ARBITRATION__ = true
+    expect(await requestNativeForegroundPresentation(userId, eventId)).toBe('wait')
+    window.__SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__ = {
+      active: true,
+      generation: 8,
+      activeSince: Date.now(),
+    }
+    const postMessage = jest.fn()
+    window.ReactNativeWebView = { postMessage }
+    const first = requestNativeForegroundPresentation(userId, eventId)
+    const repeated = requestNativeForegroundPresentation(userId, eventId)
+    await settle()
+    expect(postMessage).toHaveBeenCalledTimes(1)
+    const msg = JSON.parse(postMessage.mock.calls[0][0])
+    const respond = (fields: Record<string, unknown>) =>
+      window.dispatchEvent(
+        new CustomEvent('shadowchat:native-foreground-decision', { detail: { ...msg, ...fields } })
+      )
+    respond({ requestId: 'stale', decision: 'system' })
+    respond({ generation: 7, decision: 'system' })
+    respond({ decision: 'granted' })
+    expect(await Promise.all([first, repeated])).toEqual(['granted', 'granted'])
+  })
+  it('retries a lost grant with the same UUID, then retires it once a paint decision was received', async () => {
+    window.__SHADOWCHAT_NATIVE_FOREGROUND_ARBITRATION__ = true
+    window.__SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__ = {
+      active: true,
+      generation: 9,
+      activeSince: Date.now(),
+    }
+    const postMessage = jest.fn()
+    window.ReactNativeWebView = { postMessage }
+    const round = async (decision: string) => {
+      const waiting = requestNativeForegroundPresentation(userId, eventId)
+      await settle()
+      const message = JSON.parse(postMessage.mock.calls.at(-1)![0])
+      window.dispatchEvent(
+        new CustomEvent('shadowchat:native-foreground-decision', {
+          detail: { ...message, decision },
+        })
+      )
+      expect(await waiting).toBe(decision)
+      return message.requestId
+    }
+    const ambiguous = await round('wait')
+    expect(await round('granted')).toBe(ambiguous)
+    expect(await round('system')).not.toBe(ambiguous)
+  })
+  it('drops an outstanding prepaint when the app resigns active before a native decision', async () => {
+    window.__SHADOWCHAT_NATIVE_FOREGROUND_ARBITRATION__ = true
+    window.__SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__ = {
+      active: true,
+      generation: 3,
+      activeSince: Date.now(),
+    }
+    window.ReactNativeWebView = { postMessage: jest.fn() }
+    const waiting = requestNativeForegroundPresentation(userId, eventId)
+    await settle()
+    window.__SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__ = {
+      active: false,
+      generation: 4,
+      activeSince: 0,
+    }
+    window.dispatchEvent(new Event('shadowchat:native-notification-lifecycle'))
+    expect(await waiting).toBe('wait')
   })
 })

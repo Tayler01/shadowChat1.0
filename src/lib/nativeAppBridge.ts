@@ -32,6 +32,7 @@ export type NativeNotificationState = {
 }
 
 type NativeAppOutboundMessage =
+  | {version:1;type:'notifications_foreground_authorize';userId:string;eventId:string;requestId:string;generation:number}
   | { version: 1; type: 'community_choose' }
   | { version: 1; type: 'notifications_badge_refresh' }
   | {
@@ -77,6 +78,8 @@ declare global {
     ReactNativeWebView?: {
       postMessage: (message: string) => void
     }
+    __SHADOWCHAT_NATIVE_FOREGROUND_ARBITRATION__?:boolean
+    __SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__?: {active:boolean;generation:number;activeSince:number}
     __SHADOWCHAT_NATIVE_APP__?: boolean
   }
 }
@@ -324,4 +327,30 @@ export const subscribeToNativeNotificationState = (
 
   window.addEventListener(NATIVE_APP_MESSAGE_EVENT, handleMessage)
   return () => window.removeEventListener(NATIVE_APP_MESSAGE_EVENT, handleMessage)
+}
+
+export type NativeForegroundDecision = 'granted' | 'system' | 'wait' | 'unmanaged'
+
+export function isNativeForegroundPresentationManaged() {
+  return (
+    typeof window !== 'undefined' && window.__SHADOWCHAT_NATIVE_FOREGROUND_ARBITRATION__ === true
+  )
+}
+export function getNativeForegroundLifecycle() {
+  if (!isNativeForegroundPresentationManaged()) return null
+  const state = window.__SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__
+  return state &&
+    typeof state.active === 'boolean' &&
+    Number.isSafeInteger(state.generation) &&
+    Number.isFinite(state.activeSince)
+    ? state
+    : null
+}
+export async function requestNativeForegroundPresentation(
+  userId: string,
+  eventId: string
+): Promise<NativeForegroundDecision> {
+  if (!isNativeForegroundPresentationManaged()) return 'unmanaged'
+  if (!UUID_PATTERN.test(userId) || !UUID_PATTERN.test(eventId)) return 'wait'
+  return (await import('./nativeForegroundPresentationRequest')).request(userId, eventId)
 }

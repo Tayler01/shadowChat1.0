@@ -7,8 +7,23 @@ import UserNotifications
 public final class ShadowChatNotificationStateModule: Module {
   static let group = "group.com.shadowchat.mobile.notifications"
   static let fileName = "presentation-v1.json"
+  private var lifecycleObserver: NSObjectProtocol?
   public func definition() -> ModuleDefinition {
     Name("ShadowChatNotificationState")
+    Events("onForegroundPresentationChange")
+    Function("presentationLifecycle") { ForegroundPresentationEvidence.shared.lifecycle() }
+    AsyncFunction("presentationDisposition") { (project: String, user: String, installation: String, event: String) async -> String in
+      await ForegroundPresentationEvidence.shared.disposition(project: project, userId: user, installationKey: installation, eventId: event)
+    }
+    OnStartObserving {
+      self.lifecycleObserver = NotificationCenter.default.addObserver(forName: ForegroundPresentationEvidence.changed, object: nil, queue: .main) { [weak self] _ in
+        self?.sendEvent("onForegroundPresentationChange", ForegroundPresentationEvidence.shared.lifecycle())
+      }
+    }
+    OnStopObserving {
+      if let observer = self.lifecycleObserver { NotificationCenter.default.removeObserver(observer) }
+      self.lifecycleObserver = nil
+    }
     Function("available") {
       FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Self.group) != nil
     }
@@ -24,6 +39,7 @@ public final class ShadowChatNotificationStateModule: Module {
       guard let json else {
         clearSuggestions()
         if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+        ForegroundPresentationEvidence.shared.invalidate()
         return
       }
       struct Scope: Codable {
@@ -46,6 +62,7 @@ public final class ShadowChatNotificationStateModule: Module {
       }
       // Decode/reencode to whitelist fields and change the whole binding atomically.
       try JSONEncoder().encode(scope).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      if previous != ScopedNotificationPresentation.binding() { ForegroundPresentationEvidence.shared.invalidate() }
     }
   }
 }

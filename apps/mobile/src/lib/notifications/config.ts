@@ -1,3 +1,4 @@
+import { managesForegroundPresentation } from './foregroundArbitration';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
@@ -144,7 +145,8 @@ export const getNativeCategoryIdentifier = (
 };
 
 export const configureNativeNotifications = async () => {
-  Notifications.setNotificationHandler({
+  // Scoped iOS uses its launch-time native delegate as the sole foreground owner.
+  Notifications.setNotificationHandler(managesForegroundPresentation() ? null : {
     handleNotification: async () => ({
       shouldPlaySound: false,
       shouldSetBadge: false,
