@@ -7,6 +7,8 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
+  useSyncExternalStore,
   type ComponentProps,
   type ComponentType,
   useRef,
@@ -15,8 +17,9 @@ import {
 } from 'react'
 import { waitForDisplayedSource } from './foregroundNotificationDisplay'
 import { PERSONAL_BLOCKS_CHANGED_EVENT } from '../../lib/personalBlocking'
-import { clearNativeReadNotification, postNativeAppMessage } from '../../lib/nativeAppBridge'
-import { enqueueForegroundMember, filterForegroundQueue, type ForegroundGroup } from './foregroundNotificationQueue'
+import { clearNativeReadNotification, getNativeForegroundLifecycle, isNativeForegroundPresentationManaged, postNativeAppMessage } from '../../lib/nativeAppBridge'
+import type { NativeForegroundAdmission } from './nativeForegroundAdmission'
+import { enqueueForegroundMember, filterForegroundQueue, pendingForegroundEntries, permittedForegroundGroup, settleForegroundPermission, type ForegroundGroup } from './foregroundNotificationQueue'
 import type { NotificationBannerV2 } from './NotificationBannerV2'
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import { useAuth } from '../../hooks/useAuth'
@@ -116,6 +119,26 @@ function remember(ids: Set<string>, id: string) {
   }
 }
 
+const lifecycleEvent = 'shadowchat:native-notification-lifecycle'
+
+function foregroundActivation() {
+  if (!isNativeForegroundPresentationManaged()) return 'web'
+  const state = getNativeForegroundLifecycle()
+  return state?.active ? `${state.generation}:${state.activeSince}` : 'inactive'
+}
+
+function subscribeActivation(listener: () => void) {
+  window.addEventListener(lifecycleEvent, listener)
+  return () => window.removeEventListener(lifecycleEvent, listener)
+}
+
+function visibleSessionStart() {
+  if (typeof document === 'undefined' || document.visibilityState !== 'visible') return null
+  if (!isNativeForegroundPresentationManaged()) return Date.now()
+  const state = getNativeForegroundLifecycle()
+  return state?.active ? state.activeSince : null
+}
+
 function ForegroundTray({ group, desktop, onDisplayed, children }: {
   group: ForegroundGroup
   desktop: boolean
@@ -149,11 +172,10 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
   const preferencesLoadedAtRef = useRef(0)
   const preferencesVersionRef = useRef(0)
   const preferencesRequestRef = useRef<Promise<NotificationCoordinatorPreferences> | null>(null)
-  const visibleSinceRef = useRef<number | null>(
-    typeof document !== 'undefined' && document.visibilityState === 'visible'
-      ? Date.now()
-      : null,
-  )
+  const visibleSinceRef = useRef<number | null>(visibleSessionStart())
+  const activation = useSyncExternalStore(subscribeActivation, foregroundActivation, () => 'web')
+  const front = queue[0]
+  const visibleGroup = useMemo(() => permittedForegroundGroup(front, activation), [front, activation])
   const handledEventIdsRef = useRef(new Set<string>())
   const sessionGenerationRef = useRef(0)
   const activeUserIdRef = useRef<string | null>(user?.id ?? null)
@@ -168,10 +190,44 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
   const soundedRef = useRef(new Set<string>())
   const pendingPorts = useRef(new Map<string, Set<MessagePort>>())
 
+  const admission = useRef<NativeForegroundAdmission | null>(null)
+  const frontRef = useRef(front)
+  useLayoutEffect(() => { frontRef.current = front }, [front])
+  const matchesActivation = useCallback(() => activation === foregroundActivation() &&
+    visibleSinceRef.current !== null && !visibleSessionRef.current.signal.aborted &&
+    document.visibilityState === 'visible', [activation])
+
+  // Import the arbitration transport only inside a capable iOS WebView. The
+  // controller survives group growth so an irrevocable result is never discarded.
+  useEffect(() => {
+    if (!user?.id || activation === 'web' || activation === 'inactive') return
+    const userId = user.id
+    let stopped = false
+    const current = () => !stopped && activeUserIdRef.current === userId && matchesActivation()
+    void import('./nativeForegroundAdmission').then(({ NativeForegroundAdmission }) => {
+      if (stopped) return
+      const controller = new NativeForegroundAdmission(userId, current, (id, allowed) => {
+        setQueue(queue => current() ? settleForegroundPermission(queue, id, activation, allowed) : queue)
+      })
+      admission.current = controller
+      controller.update(pendingForegroundEntries(frontRef.current, activation, userId))
+    }).catch(() => undefined)
+    return () => {
+      stopped = true
+      admission.current?.stop()
+      admission.current = null
+    }
+  }, [activation, matchesActivation, user?.id])
+  useEffect(() => {
+    admission.current?.update(pendingForegroundEntries(front, activation, user?.id))
+  }, [front, activation, user?.id])
+
   const dismissAll = useCallback(() => setQueue([]), [])
   const dismissEvent = useCallback((eventId: string) => {
-    setQueue(current => current.filter(group => !group.envelope.eventIds.includes(eventId)))
-  }, [])
+    if (!matchesActivation() || !visibleGroup?.envelope.eventIds.includes(eventId)) return
+    const ids = new Set(visibleGroup.envelope.eventIds)
+    setQueue(current => filterForegroundQueue(current, member => !ids.has(member.envelope.eventId)))
+  }, [matchesActivation, visibleGroup])
 
   const confirmDisplayed = useCallback((ids: string[]) => {
     if (!activeUserIdRef.current || visibleSinceRef.current === null || document.visibilityState !== 'visible') return
@@ -202,7 +258,7 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
   }, [])
 
   const onGroupDisplayed = useCallback((group: ForegroundGroup) => {
-    if (document.visibilityState !== 'visible' || visibleSinceRef.current === null) return
+    if (!matchesActivation()) return
     const fresh = group.members.filter(member => !displayedRef.current.has(member.envelope.eventId) &&
       member.presentation.event.user_id === activeUserIdRef.current)
     if (!fresh.length) return
@@ -219,7 +275,7 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
         }).catch(() => undefined)
       }
     }
-  }, [confirmDisplayed, playNotificationCue])
+  }, [confirmDisplayed, matchesActivation, playNotificationCue])
 
   useEffect(() => {
     if (!queue.length) return
@@ -274,18 +330,25 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
       })
     }
 
+    const eventActivation = foregroundActivation()
+    const managed = eventActivation !== 'web'
+    // Legacy clients' account-level presented_at is not a physical-device
+    // decision. A modern iPhone arbitrates this event on its own installation.
+    const candidate = managed && event.presented_at ? { ...event, presented_at: null } : event
     const visibleSince = visibleSinceRef.current
     if (
+      eventActivation === 'inactive' ||
       visibleSince === null ||
       document.visibilityState !== 'visible' ||
       handledEventIdsRef.current.has(event.id) ||
-      !isNotificationPresentationCandidate(event, visibleSince)
+      !isNotificationPresentationCandidate(candidate, visibleSince)
     ) {
       return
     }
 
     const signal = visibleSessionRef.current.signal
-    const isCurrentSession = () => !signal.aborted && document.visibilityState === 'visible' &&
+    const isCurrentSession = () => !signal.aborted && eventActivation === foregroundActivation() &&
+      document.visibilityState === 'visible' &&
       activeUserIdRef.current === event.user_id && !invalidatedRef.current.has(event.id) &&
       !(event.actor_id && blockedActorsRef.current.has(event.actor_id))
     remember(handledEventIdsRef.current, event.id)
@@ -304,9 +367,11 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
         if (!isCurrentSession()) return
       }
       if (!isNotificationTypeEnabled(event, preferences)) return
-      const claimed = await claimNotificationEvent(event.id)
-      if (!isCurrentSession() || !claimed || document.visibilityState !== 'visible') return
-      if (!isNotificationPresentationCandidate(event, visibleSince)) return
+      // On capable iOS, reserving here can consume the opportunity long before
+      // a queued banner can paint. The visible group's native arbitration owns it.
+      if (!managed && !await claimNotificationEvent(event.id)) return
+      if (!isCurrentSession()) return
+      if (!isNotificationPresentationCandidate(candidate, visibleSince)) return
       // A settings save can race the server claim; present only the latest policy.
       while (preferencesVersion !== preferencesVersionRef.current) {
         preferencesVersion = preferencesVersionRef.current
@@ -400,8 +465,8 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
   }, [handleEvent, user?.id])
 
   const acknowledgePresentation = useCallback((envelope: NotificationEnvelopeV2) => {
-    const group = queue.find(item => item.envelope.eventIds.includes(envelope.eventId))
-    if (!group || group.members.some(member => member.presentation.event.user_id !== activeUserIdRef.current)) return
+    const group = visibleGroup
+    if (!matchesActivation() || !group?.envelope.eventIds.includes(envelope.eventId) || group.members.some(member => member.presentation.event.user_id !== activeUserIdRef.current)) return
     dismissEvent(envelope.eventId)
     void Promise.allSettled(group.members.map(async ({ presentation }) => {
       const event = presentation.event
@@ -412,7 +477,7 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
       })
     })).then(() => requestAppBadgeRefresh())
     return group
-  }, [dismissEvent, queue])
+  }, [dismissEvent, matchesActivation, visibleGroup])
 
   const openPresentation = useCallback((envelope: NotificationEnvelopeV2) => {
     if (acknowledgePresentation(envelope)) openNotificationRoute(envelope.route)
@@ -447,7 +512,7 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
     visibleSessionRef.current = new AbortController()
     setQueue([])
     setSelectedProfile(null)
-    visibleSinceRef.current = document.visibilityState === 'visible' ? Date.now() : null
+    visibleSinceRef.current = visibleSessionStart()
     if (!user?.id) return
     void refreshPreferences(true).catch(() => undefined)
     void refreshBadgeState().catch(() => undefined)
@@ -538,6 +603,7 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
     if (!user?.id) return
     let disposed = false
     let pageActive = true
+    let previousActivation = foregroundActivation()
     let hiddenLeaseCleared = false
     let foregroundGeneration = 0
     const updateForeground = (foreground: boolean) => {
@@ -548,11 +614,11 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
       ).catch(() => undefined)
     }
     const beginVisibleSession = () => {
-      if (disposed || !pageActive || document.visibilityState !== 'visible') return
+      if (disposed || !pageActive || visibleSessionStart() === null) return
       hiddenLeaseCleared = false
       if (visibleSinceRef.current === null) {
         visibleSessionRef.current = new AbortController()
-        visibleSinceRef.current = Date.now()
+        visibleSinceRef.current = visibleSessionStart()
       }
       updateForeground(true)
       void refreshPreferences(true).catch(() => undefined)
@@ -566,6 +632,13 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
       if (hiddenLeaseCleared) return
       hiddenLeaseCleared = true
       updateForeground(false)
+    }
+    const handleNativeLifecycle = () => {
+      const next = foregroundActivation()
+      if (next === previousActivation) return
+      previousActivation = next
+      endVisibleSession()
+      if (next !== 'inactive') beginVisibleSession()
     }
     const handleVisibility = () => {
       if (document.visibilityState === 'hidden') {
@@ -583,7 +656,7 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
       if (event.persisted) {
         visibleSessionRef.current.abort()
         visibleSessionRef.current = new AbortController()
-        visibleSinceRef.current = Date.now()
+        visibleSinceRef.current = visibleSessionStart()
         dismissAll()
       }
       beginVisibleSession()
@@ -592,7 +665,7 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
       // WebKit does not implement the native home-screen badge API. Send only
       // a refresh hint; the native client reads the canonical count itself.
       postNativeAppMessage({ version: 1, type: 'notifications_badge_refresh' })
-      if (pageActive && document.visibilityState === 'visible') {
+      if (pageActive && visibleSessionStart() !== null) {
         void refreshBadgeState().catch(() => undefined)
       }
     }
@@ -673,6 +746,7 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
       setQueue(current => filterForegroundQueue(current, member =>
         !isNotificationSourceActive(member.presentation.route, window.location.href)))
     }
+    window.addEventListener(lifecycleEvent, handleNativeLifecycle)
     window.addEventListener('popstate', handleDestinationChange)
     window.addEventListener('shadowchat:native-notification-received', scheduleRecovery)
     window.addEventListener(PERSONAL_BLOCKS_CHANGED_EVENT, handleBlock)
@@ -684,9 +758,9 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
     window.addEventListener('pagehide', handlePageHide)
     window.addEventListener(APP_BADGE_REFRESH_EVENT, handleBadgeRequest)
     document.addEventListener('visibilitychange', handleVisibility)
-    if (document.visibilityState === 'visible') updateForeground(true)
+    if (visibleSessionStart() !== null) updateForeground(true)
     const intervalId = window.setInterval(() => {
-      if (pageActive && document.visibilityState === 'visible') {
+      if (pageActive && visibleSessionStart() !== null) {
         void refreshBadgeState().catch(() => undefined)
         updateForeground(true)
       }
@@ -697,6 +771,7 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
       scheduleRetryRef.current = null
       if (retryTimer !== null) window.clearTimeout(retryTimer)
       visibleSessionRef.current.abort()
+      window.removeEventListener(lifecycleEvent, handleNativeLifecycle)
       window.removeEventListener('popstate', handleDestinationChange)
       window.removeEventListener('shadowchat:native-notification-received', scheduleRecovery)
       window.removeEventListener(PERSONAL_BLOCKS_CHANGED_EVENT, handleBlock)
@@ -730,13 +805,13 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
   return (
     <NotificationCoordinatorContext.Provider value={contextValue}>
       {children}
-      {queue[0] && queue[0].members[0].presentation.event.user_id === user?.id && (
+      {visibleGroup && visibleGroup.members[0].presentation.event.user_id === user?.id && (
         <Suspense fallback={null}>
-          <ForegroundTray group={queue[0]} desktop={isDesktop} onDisplayed={onGroupDisplayed}>
+          <ForegroundTray group={visibleGroup} desktop={isDesktop} onDisplayed={onGroupDisplayed}>
             <Banner
-              envelope={queue[0].envelope}
+              envelope={visibleGroup.envelope}
               desktop={isDesktop}
-              queuedCount={Math.max(0, queue.length - 1)}
+              queuedCount={activation === 'web' ? Math.max(0, queue.length - 1) : 0}
               onDismiss={dismissEvent}
               onOpen={openPresentation}
               onMarkRead={acknowledgePresentation}
