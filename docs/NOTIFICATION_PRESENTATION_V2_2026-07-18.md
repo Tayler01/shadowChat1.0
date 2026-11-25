@@ -244,6 +244,10 @@ The versioned logical sound catalog is:
 - `system_default`
 - `silent`
 
+The web catalog holds the mastered ElevenLabs recordings. Its manifest records
+the selected generation for each cue. Mobile asset setup copies these WAVs
+unchanged so native notifications and Settings previews use the same take.
+
 Foreground PWA sounds use the shared Sound Effects and Comfort policy. They
 play only after a presentation is successfully claimed, do not play when the
 source is already open, and are rate-limited so grouped events produce one

@@ -152,8 +152,8 @@ ShadowPin image in an expanded/long-pressed notification. Existing-account
 sign-in must not launch the web new-account onboarding, and the native shell
 must never auto-launch that onboarding.
 
-Generate the checked-in icon and exact native/web sound copies before a signed
-build:
+Generate the checked-in icon and sync the mastered ElevenLabs recordings from
+`public/notification-sounds/` into the native bundle before a signed build:
 
 ```powershell
 npm run assets:brand
