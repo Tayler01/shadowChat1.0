@@ -13,6 +13,13 @@ type MockOscillator = {
   stop: jest.Mock
 }
 
+const originalFetch = globalThis.fetch
+const fetchAudio = jest.fn()
+const decodeAudioData = jest.fn()
+const makeBufferSource = () => ({
+  buffer: null, connect: jest.fn(), disconnect: jest.fn(), start: jest.fn(), stop: jest.fn(), onended: null,
+})
+let waveSources: ReturnType<typeof makeBufferSource>[] = []
 let oscillators: MockOscillator[] = []
 let contextCount = 0
 let initialState: AudioContextState = 'running'
@@ -55,6 +62,14 @@ class MockAudioContext {
     }
     oscillators.push(oscillator)
     return oscillator
+  }
+
+  decodeAudioData = decodeAudioData
+
+  createBufferSource = () => {
+    const source = makeBufferSource()
+    waveSources.push(source)
+    return source
   }
 
   createGain = () => ({
@@ -134,6 +149,10 @@ beforeEach(() => {
   jest.useFakeTimers()
   localStorage.clear()
   oscillators = []
+  waveSources = []
+  fetchAudio.mockReset().mockResolvedValue({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) })
+  decodeAudioData.mockReset().mockResolvedValue({ duration: 8.85 })
+  globalThis.fetch = fetchAudio
   contextCount = 0
   initialState = 'running'
   resumeStartsContext = true
@@ -146,6 +165,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  globalThis.fetch = originalFetch
   jest.useRealTimers()
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
 })
@@ -161,7 +181,7 @@ test('a Hype cue never creates or unlocks audio by itself', () => {
   expect(oscillators).toHaveLength(0)
 })
 
-test('Strike, author Strike and Wave are distinct synthesized recipes', () => {
+test('Strike, author Strike and a stamp use distinct synthesized recipes', () => {
   renderSound()
   unlock()
 
@@ -170,49 +190,58 @@ test('Strike, author Strike and Wave are distinct synthesized recipes', () => {
   const authorStrike = frequenciesOf(() => sound.playHypeStrike({ author: true }))
   pastCueSpacing()
   const stamp = frequenciesOf(() => sound.playHypeStrike({ stampOnly: true }))
-  pastCueSpacing()
-  const wave = frequenciesOf(() => sound.playHypeWave({ intensity: 1 }))
-  pastCueSpacing()
-  const litWave = frequenciesOf(() => sound.playHypeWave({ intensity: 3 }))
 
   expect(strike).toHaveLength(6)
   expect(authorStrike).toHaveLength(6)
   expect(stamp).toHaveLength(1)
-  expect(wave).toHaveLength(9)
-  expect(litWave).toHaveLength(10)
-
-  // The Strike lands on a low thump; the Wave never uses it.
   expect(strike).toContain(98)
-  expect(wave).not.toContain(98)
-  // The author hears a higher bell than everyone else.
   expect(Math.min(...authorStrike.filter(frequency => frequency > 200)))
     .toBeGreaterThan(Math.min(...strike.filter(frequency => frequency > 200)))
-  expect(authorStrike).not.toEqual(strike)
-  // The Wave opens on its own rising arpeggio.
-  expect(wave.slice(0, 4)).toEqual([...wave.slice(0, 4)].sort((left, right) => left - right))
-  expect(strike).not.toContain(wave[0])
 })
 
-test('cues are spaced at least 1.2s apart', () => {
+test('Strikes are spaced at least 1.2s apart', () => {
   renderSound()
   unlock()
 
-  act(() => sound.playHypeWave())
-  const afterFirst = oscillators.length
-  expect(afterFirst).toBeGreaterThan(0)
-
   act(() => sound.playHypeStrike())
-  act(() => {
-    jest.advanceTimersByTime(1_199)
-  })
-  act(() => sound.playHypeWave())
-  expect(oscillators).toHaveLength(afterFirst)
-
-  act(() => {
-    jest.advanceTimersByTime(1)
-  })
+  expect(oscillators).toHaveLength(6)
   act(() => sound.playHypeStrike())
-  expect(oscillators.length).toBeGreaterThan(afterFirst)
+  act(() => jest.advanceTimersByTime(1_199))
+  act(() => sound.playHypeStrike())
+  expect(oscillators).toHaveLength(6)
+
+  act(() => jest.advanceTimersByTime(1))
+  act(() => sound.playHypeStrike())
+  expect(oscillators).toHaveLength(12)
+})
+
+test('plays one decoded Wave from the original timeline offset', async () => {
+  renderSound()
+  unlock()
+  const startedAt = Date.now() - 120
+  act(() => {
+    sound.playHypeWave({ startedAt })
+    sound.playHypeWave({ startedAt })
+  })
+  await flushAsync()
+
+  expect(fetchAudio).toHaveBeenCalledTimes(1)
+  expect(fetchAudio).toHaveBeenCalledWith('/hype/drum-roll-hype.mp3')
+  expect(waveSources).toHaveLength(1)
+  expect(waveSources[0].start).toHaveBeenCalledWith(0, 0.12)
+  expect(oscillators).toHaveLength(0)
+})
+
+test('a recording that takes too long to decode does not play partway into the Wave', async () => {
+  let finish!: (buffer: { duration: number }) => void
+  decodeAudioData.mockReturnValue(new Promise(resolve => { finish = resolve }))
+  renderSound()
+  unlock()
+  act(() => sound.playHypeWave())
+  act(() => jest.advanceTimersByTime(351))
+  finish({ duration: 8.85 })
+  await flushAsync()
+  expect(waveSources).toHaveLength(0)
 })
 
 test('a context that stays suspended drops the cue instead of playing it late', async () => {
@@ -223,7 +252,7 @@ test('a context that stays suspended drops the cue instead of playing it late', 
 
   act(() => sound.playHypeWave())
   await flushAsync()
-  expect(oscillators).toHaveLength(0)
+  expect(waveSources).toHaveLength(0)
 
   // Audio becoming available later does not release the missed cue.
   resumeStartsContext = true
@@ -231,7 +260,7 @@ test('a context that stays suspended drops the cue instead of playing it late', 
     jest.advanceTimersByTime(5_000)
   })
   await flushAsync()
-  expect(oscillators).toHaveLength(0)
+  expect(waveSources).toHaveLength(0)
 
   act(() => sound.playHypeStrike())
   await flushAsync()
@@ -249,7 +278,7 @@ test('a cue stopped while its resume is outstanding stays cancelled', async () =
 
   // The resume lands with the page visible and celebration sounds still on.
   await settleResumes()
-  expect(oscillators).toHaveLength(0)
+  expect(waveSources).toHaveLength(0)
 
   // A genuinely new cue on the now-running context still plays.
   pastCueSpacing()
@@ -267,11 +296,12 @@ test('a quick hide and return cannot release a pending cue', async () => {
   setVisibility('hidden')
   setVisibility('visible')
   await settleResumes()
-  expect(oscillators).toHaveLength(0)
+  expect(waveSources).toHaveLength(0)
 
   pastCueSpacing()
   act(() => sound.playHypeWave())
-  expect(oscillators).toHaveLength(9)
+  await flushAsync()
+  expect(waveSources).toHaveLength(1)
 })
 
 test('muting and unmuting inside the resume window does not release the old cue', async () => {
@@ -284,63 +314,70 @@ test('muting and unmuting inside the resume window does not release the old cue'
   act(() => sound.setHypeEnabled(false))
   act(() => sound.setHypeEnabled(true))
   await settleResumes()
-  expect(oscillators).toHaveLength(0)
+  expect(waveSources).toHaveLength(0)
 
   pastCueSpacing()
   act(() => sound.playHypeStrike())
   expect(oscillators).toHaveLength(6)
 })
 
-test('no cue plays while the document is hidden, and hiding cuts a running cue', () => {
+test('no cue plays while the document is hidden, and hiding cuts a running Wave', async () => {
   renderSound()
   unlock()
 
   act(() => sound.playHypeWave())
-  const running = [...oscillators]
-  expect(running.some(wasCutShort)).toBe(false)
+  await flushAsync()
+  expect(waveSources).toHaveLength(1)
+  expect(waveSources[0].stop).not.toHaveBeenCalled()
 
   setVisibility('hidden')
-  expect(running.every(wasCutShort)).toBe(true)
+  expect(waveSources[0].stop).toHaveBeenCalledTimes(1)
+  expect(waveSources[0].disconnect).toHaveBeenCalledTimes(1)
 
-  pastCueSpacing()
+  act(() => sound.playHypeWave())
   act(() => sound.playHypeStrike())
-  expect(oscillators).toHaveLength(running.length)
+  await flushAsync()
+  expect(waveSources).toHaveLength(1)
+  expect(oscillators).toHaveLength(0)
 
   setVisibility('visible')
   act(() => sound.playHypeStrike())
-  expect(oscillators).toHaveLength(running.length + 6)
+  expect(oscillators).toHaveLength(6)
 })
 
-test('the celebration preference silences Hype cues without touching interface tones', () => {
+test('the celebration preference silences Hype cues without touching interface tones', async () => {
   renderSound()
   unlock()
-
   act(() => sound.playHypeWave())
+  await flushAsync()
+  expect(waveSources).toHaveLength(1)
+  act(() => sound.playHypeStrike())
   const running = [...oscillators]
 
   act(() => sound.setHypeEnabled(false))
+  expect(waveSources[0].stop).toHaveBeenCalledTimes(1)
+  expect(running).toHaveLength(6)
   expect(running.every(wasCutShort)).toBe(true)
 
   pastCueSpacing()
   act(() => sound.playHypeWave())
-  act(() => {
-    sound.startHypeCharge()
-  })
+  act(() => { sound.startHypeCharge() })
+  await flushAsync()
+  expect(waveSources).toHaveLength(1)
   expect(oscillators).toHaveLength(running.length)
 
   act(() => sound.playMessage())
   expect(oscillators).toHaveLength(running.length + 2)
 })
 
-test('unmounting stops any cue still playing', () => {
+test('unmounting stops a Wave still playing', async () => {
   const { unmount } = renderSound()
   unlock()
-
   act(() => sound.playHypeWave())
-  const running = [...oscillators]
-
+  await flushAsync()
+  expect(waveSources).toHaveLength(1)
   unmount()
-  expect(running.every(wasCutShort)).toBe(true)
+  expect(waveSources[0].stop).toHaveBeenCalledTimes(1)
 })
 
 test('the hold charge is one rising voice that stops on release', () => {

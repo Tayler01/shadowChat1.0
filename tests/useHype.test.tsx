@@ -305,7 +305,7 @@ test('holds a live chat Hype until startup settles, then runs one Wave', async (
     leaving: false,
   })
   expect(mockSound.playHypeWave).toHaveBeenCalledTimes(1)
-  expect(mockSound.playHypeWave).toHaveBeenCalledWith({ intensity: 1 })
+  expect(mockSound.playHypeWave).toHaveBeenCalledWith({ startedAt: result.current.activeCelebration?.startedAt })
 
   await advance(8_250)
   expect(result.current.activeCelebration?.leaving).toBe(true)
@@ -340,7 +340,8 @@ test('stacks a same-window chat Hype into the running Wave without restarting it
   })
   expect(result.current.activeCelebration?.actors.map(actor => actor.name)).toEqual(['Alice', 'Maya'])
   expect(result.current.activeCelebration?.actors.every(actor => actor.avatarUrl === null)).toBe(true)
-  expect(mockSound.playHypeWave).toHaveBeenLastCalledWith({ intensity: 2 })
+  expect(mockSound.playHypeWave).toHaveBeenCalledTimes(1)
+  expect(mockSound.playHypeWave).toHaveBeenCalledWith({ startedAt: firstStart })
 
   // The re-pulse extends the stage instead of ending at the first deadline.
   await advance(2_599)

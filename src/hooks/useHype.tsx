@@ -680,9 +680,8 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
       scheduleWaveEnd(now + stageMs)
       // A Strike banner never competes with the Wave.
       clearEdgeNotice()
+      soundRef.current.playHypeWave({ startedAt: now })
     }
-
-    soundRef.current.playHypeWave({ intensity })
   }, [clearEdgeNotice, commitCelebration, enqueueQuiet, resolveActor, scheduleWaveEnd])
 
   const presentStrike = useCallback((event: HypeEvent, origin: HypeEventOrigin) => {
