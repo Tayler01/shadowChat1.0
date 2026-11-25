@@ -51,6 +51,6 @@ export const isScopedPinThumbnail = (value: string | undefined, projectRef: stri
     if (url.origin !== 'https://' + projectRef + '.supabase.co' || url.username || url.password || url.hash ||
         !url.searchParams.get('token') || !/^\/storage\/v1\/(object|render\/image)\/sign\/shadow-pin\//.test(url.pathname)) return false
     return url.pathname.split('/shadow-pin/')[1].split('/').map(decodeURIComponent)
-      .every(part => part && part !== '.' && part !== '..' && !/[\/\\%\x00-\x1f]/.test(part))
+      .every(part => part && part !== '.' && part !== '..' && !/[/\\%\p{Cc}]/u.test(part))
   } catch { return false }
 }
