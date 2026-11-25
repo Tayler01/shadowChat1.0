@@ -4,9 +4,12 @@ import { AlertCircle, AlertTriangle, BellOff, BellRing, Loader2, MoonStar, Timer
 import toast from 'react-hot-toast'
 import { NotificationSetupModal } from '../../components/settings/NotificationSetupModal'
 import {
+  NOTIFICATION_PREFERENCE_ERROR_TOAST_ID,
   NotificationPreviewChoices,
-  hasNativeNotificationQuickActions,
-  readNotificationQuickActionsPreference,
+  getNotificationMediaDescription,
+  getNotificationPreferenceHookError,
+  getNotificationPreferenceSaveFailureMessage,
+  getNotificationQuickActionsControl,
   toNotificationQuickActionsUpdate,
 } from '../../components/settings/NotificationPreviewChoices'
 import { usePwaInstallPrompt } from '../../hooks/usePwaInstallPrompt'
@@ -109,6 +112,9 @@ export function StreamlinedNotificationsSettings() {
   const [deviceBusy, setDeviceBusy] = useState(false)
   const [retrying, setRetrying] = useState(false)
   const [now, setNow] = useState(() => Date.now())
+  // The hook's own text for the last failed save. The failure is reported once,
+  // by name, in a toast; this keeps the same failure out of the status notice.
+  const [saveFailure, setSaveFailure] = useState<string | null>(null)
   const preferences = push.preferences ?? null
   const isPending = (...keys: string[]) => keys.some(key => push.pendingKeys?.has(key))
   const snoozedUntil = getSnoozedUntil(preferences, now)
@@ -121,12 +127,15 @@ export function StreamlinedNotificationsSettings() {
     return () => window.clearTimeout(timer)
   }, [snoozeEndsAt])
 
-  const savePreferences = async (updates: PreferenceUpdates) => {
+  const savePreferences = async (updates: PreferenceUpdates, label: string) => {
+    setSaveFailure(null)
     try {
       await push.updatePreferences(updates)
     } catch (error) {
-      // The hook has already returned the row to its last saved value.
-      toast.error(error instanceof Error ? error.message : 'Could not save notification settings')
+      // The hook has already returned the row to its last saved value. Say
+      // which setting failed, once; a repeat replaces the same toast.
+      setSaveFailure(getNotificationPreferenceHookError(error))
+      toast.error(getNotificationPreferenceSaveFailureMessage(label), { id: NOTIFICATION_PREFERENCE_ERROR_TOAST_ID })
     }
   }
 
@@ -184,9 +193,11 @@ export function StreamlinedNotificationsSettings() {
     : <SettingsNoticeAction onClick={() => setSetupOpen(true)}>Notification setup</SettingsNoticeAction>
   const quietHoursEnabled = Boolean(preferences?.quiet_hours_start && preferences?.quiet_hours_end)
   const loadFailed = Boolean(push.preferencesLoadFailed) && !preferences
-  // Offered only where the native build reports system actions and the saved
-  // row carries the opt-in; otherwise the control does not exist.
-  const quickActions = hasNativeNotificationQuickActions() ? readNotificationQuickActionsPreference(preferences) : null
+  // Offered wherever the saved row can hold the opt-in, including web-only
+  // members: it also drives the in-app Mark read button, which needs no push
+  // permission. The wording follows what this surface can really do.
+  const quickActions = getNotificationQuickActionsControl(preferences)
+  const statusError = push.error && push.error !== saveFailure ? push.error : null
 
   return <SettingsSheet>
     <SettingsGroup label="This device" labelId="streamlined-device-notifications">
@@ -195,7 +206,7 @@ export function StreamlinedNotificationsSettings() {
         description={push.subscribed ? 'Alerts reach this device while the app is in the background.' : 'Get alerts while the app is in the background.'}
         checked={Boolean(push.subscribed)} disabled={Boolean(push.loading) || deviceBusy} pending={deviceBusy}
         onChange={() => void togglePush()} />
-      {push.error && !loadFailed && <SettingsNotice icon={AlertCircle} tone="danger" live="alert">{push.error}</SettingsNotice>}
+      {statusError && !loadFailed && <SettingsNotice icon={AlertCircle} tone="danger" live="alert">{statusError}</SettingsNotice>}
     </SettingsGroup>
 
     {loadFailed && <SettingsGroup label="Your choices">
@@ -212,22 +223,22 @@ export function StreamlinedNotificationsSettings() {
       <SettingsGroup label="Pause" labelId="streamlined-quiet-settings">
         {snoozedUntil
           ? <SettingsNotice icon={MoonStar} detail="Nothing will alert you until then."
-            action={<SettingsNoticeAction loading={isPending('mute_until')} onClick={() => void savePreferences({ mute_until: null })}>Resume notifications</SettingsNoticeAction>}>
+            action={<SettingsNoticeAction loading={isPending('mute_until')} onClick={() => void savePreferences({ mute_until: null }, 'Resume notifications')}>Resume notifications</SettingsNoticeAction>}>
             Snoozed until {formatUntil(snoozedUntil, now)}.
           </SettingsNotice>
           : <SettingsActionRow icon={TimerOff} title="Snooze for one hour" help="Silences every alert, then turns itself back on"
-            loading={isPending('mute_until')} onClick={() => void savePreferences({ mute_until: new Date(Date.now() + 60 * 60 * 1000).toISOString() })} />}
+            loading={isPending('mute_until')} onClick={() => void savePreferences({ mute_until: new Date(Date.now() + 60 * 60 * 1000).toISOString() }, 'Snooze for one hour')} />}
         <SettingsSwitchRow label="Daily quiet hours" description={quietHoursEnabled ? undefined : 'Silence alerts at the same time every day.'}
           checked={quietHoursEnabled} pending={isPending('quiet_hours_start', 'quiet_hours_end')}
           onChange={value => void savePreferences(value
             ? { quiet_hours_start: '22:00', quiet_hours_end: '07:00', quiet_hours_timezone: getBrowserTimeZone() }
-            : { quiet_hours_start: null, quiet_hours_end: null })} />
+            : { quiet_hours_start: null, quiet_hours_end: null }, 'Daily quiet hours')} />
         {quietHoursEnabled && <div className="px-4 pb-3 pt-2">
           <div className="grid grid-cols-2 gap-3">
             {(['quiet_hours_start', 'quiet_hours_end'] as const).map((key, index) => <label key={key} className="min-w-0">
               <span className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">{index === 0 ? 'Start' : 'End'}</span>
               <input type="time" value={preferences[key]?.slice(0, 5) ?? ''} aria-busy={isPending(key) || undefined}
-                onChange={event => { if (event.target.value) void savePreferences({ [key]: event.target.value }) }}
+                onChange={event => { if (event.target.value) void savePreferences({ [key]: event.target.value }, index === 0 ? 'Quiet hours start' : 'Quiet hours end') }}
                 className="obsidian-input streamlined-settings-input" />
             </label>)}
           </div>
@@ -237,38 +248,33 @@ export function StreamlinedNotificationsSettings() {
 
       <SettingsGroup label="What notifies you" labelId="streamlined-alert-settings" caption="These choices follow your account, including in the full app.">
         <SettingsSwitchRow label="All alerts for this account" checked={preferences.notifications_enabled}
-          pending={isPending('notifications_enabled')} onChange={value => void savePreferences({ notifications_enabled: value })} />
+          pending={isPending('notifications_enabled')} onChange={value => void savePreferences({ notifications_enabled: value }, 'All alerts for this account')} />
         <SettingsSwitchRow label="Mute group chat" description="Pause group chat alerts while keeping direct messages available."
           checked={preferences.general_chat_muted} pending={isPending('general_chat_muted')}
-          onChange={value => void savePreferences({ general_chat_muted: value })} />
+          onChange={value => void savePreferences({ general_chat_muted: value }, 'Mute group chat')} />
         {!preferences.notifications_enabled && <SettingsNotice icon={BellOff} tone="muted">
           All alerts are off. The choices below are kept for when you turn them back on.
         </SettingsNotice>}
         <h3 className="streamlined-settings-sublabel">Chats</h3>
         {chatAlerts.map(([key, label]) => <SettingsSwitchRow key={key} label={label} checked={preferences[key]}
-          pending={isPending(key)} onChange={value => void savePreferences({ [key]: value })} />)}
+          pending={isPending(key)} onChange={value => void savePreferences({ [key]: value }, label)} />)}
         <h3 className="streamlined-settings-sublabel">ShadowPin</h3>
         {shadowPinAlerts.map(([key, label]) => <SettingsSwitchRow key={key} label={label} checked={preferences[key]}
-          pending={isPending(key)} onChange={value => void savePreferences({ [key]: value })} />)}
+          pending={isPending(key)} onChange={value => void savePreferences({ [key]: value }, label)} />)}
       </SettingsGroup>
 
       <SettingsGroup label="What notifications show" labelId="streamlined-preview-settings"
-        caption="Applies to banners inside the app and to your lock screen. Your phone's own preview and Focus settings still apply.">
+        caption="Applies to banners inside the app and to your lock screen. Your device's own preview and Focus settings still apply.">
         <NotificationPreviewChoices mode={preferences.notification_preview_mode} mediaEnabled={preferences.notification_media_enabled !== false}
           labelledBy="streamlined-preview-settings" pending={isPending('notification_preview_mode')}
-          onModeChange={mode => void savePreferences({ notification_preview_mode: mode })} />
+          onModeChange={mode => void savePreferences({ notification_preview_mode: mode }, 'What notifications show')} />
         <SettingsSwitchRow label="Photos in notifications"
-          description={preferences.notification_preview_mode === 'full'
-            ? 'Show a small thumbnail when a notification is about a photo or video.'
-            : 'Photos only appear with “Sender and message”.'}
+          description={getNotificationMediaDescription(preferences.notification_preview_mode)}
           checked={preferences.notification_media_enabled !== false} pending={isPending('notification_media_enabled')}
-          onChange={value => void savePreferences({ notification_media_enabled: value })} />
-        {quickActions !== null && <SettingsSwitchRow label="Reply and mark read from notifications"
-          description={preferences.notification_preview_mode === 'private'
-            ? 'Private notifications never carry actions. Choose another preview to use them.'
-            : 'Press and hold a notification on this device to reply or mark it read without opening the app.'}
-          checked={quickActions} pending={isPending('notification_quick_actions_enabled')}
-          onChange={value => void savePreferences(toNotificationQuickActionsUpdate(value))} />}
+          onChange={value => void savePreferences({ notification_media_enabled: value }, 'Photos in notifications')} />
+        {quickActions && <SettingsSwitchRow label={quickActions.label} description={quickActions.description}
+          checked={quickActions.enabled} pending={isPending('notification_quick_actions_enabled')}
+          onChange={value => void savePreferences(toNotificationQuickActionsUpdate(value), quickActions.label)} />}
       </SettingsGroup>
     </>}
 

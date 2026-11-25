@@ -138,7 +138,7 @@ export const NotificationSetupModal: React.FC<NotificationSetupModalProps> = ({
         <p className="mt-4 flex items-start gap-2 text-xs leading-5 text-[var(--text-muted)]">
           <ExternalLink className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span className="min-w-0">
-            Follow the steps, then return here so Shadow Chat can check again. Your device decides whether notifications are allowed.
+            Follow the steps, then return here so the app can check again. Your device decides whether notifications are allowed.
           </span>
         </p>
       </div>

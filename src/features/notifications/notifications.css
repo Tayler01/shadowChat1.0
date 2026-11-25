@@ -67,14 +67,19 @@
   color: inherit;
 }
 .sc-notify__disc {
+  position: relative;
   display: grid;
   place-items: center;
   width: 100%;
   height: 100%;
   overflow: hidden;
   border-radius: 999px;
-  border: 1px solid var(--theme-accent-border-soft);
-  background: var(--theme-accent-soft);
+  /* A visible disc behind the initial, so a sender without a picture still
+     reads as a portrait and lines up with the glyph disc of other banners. */
+  border: 1px solid rgb(var(--theme-accent-rgb) / 0.38);
+  background:
+    linear-gradient(rgb(var(--theme-accent-rgb) / 0.16), rgb(var(--theme-accent-rgb) / 0.16)),
+    var(--bg-panel-soft);
   color: var(--theme-accent-readable);
   font-size: 17px;
   font-weight: 600;
@@ -86,8 +91,22 @@
   background: var(--bg-panel-soft);
   color: var(--text-secondary);
 }
-.sc-notify__disc img { width: 100%; height: 100%; object-fit: cover; }
+/* The picture sits over the initial and appears only once it has loaded. */
+.sc-notify__disc img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+}
+.sc-notify__disc img[data-loaded='true'] { opacity: 1; }
+.sc-notify__disc[data-kind='photo'] { border-color: var(--border-subtle); }
 .sc-notify__disc svg { width: 20px; height: 20px; }
+/* Settings sample: a drawn stand-in for a profile picture. */
+.sc-notify__disc[data-kind='sample'] {
+  background: linear-gradient(135deg, rgb(var(--theme-accent-rgb) / 0.28), rgb(var(--theme-accent-rgb) / 0.06));
+}
 
 /* The headline is the real "open" control; its ::after makes the whole card the hit target. */
 .sc-notify__main {
@@ -172,7 +191,8 @@ button.sc-notify__main:focus-visible::after {
   background: var(--bg-panel-soft);
   pointer-events: none;
 }
-.sc-notify__thumb img { width: 100%; height: 100%; object-fit: cover; }
+.sc-notify__thumb img { width: 100%; height: 100%; object-fit: cover; opacity: 0; }
+.sc-notify__thumb img[data-loaded='true'] { opacity: 1; }
 .sc-notify__thumb[data-sample='true'] {
   display: grid;
   place-items: center;
@@ -300,6 +320,17 @@ button.sc-notify__dismiss:active,
   .sc-notify[data-media='true'] .sc-notify__body { grid-column: 1 / 3; }
   .sc-notify__thumb { margin-top: 0.375rem; }
   .sc-notify__footer { grid-column: 1 / 4; }
+}
+
+/* Very narrow card (the Settings sample inside a panel at 320px with large
+   text): give the headline more room and hyphenate rather than split a word
+   mid-syllable. Hit targets keep their size. */
+@container sc-notify (max-width: 13em) {
+  .sc-notify__grid { --sc-notify-portrait: 32px; column-gap: 0.5rem; }
+  .sc-notify__portrait { margin-top: 6px; }
+  .sc-notify__disc { font-size: 14px; }
+  .sc-notify__disc svg { width: 16px; height: 16px; }
+  .sc-notify__title { -webkit-hyphens: auto; hyphens: auto; }
 }
 
 /* Static sample used in Settings: same card, nothing interactive. */

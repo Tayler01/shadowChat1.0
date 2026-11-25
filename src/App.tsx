@@ -1,5 +1,4 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { NotificationFeedbackToaster } from './components/notifications/NotificationFeedbackToaster'
 import { AuthGuard } from './components/auth/AuthGuard'
 import { Sidebar } from './components/layout/Sidebar'
 import { ChatView } from './components/chat/ChatView'
@@ -63,6 +62,9 @@ import {
 import { requestAppBadgeRefresh } from './lib/appBadge'
 import { ShadowCheckersInvitationsProvider } from './features/games/shadow-checkers/hooks/useShadowCheckersInvitations'
 
+const NotificationFeedbackToaster = lazy(() =>
+  import('./components/notifications/NotificationFeedbackToaster').then(module => ({ default: module.NotificationFeedbackToaster }))
+)
 const ShadowCheckersInviteHost = lazy(() =>
   import('./features/games/shadow-checkers/components/ShadowCheckersInvitations').then(module => ({
     default: module.ShadowCheckersInviteHost,
@@ -961,7 +963,7 @@ function App() {
           </ClientResetProvider>
           </ShadowCheckersInvitationsProvider>
         </AuthGuard>
-        <NotificationFeedbackToaster />
+        <Suspense fallback={null}><NotificationFeedbackToaster /></Suspense>
       </NotificationCoordinatorProvider>
     </SoundEffectsProvider>
   )

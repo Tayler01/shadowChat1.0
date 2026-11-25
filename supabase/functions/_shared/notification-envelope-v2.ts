@@ -104,7 +104,7 @@ export const notificationActorAvatar = (actorId: string, candidate: unknown, pro
         !/^\/storage\/v1\/(object|render\/image)\/public\/avatars\//.test(url.pathname)) return null
     const parts = url.pathname.split('/avatars/')[1].split('/').map(decodeURIComponent)
     if (parts.length < 2 || parts[0] !== actorId ||
-        parts.some(part => !part || part === '.' || part === '..' || /[\/\\%\x00-\x1f]/.test(part))) return null
+        parts.some(part => !part || part === '.' || part === '..' || /[/\\%\p{Cc}]/u.test(part))) return null
     for (const [key, value] of url.searchParams) {
       if (key === 'width' || key === 'height' || key === 'quality') {
         if (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > (key === 'quality' ? 100 : 512)) return null
