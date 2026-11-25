@@ -105,6 +105,7 @@ const normalizeEnvelopeV2 = (payload) => {
     ? candidate.actions.filter(value => value === 'open' || value === 'mark_read')
     : []
 
+  const privacy = candidate.privacy === 'full' || candidate.privacy === 'sender_only' ? candidate.privacy : 'private'
   return {
     expired: false,
     schemaVersion: 2,
@@ -116,11 +117,12 @@ const normalizeEnvelopeV2 = (payload) => {
     route: normalizeSameOriginRoute(candidate.route),
     groupKey: asBoundedString(candidate.groupKey, 160) || `notification:${candidate.eventId}`,
     priority: asBoundedString(candidate.priority, 16) || 'normal',
-    title: asBoundedString(content.title, 120) || 'ShadowChat',
-    body: asBoundedString(content.body, 240) || '',
-    icon: asBoundedString(actor.avatarUrl, 2048),
-    image: asBoundedString(media.thumbnailUrl, 2048),
-    actions: actionKeys,
+    title: privacy === 'full' ? asBoundedString(content.title, 120) || 'ShadoChat'
+      : privacy === 'sender_only' ? asBoundedString(actor.label, 120) || 'ShadoChat' : 'ShadoChat',
+    body: privacy === 'full' ? asBoundedString(content.body, 240) || '' : 'Open ShadoChat to view it.',
+    icon: privacy === 'full' ? asBoundedString(actor.avatarUrl, 2048) : null,
+    image: privacy === 'full' ? asBoundedString(media.thumbnailUrl, 2048) : null,
+    actions: privacy === 'private' ? [] : actionKeys,
     soundId: asBoundedString(candidate.soundId, 64) || 'system_default',
     createdAt: asBoundedString(candidate.createdAt, 64),
   }
@@ -268,6 +270,35 @@ const settleAppBadge = async (count) => {
   await applyAppBadge(normalizedCount)
 }
 
+// A visible tab may be on sign-in or have a suspended coordinator. Give the
+// authenticated client a bounded opportunity to confirm this exact event.
+const confirmForegroundPresentation = (clients, data, eventId) => {
+  const hint = { type: 'SHADOWCHAT_FOREGROUND_PUSH_SUPPRESSED', data }
+  if (!eventId) {
+    clients.forEach(client => client.postMessage?.(hint))
+    // Legacy payloads without a canonical event cannot prove that a tab showed them.
+    return Promise.resolve(false)
+  }
+  return new Promise(resolve => {
+    const ports = []
+    const finish = (displayed) => {
+      clearTimeout(timer)
+      ports.forEach(port => port.close())
+      resolve(displayed)
+    }
+    const timer = setTimeout(() => finish(false), 1300)
+    for (const client of clients) {
+      if (typeof MessageChannel === 'undefined') { client.postMessage?.(hint); continue }
+      const channel = new MessageChannel()
+      ports.push(channel.port1)
+      channel.port1.onmessage = ({ data: receipt }) => {
+        if (receipt?.displayed === true && receipt.eventId === eventId) finish(true)
+      }
+      try { client.postMessage(hint, [channel.port2]) } catch { channel.port1.close() }
+    }
+  })
+}
+
 self.addEventListener('push', (event) => {
   let payload = {}
 
@@ -278,8 +309,12 @@ self.addEventListener('push', (event) => {
   }
 
   event.waitUntil((async () => {
-    const data = payload.data || payload
+    const rawData = asObject(payload.data || payload)
     const envelopeV2 = normalizeEnvelopeV2(payload)
+    const data = envelopeV2 ? Object.fromEntries(
+      ['conversationId','messageId','imageId','commentId','matchId','invitationId','isDm','badgeCount','unreadCount']
+        .filter(key => Object.prototype.hasOwnProperty.call(rawData, key)).map(key => [key, rawData[key]])
+    ) : rawData
     if (envelopeV2?.expired) return
     const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
     const visibleAppClients = clients.filter((client) => {
@@ -289,19 +324,13 @@ self.addEventListener('push', (event) => {
         return false
       }
     })
-    if (visibleAppClients.length > 0) {
-      visibleAppClients.forEach((client) => {
-        if ('postMessage' in client) {
-          client.postMessage({
-            type: 'SHADOWCHAT_FOREGROUND_PUSH_SUPPRESSED',
-            data,
-          })
-        }
-      })
-      return
-    }
+    if (visibleAppClients.length && await confirmForegroundPresentation(
+      visibleAppClients, { ...data, ...(envelopeV2 ? { eventId: envelopeV2.eventId, type: envelopeV2.type } : {}) }, envelopeV2?.eventId || data.eventId
+    )) return
 
-    const title = envelopeV2?.title || payload.title || 'Shadow Chat'
+    const privateLegacy = !envelopeV2 && data.previewMode === 'private'
+    const hiddenBody = privateLegacy || (!envelopeV2 && data.previewMode === 'sender_only')
+    const title = envelopeV2 ? envelopeV2.title : privateLegacy ? 'ShadoChat' : payload.title || 'ShadoChat'
     const notificationData = envelopeV2
       ? {
           ...data,
@@ -316,17 +345,18 @@ self.addEventListener('push', (event) => {
         }
       : data
     const options = {
-      body: envelopeV2?.body || payload.body || '',
-      icon: envelopeV2?.icon || payload.icon || '/icons/app-icon-192.png',
+      body: envelopeV2 ? envelopeV2.body : hiddenBody ? 'Open ShadoChat to view it.' : payload.body || '',
+      icon: (envelopeV2 ? envelopeV2.icon : !hiddenBody && payload.icon) || '/icons/app-icon-192.png',
       badge: payload.badge || '/icons/badge.svg',
-      image: envelopeV2?.image || payload.image || undefined,
+      image: (envelopeV2 ? envelopeV2.image : !hiddenBody && payload.image) || undefined,
       tag: envelopeV2?.groupKey || payload.tag || undefined,
       timestamp: envelopeV2?.createdAt
         ? Date.parse(envelopeV2.createdAt)
         : undefined,
       renotify: envelopeV2?.priority === 'urgent',
       silent: envelopeV2?.soundId === 'silent',
-      actions: envelopeV2?.actions.includes('mark_read')
+      actions: (envelopeV2 ? envelopeV2.actions.includes('mark_read') :
+        data.previewMode !== 'private' && data.eventId && Array.isArray(data.richActions) && data.richActions.includes('mark_read'))
         ? [{ action: 'mark_read', title: 'Mark read' }]
         : undefined,
       data: notificationData,

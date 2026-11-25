@@ -1,5 +1,11 @@
 # Realtime Push Notifications Plan
 
+## November 25, 2026 notification rebuild
+
+Install the notification migrations on each community before deploying the delivery workers and clients. The new `notification_v2_runtime_config.rich_presentation_enabled` setting defaults to `false`. It controls scoped native enrichment separately from ordinary notification delivery. Verify a capable signed binary against a test community on a phone before enabling enrichment in the production community. Turning the setting off restores generic scoped pushes.
+
+Scoped native enrollment v3 and credential-bound reconciliation explicitly register `rich_notification_version = 1`. Older registrations clear that capability on re-enrollment. Full previews can include a photo from the sender's public profile folder and an authorized signed ShadowPin thumbnail from the same community. Private mode omits sender details and actions. The actions opt-in is separate from media. An unread event can still reach background devices after its foreground sibling presents it. The worker treats a foreground lease as a brief opportunity to present and checks the exact installation's confirmed receipt before suppression.
+
 ## Documentation Status - September 30, 2026
 
 The August 4 containment remains the permanent boundary for the old database

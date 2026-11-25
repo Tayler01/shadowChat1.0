@@ -34,6 +34,7 @@ import {
   type GroupNotificationKind,
 } from '../_shared/notification-delivery.ts'
 
+import { notificationActorAvatar } from '../_shared/notification-envelope-v2.ts'
 import { resolveWebPushPayload, recoveryNotificationTag } from '../_shared/web-push-policy.ts'
 
 const corsHeaders = {
@@ -66,10 +67,12 @@ type SendPushRequestBody = {
 }
 
 type NotificationPrefs = {
+  updated_at?: string
   user_id: string
   notifications_enabled: boolean
   notification_preview_mode?: 'full' | 'sender_only' | 'private'
   notification_media_enabled?: boolean
+  notification_quick_actions_enabled?: boolean
   dm_enabled?: boolean
   mention_enabled?: boolean
   reply_enabled?: boolean
@@ -122,6 +125,8 @@ type BatchedNotificationEventRow = NotificationEventRow & {
 }
 
 type PushDeliveryResult = {
+  foregroundDisplayed?: boolean
+  queuedForRecovery?: boolean
   deliveredCount: number
   removedSubscriptions: number
   attemptedCount: number
@@ -342,30 +347,9 @@ const getActorLabel = (actor: { username: string | null; display_name: string | 
 const getPushOrigin = (body: SendPushRequestBody) =>
   body.origin === 'bridge' ? 'bridge' : 'app'
 
-const NOTIFICATION_PREFERENCE_SELECT = [
-  'user_id',
-  'notifications_enabled',
-  'notification_preview_mode',
-  'notification_media_enabled',
-  'dm_enabled',
-  'mention_enabled',
-  'reply_enabled',
-  'reaction_enabled',
-  'group_enabled',
-  'hype_enabled',
-  'shadow_pin_new_post_enabled',
-  'shadow_pin_comment_enabled',
-  'shadow_pin_reply_enabled',
-  'presence_push_enabled',
-  'presence_in_app_enabled',
-  'checkers_turn_enabled',
-  'connection_notifications_enabled',
-  'general_chat_muted',
-  'quiet_hours_start',
-  'quiet_hours_end',
-  'quiet_hours_timezone',
-  'mute_until',
-].join(', ')
+// A projection of the account's preferences only. Missing additive columns on
+// an older schema keep quick actions off without breaking basic notifications.
+const NOTIFICATION_PREFERENCE_SELECT = '*' as const
 
 const authenticateRequest = async (req: Request, body: SendPushRequestBody) => {
   const supabaseUrl = Deno.env.get('SUPABASE_URL')
@@ -493,15 +477,6 @@ const getVapidKeys = (): VapidKeys => {
   }
 }
 
-const hasActiveForegroundLease = (
-  subscription: Pick<StoredSubscription, 'foreground_until'>,
-  now = Date.now()
-) => {
-  if (!subscription.foreground_until) return false
-  const foregroundUntil = new Date(subscription.foreground_until).getTime()
-  return Number.isFinite(foregroundUntil) && foregroundUntil > now
-}
-
 const getActiveSubscriptions = async (
   supabase: ReturnType<typeof getSupabaseAdmin>,
   userId: string
@@ -516,9 +491,8 @@ const getActiveSubscriptions = async (
     throw error
   }
 
-  const now = Date.now()
-  return ((data ?? []) as StoredSubscription[])
-    .filter(subscription => !hasActiveForegroundLease(subscription, now))
+  // The atomic target claim records leased subscriptions for bounded recovery.
+  return (data ?? []) as StoredSubscription[]
 }
 
 const getNotificationPreferences = async (
@@ -698,6 +672,29 @@ const hasPendingDeliveryTargets = async (
   return Boolean(data?.length)
 }
 
+type PushActor = { label: string; avatarUrl: string | null }
+const actorCache = new WeakMap<ReturnType<typeof getSupabaseAdmin>, Map<string, Promise<PushActor | null>>>()
+const getPushActor = (client: ReturnType<typeof getSupabaseAdmin>, id: unknown): Promise<PushActor | null> => {
+  if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id)) return Promise.resolve(null)
+  let cache = actorCache.get(client)
+  if (!cache) { cache = new Map(); actorCache.set(client, cache) }
+  const previous = cache.get(id)
+  if (previous) return previous
+  const loading = (async () => {
+    const { data, error } = await client.from('users')
+      .select('id,username,display_name,avatar_thumbnail_url,avatar_url').eq('id', id).maybeSingle()
+    if (error || !data || data.id !== id) return null
+    const project = Deno.env.get('SUPABASE_URL') || ''
+    return {
+      label: getActorLabel(data),
+      avatarUrl: notificationActorAvatar(id, data.avatar_thumbnail_url, project) ||
+        notificationActorAvatar(id, data.avatar_url, project),
+    }
+  })()
+  cache.set(id, loading)
+  return loading
+}
+
 const deliverPushToSubscriptions = async (
   supabase: ReturnType<typeof getSupabaseAdmin>,
   vapid: VapidKeys,
@@ -706,10 +703,6 @@ const deliverPushToSubscriptions = async (
   options: { retryAttempts?: number; notificationEventId?: string; preferences?: NotificationPrefs | null } = {}
 ): Promise<PushDeliveryResult> => {
   const decodedPayload = typeof message.data === 'string' ? JSON.parse(message.data) : {}
-  const protectedMessage = {
-    ...message,
-    data: JSON.stringify(resolveWebPushPayload(decodedPayload, options.preferences, options.notificationEventId)),
-  }
   let deliveredSubscriptionIds = new Set<string>()
   let pendingSubscriptions = subscriptions
   const targetLeaseToken = crypto.randomUUID()
@@ -727,6 +720,33 @@ const deliverPushToSubscriptions = async (
     if (targetError) throw targetError
     deliveredSubscriptionIds = new Set((targets ?? [])
       .filter(target => target.status === 'delivered').map(target => target.subscription_id))
+  }
+  const actor = pendingSubscriptions.length && (options.preferences?.notification_preview_mode === 'sender_only' ||
+    shouldIncludeNotificationMedia(options.preferences))
+    ? await getPushActor(supabase, decodedPayload.data?.senderId || decodedPayload.data?.actorId) : null
+  if (pendingSubscriptions.length && options.notificationEventId && options.preferences?.updated_at) {
+    const { data, error } = await supabase.from('notification_preferences').select('user_id')
+      .eq('user_id', options.preferences.user_id).eq('updated_at', options.preferences.updated_at).maybeSingle()
+    if (error) throw error
+    if (!data) {
+      // Rebuild from the new policy on the bounded recovery job. Never deliver a
+      // previously composed preview after a confirmed settings change.
+      const completed = await supabase.rpc('complete_notification_delivery_targets', {
+        target_event_id: options.notificationEventId, target_lease_token: targetLeaseToken,
+        target_results: pendingSubscriptions.map(subscription => ({ subscription_id: subscription.id, status: 'pending' })),
+      })
+      if (completed.error) throw completed.error
+      const job = await supabase.from('notification_delivery_jobs').update({
+        status: 'pending', available_at: new Date(Date.now() + 20_000).toISOString(), completed_at: null,
+        last_error: 'Notification settings changed before delivery', updated_at: new Date().toISOString(),
+      }).eq('notification_event_id', options.notificationEventId).in('status', ['pending', 'processing'])
+      if (job.error) throw job.error
+      return { deliveredCount: deliveredSubscriptionIds.size, removedSubscriptions: 0, attemptedCount: 0, retryableFailures: 0, queuedForRecovery: true }
+    }
+  }
+  const protectedMessage = {
+    ...message,
+    data: JSON.stringify(resolveWebPushPayload(decodedPayload, options.preferences, options.notificationEventId, actor)),
   }
   const results = await mapWithConcurrency(
     pendingSubscriptions,
@@ -840,6 +860,7 @@ const deliverPushToSubscriptions = async (
   }
 
   let pendingTargetCount = results.filter(result => result.retryable).length
+  let foregroundDisplayed = false
   if (options.notificationEventId) {
     const { data: targets, error: targetsError } = await supabase.from('notification_delivery_targets')
       .select('subscription_id, status').eq('notification_event_id', options.notificationEventId)
@@ -847,16 +868,17 @@ const deliverPushToSubscriptions = async (
     pendingTargetCount = (targets ?? []).filter(target => target.status === 'pending').length
     deliveredSubscriptionIds = new Set((targets ?? [])
       .filter(target => target.status === 'delivered').map(target => target.subscription_id))
+    foregroundDisplayed = Boolean(targets?.length && targets.every(target => target.status === 'suppressed'))
     const terminal = pendingTargetCount === 0
     const delivered = deliveredSubscriptionIds.size > 0
     const { error: jobError } = await supabase.from('notification_delivery_jobs').update({
-      status: terminal ? (delivered ? 'delivered' : 'failed') : 'pending',
+      status: terminal ? (delivered ? 'delivered' : foregroundDisplayed ? 'cancelled' : 'failed') : 'pending',
       available_at: new Date(Date.now() + 20_000).toISOString(),
       completed_at: terminal ? new Date().toISOString() : null,
       last_attempt_at: new Date().toISOString(),
-      last_error: terminal && delivered ? null : 'Not all device deliveries are complete',
+      last_error: foregroundDisplayed ? 'Foreground presentation confirmed' : terminal && delivered ? null : 'Not all device deliveries are complete',
       updated_at: new Date().toISOString(),
-    }).eq('notification_event_id', options.notificationEventId)
+    }).eq('notification_event_id', options.notificationEventId).in('status', ['pending', 'processing'])
     if (jobError) throw jobError
     if (delivered) {
       const { error: sentAtError } = await supabase.from('notification_events')
@@ -906,7 +928,11 @@ const deliverPushToSubscriptions = async (
     deliveredCount: options.notificationEventId ? deliveredSubscriptionIds.size : results.filter((result) => result.ok).length,
     removedSubscriptions: invalidSubscriptionIds.length,
     attemptedCount: results.length,
-    retryableFailures: pendingTargetCount,
+    // Waiting for an in-app receipt or another worker's lease is durable queued work.
+    // Do not return provider failure to the original message sender for that state.
+    retryableFailures: results.filter(result => result.retryable).length,
+    queuedForRecovery: pendingTargetCount > 0,
+    foregroundDisplayed,
   }
 }
 
@@ -2407,7 +2433,7 @@ const sendNotificationDeliveryRecovery = async (
       const generalChatEvent = ['group_message', 'mention', 'reply', 'hype_event']
         .includes(job.event_type)
       const suppressionReason = getDeliverySuppressionReason(preferences, {
-        generalChat: generalChatEvent,
+        generalChat: generalChatEvent || (job.event_type === 'reaction' && job.payload?.is_dm !== true),
       })
       if (!isRecoveryEventPreferenceEnabled(preferences, job.event_type) || suppressionReason) {
         await updateNotificationDeliveryJob(supabase, job.job_id, {
@@ -2553,6 +2579,8 @@ const sendNotificationDeliveryRecovery = async (
         { notificationEventId: job.notification_event_id, preferences }
       )
 
+      if (delivery.queuedForRecovery && delivery.retryableFailures === 0) return { delivered: false, retryable: true }
+      if (delivery.foregroundDisplayed) return { delivered: false, retryable: false }
       if (delivery.deliveredCount > 0 && delivery.retryableFailures === 0) {
         const { error: sentError } = await supabase
           .from('notification_events')

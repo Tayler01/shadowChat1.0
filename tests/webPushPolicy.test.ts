@@ -22,7 +22,7 @@ test.each(['dm_message', 'group_message', 'reaction', 'shadow_pin_post', 'shadow
 )
 
 test('sender-only keeps the identity title but strips content and media', () => {
-  const result = resolveWebPushPayload(fullPayload, { notification_preview_mode: 'sender_only' })
+  const result = resolveWebPushPayload(fullPayload, { notification_preview_mode: 'sender_only' }, undefined, { label: 'JJ', avatarUrl: null })
   expect(result).toMatchObject({ title: 'JJ', body: 'Open ShadowChat to view it.' })
   expect(result).not.toHaveProperty('image')
 })
@@ -42,4 +42,18 @@ test('recovered DM and reaction tags retain immediate clearing semantics', () =>
   expect(recoveryNotificationTag({ type: 'dm_message', entityId: 'm', conversationId: 'c' })).toBe('dm:c')
   expect(recoveryNotificationTag({ type: 'reaction', entityId: 'r', messageId: 'm', isDm: true })).toBe('reaction:dm:m')
   expect(recoveryNotificationTag({ type: 'reaction', entityId: 'r', messageId: 'm', isDm: false })).toBe('reaction:group:m')
+})
+
+test('only opted-in full previews carry a canonical portrait and only opted-in eligible events expose actions', () => {
+  const actor = { label: 'Kai', avatarUrl: 'https://photo.invalid/actor.jpg' }
+  for (const mode of ['full','private','sender_only'] as const) {
+    for (const enabled of [true, false]) {
+      const payload = resolveWebPushPayload(fullPayload, {
+        notification_preview_mode: mode, notification_media_enabled: enabled, notification_quick_actions_enabled: enabled,
+      }, 'event', actor)
+      expect(payload.icon).toBe(mode === 'full' && enabled ? actor.avatarUrl : undefined)
+      expect((payload.data as Record<string,unknown>).richActions).toEqual(mode !== 'private' && enabled ? ['mark_read'] : undefined)
+      if (mode==='sender_only') expect(payload.title).toBe('Kai')
+    }
+  }
 })

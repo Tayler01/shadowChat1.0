@@ -3,6 +3,7 @@ export type CommunityScopeInstallation = {
   installation_key?: string
   build_number?: string | null
   community_scope_version?: number | null
+  rich_notification_version?: number | null
 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -38,4 +39,18 @@ export const buildNotificationCommunityScope = (
     userId: recipientUserId,
     installationKey: installation.installation_key,
   }
+}
+
+// Scoped v1 only admits delivery-authorized Storage capabilities from the
+// active project. A public path, external CDN, or bearer URL for another bucket
+// cannot enter the new extension or be downloaded on a recipient's device.
+export const isScopedPinThumbnail = (value: string | undefined, projectRef: string) => {
+  if (!value) return false
+  try {
+    const url = new URL(value)
+    if (url.origin !== 'https://' + projectRef + '.supabase.co' || url.username || url.password || url.hash ||
+        !url.searchParams.get('token') || !/^\/storage\/v1\/(object|render\/image)\/sign\/shadow-pin\//.test(url.pathname)) return false
+    return url.pathname.split('/shadow-pin/')[1].split('/').map(decodeURIComponent)
+      .every(part => part && part !== '.' && part !== '..' && !/[\/\\%\x00-\x1f]/.test(part))
+  } catch { return false }
 }

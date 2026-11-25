@@ -8,7 +8,7 @@ const flushPromises = async () => {
   await Promise.resolve()
 }
 
-const loadServiceWorker = (options: { caches?: unknown } = {}) => {
+const loadServiceWorker = (options: { caches?: unknown; messageChannel?: unknown } = {}) => {
   const listeners: ListenerMap = {}
   const setAppBadge = jest.fn().mockResolvedValue(undefined)
   const clearAppBadge = jest.fn().mockResolvedValue(undefined)
@@ -43,6 +43,7 @@ const loadServiceWorker = (options: { caches?: unknown } = {}) => {
 
   const context = vm.createContext({
     caches: options.caches,
+    MessageChannel: options.messageChannel,
     clearTimeout,
     navigator: selfMock.navigator,
     Promise,
@@ -139,7 +140,7 @@ describe('service worker app badge handling', () => {
     expect(setAppBadge).toHaveBeenCalledWith(99)
   })
 
-  it('suppresses every push type when a same-origin app window is visible', async () => {
+  it('keeps legacy push visible when its event cannot be confirmed by the open tab', async () => {
     const { clients, listeners, showNotification } = loadServiceWorker()
     const postMessage = jest.fn()
     clients.matchAll.mockResolvedValueOnce([{
@@ -160,11 +161,30 @@ describe('service worker app badge handling', () => {
     })
 
     await Promise.allSettled(pending)
-    expect(showNotification).not.toHaveBeenCalled()
+    expect(showNotification).toHaveBeenCalledTimes(1)
     expect(postMessage).toHaveBeenCalledWith({
       type: 'SHADOWCHAT_FOREGROUND_PUSH_SUPPRESSED',
       data: { type: 'dm_message', url: '/?view=dms' },
     })
+  })
+
+  it.each(['displayed','wrong event','no response'])('requires matching confirmation from a visible tab: %s', async scenario => {
+    class Channel {
+      port1 = { close() {}, onmessage: null as null | ((receipt: {data: unknown}) => void) }
+      port2 = { postMessage: (receipt: unknown) => this.port1.onmessage?.({ data: receipt }) }
+    }
+    const { clients, listeners, showNotification } = loadServiceWorker({ messageChannel: Channel })
+    const postMessage = jest.fn((_hint, [port]) => {
+      if (scenario !== 'no response') port.postMessage({ displayed: true, eventId: scenario === 'displayed' ? 'event' : 'wrong' })
+    })
+    clients.matchAll.mockResolvedValueOnce([{ url:'https://shadowchat.test/?view=chat',visibilityState:'visible',postMessage }])
+    const pending: Promise<unknown>[] = []
+    listeners.push({ data: { json: () => ({ title: 'New message', data: { type:'dm_message',eventId:'event' } }) },
+      waitUntil: (task: Promise<unknown>) => pending.push(task) })
+    await flushPromises()
+    await jest.advanceTimersByTimeAsync(1400)
+    await Promise.all(pending)
+    expect(showNotification).toHaveBeenCalledTimes(scenario === 'displayed' ? 0 : 1)
   })
 
   it('renders a current v2 envelope with rich media, grouping, and mark-read action', async () => {
@@ -185,6 +205,7 @@ describe('service worker app badge handling', () => {
             route: '/?view=pins&pin=pin-1',
             groupKey: 'pin:pin-1',
             priority: 'normal',
+            privacy: 'full',
             actor: {
               avatarUrl: 'https://cdn.example.com/avatar.jpg',
             },
@@ -222,6 +243,23 @@ describe('service worker app badge handling', () => {
         }),
       }),
     )
+  })
+
+  it('does not rehydrate redacted content, photos, or actions from a mixed legacy payload', async () => {
+    const { listeners, showNotification } = loadServiceWorker()
+    const pending: Promise<unknown>[] = []
+    listeners.push({ data: { json: () => ({
+      title: 'Old sender', body: 'Private message', icon: 'sensitive-avatar', image: 'sensitive-media',
+      data: { richActions: ['mark_read'], envelopeV2: {
+        schemaVersion: 2, type: 'dm_message', eventId: 'event', groupKey: 'dm:fixture', privacy: 'private',
+        actor: { avatarUrl: 'private-avatar' }, media: { thumbnailUrl: 'private-preview' },
+        actions: ['mark_read'], content: {title:'Alex',body:'Hidden text'},
+      } },
+    }) }, waitUntil: (task: Promise<unknown>) => pending.push(task) })
+    await Promise.all(pending)
+    expect(showNotification).toHaveBeenCalledWith('ShadoChat',expect.objectContaining({
+      body:'Open ShadoChat to view it.', icon:'/icons/app-icon-192.png',image:undefined,actions:undefined,
+    }))
   })
 
   it('drops an expired v2 envelope instead of creating a stale tray item', async () => {

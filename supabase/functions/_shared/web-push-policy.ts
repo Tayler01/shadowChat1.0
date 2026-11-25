@@ -2,17 +2,34 @@
 export type WebPushPresentationPreferences = {
   notification_preview_mode?: 'full' | 'sender_only' | 'private'
   notification_media_enabled?: boolean
+  notification_quick_actions_enabled?: boolean
 }
 
 export const resolveWebPushPayload = (
   payload: Record<string, unknown>,
   preferences: WebPushPresentationPreferences | null | undefined,
   eventId?: string,
+  actor?: { label: string; avatarUrl: string | null } | null,
 ) => {
   const data = payload.data && typeof payload.data === 'object' && !Array.isArray(payload.data)
     ? { ...payload.data as Record<string, unknown> } : {}
   const resolved: Record<string, unknown> = { ...payload, data }
-  const mode = preferences?.notification_preview_mode ?? 'private'
+  const candidate = preferences?.notification_preview_mode
+  const mode = candidate === 'full' || candidate === 'sender_only' ? candidate : 'private'
+  // Send only canonical routing metadata, never an older nested presentation that could override current privacy.
+  delete resolved.envelopeV2
+  delete data.envelopeV2
+  delete data.notificationEnvelopeV2
+  delete resolved.icon
+  delete data.richActions
+  data.previewMode = mode
+  if (mode === 'full' && preferences?.notification_media_enabled !== false && actor?.avatarUrl) resolved.icon = actor.avatarUrl
+  if (mode === 'sender_only') resolved.title = actor?.label || 'ShadoChat'
+  if (eventId && mode !== 'private' && preferences?.notification_quick_actions_enabled === true &&
+      ['dm_message', 'group_message', 'mention', 'reply', 'reaction', 'hype_event', 'shadow_pin_post', 'shadow_pin_comment',
+        'shadow_pin_reply', 'connection_request', 'connection_accepted', 'presence_active'].includes(String(data.type))) {
+    data.richActions = ['mark_read']
+  }
   if (eventId) data.eventId = eventId
   if (mode !== 'full') {
     resolved.body = 'Open ShadowChat to view it.'

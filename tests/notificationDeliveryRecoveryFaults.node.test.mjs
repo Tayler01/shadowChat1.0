@@ -37,6 +37,8 @@ function harness(statuses) {
   const policy={exports:{}};vm.runInNewContext(transpile(policySource),policy)
   const context={exports:{},crypto,AbortSignal,Date,Set,JSON,console,
     resolveWebPushPayload:policy.exports.resolveWebPushPayload,
+    shouldIncludeNotificationMedia:p=>p?.notification_preview_mode==='full' && p.notification_media_enabled!==false,
+    getPushActor:async()=>null,
     PUSH_PROVIDER_CONCURRENCY:4,PUSH_PROVIDER_TIMEOUT_MS:1000,SAFE_PUSH_ENDPOINT_OPTIONS:{},
     mapWithConcurrency:async(items,_limit,fn)=>Promise.all(items.map(fn)),
     normalizePushEndpoint:async value=>new URL(value),

@@ -93,6 +93,36 @@ const APPROVED_NOTIFICATION_SUPABASE_HOSTS = new Set([
   'shsqqouecvdoifzufkqm.supabase.co',
 ])
 
+// Only a profile thumbnail in this community and this actor's own public folder
+// can identify a sender. Reject arbitrary remote assets and signed/private tokens.
+export const notificationActorAvatar = (actorId: string, candidate: unknown, projectUrl: string) => {
+  if (typeof candidate !== 'string' || candidate.length > 2048) return null
+  try {
+    const url = new URL(candidate)
+    if (url.protocol !== 'https:' || url.origin !== new URL(projectUrl).origin ||
+        url.username || url.password || url.hash ||
+        !/^\/storage\/v1\/(object|render\/image)\/public\/avatars\//.test(url.pathname)) return null
+    const parts = url.pathname.split('/avatars/')[1].split('/').map(decodeURIComponent)
+    if (parts.length < 2 || parts[0] !== actorId ||
+        parts.some(part => !part || part === '.' || part === '..' || /[\/\\%\x00-\x1f]/.test(part))) return null
+    for (const [key, value] of url.searchParams) {
+      if (key === 'width' || key === 'height' || key === 'quality') {
+        if (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > (key === 'quality' ? 100 : 512)) return null
+      } else if (key === 'resize' && ['cover','contain','fill'].includes(value)) continue
+      else if (key === 'format' && value === 'origin') continue
+      else return null
+    }
+    return url.href
+  } catch { return null }
+}
+
+export const notificationCategoryLabel: Record<string, string> = {
+  dm: 'Direct messages', general_chat: 'General Chat', mentions_replies: 'General Chat',
+  reactions_hype: 'Reactions', shadow_pin: 'ShadowPin', connections: 'Connections', presence: 'Active members',
+  shado_live: 'Shado Live', shadow_checkers: 'Shadow Checkers', shadow_war: 'Shadow War',
+  weather: 'Weather', security: 'Account security', system: 'ShadoChat',
+}
+
 const safeRoute = (value: string) => (
   value.startsWith('/') && !value.startsWith('//') && value.length <= 1024
     ? value
@@ -268,7 +298,7 @@ export const buildNotificationDeliveryEnvelopeV2 = (
   )
   const privateBody = bounded(row.private_body, 160)
   const title = boundedRequired(
-    isPrivate ? privateTitle : row.title,
+    isPrivate ? privateTitle : isSenderOnly ? options.actor?.label || 'ShadoChat' : row.title,
     120,
     'New ShadowChat update',
   )
@@ -295,9 +325,9 @@ export const buildNotificationDeliveryEnvelopeV2 = (
     groupKey,
     priority: row.priority,
     privacy: options.previewMode,
-    actor: normalizeActor(options.actor, isPrivate),
+    actor: normalizeActor(isSenderOnly && options.actor ? { ...options.actor, avatarUrl: null } : options.actor, isPrivate),
     content: {
-      eyebrow: boundedRequired(category.replace(/_/g, ' '), 40, 'ShadowChat'),
+      eyebrow: notificationCategoryLabel[category] || 'ShadoChat',
       title,
       body,
       privateTitle,
