@@ -30,6 +30,8 @@ import {
 } from 'react'
 import { PrivateMediaImage } from '../../components/ui/PrivateMediaImage'
 import { useComfortPreferences } from '../../hooks/useComfortPreferences'
+import { usePrivateMediaUrl } from '../../hooks/usePrivateMediaUrl'
+import { isUnavailableKlipyUrl } from '../../lib/klipyAvailability'
 import { getSupabaseImageTransformUrl } from '../../lib/storageImageTransforms'
 import {
   getEnvelopeVisibleContent,
@@ -166,6 +168,26 @@ function useImageStatus(url: string | null) {
   return { status, settle, imageRef }
 }
 
+/**
+ * One banner picture, resolved here rather than inside the element that draws
+ * it. `source` is the durable locator; `url` is the only address an <img> may
+ * be given: the signed URL for protected storage, or the source itself when it
+ * needs no signing. While signing is pending, denied, invalidated or signed
+ * out, `url` is null and no element is drawn; the durable source is never a
+ * fallback.
+ *
+ * The resolver lives in the caller, above every branch that hides a pending or
+ * failed picture, so a picture whose first signed URL failed is still
+ * subscribed when a renewed URL arrives. Load state is recorded against `url`,
+ * so a re-signed address for the same source starts pending again and the
+ * previous picture's result cannot be shown for it.
+ */
+function useBannerPicture(source: string | null) {
+  const url = usePrivateMediaUrl(source) || null
+  const { status, settle, imageRef } = useImageStatus(url)
+  return { url, status, settle, imageRef, unavailable: isUnavailableKlipyUrl(source) }
+}
+
 function Portrait({
   actor,
   Icon,
@@ -182,7 +204,7 @@ function Portrait({
   const pictureUrl = avatarUrl
     ? getSupabaseImageTransformUrl(avatarUrl, { width: 132, height: 132, resize: 'cover', quality: 80 }) || null
     : null
-  const { status: imageState, settle, imageRef } = useImageStatus(pictureUrl)
+  const { url: src, status: imageState, settle, imageRef, unavailable } = useBannerPicture(pictureUrl)
 
   if (!actor) {
     return (
@@ -200,14 +222,18 @@ function Portrait({
     )
   }
 
-  const src = pictureUrl && imageState !== 'failed' ? pictureUrl : ''
   // The initial is always drawn; the picture covers it only once it has
-  // really loaded, so a slow or broken image never shows a browser placeholder.
+  // really loaded, so a slow, broken, re-signing or withheld image never shows
+  // a browser placeholder or a previous picture.
   const disc = (
     <span className="sc-notify__disc" data-kind={src && imageState === 'loaded' ? 'photo' : 'initial'}>
       {firstGlyph(actor.label)}
-      {src && (
-        <PrivateMediaImage
+      {unavailable && pictureUrl && (
+        // Unavailable-media policy stays with the shared component.
+        <PrivateMediaImage src={pictureUrl} alt="" data-loaded="false" />
+      )}
+      {src && imageState !== 'failed' && (
+        <img
           key={src}
           ref={imageRef}
           src={src}
@@ -248,26 +274,34 @@ function Thumbnail({
   sample: boolean
 }) {
   const thumbnailUrl = sample ? null : media.thumbnailUrl || null
-  const { status, settle, imageRef } = useImageStatus(thumbnailUrl)
+  const { url: src, status, settle, imageRef, unavailable } = useBannerPicture(thumbnailUrl)
 
   if (sample) {
     return <span className="sc-notify__thumb" data-sample="true" aria-hidden="true"><Images /></span>
   }
+  // A failed picture leaves no slot. The resolver above stays subscribed, so a
+  // renewed URL for the same source brings the slot back, pending.
   if (!thumbnailUrl || status === 'failed') return null
   return (
     <span className="sc-notify__thumb">
-      <PrivateMediaImage
-        key={thumbnailUrl}
-        ref={imageRef}
-        src={thumbnailUrl}
-        alt={media.alt}
-        loading="eager"
-        decoding="async"
-        draggable={false}
-        data-loaded={status === 'loaded' ? 'true' : 'false'}
-        onLoad={() => settle(thumbnailUrl, 'loaded')}
-        onError={() => settle(thumbnailUrl, 'failed')}
-      />
+      {unavailable && (
+        // Unavailable-media policy stays with the shared component.
+        <PrivateMediaImage src={thumbnailUrl} alt={media.alt} data-loaded="false" />
+      )}
+      {src && (
+        <img
+          key={src}
+          ref={imageRef}
+          src={src}
+          alt={media.alt}
+          loading="eager"
+          decoding="async"
+          draggable={false}
+          data-loaded={status === 'loaded' ? 'true' : 'false'}
+          onLoad={() => settle(src, 'loaded')}
+          onError={() => settle(src, 'failed')}
+        />
+      )}
       {media.kind === 'video' && (
         <span className="sc-notify__thumb-play" aria-hidden="true"><Play /></span>
       )}
