@@ -29,7 +29,8 @@ export interface NotificationPreferences {
   badge_games_enabled: boolean
   notification_preview_mode: 'full' | 'sender_only' | 'private'
   notification_media_enabled: boolean
-  notification_quick_actions_enabled: boolean
+  // A community on the previous schema cannot save this choice.
+  notification_quick_actions_enabled?: boolean
   notification_foreground_sounds_enabled: boolean
   general_chat_muted: boolean
   quiet_hours_start: string | null
@@ -405,7 +406,7 @@ export const fetchNotificationPreferences = async (userId: string) => {
   }
 
   if (data) {
-    return { notification_quick_actions_enabled: false, ...data } as NotificationPreferences
+    return data as NotificationPreferences
   }
 
   return upsertNotificationPreferences(userId, {})
@@ -436,7 +437,7 @@ export const upsertNotificationPreferences = async (
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(NOTIFICATION_PREFERENCES_CHANGED_EVENT, { detail: { userId } }))
   }
-  return { notification_quick_actions_enabled: false, ...data } as NotificationPreferences
+  return data as NotificationPreferences
 }
 
 export const fetchConversationNotificationMute = async (

@@ -46,11 +46,11 @@ beforeEach(() => {
   })
 })
 
-test('upserts only the changed preference and defaults quick actions off on older community schemas', async () => {
+test('upserts only the changed preference and preserves the missing capability on older schemas', async () => {
   const row = await upsertNotificationPreferences('user-1', { group_enabled: true })
 
   expect(getDefaultNotificationPreferences('user-1').notification_quick_actions_enabled).toBe(false)
-  expect(row.notification_quick_actions_enabled).toBe(false)
+  expect(row).not.toHaveProperty('notification_quick_actions_enabled')
   expect(mockSelect).toHaveBeenCalledWith('*')
 
   expect(mockFrom).toHaveBeenCalledWith('notification_preferences')
