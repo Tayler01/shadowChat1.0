@@ -344,6 +344,7 @@ self.addEventListener('push', (event) => {
           envelopeV2,
         }
       : data
+    const silent = rawData.pushSilent === true || envelopeV2?.soundId === 'silent'
     const options = {
       body: envelopeV2 ? envelopeV2.body : hiddenBody ? 'Open ShadoChat to view it.' : payload.body || '',
       icon: (envelopeV2 ? envelopeV2.icon : !hiddenBody && payload.icon) || '/icons/app-icon-192.png',
@@ -354,7 +355,9 @@ self.addEventListener('push', (event) => {
         ? Date.parse(envelopeV2.createdAt)
         : undefined,
       renotify: envelopeV2?.priority === 'urgent',
-      silent: envelopeV2?.soundId === 'silent',
+      silent,
+      // The Notification API rejects any vibration pattern on a silent alert.
+      ...(!silent && rawData.vibrationEnabled === false ? { vibrate: [] } : {}),
       actions: (envelopeV2 ? envelopeV2.actions.includes('mark_read') :
         data.previewMode !== 'private' && data.eventId && Array.isArray(data.richActions) && data.richActions.includes('mark_read'))
         ? [{ action: 'mark_read', title: 'Mark read' }]

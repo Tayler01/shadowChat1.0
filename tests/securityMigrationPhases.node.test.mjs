@@ -270,6 +270,7 @@ test('foundation and activation preserve the complete pre-split SQL catalog', as
     '20261125144700_credential_scoped_notification_read.sql': '814bf749b7f97150f85d4c85d8f8ad367607ea6626b0f1d131947d229082f70a',
     '20261125150100_confirm_foreground_notification_presentation.sql': '34dd1873f933836abe0e3dc4117ae9bfdca835adf519e532d4fa3e4131d2b17e',
     '20261125161000_atomic_ios_notification_presentation.sql': '4915dd6b2d11460474a82c8bf62e7b89d11c4d215e6a2f793966b9e7b2a1f5f4',
+    '20261125203000_notification_push_audio_preferences.sql': '6e409c184caeca90d2b0faceb05caabdbef06c0bc585536169ee7c7c804ec48a',
   }
   for (const [name, digest] of Object.entries(reviewedNovemberMigrations)) {
     assert.equal(canonicalSha(await readSql(name)), digest, `Reviewed SQL changed: ${name}`)

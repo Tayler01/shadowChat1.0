@@ -426,7 +426,7 @@ export const toExpoMessage = (
   entityId: string,
   badge: number | undefined,
   recipientUserId?: string,
-  presentation?: { enabled: boolean; quickActions: boolean; canReply: boolean },
+  presentation?: { enabled: boolean; quickActions: boolean; canReply: boolean; vibrationEnabled?: boolean },
 ) => {
   const communityScope = buildNotificationCommunityScope(
     installation, recipientUserId, Deno.env.get('SUPABASE_URL') || '',
@@ -483,6 +483,7 @@ export const toExpoMessage = (
       to: token.token,
       data: {
         envelopeV2: deliveryEnvelope,
+        vibrationEnabled: presentation?.vibrationEnabled !== false,
         ...(badge !== undefined ? { badgeCount: badge } : {}),
         ...scopeFields,
       },
@@ -500,7 +501,7 @@ export const toExpoMessage = (
       envelopeV2: deliveryEnvelope,
       ...scopeFields,
     },
-    sound,
+    ...(sound ? { sound } : {}),
     ...(badge !== undefined ? { badge } : {}),
     priority: envelope.priority === 'high' || envelope.priority === 'urgent'
       ? 'high'
@@ -857,7 +858,7 @@ const processClaim = async (
     previewMode,
     actor: actor && !shouldIncludeNotificationMedia(preferences) ? { ...actor, avatarUrl: null } : actor,
     media: shouldIncludeNotificationMedia(preferences) ? media : null,
-    soundId: resolveNotificationSoundPreference(
+    soundId: preferences.notification_push_sounds_enabled === false ? 'silent' : resolveNotificationSoundPreference(
       eventSoundPreference.data?.sound_id,
       categorySoundPreference.data?.sound_id,
     ),
@@ -1001,6 +1002,7 @@ const processClaim = async (
       claim.user_id,
       {
         enabled: richPresentationEnabled,
+        vibrationEnabled: preferences.notification_push_vibration_enabled !== false,
         quickActions: preferences.notification_quick_actions_enabled === true,
         canReply: Boolean(event.actor_id && event.actor_id !== claim.user_id &&
           ((event.type === 'dm_message' && event.dm_message_id && event.conversation_id) ||
