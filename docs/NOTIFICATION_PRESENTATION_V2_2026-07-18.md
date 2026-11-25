@@ -40,6 +40,12 @@ community for signed-device verification. Only installations registered with
 `rich_notification_version = 1` receive the rich payload. Turning the switch
 off restores generic transport on subsequent scoped pushes.
 
+For ShadowPin attachment testing, the delivery worker also needs its existing
+`PRIVATE_NOTIFICATION_MEDIA_ENABLED` setting. It authorizes the recipient
+against the Pin and signs an expiring thumbnail from that community. The phone
+uses the local attachment when expanded. DM and group attachment notifications
+can show their sender and a media description.
+
 Use the [phone acceptance procedure](qa/real-device-mobile-validation.md) before
 enabling rich delivery more broadly. A generated Xcode project, local browser
 checks and Expo acceptance receipts do not establish physical display.
