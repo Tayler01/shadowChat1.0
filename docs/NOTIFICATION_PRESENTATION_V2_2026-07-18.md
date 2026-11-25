@@ -26,9 +26,23 @@ Pending delivery can recover for a background device even if a sibling device
 displays the event. The streamlined WebView presents foreground alerts. Status
 feedback uses its own toast, with spacing determined from the actual banner.
 
+On a participating iPhone, the delivery worker and the foreground app compete
+for one presentation per notification and installation. The worker reserves
+its turn before submitting to Expo. The app requests its turn when a banner
+is ready to appear. A system notification already delivered to the phone
+remains the only alert when the user returns. iOS can explicitly hand a push
+back to the foreground app when it suppressed its own presentation. These
+decisions apply separately to each installation, including two iPhones signed
+in to the same account.
+
+Unread history remains available if the winning process stops between its
+reservation and display. An ambiguous provider response also retains the
+system reservation. This prevents a second alert when the first might already
+have appeared. An explicit retryable rejection allows the worker to try again.
+
 ### Rollout and device evidence
 
-Apply the five November 25 notification migrations to the intended community
+Apply the six November 25 notification migrations to the intended community
 in version order, then deploy `send-push` and `deliver-notifications-v2` and
 the matched hosted UI. The new binary must carry the host, service and content
 extensions with the shared App Group entitlement. Retain the separate archived

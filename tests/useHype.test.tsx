@@ -218,6 +218,40 @@ test('retries server receipts without replaying locally seen pending Hype events
   expect(result.current.activeCelebration).toBeNull()
 })
 
+test('a managed iPhone plays live Hype in chat and leaves off-chat and catch-up alerts to the notification coordinator', async () => {
+  jest.useFakeTimers()
+  window.__SHADOWCHAT_NATIVE_FOREGROUND_ARBITRATION__ = true
+  window.__SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__ = { active: true, generation: 1, activeSince: Date.now() - 1_000 }
+  const previousUrl = window.location.href
+  const backlog = makeEvent('hype-push-on-lockscreen')
+  mockedFetchPendingHypeEvents.mockResolvedValue([backlog])
+  const { result, unmount } = renderHook(() => useHype(), { wrapper })
+  try {
+    await flushAsync()
+    await advance(2_000)
+    expect(result.current.activeCelebration).toBeNull()
+    expect(mockedMarkHypeEventsPlayed).toHaveBeenCalledWith([backlog.id])
+    window.history.replaceState({}, '', '/?view=dms')
+    await deliver(makeMessageEvent('hype-other-conversation', 'message-1'))
+    expect(result.current.edgeNotice).toBeNull()
+    expect(mockSound.playHypeStrike).not.toHaveBeenCalled()
+    window.history.replaceState({}, '', '/?view=chat')
+    await deliver(makeEvent('delayed-hype', { created_at: new Date(Date.now() - 10_000).toISOString() }))
+    expect(result.current.activeCelebration).toBeNull()
+    await deliver(makeEvent('hype-in-open-chat'))
+    expect(result.current.activeCelebration?.mode).toBe('live')
+    expect(mockSound.playHypeWave).toHaveBeenCalledTimes(1)
+    window.__SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__ = { active: false, generation: 2, activeSince: 0 }
+    act(() => window.dispatchEvent(new Event('shadowchat:native-notification-lifecycle')))
+    expect(result.current.activeCelebration).toBeNull()
+  } finally {
+    unmount()
+    delete window.__SHADOWCHAT_NATIVE_FOREGROUND_ARBITRATION__
+    delete window.__SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__
+    window.history.replaceState({}, '', previousUrl)
+  }
+})
+
 test('shows pending Hype as one quiet summary with no stage and no cue', async () => {
   jest.useFakeTimers()
   const events = [makeEvent('hype-event-2'), makeMessageEvent('hype-event-3', 'message-1')]

@@ -2,7 +2,10 @@
 
 The audit reproduced stale foreground claims, conflicting feedback toasts and
 generic native pushes despite full preview settings. Candidate code addresses
-these paths. The signed-phone checks and rich delivery activation remain open.
+these paths. A follow-up reproduced the same event appearing in-app after a
+system push during a foreground transition. In a two-session PostgreSQL test,
+the revised device-specific claim allowed a single winner in all 12 races.
+The signed-phone checks and rich delivery activation remain open.
 See the [notification presentation contract](NOTIFICATION_PRESENTATION_V2_2026-07-18.md)
 and [physical phone checklist](qa/real-device-mobile-validation.md).
 

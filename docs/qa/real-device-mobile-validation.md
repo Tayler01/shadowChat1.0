@@ -23,6 +23,20 @@ enabled in iOS Settings. Use ordinary test text and a disposable image.
    a foreground-to-lock transition, two installations for the same test account,
    and the app badge after reopening. With VoiceOver and large text enabled, check
    expanded content, navigation order, labels and tap targets.
+6. Give each test DM a different short identifier. With the receiving iPhone
+   unlocked on another conversation, send one DM and count the visible alerts
+   and sounds. Expect one in-app banner and no second copy in Notification
+   Center. While reading the receiving conversation, expect the message in place.
+7. Lock the receiver and send another DM. Check that the system shows one
+   notification. Open ShadoChat via its icon, then repeat with a fresh DM and open
+   it by tapping the notification. Neither route should replay a banner or sound.
+   Repeat with the app previously terminated and with a slow network.
+8. Send a short burst while locking and unlocking the phone. Record the message
+   identifiers seen in each surface. Each identifier may contribute to one
+   alert on that phone. A grouped alert can include several identifiers. Repeat
+   with two iPhones signed in as the same test recipient, one open and one
+   locked. The open phone can show one in-app alert while the locked phone
+   independently receives its system notification.
 
 Record the build number, iOS version and which states actually displayed.
 Remove the test content and its derived media when finished.

@@ -22,6 +22,7 @@ import {
   type HypeStatus,
 } from '../lib/supabase'
 import { triggerHypePushNotification } from '../lib/push'
+import { getNativeForegroundLifecycle, isNativeForegroundPresentationManaged } from '../lib/nativeAppBridge'
 import { PERSONAL_BLOCKS_CHANGED_EVENT } from '../lib/personalBlocking'
 import { createRealtimeChannelName } from '../lib/realtimeChannelName'
 import {
@@ -460,6 +461,9 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
   // Quiet catch-up: one summary card, never a stage and never a cue. Callers
   // only pass events the caller has just been authorized to read.
   const showQuietCard = useCallback((events: HypeEvent[]) => {
+    // On these iPhones the notification coordinator already decides whether
+    // the user sees an in-app alert or a push, including on cold open.
+    if (isNativeForegroundPresentationManaged()) return
     const freshEvents = events.filter(event => !isExpired(event) && !isLocallyBlocked(event))
     if (!freshEvents.length) return
 
@@ -742,6 +746,13 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
 
   const presentLive = useCallback((event: HypeEvent, origin: HypeEventOrigin) => {
     if (isExpired(event) || isLocallyBlocked(event)) return
+    if (origin === 'remote' && isNativeForegroundPresentationManaged()) {
+      const lifecycle = getNativeForegroundLifecycle()
+      const view = new URLSearchParams(window.location.search).get('view') ?? 'chat'
+      // An active chat plays the actual Wave or Strike. Elsewhere, only the
+      // notification coordinator may alert the recipient about this event.
+      if (!lifecycle?.active || view !== 'chat' || Date.parse(event.created_at) < lifecycle.activeSince) return
+    }
     if (event.event_type === 'message') {
       presentStrike(event, origin)
     } else {
@@ -1097,7 +1108,8 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
     if (!userId || typeof document === 'undefined') return
 
     const handleVisibility = () => {
-      if (document.visibilityState === 'hidden') {
+      if (document.visibilityState === 'hidden' ||
+        (isNativeForegroundPresentationManaged() && !getNativeForegroundLifecycle()?.active)) {
         stopLiveEffects()
         return
       }
@@ -1108,9 +1120,11 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
     const handleOnline = () => requestReconcile('reconnect')
 
     document.addEventListener('visibilitychange', handleVisibility)
+    window.addEventListener('shadowchat:native-notification-lifecycle', handleVisibility)
     window.addEventListener('online', handleOnline)
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility)
+      window.removeEventListener('shadowchat:native-notification-lifecycle', handleVisibility)
       window.removeEventListener('online', handleOnline)
     }
   }, [flushQuietQueue, refreshStatus, requestReconcile, stopLiveEffects, userId])
