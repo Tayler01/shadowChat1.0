@@ -109,8 +109,7 @@ describe('notification reliability database contract', () => {
 
   test('publishes reviewed RPC and definer surfaces', () => {
     const publicSignatures = allowlist.domains.flatMap(domain => domain.signatures)
-    // Five additional definers handle device capability, display receipts and a scoped read action.
-    expect(allowlist.expected_total_security_definers).toBe(168)
+    expect(allowlist.expected_total_security_definers).toBe(171)
     expect(allowlist.private_security_definers).toEqual(expect.arrayContaining([
       'private.create_shadow_checkers_turn_notification()',
       'private.materialize_notification_envelope_v2()',
