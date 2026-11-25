@@ -50,7 +50,10 @@ test('real provider consumes iOS Notifee PRESS after auth restoration and routes
   const dom=new JSDOM('<div id="root"></div>'); const prior={window:global.window,document:global.document,act:global.IS_REACT_ACT_ENVIRONMENT};
   global.window=dom.window;global.document=dom.window.document;global.IS_REACT_ACT_ENVIRONMENT=true;
   const root=createRoot(document.getElementById('root'));
-  let foreground, authCallback, sdkResponse; const routes=[];
+  let foreground, authCallback, sdkResponse, notifier; const routes=[];
+  const active={active:true,generation:3,activeSince:Date.now()};
+  let observation='unknown', owner='push_owned', pauseObservation; const grants=[];
+  const foregroundLogic=load('src/lib/notifications/foregroundArbitration.ts',{'expo':{requireOptionalNativeModule:()=>null},'react-native':{Platform:{OS:'ios'}},'../appRuntime':{appRuntime}});
   const session={user:{id:uid}};
   const noop=async()=>{}; const removable=()=>({remove(){}});
   const notifee={onForegroundEvent:fn=>{foreground=fn;return()=>{}},getInitialNotification:async()=>null,getDisplayedNotifications:async()=>[],setBadgeCount:noop,cancelNotification:noop,cancelAllNotifications:noop};
@@ -62,6 +65,11 @@ test('real provider consumes iOS Notifee PRESS after auth restoration and routes
     }},
   };
   const registration={getNativeNotificationInstallationCredential:async()=>identity,getNativeNotificationDeviceOptOut:async()=>false,reconcileNativeNotificationInstallation:async()=>false,updateNativeNotificationForegroundLease:noop};
+  registration.authorizeForegroundPresentation=(user,eventId,_requestId,current)=>foregroundLogic.arbitrateForegroundEvent(user,{
+    current,device:async()=>({identity,pending:false,enabled:true}), enable:async()=>true,
+    observe:async()=>{if(pauseObservation)await pauseObservation;return observation;},
+    claim:async(_identity,suppressed)=>{grants.push([eventId,suppressed]);if(owner==='push_owned' && suppressed){owner='already_claimed';return 'granted';}return owner;}
+  });
   const presenter=load('src/lib/notifications/androidPresenter.ts',{'./richPolicy':{},'@notifee/react-native':{__esModule:true,default:notifee},'./config':{},'./transportData':transport,'../appRuntime':{appRuntime},'../../community/communityBindings':{currentTransportScope:()=>scope,readTransportScope:bindings.readTransportScope},'@/types/notification-envelope-v2':parser});
   const provider=load('src/hooks/useNativeNotifications.tsx',{
     react:React,'react/jsx-runtime':require('react/jsx-runtime'),'@notifee/react-native':{__esModule:true,default:notifee,EventType:{PRESS:1,ACTION_PRESS:2}},
@@ -71,16 +79,37 @@ test('real provider consumes iOS Notifee PRESS after auth restoration and routes
     '@/community/communityBindings':{isCurrentCommunity:()=>true,runCommunityOperation:(_c,fn)=>fn(),scopeMatchesInstallation:bindings.scopeMatchesInstallation,rememberedInstallation:()=>identity},
     '@/lib/notifications/config':{configureNativeNotifications:noop},'@/lib/notifications/registration':{bindCommunityRegistration:()=>registration,isNativeNotificationCredentialRejectedError:()=>false},
     '@/lib/notifications/androidPresenter':presenter,'@/lib/nativeAppBridge':{publishNativeNotificationRoute:url=>routes.push(url)},'@/lib/notifications/routes':load('src/lib/notifications/routes.ts',{'../appRuntime':{appRuntime}}),
-    '@/lib/notifications/androidResponses':{},'@/lib/notifications/richPolicy':{readRichBinding:()=>null},'@/lib/notifications/replyDraft':{}, './useRichNotificationPolicy':{useRichNotificationPolicy:()=>({clear:noopClear,change:noopClear})},'@/lib/notifications/actionLedger':load('src/lib/notifications/actionLedger.ts'),'@/lib/notifications/transportData':transport,'@/types/notification-envelope-v2':parser,'@/lib/notifications/registrationPipeline':{},'@/lib/notifications/badgeSynchronizer':load('src/lib/notifications/badgeSynchronizer.ts'),
+    '@/lib/notifications/foregroundArbitration':{currentForegroundLifecycle:()=>active},'@/lib/notifications/androidResponses':{},'@/lib/notifications/richPolicy':{readRichBinding:()=>null},'@/lib/notifications/replyDraft':{}, './useRichNotificationPolicy':{useRichNotificationPolicy:()=>({clear:noopClear,change:noopClear})},'@/lib/notifications/actionLedger':load('src/lib/notifications/actionLedger.ts'),'@/lib/notifications/transportData':transport,'@/types/notification-envelope-v2':parser,'@/lib/notifications/registrationPipeline':{},'@/lib/notifications/badgeSynchronizer':load('src/lib/notifications/badgeSynchronizer.ts'),
     '@/lib/notifications/badgeLifecycle':load('src/lib/notifications/badgeLifecycle.ts'), '@/lib/notifications/badgeDiagnostics':load('src/lib/notifications/badgeDiagnostics.ts'),
   });
   try{
-    await React.act(async()=>{root.render(React.createElement(provider.NativeNotificationsProvider,null));});
+    function Probe(){notifier=provider.useNativeNotifications();return null;}
+    await React.act(async()=>{root.render(React.createElement(provider.NativeNotificationsProvider,null,React.createElement(Probe)));});
+    const candidate={requestId:'33333333-3333-4333-8333-333333333333',userId:uid,eventId:'22222222-2222-4222-8222-222222222222',generation:3};
+    assert.equal(await notifier.authorizeForeground(candidate),'wait','foreground WebView must wait for native account verification');
     const press={type:1,detail:{notification:{id:'apns-test',data:{body:data}},pressAction:{id:'default'}}};
     await React.act(async()=>{foreground(press);await Promise.resolve()});
     assert.equal(routes.length,0,'must wait for authenticated caller');
     await React.act(async()=>{authCallback('SIGNED_IN',session);});
     assert.deepEqual(routes,[route]);
+    observation='system';
+    assert.equal(await notifier.authorizeForeground(candidate),'system','system push already delivered/tapped before JS');
+    assert.equal(grants.length,0,'tray or tap receipt rejects before server prepaint');
+    observation='unknown';
+    assert.equal(await notifier.authorizeForeground(candidate),'wait','push was dispatched but might still arrive');
+    assert.deepEqual(grants.pop(),[candidate.eventId,false],'absence from tray grants no transfer');
+    observation='suppressed';
+    assert.equal(await notifier.authorizeForeground(candidate),'granted','actual native [] transfers exactly one display to the WebView');
+    assert.deepEqual(grants.pop(),[candidate.eventId,true]);
+    assert.equal(await notifier.authorizeForeground(candidate),'system','reopens cannot repaint a consumed event');
+    let release;
+    pauseObservation=new Promise(resolve=>{release=resolve});
+    const pending=notifier.authorizeForeground(candidate);
+    active.active=false; active.generation++; release();
+    assert.equal(await pending,'wait','inactivation during native query cancels grant');
+    active.active=true;active.generation++;
+    assert.equal(await notifier.authorizeForeground(candidate),'wait','a stale JS generation cannot issue a claim');
+
     await React.act(async()=>{foreground(press);}); assert.equal(routes.length,1,'duplicate PRESS is consumed once');
     await React.act(async()=>{foreground({...press,detail:{...press.detail,notification:{id:'foreign',data:{body:{...data,communityScope:{...scope,projectRef:'foreign'}}}}}});});
     assert.equal(routes.length,1);

@@ -25,6 +25,7 @@ import {
 } from 'react-native-webview';
 
 import { notificationCapabilityScript, supportsRichNotifications } from '@/lib/notifications/richPolicy';
+import { currentForegroundLifecycle, foregroundBootstrapScript, listenForForegroundLifecycleChange, managesForegroundPresentation, type ForegroundLifecycle, type PresentationDecision } from '@/lib/notifications/foregroundArbitration';
 import { useNativeNotifications } from '@/hooks/useNativeNotifications';
 import { useNativeClipboardBridge } from '@/hooks/useNativeClipboardBridge';
 import {
@@ -184,6 +185,27 @@ export default function ShadowChatAppScreen() {
     });
   }, [context, webReady]);
 
+  useEffect(() => {
+    if (!webReady || !managesForegroundPresentation()) return;
+    const publish = (state: ForegroundLifecycle) => {
+      if (!isCurrentCommunity(context)) return;
+      webViewRef.current?.injectJavaScript(`
+        if (window === window.top && window.location.origin === ${JSON.stringify(APP_ORIGIN)}) {
+          const state = ${JSON.stringify(state)};
+          const old = window.__SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__;
+          window.__SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__ = state;
+          if (!old || old.generation !== state.generation || old.active !== state.active) {
+            window.dispatchEvent(new CustomEvent('shadowchat:native-notification-lifecycle',{detail:state}));
+          }
+          if (state.active) window.dispatchEvent(new Event('shadowchat:native-notification-received'));
+        } true;`);
+    };
+    const stop = listenForForegroundLifecycleChange(publish);
+    const state = currentForegroundLifecycle();
+    if (state) publish(state);
+    return stop;
+  }, [APP_ORIGIN, context, webReady]);
+
   const navigateInsideApp = useCallback((url: string) => {
     if (!isAllowedAppUrl(url)) return;
     if (appRuntime.streamlined) {
@@ -289,6 +311,21 @@ export default function ShadowChatAppScreen() {
 
   const processNativeMessage = useCallback((message: NativeWebMessage) => {
     if(!isCurrentCommunity(context))return;
+    if (message.type === 'notifications_foreground_authorize') {
+      if (!managesForegroundPresentation()) return;
+      const respond = (decision: PresentationDecision) => {
+        if (!isCurrentCommunity(context)) return;
+        const { requestId, userId, eventId, generation } = message;
+        const detail = { version: 1, requestId, userId, eventId, generation, decision };
+        webViewRef.current?.injectJavaScript(`
+          if(window===window.top && window.location.origin===${JSON.stringify(APP_ORIGIN)}) {
+            window.dispatchEvent(new CustomEvent('shadowchat:native-foreground-decision',{detail:${JSON.stringify(detail)}}));
+          } true;`);
+      };
+      if (!nativeUserId || nativeUserId !== message.userId) respond('wait');
+      else void nativeNotifications.authorizeForeground(message).then(respond, () => respond('wait'));
+      return;
+    }
     if (message.type === 'notifications_enrollment_prepare') {
       void prepareEnrollmentChallenge(message.requestId).catch(caught => {
         const messageText = caught instanceof Error
@@ -491,6 +528,7 @@ export default function ShadowChatAppScreen() {
       }
     });
   }, [
+    APP_ORIGIN,
     context,
     nativeUserId,
     nativeNotifications,
@@ -564,7 +602,7 @@ export default function ShadowChatAppScreen() {
         hideKeyboardAccessoryView
         contentInsetAdjustmentBehavior="never"
         decelerationRate="normal"
-        injectedJavaScriptBeforeContentLoaded={`${notificationCapabilityScript(APP_ORIGIN, appRuntime.streamlined && supportsRichNotifications())}window.__SHADOWCHAT_NATIVE_CLIPBOARD__ = ${JSON.stringify(clipboardBridge.available)};${NATIVE_BOOTSTRAP_SCRIPT}${NATIVE_MAIN_DOCUMENT_LINK_SCRIPT}${appRuntime.streamlined ? NATIVE_LOADING_PRESENTATION_SCRIPT + STREAMLINED_LAUNCH_SCRIPT : ''}`}
+        injectedJavaScriptBeforeContentLoaded={`${foregroundBootstrapScript(APP_ORIGIN)}${notificationCapabilityScript(APP_ORIGIN, appRuntime.streamlined && supportsRichNotifications())}window.__SHADOWCHAT_NATIVE_CLIPBOARD__ = ${JSON.stringify(clipboardBridge.available)};${NATIVE_BOOTSTRAP_SCRIPT}${NATIVE_MAIN_DOCUMENT_LINK_SCRIPT}${appRuntime.streamlined ? NATIVE_LOADING_PRESENTATION_SCRIPT + STREAMLINED_LAUNCH_SCRIPT : ''}`}
         javaScriptCanOpenWindowsAutomatically={false}
         javaScriptEnabled
         mediaPlaybackRequiresUserAction={false}

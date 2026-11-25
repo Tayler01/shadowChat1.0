@@ -6,6 +6,7 @@ import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
+import { arbitrateForegroundEvent, managesForegroundPresentation, notificationDisposition, type Installation } from './foregroundArbitration';
 import { supportsRichNotifications, replaceRichBinding } from './richPolicy';
 import { registerNativeNotificationBackgroundTask } from './background';
 import { NOTIFICATION_CHANNEL_SCHEMA_VERSION } from './config';
@@ -19,7 +20,7 @@ import {
   requireCommunity,
   isCurrentCommunity,
   runCommunityOperation,
-  rememberInstallation,
+  rememberInstallation, rememberedInstallation,
 } from '../../community/communityBindings';
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const INSTALLATION_CREDENTIAL_PATTERN = /^[0-9a-f]{64}$/i;
@@ -657,6 +658,77 @@ export function createScopedRegistration(
     return true;
   };
 
+  let arbitrationProof: string | null = null;
+  let arbitrationEnable: { proof: string; request: Promise<boolean> } | null = null;
+  const enableArbitration = (installation: Installation): Promise<boolean> => {
+    const proof = installation.installationKey + ':' + installation.credential;
+    if (arbitrationProof === proof) return Promise.resolve(true);
+    if (arbitrationEnable?.proof === proof) return arbitrationEnable.request;
+    const request = invokeInstallationCredentialRpc<boolean>(
+      'enable_notification_presentation_arbitration_v1',
+      {
+        target_installation_key: installation.installationKey,
+        target_credential: installation.credential,
+        target_user_id: installation.userId,
+      }
+    )
+      .then((enabled) => {
+        if (enabled === true) arbitrationProof = proof;
+        return enabled === true;
+      })
+      .finally(() => {
+        if (arbitrationEnable?.proof === proof) arbitrationEnable = null;
+      });
+    arbitrationEnable = { proof, request };
+    return request;
+  };
+  const authorizeForegroundPresentation = async (
+    userId: string,
+    eventId: string,
+    requestId: string,
+    current: () => boolean
+  ) => {
+    if (!usesScopedJournal || !managesForegroundPresentation()) return 'unmanaged' as const;
+    let captured: Installation | null = null;
+    return arbitrateForegroundEvent(userId, {
+      current: () =>
+        current() &&
+        isCurrentCommunity(context) &&
+        (!captured || rememberedInstallation(context.community)?.credential === captured.credential),
+      device: async () => {
+        const [identity, pending, optedOut, permission] = await Promise.all([
+          getNativeNotificationInstallationCredential(),
+          readPendingEnrollment(),
+          getNativeNotificationDeviceOptOut(),
+          Notifications.getPermissionsAsync(),
+        ]);
+        captured = identity;
+        const iosStatus = permission.ios?.status;
+        const authorized =
+          permission.status === 'granted' ||
+          iosStatus === Notifications.IosAuthorizationStatus.PROVISIONAL ||
+          iosStatus === Notifications.IosAuthorizationStatus.EPHEMERAL;
+        return { identity, pending: !!pending, enabled: !!identity && !optedOut && authorized };
+      },
+      enable: enableArbitration,
+      observe: (identity) =>
+        notificationDisposition(
+          context.community.projectRef,
+          userId,
+          identity.installationKey,
+          eventId
+        ),
+      claim: (identity, suppressed) =>
+        invokeInstallationCredentialRpc<string>('claim_notification_foreground_by_credential_v1', {
+          target_installation_key: identity.installationKey,
+          target_credential: identity.credential,
+          target_event_id: eventId,
+          target_foreground_suppressed: suppressed,
+          target_request_id: requestId,
+        }),
+    });
+  };
+
   let confirmedCapability: string | null = null;
   const confirmRichCapability = async (userId: string) => {
     const identity = await getNativeNotificationInstallationCredential();
@@ -702,7 +774,7 @@ export function createScopedRegistration(
     );
   };
   return {
-    confirmRichCapability,
+    authorizeForegroundPresentation, confirmRichCapability,
     confirmForegroundDisplay,
     getNativeNotificationInstallationKey,
     adoptLegacyMemberInstallationKey,

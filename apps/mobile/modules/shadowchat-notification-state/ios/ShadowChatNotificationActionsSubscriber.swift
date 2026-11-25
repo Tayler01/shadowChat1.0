@@ -10,13 +10,50 @@ public final class ShadowChatNotificationActionsSubscriber: ExpoAppDelegateSubsc
   private let queue = DispatchQueue(label: "com.shadowchat.notifications.mark-read")
   private let key = "shadochat.pending-notification-marks.v1"
   private var inFlight = false
+  private var lifecycleObservers: [NSObjectProtocol] = []
   public func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-    NotificationCenterManager.shared.addDelegate(self)
+    let manager = NotificationCenterManager.shared
+    if Bundle.main.object(forInfoDictionaryKey: "ShadoChatNotificationProjects") != nil,
+       FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: ScopedNotificationPresentation.group) != nil {
+      // The streamlined iOS edition receives APNs through Expo; Notifee only
+      // creates local notifications on Android. If Notifee initialized first,
+      // Expo otherwise refuses to install its APNs delegate. If it installs
+      // afterwards, Notifee forwards non-Notifee notifications to this manager.
+      UNUserNotificationCenter.current().delegate = manager
+    }
+    manager.addDelegate(self)
+    // UIKit posts these application-wide notifications for scene-backed apps too.
+    for (name, active) in [(UIApplication.didBecomeActiveNotification, true), (UIApplication.willResignActiveNotification, false), (UIApplication.didEnterBackgroundNotification, false)] {
+      lifecycleObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+        ForegroundPresentationEvidence.shared.update(active: active)
+      })
+    }
+    ForegroundPresentationEvidence.shared.update(active: application.applicationState == .active)
     return true
   }
-  public func applicationDidBecomeActive(_ application: UIApplication) { queue.async { self.flush() } }
+  public func applicationDidBecomeActive(_ application: UIApplication) {
+    ForegroundPresentationEvidence.shared.update(active: true)
+    queue.async { self.flush() }
+  }
+  public func applicationWillResignActive(_ application: UIApplication) {
+    ForegroundPresentationEvidence.shared.update(active: false)
+  }
+  public func applicationDidEnterBackground(_ application: UIApplication) {
+    ForegroundPresentationEvidence.shared.update(active: false)
+  }
+
+  public func willPresent(_ notification: UNNotification, completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) -> Bool {
+    guard Bundle.main.object(forInfoDictionaryKey: "ShadoChatNotificationProjects") != nil,
+      FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: ScopedNotificationPresentation.group) != nil,
+      ForegroundPresentationEvidence.shared.isScoped(notification) else { return false }
+    // This native delegate owns the completion even before the JS handler/WebView exists.
+    completionHandler([])
+    ForegroundPresentationEvidence.shared.record(notification, state: "suppressed")
+    return true
+  }
 
   public func didReceive(_ response: UNNotificationResponse, completionHandler: @escaping () -> Void) -> Bool {
+    ForegroundPresentationEvidence.shared.record(response.notification, state: "system")
     guard response.actionIdentifier == "mark_read",
       let (binding, data, envelope) = ScopedNotificationPresentation.validated(response.notification.request.content.userInfo),
       binding.quickActionsEnabled, ScopedNotificationPresentation.effectiveMode(binding.previewMode,envelope["privacy"]) != "private",

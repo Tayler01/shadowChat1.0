@@ -6,6 +6,7 @@ export type NativeWebSession = {
 };
 
 export type NativeWebMessage =
+  | { version:1; type:'notifications_foreground_authorize'; userId:string; eventId:string; requestId:string; generation:number }
   | { version: 1; type: 'community_choose' }
   | { version: 1; type: 'notifications_badge_refresh' }
   | {
@@ -98,6 +99,12 @@ export const parseNativeWebMessage = (raw: string): NativeWebMessage | null => {
     return null;
   }
 
+  if(value.type==='notifications_foreground_authorize') {
+    const {userId,eventId,generation}=value;
+    const requestId=parseRequestId(value.requestId);
+    if(!requestId || !UUID_PATTERN.test(requestId) || typeof userId!=='string' || !UUID_PATTERN.test(userId) || typeof eventId!=='string' || !UUID_PATTERN.test(eventId) || typeof generation!=='number' || !Number.isSafeInteger(generation) || generation<0)return null;
+    return {version:1,type:value.type,requestId,userId,eventId,generation};
+  }
   if (
     value.type === 'bridge_ready' ||
     value.type === 'community_choose' ||

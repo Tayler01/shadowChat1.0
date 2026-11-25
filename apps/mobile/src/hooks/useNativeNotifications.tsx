@@ -32,6 +32,7 @@ import {
 } from '@/lib/notifications/richPolicy';
 import { readReplyDrafts, storeReplyDraft, forgetReplyDraft } from '@/lib/notifications/replyDraft';
 import { useRichNotificationPolicy } from './useRichNotificationPolicy';
+import { currentForegroundLifecycle, type ForegroundAuthRequest, type PresentationDecision } from '@/lib/notifications/foregroundArbitration';
 import { configureNativeNotifications } from '@/lib/notifications/config';
 import {
   bindCommunityRegistration,
@@ -57,6 +58,7 @@ import { diagnosedBadgeOperations, type BadgeDiagnostics } from '@/lib/notificat
 type NativeNotificationsContextValue = {
   updatePolicy: (hint: NotificationPolicy & { userId: string; pending: boolean }) => void;
   confirmDisplayed: (eventIds: string[], userId: string) => Promise<void>;
+  authorizeForeground: (request:ForegroundAuthRequest)=>Promise<PresentationDecision>;
   clearEvents: (eventIds: string[], userId: string) => Promise<void>;
   routeDiagnostics: RouteDiagnostics | null;
   enabled: boolean;
@@ -1032,6 +1034,12 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
       refreshBadge: syncBadgeCount,
       updatePolicy: richPolicy.change,
       confirmDisplayed: registration.confirmForegroundDisplay,
+      authorizeForeground: (request) =>
+        registration.authorizeForegroundPresentation(request.userId, request.eventId, request.requestId, () => {
+          const lifecycle = currentForegroundLifecycle();
+          return valid() && sessionRef.current?.user.id === request.userId &&
+            lifecycle?.active === true && lifecycle.generation === request.generation;
+        }),
       clearEvents: async (eventIds, userId) => {
         if (valid() && sessionRef.current?.user.id === userId)
           await dismissEnvelopeNotifications(eventIds);
@@ -1041,7 +1049,7 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
     [
       badgeDiagnostics,
       richPolicy.change,
-      registration.confirmForegroundDisplay,
+      registration,
       dismissEnvelopeNotifications,
       valid,
       routeDiagnostics,

@@ -261,3 +261,55 @@ test('a fresh iOS project embeds both extensions, dependencies, source membershi
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('the streamlined APNs host is the sole willPresent completion owner for both scoped wire versions', async () => {
+  const configured = [];
+  const configSource = fs.readFileSync(
+    path.join(mobile, 'src/lib/notifications/config.ts'),
+    'utf8'
+  );
+  assert.ok(configSource.includes('managesForegroundPresentation() ? null'));
+  for (const managed of [true, false]) {
+    const config = load('src/lib/notifications/config.ts', {
+      './foregroundArbitration': { managesForegroundPresentation: () => managed },
+      'expo-notifications': {
+        AndroidImportance: {},
+        setNotificationHandler: (handler) => configured.push(handler),
+        setNotificationCategoryAsync: async () => {},
+      },
+      'react-native': { Platform: { OS: 'ios' } },
+    });
+    await config.configureNativeNotifications();
+  }
+  assert.equal(configured[0], null, 'no JS completion on the new native delegate');
+  assert.equal(
+    (await configured[1].handleNotification()).shouldShowBanner,
+    false,
+    'older clients keep Expo suppression'
+  );
+  const delegate = fs.readFileSync(
+    path.join(
+      mobile,
+      'modules/shadowchat-notification-state/ios/ShadowChatNotificationActionsSubscriber.swift'
+    ),
+    'utf8'
+  );
+  assert.ok(delegate.includes('UNUserNotificationCenter.current().delegate = manager'));
+  assert.ok(
+    delegate.indexOf('completionHandler([])') <
+      delegate.indexOf('record(notification, state: "suppressed")')
+  );
+  const evidence = fs.readFileSync(
+    path.join(
+      mobile,
+      'modules/shadowchat-notification-state/ios/ForegroundPresentationEvidence.swift'
+    ),
+    'utf8'
+  );
+  assert.ok(evidence.includes('scope["version"]'));
+  assert.ok(evidence.includes('data["envelopeV2"]'));
+  assert.ok(
+    !evidence.includes('richNotificationVersion'),
+    'generic scoped alerts share the same arbitration without optional media'
+  );
+});
