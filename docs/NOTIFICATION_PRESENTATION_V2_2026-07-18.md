@@ -11,7 +11,7 @@ and expanded iPhone notification. This section describes the candidate source.
 | Full preview | Shows message text. Enabling photos allows a verified sender portrait and an eligible authorized ShadowPin thumbnail. Communication notifications use the system sender portrait for genuine incoming messages. |
 | Sender only | Shows the sender and a generic prompt. Sender photos and message content stay hidden. |
 | Private | Shows the app name and generic copy. |
-| Quick actions | Off initially. Eligible full-preview alerts can offer Mark Read or a text reply after unlock. A retry uses the existing message receipt. The app can recover a failed reply for the same signed-in account on the same installation. |
+| Quick actions | Off initially. Eligible Full and Sender only alerts can offer Mark Read. Eligible Full message previews can also offer a text reply after unlock. A retry uses the existing message receipt. The app can recover a failed reply for the same signed-in account on the same installation. |
 | Sound and grouping | Existing notification sounds and quiet hours apply. System alert settings and Focus control presentation. Group messages use the General Chat group and DMs use their conversation. |
 
 The native push uses generic outer text. The new notification service extension

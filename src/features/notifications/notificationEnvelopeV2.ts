@@ -586,7 +586,7 @@ export const buildNotificationEnvelopeV2 = (
           : null,
       }
     : null
-  const showMarkRead = previewMode === 'full' &&
+  const showMarkRead = previewMode !== 'private' &&
     policy.quickActionsEnabled === true &&
     markReadCategories.has(typePolicy.category)
 
