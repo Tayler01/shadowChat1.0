@@ -132,11 +132,11 @@ function subscribeActivation(listener: () => void) {
   return () => window.removeEventListener(lifecycleEvent, listener)
 }
 
-function visibleSessionStart() {
+function visibleSessionStart(accountSince = 0) {
   if (typeof document === 'undefined' || document.visibilityState !== 'visible') return null
   if (!isNativeForegroundPresentationManaged()) return Date.now()
   const state = getNativeForegroundLifecycle()
-  return state?.active ? state.activeSince : null
+  return state?.active ? Math.max(state.activeSince, accountSince) : null
 }
 
 function ForegroundTray({ group, desktop, onDisplayed, children }: {
@@ -178,6 +178,7 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
   const visibleGroup = useMemo(() => permittedForegroundGroup(front, activation), [front, activation])
   const handledEventIdsRef = useRef(new Set<string>())
   const sessionGenerationRef = useRef(0)
+  const accountWindow = useRef({ userId: user?.id ?? null, sawAccount: Boolean(user?.id), since: 0 })
   const activeUserIdRef = useRef<string | null>(user?.id ?? null)
   activeUserIdRef.current = user?.id ?? null
   const recoveryRequestRef = useRef<Promise<void> | null>(null)
@@ -495,6 +496,14 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
   }, [])
 
   useEffect(() => {
+    const nextUser = user?.id ?? null
+    if (accountWindow.current.userId !== nextUser) {
+      // Preserve genuine pre-mount events at startup, but never backfill a
+      // different account's activation interval across sign-out or a switch.
+      if (accountWindow.current.sawAccount) accountWindow.current.since = Date.now()
+      accountWindow.current.userId = nextUser
+      if (nextUser) accountWindow.current.sawAccount = true
+    }
     sessionGenerationRef.current += 1
     preferencesVersionRef.current += 1
     recoveryRequestRef.current = null
@@ -512,7 +521,7 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
     visibleSessionRef.current = new AbortController()
     setQueue([])
     setSelectedProfile(null)
-    visibleSinceRef.current = visibleSessionStart()
+    visibleSinceRef.current = visibleSessionStart(accountWindow.current.since)
     if (!user?.id) return
     void refreshPreferences(true).catch(() => undefined)
     void refreshBadgeState().catch(() => undefined)
@@ -618,7 +627,7 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
       hiddenLeaseCleared = false
       if (visibleSinceRef.current === null) {
         visibleSessionRef.current = new AbortController()
-        visibleSinceRef.current = visibleSessionStart()
+        visibleSinceRef.current = visibleSessionStart(accountWindow.current.since)
       }
       updateForeground(true)
       void refreshPreferences(true).catch(() => undefined)
@@ -656,7 +665,7 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
       if (event.persisted) {
         visibleSessionRef.current.abort()
         visibleSessionRef.current = new AbortController()
-        visibleSinceRef.current = visibleSessionStart()
+        visibleSinceRef.current = visibleSessionStart(accountWindow.current.since)
         dismissAll()
       }
       beginVisibleSession()
