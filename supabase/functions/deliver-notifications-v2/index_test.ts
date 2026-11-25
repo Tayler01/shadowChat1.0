@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { isScopedPinThumbnail } from '../_shared/notification-community-scope.ts'
+import { notificationActorAvatar } from '../_shared/notification-envelope-v2.ts'
 import {
   classifyExpoTicket,
   createExpoTransport,
@@ -138,6 +140,11 @@ const createDeliveryFaultBackend = (provider: () => Promise<Response>, receipt =
   preferences?: Record<string, unknown>
   claim?: Record<string, unknown>
   blocks?: unknown[]
+  confirmedInstallations?: string[]
+  attempt?: number
+  quickActions?: boolean
+  badge?: number | null
+  policyChanged?: boolean
   runtime?: typeof canaryRuntime & { audience_mode?: string }
 } = {}) => {
   const userId = String(overrides.claim?.user_id || canaryRuntime.canary_user_ids[0])
@@ -162,10 +169,17 @@ const createDeliveryFaultBackend = (provider: () => Promise<Response>, receipt =
     if (name === 'acquire_native_notification_worker_v2') return Response.json('worker-lease')
     if (name === 'release_native_notification_worker_v2' || name === 'validate_notification_outbox_v2_lease' || name === 'complete_notification_outbox_v2') return Response.json(true)
     if (name === 'claim_notification_outbox_v2') return Response.json([{ outbox_id: 'outbox', lease_token: 'lease', event_id: eventId, user_id: userId, expires_at: new Date(Date.now() + 90_000).toISOString(), ...overrides.claim }])
-    if (name === 'notification_outbox_v2') return Response.json([{ attempt_count: 1, max_attempts: 3 }])
+    if (name === 'notification_outbox_v2') return Response.json([{ attempt_count: overrides.attempt ?? 1, max_attempts: 3 }])
     if (name === 'notification_events') return Response.json([{ id: eventId, type: 'dm_message', entity_id: eventId, actor_id: null, conversation_id: null, read_at: null, resolved_at: null, ...overrides.event }])
-    if (name === 'notification_envelopes_v2') return Response.json([{ event_id: eventId, user_id: userId, category_key: 'dm', title: 'Message', body: 'Canary', private_title: 'Notification', private_body: null, actor_id: null, route: '/?view=dms', group_key: `dm:${eventId}`, priority: 'high', action_keys: ['open'], sound_id: 'system_default', android_channel_key: 'messages_v1', badge_category: 'dm', media_ref: null, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 90_000).toISOString() }])
-    if (name === 'notification_preferences') return Response.json([{ notifications_enabled: true, ...overrides.preferences }])
+    if (name === 'notification_envelopes_v2') return Response.json([{ event_id: eventId, user_id: userId, category_key: 'dm', title: 'Message', body: 'Canary', private_title: 'Notification', private_body: null, actor_id: null, route: '/?view=dms', group_key: `dm:${eventId}`, priority: 'high', action_keys: overrides.quickActions ? ['open','mark_read'] : ['open'], sound_id: 'system_default', android_channel_key: 'messages_v1', badge_category: 'dm', media_ref: null, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 90_000).toISOString() }])
+    if (name === 'notification_presentation_receipts_v2') return Response.json((overrides.confirmedInstallations || []).map(installation_id => ({ installation_id })))
+    if (name === 'notification_conversation_mutes') return Response.json([])
+    if (name === 'users') {
+      const id = url.searchParams.get('id')?.slice(3)
+      return Response.json([{ id, username: 'fixture', display_name: 'Kai', avatar_url: 'https://abcdefghijklmnopqrst.supabase.co/storage/v1/object/public/avatars/' + id + '/avatar.jpg' }])
+    }
+    if (name === 'notification_preferences' && overrides.policyChanged && url.searchParams.has('updated_at')) return Response.json([])
+    if (name === 'notification_preferences') return Response.json([{ notifications_enabled: true, notification_preview_mode: 'full', ...overrides.preferences }])
     if (name === 'notification_installations') {
       installationSelect = url.searchParams.get('select') || ''
       assert.equal(url.searchParams.get('user_id'), `eq.${userId}`)
@@ -179,7 +193,7 @@ const createDeliveryFaultBackend = (provider: () => Promise<Response>, receipt =
       if (init?.method === 'PATCH') Object.assign(target, JSON.parse(String(init.body)))
       return Response.json([target])
     }
-    if (name === 'get_app_badge_state_v2') return Response.json({ total: 0 })
+    if (name === 'get_app_badge_state_v2') return Response.json({ total: overrides.badge === null ? null : overrides.badge ?? 0 })
     if (name === 'notification_event_presentation_preferences' || name === 'notification_category_presentation_preferences') return Response.json([])
     throw new Error(`Unexpected test backend call: ${name}`)
   }
@@ -338,9 +352,65 @@ Deno.test('actual scoped and legacy dispatch preserve private and sender-only en
       assert.equal(envelope.content.body, notification_preview_mode === 'private' ? null : 'Open ShadowChat to view it.')
       assert.equal(envelope.media, null)
       assert.equal(envelope.actor, null)
-      assert.equal(message.title, capability === 1 ? 'ShadowChat' : notification_preview_mode === 'private' ? 'Notification' : 'Message')
+      assert.equal(message.title, capability === 1 ? 'ShadowChat' : notification_preview_mode === 'private' ? 'Notification' : 'ShadoChat')
       assert.notEqual(message.body, 'Canary')
     }
+  }
+})
+
+Deno.test('confirmed foreground is installation-specific and a stale lease gets a bounded retry', async () => {
+  const installation = { ...scopedInstallation, foreground_until: new Date(Date.now() + 60_000).toISOString() }
+  for (const [attempt, confirmed, expectedCalls] of [[1, false, 0], [2, false, 1], [2, true, 0]] as const) {
+    const backend = createDeliveryFaultBackend(accepted, false, {
+      installation, attempt, confirmedInstallations: confirmed ? ['33333333-3333-4333-8333-333333333333'] : ['other-installation'],
+    })
+    await withWorkerMock(backend.fetchMock, async () => {
+      Deno.env.set('SUPABASE_URL', 'https://abcdefghijklmnopqrst.supabase.co')
+      await handleNotificationDeliveryRequest(canaryRequest())
+    })
+    assert.equal(backend.calls(), expectedCalls)
+  }
+})
+
+Deno.test('a settings change after enrichment but before provider submit defers the original preview', async () => {
+  const backend = createDeliveryFaultBackend(accepted,false,{
+    installation:scopedInstallation, preferences:{updated_at:'2026-11-25T14:00:00Z'}, policyChanged:true,
+  })
+  await withWorkerMock(backend.fetchMock, async () => {
+    Deno.env.set('SUPABASE_URL', 'https://abcdefghijklmnopqrst.supabase.co')
+    await handleNotificationDeliveryRequest(canaryRequest())
+  })
+  assert.equal(backend.calls(),0)
+})
+
+Deno.test('scope capability, rollout, privacy, source and opt-in gate provider enrichment', async () => {
+  const actor = '99999999-9999-4999-8999-999999999999'
+  for (const [flag, capability, mode, media, opted, expectedActions] of [
+    [false,1,'full',true,true,null], [true,null,'full',true,true,null],
+    [true,1,'full',true,true,['mark_read','reply']], [true,1,'full',false,false,[]],
+    [true,1,'sender_only',true,true,['mark_read']], [true,1,'private',true,true,[]],
+  ] as const) {
+    const runtime = { ...canaryRuntime, rich_presentation_enabled: flag }
+    const backend = createDeliveryFaultBackend(accepted, false, {
+      installation: { ...scopedInstallation, rich_notification_version: capability }, runtime,
+      preferences: { notification_preview_mode: mode, notification_quick_actions_enabled: opted, notification_media_enabled: media },
+      event: { actor_id: actor, dm_message_id: '22222222-2222-4222-8222-222222222222', conversation_id: 'fixture' },
+      quickActions: true, badge: null,
+    })
+    await withWorkerMock(backend.fetchMock, async () => {
+      Deno.env.set('SUPABASE_URL', 'https://abcdefghijklmnopqrst.supabase.co')
+      await handleNotificationDeliveryRequest(canaryRequest())
+    })
+    const packet = backend.providerMessages[0][0]
+    const data = packet.data as {richActions?: string[]; richNotificationVersion?:number; envelopeV2:{actor?:{avatarUrl?:string;label:string};content:{title:string};media:unknown}}
+    assert.equal(packet.title, flag && capability ? 'ShadoChat' : 'ShadowChat')
+    assert.equal(packet.badge, undefined)
+    assert.equal(data.richNotificationVersion, flag && capability ? 1 : undefined)
+    assert.deepEqual(data.richActions ?? null, expectedActions)
+    assert.equal(packet.mutableContent, Boolean(flag && capability))
+    if (flag && capability) assert.equal(packet.categoryId, undefined)
+    assert.equal(Boolean(data.envelopeV2.actor?.avatarUrl), Boolean(flag && capability && mode==='full' && media))
+    if (mode === 'sender_only') assert.equal(data.envelopeV2.content.title, 'Kai')
   }
 })
 
@@ -889,4 +959,20 @@ Deno.test('Expo transport is injectable and preserves auth and request bodies', 
       body: { ids: ['ticket-one'] },
     },
   ])
+})
+
+Deno.test('rich image provenance is bound separately to the sender and community', () => {
+  const projectRef = 'abcdefghijklmnopqrst'
+  const project = 'https://' + projectRef + '.supabase.co'
+  const actor = '99999999-9999-4999-8999-999999999999'
+  const photo = project + '/storage/v1/render/image/public/avatars/' + actor + '/profile.jpg?width=240&resize=cover'
+  assert.equal(notificationActorAvatar(actor, photo, project), photo)
+  for (const bad of [photo.replace(actor, 'other'), photo.replace(projectRef, 'otherproject'),
+    photo.replace('/public/', '/sign/'), photo.replace('width=240', 'token=test'), photo.replace('profile.jpg', '%2Fsecret')]) {
+    assert.equal(notificationActorAvatar(actor, bad, project), null)
+  }
+  const pin = project + '/storage/v1/object/sign/shadow-pin/actor/pin.jpg?token=fixture'
+  assert.equal(isScopedPinThumbnail(pin, projectRef), true)
+  for (const bad of [pin.replace('shadow-pin','avatars'),pin.replace('/sign/','/public/'),pin.replace(projectRef,'otherproject'),
+    pin.replace('?token=fixture',''),pin.replace('pin.jpg','%2Fsecret')]) assert.equal(isScopedPinThumbnail(bad,projectRef), false)
 })

@@ -3,13 +3,14 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4'
 import {
   buildNotificationDeliveryEnvelopeV2,
+  notificationActorAvatar,
   type NotificationActorV2,
   type NotificationEnvelopeV2Row,
   type NotificationMediaV2,
   type NotificationPreviewMode,
 } from '../_shared/notification-envelope-v2.ts'
 import { getNotificationSuppressionReason } from '../_shared/notification-delivery.ts'
-import { buildNotificationCommunityScope, type CommunityScopeInstallation } from '../_shared/notification-community-scope.ts'
+import { buildNotificationCommunityScope, isScopedPinThumbnail, type CommunityScopeInstallation } from '../_shared/notification-community-scope.ts'
 
 const privateNotificationMediaEnabled = () => Deno.env.get('PRIVATE_NOTIFICATION_MEDIA_ENABLED') === 'true'
 const notificationMediaSigningConfig = () => ({
@@ -101,6 +102,7 @@ type NativeCanaryBudget = { deadlineMs: number; signal: AbortSignal }
 type NativeCanaryRuntime = {
   /** Missing on older schemas: preserve the legacy named-canary contract. */
   audience_mode?: string
+  rich_presentation_enabled?: boolean
   delivery_mode: string
   worker_invocation_enabled: boolean
   receipt_reconciliation_enabled: boolean
@@ -332,6 +334,7 @@ const categoryEnabled = (
   if (eventType === 'group_message') {
     return preferences.group_enabled !== false && preferences.general_chat_muted !== true
   }
+  if (['mention', 'reply', 'hype_event'].includes(eventType) && preferences.general_chat_muted === true) return false
   if (eventType === 'mention') return preferences.mention_enabled !== false
   if (eventType === 'reply') return preferences.reply_enabled !== false
   if (eventType === 'reaction') return preferences.reaction_enabled !== false
@@ -339,6 +342,8 @@ const categoryEnabled = (
   if (eventType === 'shadow_pin_post') return preferences.shadow_pin_new_post_enabled !== false
   if (eventType === 'shadow_pin_comment') return preferences.shadow_pin_comment_enabled !== false
   if (eventType === 'shadow_pin_reply') return preferences.shadow_pin_reply_enabled !== false
+  if (eventType === 'shadow_checkers_invite') return true
+  if (eventType === 'security_alert') return true
   if (eventType === 'shadow_checkers_turn') return preferences.checkers_turn_enabled !== false
   if (eventType.startsWith('connection_')) {
     return preferences.connection_notifications_enabled !== false
@@ -358,12 +363,13 @@ const getActor = async (
     .select('id, username, display_name, avatar_thumbnail_url, avatar_url')
     .eq('id', actorId)
     .maybeSingle()
-  if (error) throw error
-  if (!data) return null
+  // A missing optional portrait/profile must not consume the provider retry budget.
+  if (error || !data) return null
   return {
     id: data.id,
     label: data.display_name || data.username || 'ShadowChat member',
-    avatarUrl: data.avatar_thumbnail_url || data.avatar_url || null,
+    avatarUrl: notificationActorAvatar(data.id, data.avatar_thumbnail_url, Deno.env.get('SUPABASE_URL') || '') ||
+      notificationActorAvatar(data.id, data.avatar_url, Deno.env.get('SUPABASE_URL') || ''),
   }
 }
 
@@ -399,13 +405,12 @@ const getBadgeCount = async (
   supabase: ReturnType<typeof getAdminClient>,
   userId: string,
 ) => {
-  const { data } = await supabase.rpc('get_app_badge_state_v2', {
+  const { data, error } = await supabase.rpc('get_app_badge_state_v2', {
     target_user_id: userId,
   })
-  const value = data && typeof data === 'object' && !Array.isArray(data)
-    ? Number((data as Record<string, unknown>).total)
-    : 0
-  return Number.isFinite(value) ? Math.max(0, Math.min(99, Math.floor(value))) : 0
+  const value = !error && data && typeof data === 'object' && !Array.isArray(data)
+    ? (data as Record<string, unknown>).total : undefined
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.min(99, Math.floor(value)) : undefined
 }
 
 export const toExpoMessage = (
@@ -414,8 +419,9 @@ export const toExpoMessage = (
   envelope: ReturnType<typeof buildNotificationDeliveryEnvelopeV2>,
   eventType: string,
   entityId: string,
-  badge: number,
+  badge: number | undefined,
   recipientUserId?: string,
+  presentation?: { enabled: boolean; quickActions: boolean; canReply: boolean },
 ) => {
   const communityScope = buildNotificationCommunityScope(
     installation, recipientUserId, Deno.env.get('SUPABASE_URL') || '',
@@ -438,12 +444,31 @@ export const toExpoMessage = (
         ? 'shadowchat_social'
         : 'shadowchat_open'
 
+  const richScoped = communityScope && installation.rich_notification_version === 1 && presentation?.enabled ? communityScope : null
+  const quickActions = richScoped && presentation?.quickActions && envelope.privacy !== 'private'
+  const richActions: string[] = []
+  if (quickActions && ['dm', 'general_chat', 'mentions_replies', 'shadow_pin', 'connections', 'presence', 'reactions_hype'].includes(envelope.category) &&
+      envelope.actions.includes('mark_read')) {
+    richActions.push('mark_read')
+    if (presentation?.canReply && envelope.privacy === 'full') richActions.push('reply')
+  }
+  const scopeFields = {
+    ...(communityScope ? { communityScope } : {}),
+    ...(richScoped ? { richNotificationVersion: 1, richActions } : {}),
+  }
   const deliveryEnvelope = {
     ...envelope,
     type: eventType,
     entityId,
+    groupKey: (!communityScope || richScoped) && ['group_message', 'mention', 'reply'].includes(eventType)
+      ? 'group:general' : envelope.groupKey,
     // Scoped transport cannot rely on the NSE running to remove enrichment.
-    ...(communityScope ? { actor: null, media: null } : {}),
+    ...(communityScope && !richScoped ? { actor: null, media: null } : {}),
+    ...(richScoped ? {
+      media: privateNotificationMediaEnabled() && envelope.privacy === 'full' && envelope.category === 'shadow_pin' &&
+        isScopedPinThumbnail(envelope.media?.thumbnailUrl, richScoped.projectRef) ? envelope.media : null,
+      actions: richActions.includes('mark_read') ? ['open', 'mark_read'] : ['open'],
+    } : {}),
   }
   const richImage = !communityScope && envelope.privacy === 'full'
     ? envelope.media?.thumbnailUrl
@@ -453,8 +478,8 @@ export const toExpoMessage = (
       to: token.token,
       data: {
         envelopeV2: deliveryEnvelope,
-        badgeCount: badge,
-        ...(communityScope ? { communityScope } : {}),
+        ...(badge !== undefined ? { badgeCount: badge } : {}),
+        ...scopeFields,
       },
       priority: 'high',
       ttl: Math.max(1, Math.min(90, Math.floor(
@@ -463,15 +488,15 @@ export const toExpoMessage = (
     }
     : {
     to: token.token,
-    title: communityScope ? 'ShadowChat' : envelope.content.title,
-    subtitle: communityScope ? undefined : envelope.content.eyebrow,
-    body: communityScope ? 'Open ShadowChat to view your notification.' : envelope.content.body || undefined,
+    title: richScoped ? 'ShadoChat' : communityScope ? 'ShadowChat' : envelope.content.title,
+    subtitle: communityScope || envelope.category === 'dm' ? undefined : envelope.content.eyebrow,
+    body: richScoped ? 'Open ShadoChat to view your notification.' : communityScope ? 'Open ShadowChat to view your notification.' : envelope.content.body || undefined,
     data: {
       envelopeV2: deliveryEnvelope,
-      ...(communityScope ? { communityScope } : {}),
+      ...scopeFields,
     },
     sound,
-    badge,
+    ...(badge !== undefined ? { badge } : {}),
     priority: envelope.priority === 'high' || envelope.priority === 'urgent'
       ? 'high'
       : 'default',
@@ -483,10 +508,10 @@ export const toExpoMessage = (
     ttl: Math.max(1, Math.min(90, Math.floor(
       (Date.parse(envelope.expiresAt) - Date.now()) / 1000,
     ))),
-    categoryId,
-    threadId: envelope.groupKey.slice(0, 64),
+    categoryId: richScoped ? undefined : categoryId,
+    threadId: richScoped ? undefined : deliveryEnvelope.groupKey.slice(0, 64),
     collapseId: envelope.eventId.slice(0, 64),
-    mutableContent: !communityScope && Boolean(envelope.media || envelope.actor),
+    mutableContent: Boolean(richScoped) || (!communityScope && Boolean(envelope.media || envelope.actor)),
     ...(richImage ? { richContent: { image: richImage } } : {}),
   }
 
@@ -501,7 +526,7 @@ export const toExpoMessage = (
     }
   }
   if (payloadBytes() > 3_800) {
-    if (installation.platform === 'ios') message.body = undefined
+    if (installation.platform === 'ios' && !communityScope) message.body = undefined
     deliveryEnvelope.content = {
       ...deliveryEnvelope.content,
       body: null,
@@ -514,6 +539,7 @@ export const toExpoMessage = (
   if (payloadBytes() > 3_800) {
     deliveryEnvelope.actor = null
     deliveryEnvelope.actions = ['open']
+    richActions.length = 0
   }
   if (payloadBytes() > 3_800) {
     deliveryEnvelope.eventIds = [deliveryEnvelope.eventId]
@@ -578,6 +604,7 @@ const processClaim = async (
   expoTransport: ExpoTransport,
   deliveryEnvironment: string,
   budget: NativeCanaryBudget,
+  richPresentationEnabled: boolean,
 ) => {
   const [
     envelopeResult,
@@ -585,6 +612,7 @@ const processClaim = async (
     preferencesResult,
     installationsResult,
     outboxResult,
+    presentationResult,
   ] = await Promise.all([
     supabase
       .from('notification_envelopes_v2')
@@ -594,7 +622,7 @@ const processClaim = async (
       .maybeSingle(),
     supabase
       .from('notification_events')
-      .select('id, type, entity_id, actor_id, conversation_id, read_at, resolved_at')
+      .select('id, type, entity_id, actor_id, conversation_id, message_id, dm_message_id, read_at, resolved_at')
       .eq('id', claim.event_id)
       .eq('user_id', claim.user_id)
       .maybeSingle(),
@@ -605,7 +633,9 @@ const processClaim = async (
       .maybeSingle(),
     supabase
       .from('notification_installations')
-      .select('id, user_id, installation_key, build_number, community_scope_version, platform, environment, foreground_until, channel_schema_version')
+      .select(richPresentationEnabled
+        ? 'id, user_id, installation_key, build_number, community_scope_version, rich_notification_version, platform, environment, foreground_until, channel_schema_version'
+        : 'id, user_id, installation_key, build_number, community_scope_version, platform, environment, foreground_until, channel_schema_version')
       .eq('user_id', claim.user_id)
       .eq('environment', deliveryEnvironment)
       .is('revoked_at', null)
@@ -620,7 +650,11 @@ const processClaim = async (
       .eq('event_id', claim.event_id)
       .eq('user_id', claim.user_id)
       .maybeSingle(),
+    supabase.from('notification_presentation_receipts_v2').select('installation_id')
+      .eq('user_id', claim.user_id).eq('event_id', claim.event_id)
+      .eq('presentation_family', 'foreground').not('presented_at', 'is', null),
   ])
+  if (presentationResult.error) throw presentationResult.error
   if (envelopeResult.error) throw envelopeResult.error
   if (eventResult.error) throw eventResult.error
   if (preferencesResult.error) throw preferencesResult.error
@@ -641,7 +675,8 @@ const processClaim = async (
   const suppression = getNotificationSuppressionReason(preferencesResult.data ? preferences : null)
   if (
     suppression ||
-    !categoryEnabled(event.type, preferences)
+    !categoryEnabled(event.type, preferences) ||
+    (event.type === 'reaction' && !event.conversation_id && preferences.general_chat_muted === true)
   ) {
     await completeOutbox(
       supabase,
@@ -650,6 +685,17 @@ const processClaim = async (
       suppression || 'Notification category is disabled',
     )
     return { delivered: false, cancelled: true }
+  }
+
+  if (event.type === 'shadow_checkers_invite') {
+    const { data: invite, error } = await supabase.from('shadow_checkers_invitations')
+      .select('status,invitee_id,expires_at').eq('id', event.entity_id).maybeSingle()
+    if (error) throw error
+    if (!invite || invite.status !== 'pending' || invite.invitee_id !== claim.user_id ||
+        !(Date.parse(invite.expires_at) > Date.now())) {
+      await completeOutbox(supabase, claim, 'cancelled', 'Invitation is no longer available')
+      return { delivered: false, cancelled: true }
+    }
   }
 
   if (event.actor_id) {
@@ -667,7 +713,7 @@ const processClaim = async (
       return { delivered: false, cancelled: true }
     }
   }
-  if (event.type === 'dm_message' && event.conversation_id) {
+  if (event.conversation_id && (event.type === 'dm_message' || event.dm_message_id)) {
     const { data: conversationMute, error: conversationMuteError } = await supabase
       .from('notification_conversation_mutes')
       .select('muted_until')
@@ -687,13 +733,26 @@ const processClaim = async (
     }
   }
 
-  const installations = (installationsResult.data ?? []) as InstallationRow[]
-  const eligibleInstallations = installations.filter(installation => (
-    installation.platform !== 'web' &&
-    !isNativeInstallationForeground(installation)
-  ))
+  const installations = (installationsResult.data ?? []) as unknown as InstallationRow[]
+  let eligibleInstallations = installations.filter(installation => installation.platform !== 'web')
+  let waitingForDisplay = false
+  const deferForeground = async () => {
+    await completeOutbox(supabase, claim, 'pending', 'Awaiting foreground presentation confirmation', 8)
+    return { delivered: false, retryable: true }
+  }
+  if (eligibleInstallations.length) {
+    const displayed = new Set((presentationResult.data || []).map(receipt => receipt.installation_id))
+    eligibleInstallations = eligibleInstallations.filter(installation => !displayed.has(installation.id))
+    if (Number(outboxResult.data.attempt_count) === 1 && Number(outboxResult.data.max_attempts) > 1 &&
+        Date.parse(claim.expires_at) > Date.now() + 10_000) {
+      waitingForDisplay = eligibleInstallations.some(installation => isNativeInstallationForeground(installation))
+      eligibleInstallations = eligibleInstallations.filter(installation => !isNativeInstallationForeground(installation))
+    }
+    // Subsequent claims deliver to any still-unconfirmed device, even if its lease was renewed.
+  }
   if (eligibleInstallations.length === 0) {
-    await completeOutbox(supabase, claim, 'cancelled', 'No native installation')
+    if (waitingForDisplay) return deferForeground()
+    await completeOutbox(supabase, claim, 'cancelled', 'No unconfirmed native installation')
     return { delivered: false, cancelled: true }
   }
 
@@ -724,6 +783,7 @@ const processClaim = async (
     .filter((token, index, all) => all.findIndex(item => item.installation_id === token.installation_id) === index)
     .slice(0, NATIVE_CANARY_LIMITS.installationsPerEvent)
   if (tokens.length === 0) {
+    if (waitingForDisplay) return deferForeground()
     const existingStatuses = ((existingTargetData ?? []) as DeliveryTargetRow[])
       .map(target => target.status)
     const existingCompletion = decideExpoOutboxCompletion(existingStatuses, false)
@@ -766,8 +826,9 @@ const processClaim = async (
     categorySoundPreference,
     badge,
   ] = await Promise.all([
-    getActor(supabase, event.actor_id),
-    privateNotificationMediaEnabled() ? Promise.resolve(privateMedia) : getMedia(supabase, envelope.media_ref, { eventId: claim.event_id, userId: claim.user_id }),
+    preferences.notification_preview_mode === 'private' ? Promise.resolve(null) : getActor(supabase, event.actor_id),
+    privateNotificationMediaEnabled() || !shouldIncludeNotificationMedia(preferences)
+      ? Promise.resolve(privateMedia) : getMedia(supabase, envelope.media_ref, { eventId: claim.event_id, userId: claim.user_id }),
     supabase
       .from('notification_event_presentation_preferences')
       .select('sound_id')
@@ -785,15 +846,11 @@ const processClaim = async (
   if (eventSoundPreference.error) throw eventSoundPreference.error
   if (categorySoundPreference.error) throw categorySoundPreference.error
 
-  const previewMode = (
-    preferences.notification_preview_mode === 'sender_only' ||
-    preferences.notification_preview_mode === 'private'
-  )
-    ? preferences.notification_preview_mode as NotificationPreviewMode
-    : 'full'
+  const mode = preferences.notification_preview_mode
+  const previewMode: NotificationPreviewMode = mode === 'full' || mode === 'sender_only' ? mode : 'private'
   const deliveryEnvelope = buildNotificationDeliveryEnvelopeV2(envelope, {
     previewMode,
-    actor,
+    actor: actor && !shouldIncludeNotificationMedia(preferences) ? { ...actor, avatarUrl: null } : actor,
     media: preferences.notification_media_enabled === false ? null : media,
     soundId: resolveNotificationSoundPreference(
       eventSoundPreference.data?.sound_id,
@@ -855,6 +912,7 @@ const processClaim = async (
   )
 
   const completeFromCurrentTargets = async () => {
+    if (waitingForDisplay) return deferForeground()
     const statuses = tokens.map(token => (
       targetByInstallation.get(token.installation_id)!.status
     ))
@@ -907,13 +965,20 @@ const processClaim = async (
     )
     return { delivered: false, cancelled: true }
   }
-  const { data: validLease, error: validLeaseError } = await supabase.rpc(
-    'validate_notification_outbox_v2_lease',
-    {
-      target_outbox_id: claim.outbox_id,
-      target_lease_token: claim.lease_token,
-    },
-  )
+  const [{ data: validLease, error: validLeaseError }, policy] = await Promise.all([
+    supabase.rpc('validate_notification_outbox_v2_lease', {
+      target_outbox_id: claim.outbox_id, target_lease_token: claim.lease_token,
+    }),
+    typeof preferences.updated_at === 'string'
+      ? supabase.from('notification_preferences').select('user_id').eq('user_id', claim.user_id)
+        .eq('updated_at', preferences.updated_at).maybeSingle()
+      : Promise.resolve({ data: true, error: null }),
+  ])
+  if (policy.error) throw policy.error
+  if (!policy.data) {
+    await completeOutbox(supabase, claim, 'pending', 'Notification settings changed before delivery', 8)
+    return { delivered: false, retryable: true }
+  }
   if (validLeaseError) throw validLeaseError
   if (validLease !== true) {
     return { delivered: false, cancelled: true }
@@ -929,6 +994,13 @@ const processClaim = async (
       event.entity_id,
       badge,
       claim.user_id,
+      {
+        enabled: richPresentationEnabled,
+        quickActions: preferences.notification_quick_actions_enabled === true,
+        canReply: Boolean(event.actor_id && event.actor_id !== claim.user_id &&
+          ((event.type === 'dm_message' && event.dm_message_id && event.conversation_id) ||
+          (['group_message', 'mention', 'reply'].includes(event.type) && event.message_id))),
+      },
     )
   })
   const controller = new AbortController()
@@ -1384,6 +1456,7 @@ export const handleNotificationDeliveryRequest = async (request: Request) => {
             expoTransport,
             deliveryEnvironment,
             budget,
+            runtime?.rich_presentation_enabled === true,
           )
         } catch (caught) {
           await completeOutbox(

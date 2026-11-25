@@ -1,0 +1,70 @@
+import type { NotificationPresentation } from './notificationModel'
+import type { NotificationEnvelopeV2 } from './notificationEnvelopeV2'
+
+export type ForegroundMember = {
+  presentation: NotificationPresentation
+  envelope: NotificationEnvelopeV2
+  audible: boolean
+}
+
+export type ForegroundGroup = {
+  key: string
+  members: ForegroundMember[]
+  envelope: NotificationEnvelopeV2
+}
+
+const priority = { urgent: 3, high: 2, normal: 1, ambient: 0 }
+const maxGroups = 4
+const groupWindowMs = 4_000
+
+function makeGroup(key: string, members: ForegroundMember[]): ForegroundGroup {
+  const ordered = [...members].sort((a, b) =>
+    Date.parse(a.envelope.createdAt) - Date.parse(b.envelope.createdAt))
+  const { envelope } = ordered[ordered.length - 1]
+  if (ordered.length === 1) return { key, members: ordered, envelope }
+  const count = ordered.length
+  const actor = envelope.actor
+  let title = `${count} new updates`
+  if (envelope.category === 'dm' && actor && ordered.every(member => member.envelope.actor?.id === actor.id)) {
+    title = `${count} new messages from ${actor.label}`
+  } else if (envelope.category === 'dm') {
+    title = `${count} new messages`
+  } else if (envelope.category === 'shadow_pin') {
+    title = `${count} new ShadowPin updates`
+  } else if (envelope.category === 'general_chat') {
+    title = `${count} new General Chat messages`
+  }
+  return {
+    key,
+    members: ordered,
+    envelope: { ...envelope, eventIds: ordered.map(member => member.envelope.eventId), content: envelope.privacy === 'full' ? { ...envelope.content, title } : envelope.content },
+  }
+}
+
+export function filterForegroundQueue(queue: ForegroundGroup[], keep: (member: ForegroundMember) => boolean) {
+  let changed = false
+  const next: ForegroundGroup[] = []
+  for (const group of queue) {
+    const members = group.members.filter(keep)
+    if (members.length === group.members.length) next.push(group)
+    else {
+      changed = true
+      if (members.length) next.push(makeGroup(group.key, members))
+    }
+  }
+  return changed ? next : queue
+}
+
+export function enqueueForegroundMember(queue: ForegroundGroup[], member: ForegroundMember, now = Date.now()) {
+  const current = filterForegroundQueue(queue, item => Date.parse(item.envelope.expiresAt) > now)
+  const envelope = member.envelope
+  if (current.some(group => group.envelope.eventIds.includes(envelope.eventId))) return current
+  const match = current.find(group => group.envelope.groupKey === envelope.groupKey &&
+    group.envelope.type === envelope.type && group.envelope.privacy === envelope.privacy &&
+    Math.abs(Date.parse(group.envelope.createdAt) - Date.parse(envelope.createdAt)) <= groupWindowMs)
+  const group = makeGroup(match?.key ?? envelope.eventId, [...(match?.members ?? []), member])
+  return [...current.filter(item => item !== match), group]
+    .sort((a, b) => priority[b.envelope.priority] - priority[a.envelope.priority] ||
+      Date.parse(a.envelope.createdAt) - Date.parse(b.envelope.createdAt))
+    .slice(0, maxGroups)
+}

@@ -34,6 +34,17 @@ export type NativeNotificationState = {
 type NativeAppOutboundMessage =
   | { version: 1; type: 'community_choose' }
   | { version: 1; type: 'notifications_badge_refresh' }
+  | {
+      version: 1
+      type: 'notification_preferences_changed'
+      userId: string
+      previewMode: 'full' | 'sender_only' | 'private'
+      mediaEnabled: boolean
+      quickActionsEnabled: boolean
+      pending: boolean
+    }
+  | { version: 1; type: 'notifications_foreground_displayed'; eventIds: string[] }
+  | { version: 1; type: 'notifications_clear_events'; eventIds: string[] }
   | { version: 1; type: 'bridge_ready' }
   | {
       version: 1
@@ -83,6 +94,25 @@ export const postNativeAppMessage = (message: NativeAppOutboundMessage) => {
 
   window.ReactNativeWebView.postMessage(JSON.stringify(message))
   return true
+}
+
+const confirmedReadIds = new Set<string>()
+let clearEventsTimer: number | null = null
+
+export function clearNativeReadNotification(eventId: string) {
+  if (!isNativeAppWebView() || !UUID_PATTERN.test(eventId)) return
+  confirmedReadIds.add(eventId)
+  if (clearEventsTimer !== null) return
+  // A grouped read can complete as several RPCs/realtime updates. Dismiss
+  // matching notifications once per batch without clearing any other tray.
+  clearEventsTimer = window.setTimeout(() => {
+    clearEventsTimer = null
+    const ids = [...confirmedReadIds]
+    confirmedReadIds.clear()
+    for (let offset = 0; offset < ids.length; offset += 32) {
+      postNativeAppMessage({ version: 1, type: 'notifications_clear_events', eventIds: ids.slice(offset, offset + 32) })
+    }
+  }, 50)
 }
 
 const waitForNativeNotificationState = (
