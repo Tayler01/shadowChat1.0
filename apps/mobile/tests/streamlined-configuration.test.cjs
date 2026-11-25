@@ -10,7 +10,7 @@ const origin = 'https://shadowchat-streamlined.netlify.app';
 
 function withEnv(env, run) {
   const original = { ...process.env };
-  for (const key of ['SHADOWCHAT_APP_EDITION', 'SHADOWCHAT_STREAMLINED_WEB_ORIGIN', 'SHADOWCHAT_IOS_BUILD_NUMBER']) delete process.env[key];
+  for (const key of ['SHADOWCHAT_APP_EDITION', 'SHADOWCHAT_STREAMLINED_WEB_ORIGIN', 'SHADOWCHAT_IOS_BUILD_NUMBER', 'SHADOWCHAT_STREAMLINED_APP_VERSION']) delete process.env[key];
   Object.assign(process.env, env);
   try { return run(); } finally { process.env = original; }
 }
@@ -40,6 +40,7 @@ test('streamlined build uses an isolated HTTPS origin and advances only its buil
     assert.equal(config.extra.webAppUrl, origin);
     assert.equal(config.extra.appEdition, 'streamlined');
     assert.equal(config.ios.buildNumber, '26');
+    assert.equal(config.version, expo.version);
     assert.equal(config.ios.bundleIdentifier, expo.ios.bundleIdentifier);
     const isSplash = plugin => Array.isArray(plugin) && plugin[0] === 'expo-splash-screen';
     assert.deepEqual(config.plugins.slice(0, -1).filter(plugin => !isSplash(plugin)), expo.plugins.filter(plugin => !isSplash(plugin)));
@@ -74,9 +75,10 @@ test('the store build profile resolves the reviewed streamlined build and origin
     const config = configure({ config: {} });
     assert.equal(config.ios.buildNumber, build.streamlined.env.SHADOWCHAT_IOS_BUILD_NUMBER);
     assert.equal(config.extra.appEdition, 'streamlined');
-    assert.equal(config.extra.webAppUrl, 'https://sent-status-build42--shadowchat-streamlined.netlify.app');
-    assert.equal(config.extra.communities.demo.origin, 'https://sent-status-build42--shadowchat-review-demo.netlify.app');
+    assert.equal(config.extra.webAppUrl, 'https://settings-build42--shadowchat-streamlined.netlify.app');
+    assert.equal(config.extra.communities.demo.origin, 'https://settings-build42--shadowchat-review-demo.netlify.app');
     assert.equal(config.ios.buildNumber, '42');
+    assert.equal(config.version, '1.0.2');
     assert.equal(config.ios.bundleIdentifier, expo.ios.bundleIdentifier);
     assert.equal(config.extra.eas.projectId, expo.extra.eas.projectId);
   });
@@ -144,4 +146,14 @@ test('only the streamlined build selects the media-free iOS extension', () => {
   assert.doesNotMatch(streamlined, /URLSession|download\(|UNNotificationAttachment\(/);
   const full = fs.readFileSync(path.resolve(__dirname, '../plugins/notification-service-extension/NotificationService.swift'), 'utf8');
   assert.match(full, /URLSession/);
+});
+
+test('streamlined marketing override cannot change the full native edition', () => {
+  withEnv({ SHADOWCHAT_STREAMLINED_APP_VERSION: '1.0.2' }, () => assert.deepEqual(configure({ config: {} }), expo));
+});
+
+test('streamlined marketing override rejects malformed versions', () => {
+  for (const version of ['', '1.0', 'next', '1.0.2.3', '1.0.2\n']) {
+    withEnv({ SHADOWCHAT_APP_EDITION: 'streamlined', SHADOWCHAT_STREAMLINED_WEB_ORIGIN: origin, SHADOWCHAT_STREAMLINED_APP_VERSION: version }, () => assert.throws(() => configure({ config: {} })));
+  }
 });

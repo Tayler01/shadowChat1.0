@@ -119,6 +119,31 @@ export const COMFORT_PRESETS: Readonly<Record<ComfortPresetId, ComfortPreference
   }),
 })
 
+/** Member-facing profile names, shared by every Comfort surface. */
+export const COMFORT_PROFILE_LABELS: Readonly<Record<ComfortPresetId, string>> = Object.freeze({
+  'follow-device': 'Follow device',
+  calm: 'Calm',
+  'high-visibility': 'High visibility',
+  'large-touch': 'Large & easy to tap',
+  custom: 'Custom',
+})
+
+export const getComfortProfileLabel = (preset: ComfortPresetId | null | undefined): string => (
+  preset && Object.prototype.hasOwnProperty.call(COMFORT_PROFILE_LABELS, preset)
+    ? COMFORT_PROFILE_LABELS[preset]
+    : COMFORT_PROFILE_LABELS.custom
+)
+
+const comfortValueKeys: ReadonlyArray<keyof ComfortPreferences> = [
+  'preset', 'motion', 'transparency', 'contrast', 'textScale', 'density', 'touchTarget',
+  'autoplay', 'uiSounds', 'celebrationSounds', 'gameMusic', 'gameSfx', 'haptics',
+]
+
+/** True when a reset would change nothing, so no undo needs to be offered. */
+export function isDefaultComfortPreferences(preferences: ComfortPreferences): boolean {
+  return comfortValueKeys.every(key => preferences[key] === DEFAULT_COMFORT_PREFERENCES[key])
+}
+
 const presetIds = new Set<ComfortPresetId>(Object.keys(COMFORT_PRESETS) as ComfortPresetId[])
 const motionValues = new Set<ComfortMotionPreference>(['system', 'full', 'reduced', 'none'])
 const transparencyValues = new Set<ComfortTransparencyPreference>(['system', 'glass', 'solid'])

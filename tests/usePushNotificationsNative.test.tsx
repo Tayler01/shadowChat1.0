@@ -4,7 +4,9 @@ import { usePushNotifications } from '../src/hooks/usePushNotifications'
 import { useAuth } from '../src/hooks/useAuth'
 import {
   fetchNotificationPreferences,
+  getDefaultNotificationPreferences,
   getNotificationPermission,
+  upsertNotificationPreferences,
 } from '../src/lib/push'
 import {
   createNativeNotificationRequestId,
@@ -205,5 +207,143 @@ describe('usePushNotifications in the native container', () => {
     expect(result.current.saving).toBe(false)
     expect(result.current.nativeBusy).toBe(true)
     expect(result.current.nativeStage).toBe('requesting_device_token')
+  })
+})
+
+const mockedUpsertNotificationPreferences = upsertNotificationPreferences as jest.Mock
+
+const deferred = <T,>() => {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+// Each case uses its own account: the hook keeps a per-account module cache.
+describe('usePushNotifications preference loading and saving', () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+    mockedSubscribeToNativeNotificationState.mockImplementation(() => jest.fn())
+  })
+
+  it('reports a failed load without inventing preference values, then recovers on retry', async () => {
+    const account = { id: 'load-failure-account' }
+    mockedUseAuth.mockReturnValue({ user: account })
+    mockedFetchNotificationPreferences.mockRejectedValue(new Error('Network unavailable'))
+
+    const { result } = renderHook(() => usePushNotifications())
+    await waitFor(() => expect(result.current.preferencesLoadFailed).toBe(true))
+
+    expect(result.current.loading).toBe(false)
+    expect(result.current.preferences).toBeNull()
+    expect(result.current.error).toBe('Network unavailable')
+    expect(getDefaultNotificationPreferences).not.toHaveBeenCalled()
+
+    mockedFetchNotificationPreferences.mockResolvedValue({ user_id: account.id, dm_enabled: false })
+    await act(async () => {
+      await result.current.refreshState(true)
+    })
+
+    expect(result.current.preferencesLoadFailed).toBe(false)
+    expect(result.current.preferences).toMatchObject({ dm_enabled: false })
+    expect(result.current.error).toBeNull()
+  })
+
+  it('sends saves one at a time so an older response cannot replace a newer choice', async () => {
+    const account = { id: 'save-order-account' }
+    mockedUseAuth.mockReturnValue({ user: account })
+    mockedFetchNotificationPreferences.mockResolvedValue({ user_id: account.id, dm_enabled: true, mention_enabled: true })
+    const first = deferred<Record<string, unknown>>()
+    const second = deferred<Record<string, unknown>>()
+    mockedUpsertNotificationPreferences.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+
+    const { result } = renderHook(() => usePushNotifications())
+    await waitFor(() => expect(result.current.preferences).toMatchObject({ dm_enabled: true }))
+
+    let firstSave!: Promise<void>
+    let secondSave!: Promise<void>
+    act(() => {
+      firstSave = result.current.updatePreferences({ dm_enabled: false })
+      secondSave = result.current.updatePreferences({ dm_enabled: true, mention_enabled: false })
+    })
+
+    // The newest choice shows at once and only its fields are marked pending.
+    expect(result.current.preferences).toMatchObject({ dm_enabled: true, mention_enabled: false })
+    expect(result.current.pendingKeys.has('dm_enabled')).toBe(true)
+    expect(result.current.pendingKeys.has('reply_enabled')).toBe(false)
+    expect(result.current.saving).toBe(true)
+    await waitFor(() => expect(mockedUpsertNotificationPreferences).toHaveBeenCalledTimes(1))
+    expect(mockedUpsertNotificationPreferences).toHaveBeenLastCalledWith(account.id, { dm_enabled: false })
+
+    await act(async () => {
+      first.resolve({ user_id: account.id, dm_enabled: false, mention_enabled: true })
+      await firstSave
+    })
+    // The older response is confirmed underneath; the newer choice still shows.
+    expect(result.current.preferences).toMatchObject({ dm_enabled: true, mention_enabled: false })
+    await waitFor(() => expect(mockedUpsertNotificationPreferences).toHaveBeenCalledTimes(2))
+
+    await act(async () => {
+      second.resolve({ user_id: account.id, dm_enabled: true, mention_enabled: false })
+      await secondSave
+    })
+    expect(result.current.preferences).toMatchObject({ dm_enabled: true, mention_enabled: false })
+    expect(result.current.pendingKeys.size).toBe(0)
+    expect(result.current.saving).toBe(false)
+  })
+
+  it('returns a row to its last saved value when the save fails', async () => {
+    const account = { id: 'save-failure-account' }
+    mockedUseAuth.mockReturnValue({ user: account })
+    mockedFetchNotificationPreferences.mockResolvedValue({ user_id: account.id, mention_enabled: true })
+    mockedUpsertNotificationPreferences.mockRejectedValueOnce(new Error('Save failed'))
+
+    const { result } = renderHook(() => usePushNotifications())
+    await waitFor(() => expect(result.current.preferences).toMatchObject({ mention_enabled: true }))
+
+    let save!: Promise<void>
+    act(() => {
+      save = result.current.updatePreferences({ mention_enabled: false })
+    })
+    expect(result.current.preferences).toMatchObject({ mention_enabled: false })
+
+    await act(async () => {
+      await expect(save).rejects.toThrow('Save failed')
+    })
+    expect(result.current.preferences).toMatchObject({ mention_enabled: true })
+    expect(result.current.pendingKeys.size).toBe(0)
+    expect(result.current.error).toBe('Save failed')
+  })
+
+  it('does not let a refresh that began before a save overwrite that save', async () => {
+    const account = { id: 'stale-refresh-account' }
+    mockedUseAuth.mockReturnValue({ user: account })
+    mockedFetchNotificationPreferences.mockResolvedValue({ user_id: account.id, dm_enabled: true })
+
+    const { result } = renderHook(() => usePushNotifications())
+    await waitFor(() => expect(result.current.preferences).toMatchObject({ dm_enabled: true }))
+
+    const staleRead = deferred<Record<string, unknown>>()
+    mockedFetchNotificationPreferences.mockReturnValueOnce(staleRead.promise)
+    let refresh!: Promise<void>
+    act(() => {
+      refresh = result.current.refreshState(true)
+    })
+
+    mockedUpsertNotificationPreferences.mockResolvedValueOnce({ user_id: account.id, dm_enabled: false })
+    await act(async () => {
+      await result.current.updatePreferences({ dm_enabled: false })
+    })
+    expect(result.current.preferences).toMatchObject({ dm_enabled: false })
+
+    await act(async () => {
+      staleRead.resolve({ user_id: account.id, dm_enabled: true })
+      await refresh
+    })
+    expect(result.current.preferences).toMatchObject({ dm_enabled: false })
+    expect(result.current.loading).toBe(false)
   })
 })

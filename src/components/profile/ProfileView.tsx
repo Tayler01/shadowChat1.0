@@ -22,6 +22,15 @@ import { getSupabasePublicObjectUrl } from '../../lib/storageImageTransforms'
 interface ProfileViewProps {
   onToggleSidebar: () => void
   embedded?: boolean
+  /**
+   * `editor` is the streamlined Account disclosure: the profile card and its
+   * editing form only, under the host page's own heading and inset. It leaves
+   * out the activity stats and the read-only Identity summary, and does not
+   * request the stats. The default keeps the full profile page.
+   */
+  layout?: 'full' | 'editor'
+  /** Open the editing form straight away (used by Settings shortcuts). */
+  initialEditing?: boolean
 }
 
 interface ProfileFormData {
@@ -289,11 +298,14 @@ function AvatarCropDialog({ state, saving, onCancel, onSave }: AvatarCropDialogP
   )
 }
 
-export const ProfileView: React.FC<ProfileViewProps> = ({ onToggleSidebar, embedded = false }) => {
+export const ProfileView: React.FC<ProfileViewProps> = ({ onToggleSidebar, embedded = false, layout = 'full', initialEditing = false }) => {
   const { profile, updateProfile, uploadAvatar, uploadBanner } = useAuth()
   const myPresence = usePresenceForUser(profile?.id)
   const isDesktop = useIsDesktop()
-  const [isEditing, setIsEditing] = useState(false)
+  const editorLayout = layout === 'editor'
+  // The host page already owns the single h1 in the editor layout.
+  const NameHeading = editorLayout ? 'h2' : 'h1'
+  const [isEditing, setIsEditing] = useState(initialEditing)
   const [loading, setLoading] = useState(false)
   const [uploadingAvatar, setUploadingAvatar] = useState(false)
   const [uploadingBanner, setUploadingBanner] = useState(false)
@@ -310,7 +322,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onToggleSidebar, embed
   useEffect(() => {
     let active = true
     const load = async () => {
-      if (!profile) return
+      if (!profile || editorLayout) return
       try {
         const counts = await fetchUserStats(profile.id)
         if (active) setStats(counts)
@@ -321,7 +333,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onToggleSidebar, embed
     }
     load()
     return () => { active = false }
-  }, [profile])
+  }, [editorLayout, profile])
 
   useEffect(() => {
     if (!profile || isEditing) return
@@ -426,7 +438,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onToggleSidebar, embed
   const bannerSrc = getSupabasePublicObjectUrl(profile.banner_thumbnail_url || profile.banner_url)
 
   const content = (
-    <div className="mx-auto w-full max-w-5xl min-w-0 p-3 sm:p-6">
+    <div className={`mx-auto w-full max-w-5xl min-w-0 ${editorLayout ? 'p-0' : 'p-3 sm:p-6'}`}>
       {isDesktop && !embedded && (
         <button
           onClick={onToggleSidebar}
@@ -600,12 +612,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onToggleSidebar, embed
             ) : (
               <div className="space-y-4">
                 <div>
-                  <h1 className="flex min-w-0 flex-wrap items-center gap-2 text-2xl font-bold text-[var(--text-primary)]">
+                  <NameHeading className="flex min-w-0 flex-wrap items-center gap-2 text-2xl font-bold text-[var(--text-primary)]">
                     <span className="min-w-0 max-w-full truncate">{profile.display_name}</span>
                     <UserRoleBadge role={profile.admin_role} className="mt-1" />
                     <UserAchievementBadges user={profile} />
                     <UserPresenceBadge userId={profile.id} presenceVisibility={profile.presence_visibility} />
-                  </h1>
+                  </NameHeading>
                   <p className="text-[var(--text-muted)]">
                     @{profile.username}
                   </p>
@@ -642,7 +654,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onToggleSidebar, embed
       </div>
 
       {/* Stats */}
-      <div className="mt-6 grid gap-4 sm:grid-cols-3">
+      {!editorLayout && <div className="mt-6 grid gap-4 sm:grid-cols-3">
         <div className="glass-panel rounded-[var(--radius-lg)] p-4 text-center">
           <div className="text-2xl font-bold text-[var(--text-primary)]">{stats.messages}</div>
           <div className="text-sm text-[var(--text-muted)]">Messages</div>
@@ -669,9 +681,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onToggleSidebar, embed
             {stats.connections > 0 ? 'Your trusted network is growing.' : 'Find people and build your private network.'}
           </div>
         </button>
-      </div>
+      </div>}
 
-      {!isEditing && (
+      {!isEditing && !editorLayout && (
         <div className="mt-6">
           <div className="glass-panel rounded-[var(--radius-lg)] p-5">
             <div className="mb-4 flex items-center justify-between">

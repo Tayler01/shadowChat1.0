@@ -27,7 +27,22 @@ jest.mock('../src/components/layout/MobileAppHeader', () => ({
 }))
 jest.mock('../src/components/profile/ProfileView', () => ({ ProfileView: () => <div>Profile controls</div> }))
 jest.mock('../src/components/settings/BlockedUsersSettings', () => ({ BlockedUsersSettings: () => <div>Blocked member controls</div> }))
-jest.mock('../src/components/settings/AccessibilityComfortPanel', () => ({ AccessibilityComfortPanel: () => <div>Comfort controls</div> }))
+// The landing reads these for its status values; this file is about navigation,
+// safety and account behaviour, so they are held at fixed, empty results.
+jest.mock('../src/components/ui/Avatar', () => ({ Avatar: () => <span data-testid="avatar" /> }))
+jest.mock('../src/hooks/useBlockedUsers', () => ({ useBlockedUsers: () => ({ entries: [], loading: false }) }))
+jest.mock('../src/hooks/useComfortPreferences', () => {
+  const { DEFAULT_COMFORT_PREFERENCES } = jest.requireActual('../src/lib/comfortPreferences')
+  return {
+    useComfortPreferences: () => ({
+      preferences: DEFAULT_COMFORT_PREFERENCES,
+      effectivePreferences: { ...DEFAULT_COMFORT_PREFERENCES, motion: 'full', transparency: 'glass', contrast: 'standard' },
+      applyPreset: jest.fn(),
+      updatePreferences: jest.fn(),
+      resetPreferences: jest.fn(),
+    }),
+  }
+})
 
 const deleteAccount = jest.fn()
 const onViewChange = jest.fn()
@@ -162,6 +177,32 @@ test('lands account deep links on actual account deletion without taking any des
   expect(deleteAccount).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Back to settings' }))
   await waitFor(() => expect(new URL(window.location.href).searchParams.has('settingsSection')).toBe(false))
+})
+
+test('a failed report load offers a retry and never the reassuring empty state', async () => {
+  window.history.replaceState({}, '', '/?view=settings&settingsSection=safety')
+  jest.mocked(listMyModerationReports).mockRejectedValue(new Error('Reports could not be loaded'))
+  render(<StreamlinedSettings currentView="settings" onViewChange={onViewChange} />)
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('Reports could not be loaded')
+  expect(screen.queryByText('No safety reports')).not.toBeInTheDocument()
+
+  jest.mocked(listMyModerationReports).mockResolvedValue([])
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  expect(await screen.findByText('No safety reports')).toBeInTheDocument()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+test('a failed refresh keeps the reports already loaded and says so', async () => {
+  window.history.replaceState({}, '', '/?view=settings&settingsSection=safety')
+  render(<StreamlinedSettings currentView="settings" onViewChange={onViewChange} />)
+  expect(await screen.findByText('SC-000073')).toBeInTheDocument()
+
+  jest.mocked(listMyModerationReports).mockRejectedValue(new Error('Reports could not be loaded'))
+  fireEvent.click(screen.getByRole('button', { name: /Refresh/ }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Showing the reports loaded earlier.')
+  expect(screen.getByText('SC-000073')).toBeInTheDocument()
+  expect(screen.queryByText('No safety reports')).not.toBeInTheDocument()
 })
 
 test('keeps blocking and local policy links in the privacy section', async () => {

@@ -56,10 +56,10 @@ Members can independently choose:
 - optional haptics on supported devices.
 
 Changing a control applies immediately and is announced to assistive
-technology. Reset returns the device to Follow device. The reset remains in the
-desktop Comfort header and as a fixed safe-area-aware mobile control so an
-oversized profile can always be recovered without restoring the app-wide phone
-header.
+technology. Reset returns the device to Follow device. In the streamlined app,
+Reset stays in the Comfort title bar as the settings below it scroll. After a
+reset, Undo restores the previous choices. In the full app, Reset is available
+in the desktop Comfort header and as a fixed, safe-area-aware mobile control.
 
 ## Runtime Architecture
 

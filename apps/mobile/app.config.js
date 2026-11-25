@@ -15,8 +15,10 @@ module.exports = ({ config }) => {
   }
   const buildNumber = process.env.SHADOWCHAT_IOS_BUILD_NUMBER || '26';
   if (!/^\d+$/.test(buildNumber) || Number(buildNumber) < 26) throw new Error('Streamlined iOS build number must be at least 26.');
+  const version = process.env.SHADOWCHAT_STREAMLINED_APP_VERSION ?? expo.version;
+  if (!/^\d+\.\d+\.\d+$/.test(version) || version.trim() !== version) throw new Error('Streamlined app version must be numeric major.minor.patch.');
   return {
-    ...config, ...expo,
+    ...config, ...expo, version,
     ios: { ...expo.ios, buildNumber },
     extra: { ...expo.extra, appEdition: 'streamlined', webAppUrl: origin.origin, communities: {
       schemaVersion:1,demoEnabled:process.env.SHADOWCHAT_DEMO_COMMUNITY_ENABLED==='true',

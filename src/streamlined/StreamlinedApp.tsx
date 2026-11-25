@@ -32,7 +32,7 @@ const ChatView = lazy(() => startupWork.module(() => import('../../apps/streamli
 const DirectMessagesView = lazy(() => startupWork.module(() => import('../../apps/streamlined/src-overrides/components/dms/DirectMessagesView').then(m => ({ default: m.DirectMessagesView }))))
 const ShadowPin = lazy(() => startupWork.module(() => import('../../apps/streamlined/src-overrides/features/shadow-pin/ShadowPin').then(m => ({ default: m.ShadowPin }))))
 const Settings = lazy(() => startupWork.module(() => import('./StreamlinedSettings').then(m => ({ default: m.StreamlinedSettings }))))
-const AccountSettings = lazy(() => startupWork.module(() => import('./StreamlinedSettings').then(m => ({ default: m.StreamlinedAccountSettings }))))
+const AccountSettings = lazy(() => startupWork.module(() => import('./components/StreamlinedAccountSettings').then(m => ({ default: m.StreamlinedAccountSettings }))))
 const Policies = lazy(() => startupWork.module(() => import('./StreamlinedPolicies').then(m => ({ default: m.StreamlinedPolicies }))))
 const MembershipGate = lazy(() => startupWork.module(() => import('./StreamlinedMembershipGate').then(m => ({ default: m.StreamlinedMembershipGate }))))
 const ActiveUsersView = lazy(() => startupWork.module(() => import('../components/chat/ActiveUsersView').then(m => ({ default: m.ActiveUsersView }))))
@@ -171,7 +171,7 @@ export default function StreamlinedApp() {
   return <SoundEffectsProvider>
     <AuthGuard>
       <Suspense fallback={<LoadingView fullscreen />}>
-      <MembershipGate unacceptedContent={accountOnly ? <div className="app-viewport overflow-y-auto p-4"><div className="mx-auto max-w-3xl space-y-4"><a className="inline-flex min-h-11 items-center text-[var(--text-gold)]" href="/">Back to ShadowChat</a><h1 className="text-xl font-semibold">Account</h1><AccountSettings allowProfileEditing={false} /></div></div> : undefined}>
+      <MembershipGate unacceptedContent={accountOnly ? <div className="app-viewport streamlined-restricted-account overflow-y-auto" data-streamlined-restricted-account="true"><div className="mx-auto max-w-3xl"><div className="px-4"><a className="inline-flex min-h-12 items-center text-[var(--text-gold)] underline underline-offset-4" href="/">Back to ShadowChat</a><h1 className="mt-1 text-xl font-semibold">Account</h1></div><AccountSettings allowProfileEditing={false} /></div></div> : undefined}>
       <NotificationCoordinatorProvider>
         <ClientResetProvider>
           <MessagesProvider>
