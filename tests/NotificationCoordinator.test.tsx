@@ -9,6 +9,8 @@ import {
   fetchNotificationCoordinatorPreferences,
   markNotificationEventRead,
 } from '../src/features/notifications/notificationApi'
+import { getNativeForegroundLifecycle, isNativeForegroundPresentationManaged, requestNativeForegroundPresentation } from '../src/lib/nativeAppBridge'
+import { claimWebNotificationPresentation } from '../src/lib/notificationInstallation'
 import { useAuth } from '../src/hooks/useAuth'
 import { useIsDesktop } from '../src/hooks/useIsDesktop'
 import { getRealtimeClient, getWorkingClient } from '../src/lib/supabase'
@@ -19,6 +21,12 @@ import {
 
 const mockPlayCue = jest.fn()
 
+jest.mock('../src/lib/nativeAppBridge', () => ({
+  ...jest.requireActual('../src/lib/nativeAppBridge'),
+  getNativeForegroundLifecycle: jest.fn(),
+  isNativeForegroundPresentationManaged: jest.fn(),
+  requestNativeForegroundPresentation: jest.fn(),
+}))
 jest.mock('../src/hooks/useAuth', () => ({ useAuth: jest.fn() }))
 jest.mock('../apps/streamlined/src-overrides/hooks/useAuth', () => jest.requireMock('../src/hooks/useAuth'))
 jest.mock('../apps/streamlined/src-overrides/lib/supabase', () => jest.requireMock('../src/lib/supabase'))
@@ -34,6 +42,7 @@ jest.mock('../src/hooks/useComfortPreferences', () => ({
 }))
 jest.mock('../src/lib/notificationInstallation', () => ({
   resetWebNotificationInstallationForUser: jest.fn(),
+  claimWebNotificationPresentation: jest.fn(),
   updateWebNotificationInstallationForeground: jest.fn().mockResolvedValue(true),
 }))
 jest.mock('../src/lib/supabase', () => ({
@@ -71,6 +80,10 @@ describe('NotificationCoordinatorProvider', () => {
 
   beforeEach(() => {
     jest.clearAllMocks()
+    ;(getNativeForegroundLifecycle as jest.Mock).mockReturnValue(null)
+    ;(isNativeForegroundPresentationManaged as jest.Mock).mockReturnValue(false)
+    ;(requestNativeForegroundPresentation as jest.Mock).mockReset()
+    ;(claimWebNotificationPresentation as jest.Mock).mockReset().mockResolvedValue(true)
     insertHandler = undefined
     updateHandler = undefined
     channel = {
@@ -392,6 +405,207 @@ describe('NotificationCoordinatorProvider', () => {
     ;(fetchForegroundNotificationEvents as jest.Mock).mockResolvedValueOnce([freshEvent('suppressed')])
     act(() => serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'SHADOWCHAT_FOREGROUND_PUSH_SUPPRESSED' } })))
     expect(await screen.findByText('Recovered foreground text')).toBeInTheDocument()
+  })
+
+  describe('scoped iPhone presentation', () => {
+    const permit = requestNativeForegroundPresentation as jest.Mock
+    const lifecycle = getNativeForegroundLifecycle as jest.Mock
+    const start = async () => {
+      const view = render(<StreamlinedNotificationCoordinatorProvider><main>App</main></StreamlinedNotificationCoordinatorProvider>)
+      await waitFor(() => expect(insertHandler).toBeDefined())
+      return view
+    }
+    const receive = async (id: string, conversation = 'c', extra = {}) => {
+      await act(async () => insertHandler?.({ new: {
+        ...freshEvent(id, `Preview ${id}`), conversation_id: conversation,
+        route: `/?view=dms&conversation=${conversation}`, ...extra,
+      } }))
+    }
+    const transition = (active: boolean, generation: number, activeSince = Date.now()) => {
+      lifecycle.mockReturnValue({ active, generation, activeSince })
+      act(() => window.dispatchEvent(new Event('shadowchat:native-notification-lifecycle')))
+    }
+    beforeEach(() => {
+      ;(isNativeForegroundPresentationManaged as jest.Mock).mockReturnValue(true)
+      lifecycle.mockReturnValue({ active: true, generation: 1, activeSince: Date.now() - 10_000 })
+    })
+    it('honors an exact response from the iPhone bridge before exposing a real event', async () => {
+      const actual = jest.requireActual<typeof import('../src/lib/nativeAppBridge')>('../src/lib/nativeAppBridge')
+      const account = '00000000-0000-4000-8000-000000000001'
+      const eventId = '00000000-0000-4000-8000-000000000002'
+      ;(useAuth as jest.Mock).mockReturnValue({ user: { id: account } })
+      ;(isNativeForegroundPresentationManaged as jest.Mock).mockImplementation(actual.isNativeForegroundPresentationManaged)
+      lifecycle.mockImplementation(actual.getNativeForegroundLifecycle)
+      permit.mockImplementation(actual.requestNativeForegroundPresentation)
+      window.__SHADOWCHAT_NATIVE_FOREGROUND_ARBITRATION__ = true
+      window.__SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__ = { active: true, generation: 7, activeSince: Date.now() - 5_000 }
+      const postMessage = jest.fn()
+      window.ReactNativeWebView = { postMessage }
+      try {
+        await start()
+        await receive(eventId, 'c', { user_id: account })
+        const authorization = () => postMessage.mock.calls.map(([raw]) => JSON.parse(raw))
+          .find(message => message.type === 'notifications_foreground_authorize')
+        await waitFor(() => expect(authorization()).toBeDefined())
+        const request = authorization()
+        expect(request).toMatchObject({ version: 1, generation: 7, userId: account, eventId })
+        const respond = (detail: Record<string, unknown>) => act(async () => {
+          window.dispatchEvent(new CustomEvent('shadowchat:native-foreground-decision', { detail: { ...request, decision: 'granted', ...detail } }))
+        })
+        await respond({ eventId: '00000000-0000-4000-8000-000000000003' })
+        await respond({ generation: 6 })
+        expect(screen.queryByTestId('notification-banner-v2')).toBeNull()
+        expect(mockPlayCue).not.toHaveBeenCalled()
+        await respond({})
+        expect(await screen.findByText(`Preview ${eventId}`)).toBeInTheDocument()
+        expect(mockPlayCue).toHaveBeenCalledTimes(1)
+      } finally {
+        delete window.__SHADOWCHAT_NATIVE_FOREGROUND_ARBITRATION__
+        delete window.__SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__
+      }
+    })
+    it('holds all presentation until this device decides, even if another device claimed the event', async () => {
+      let resolve!: (value: string) => void
+      permit.mockImplementation(() => new Promise(done => { resolve = done }))
+      await start()
+      await receive('system-first', 'c', { presented_at: new Date().toISOString() })
+      await waitFor(() => expect(permit).toHaveBeenCalledWith('user-1', 'system-first'))
+      expect(screen.queryByTestId('notification-banner-v2')).toBeNull()
+      expect(mockPlayCue).not.toHaveBeenCalled()
+      expect(confirmForegroundNotificationDisplay).not.toHaveBeenCalled()
+      expect(claimNotificationEvent).not.toHaveBeenCalled()
+      await act(async () => resolve('system'))
+      expect(screen.queryByTestId('notification-banner-v2')).toBeNull()
+      expect(mockPlayCue).not.toHaveBeenCalled()
+      expect(markNotificationEventRead).not.toHaveBeenCalled()
+      permit.mockResolvedValue('granted')
+      await receive('device-local', 'c', { presented_at: new Date().toISOString() })
+      expect(await screen.findByText('Preview device-local')).toBeInTheDocument()
+      expect(mockPlayCue).toHaveBeenCalledTimes(1)
+    })
+    it('retries a pending native decision without spending any web/global claim or waiting for new realtime', async () => {
+      permit.mockResolvedValueOnce('wait').mockResolvedValueOnce('granted')
+      await start()
+      await receive('eventually')
+      expect(screen.queryByTestId('notification-banner-v2')).toBeNull()
+      expect(await screen.findByText('Preview eventually')).toBeInTheDocument()
+      expect(permit).toHaveBeenCalledTimes(2)
+      expect(claimNotificationEvent).not.toHaveBeenCalled()
+      expect(claimWebNotificationPresentation).not.toHaveBeenCalled()
+      expect(mockPlayCue).toHaveBeenCalledTimes(1)
+    })
+    it('uses only an installation-specific claim when native confirms push is unmanaged', async () => {
+      permit.mockResolvedValue('unmanaged')
+      await start()
+      await receive('no-native-target')
+      expect(await screen.findByText('Preview no-native-target')).toBeInTheDocument()
+      expect(claimWebNotificationPresentation).toHaveBeenCalledWith('no-native-target')
+      expect(claimNotificationEvent).not.toHaveBeenCalled()
+    })
+    it('neither requests nor announces the next group before it reaches the front', async () => {
+      permit.mockResolvedValue('granted')
+      await start()
+      await receive('front', 'one')
+      expect(await screen.findByText('Preview front')).toBeInTheDocument()
+      await receive('behind', 'two')
+      expect(permit).not.toHaveBeenCalledWith('user-1', 'behind')
+      expect(screen.queryByText('Preview behind')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }))
+      expect(await screen.findByText('Preview behind')).toBeInTheDocument()
+      expect(permit).toHaveBeenCalledWith('user-1', 'behind')
+    })
+    it('scopes grouped Open to admitted members and preserves a pending member after dismissal', async () => {
+      let late!: (result: string) => void
+      permit.mockImplementation(async (_userId, eventId) => {
+        if (eventId === 'pending') return new Promise(resolve => { late = resolve })
+        return eventId === 'owned-by-system' ? 'system' : 'granted'
+      })
+      await start()
+      await receive('granted')
+      await receive('owned-by-system')
+      await receive('pending')
+      await waitFor(() => expect(late).toBeDefined())
+      expect(screen.getByText('Preview granted')).toBeInTheDocument()
+      expect(screen.queryByText('Preview pending')).toBeNull()
+      expect(screen.queryByText('Preview owned-by-system')).toBeNull()
+      expect(confirmForegroundNotificationDisplay).toHaveBeenCalledTimes(1)
+      fireEvent.click(screen.getByRole('button', { name: /Open DM/i }))
+      expect((markNotificationEventRead as jest.Mock).mock.calls).toEqual([['granted']])
+      await act(async () => late('granted'))
+      // Open navigated to this DM; its ordinary timeline now owns the content.
+      expect(screen.queryByTestId('notification-banner-v2')).toBeNull()
+    })
+    it('does not abandon grouped waiters when the user dismisses the already-admitted item', async () => {
+      let late!: (result: string) => void
+      permit.mockImplementation(async (_u, id) => id === 'waiting' ?
+        new Promise(resolve => { late = resolve }) : 'granted')
+      await start()
+      await receive('shown')
+      await receive('waiting')
+      await waitFor(() => expect(late).toBeDefined())
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }))
+      expect(screen.queryByTestId('notification-banner-v2')).toBeNull()
+      await act(async () => late('granted'))
+      expect(await screen.findByText('Preview waiting')).toBeInTheDocument()
+      expect(permit.mock.calls.filter(([, id]) => id === 'waiting')).toHaveLength(1)
+    })
+    it('invalidates grants on lock, account switch and native policy-generation changes', async () => {
+      let late!: (result: string) => void
+      permit.mockResolvedValueOnce('granted').mockImplementation(() => new Promise(resolve => { late = resolve }))
+      const view = await start()
+      await receive('previously-visible')
+      expect(await screen.findByText('Preview previously-visible')).toBeInTheDocument()
+      await receive('old-result')
+      await waitFor(() => expect(late).toBeDefined())
+      transition(false, 2)
+      expect(screen.queryByTestId('notification-banner-v2')).toBeNull()
+      transition(true, 3)
+      await act(async () => late('granted'))
+      expect(screen.queryByTestId('notification-banner-v2')).toBeNull()
+      await receive('revoked')
+      await waitFor(() => expect(permit).toHaveBeenCalledWith('user-1', 'revoked'))
+      transition(true, 4)
+      await act(async () => late('granted'))
+      expect(screen.queryByText('Preview revoked')).toBeNull()
+      await receive('before-sign-out')
+      await waitFor(() => expect(permit).toHaveBeenCalledWith('user-1', 'before-sign-out'))
+      ;(useAuth as jest.Mock).mockReturnValue({ user: { id: 'other' } })
+      view.rerender(<StreamlinedNotificationCoordinatorProvider><main>App</main></StreamlinedNotificationCoordinatorProvider>)
+      await act(async () => late('granted'))
+      expect(screen.queryByTestId('notification-banner-v2')).toBeNull()
+      expect(mockPlayCue).toHaveBeenCalledTimes(1)
+    })
+    it('recovers arrivals after native activation but before WebView mount and waits for real lifecycle state', async () => {
+      const activation = Date.now() - 20_000
+      lifecycle.mockReturnValue(null)
+      permit.mockResolvedValue('granted')
+      ;(fetchForegroundNotificationEvents as jest.Mock).mockResolvedValue([{
+        ...freshEvent('during-mount', 'While JavaScript was loading'),
+        created_at: new Date(activation + 1_000).toISOString(),
+      }])
+      await start()
+      expect(permit).not.toHaveBeenCalled()
+      transition(true, 1, activation)
+      expect(await screen.findByText('While JavaScript was loading')).toBeInTheDocument()
+      expect(fetchForegroundNotificationEvents).toHaveBeenCalledWith('user-1', activation)
+    })
+    it('leaves the actual visible timeline available without generating a second attention surface', async () => {
+      window.history.replaceState({}, '', '/?view=dms&conversation=c')
+      const message = document.createElement('div')
+      message.dataset.messageId = 'm'
+      message.textContent = 'Already readable'
+      message.getBoundingClientRect = () => ({ width: 40, height: 40, top: 10, bottom: 50, left: 10, right: 50 }) as DOMRect
+      document.body.append(message)
+      try {
+        await start()
+        await receive('natural-timeline')
+        await waitFor(() => expect(confirmForegroundNotificationDisplay).toHaveBeenCalledWith(['natural-timeline']))
+        expect(mockPlayCue).not.toHaveBeenCalled()
+        expect(permit).not.toHaveBeenCalled()
+        expect(screen.queryByTestId('notification-banner-v2')).toBeNull()
+        expect(screen.getByText('Already readable')).toBeInTheDocument()
+      } finally { message.remove() }
+    })
   })
 
   describe.each([

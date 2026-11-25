@@ -5,6 +5,7 @@ export type ForegroundMember = {
   presentation: NotificationPresentation
   envelope: NotificationEnvelopeV2
   audible: boolean
+  nativeActivation?: string
 }
 
 export type ForegroundGroup = {
@@ -53,6 +54,28 @@ export function filterForegroundQueue(queue: ForegroundGroup[], keep: (member: F
     }
   }
   return changed ? next : queue
+}
+
+export function pendingForegroundEntries(front: ForegroundGroup | undefined, activation: string, userId?: string) {
+  return (front?.members ?? [])
+    .filter(member => member.nativeActivation !== activation && member.presentation.event.user_id === userId)
+    .map(member => ({ id: member.envelope.eventId, expires: Date.parse(member.envelope.expiresAt) }))
+}
+
+export function permittedForegroundGroup(front: ForegroundGroup | undefined, activation: string) {
+  if (!front || activation === 'inactive') return undefined
+  if (activation === 'web') return front
+  const permitted = front.members.filter(member => member.nativeActivation === activation)
+  if (permitted.length === front.members.length) return front
+  return permitted.length ? makeGroup(front.key, permitted) : undefined
+}
+
+export function settleForegroundPermission(queue: ForegroundGroup[], id: string, activation: string, granted: boolean) {
+  if (!granted) return filterForegroundQueue(queue, member => member.envelope.eventId !== id)
+  return queue.map(group => group.envelope.eventIds.includes(id)
+    ? { ...group, members: group.members.map(member =>
+      member.envelope.eventId === id ? { ...member, nativeActivation: activation } : member) }
+    : group)
 }
 
 export function enqueueForegroundMember(queue: ForegroundGroup[], member: ForegroundMember, now = Date.now()) {
