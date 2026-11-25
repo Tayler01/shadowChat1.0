@@ -6,10 +6,6 @@ import type {
   NotificationCoordinatorPreferences,
   NotificationEventRecord,
 } from './notificationModel'
-import {
-  fetchNotificationCategoryPresentationPreferences,
-  fetchNotificationEventPresentationPreferences,
-} from './notificationPresentationPreferences'
 import { claimWebNotificationPresentation, getNotificationInstallationKey } from '../../lib/notificationInstallation'
 
 const EVENT_SELECT = [
@@ -71,6 +67,10 @@ export const fetchNotificationCoordinatorPreferences = async (
       notification_foreground_sounds_enabled: false,
     }
   }
+  const {
+    fetchNotificationCategoryPresentationPreferences,
+    fetchNotificationEventPresentationPreferences,
+  } = await import('./notificationPresentationPreferences')
   const [notificationSoundMap, mutedConversations] = await Promise.all([
     fetchNotificationCategoryPresentationPreferences(userId),
     loadMutedConversations(userId),
