@@ -1,7 +1,7 @@
 import './notifications.css'
 import {
   Bell,
-  ChevronRight,
+  CheckCheck,
   CloudLightning,
   Gamepad2,
   Images,
@@ -82,10 +82,19 @@ const firstGlyph = (value: string) => (Array.from(value.trim())[0] ?? '?').toUpp
 const getBannerCopy = (envelope: NotificationEnvelopeV2) => {
   const content = getEnvelopeVisibleContent(envelope)
   const isPrivate = envelope.privacy === 'private'
+  const eyebrow = isPrivate ? null : envelope.content.eyebrow
+  // The context label is drawn only when the headline is just a person's name
+  // ("Maya Chen" needs "Direct message"). A headline that already says what
+  // happened ("JJ commented on your ShadowPin") stands alone. Screen readers
+  // always get the eyebrow through the announcement.
+  const sender = content.actor?.label.trim().toLowerCase()
+  const headlineIsSender = envelope.category === 'dm' ||
+    (Boolean(sender) && content.title.trim().toLowerCase() === sender)
   return {
     ...content,
     isPrivate,
-    eyebrow: isPrivate ? null : envelope.content.eyebrow,
+    eyebrow,
+    contextLabel: headlineIsSender ? eyebrow : null,
     actionLabel: isPrivate ? 'Open' : getNotificationPrimaryActionLabel(envelope.type),
     Icon: isPrivate ? Bell : CATEGORY_ICONS[envelope.category] ?? Bell,
   }
@@ -238,8 +247,8 @@ function Portrait({
           ref={imageRef}
           src={src}
           alt=""
-          width={44}
-          height={44}
+          width={36}
+          height={36}
           loading="eager"
           decoding="async"
           draggable={false}
@@ -337,6 +346,7 @@ export function NotificationBanner({
   const anchorRef = useRef<HTMLDivElement>(null)
   const articleRef = useRef<HTMLElement>(null)
   const bodyId = useId()
+  const queueId = useId()
   const copy = getBannerCopy(envelope)
   const { eventId } = envelope
   const urgent = envelope.priority === 'urgent'
@@ -442,6 +452,7 @@ export function NotificationBanner({
         data-testid="notification-banner-v2"
         data-surface={desktop ? 'desktop' : 'phone'}
         data-privacy={envelope.privacy}
+        data-priority={envelope.priority}
         data-media={copy.media ? 'true' : 'false'}
         data-motion={motion}
         data-paused={paused ? 'true' : 'false'}
@@ -454,54 +465,57 @@ export function NotificationBanner({
         onBlur={handleBlur}
         onKeyDown={handleKeyDown}
       >
-        <div className="sc-notify__grid">
+        <div className="sc-notify__row">
           <Portrait actor={copy.actor} Icon={copy.Icon} onOpenProfile={onOpenProfile} />
 
+          {/* The one "open" control. Its ::after covers the whole banner, so
+              the row is the hit target and no separate action text is drawn. */}
           <button
             type="button"
             className="sc-notify__main"
             onClick={() => onOpen(envelope)}
             aria-label={`${copy.title}. ${copy.actionLabel}.`}
-            aria-describedby={copy.body ? bodyId : undefined}
+            aria-describedby={
+              [copy.body ? bodyId : null, queuedCount > 0 ? queueId : null].filter(Boolean).join(' ') || undefined
+            }
           >
-            {copy.eyebrow && <span className="sc-notify__eyebrow">{copy.eyebrow}</span>}
-            <span className="sc-notify__title">{copy.title}</span>
-          </button>
-
-          <button
-            type="button"
-            className="sc-notify__dismiss"
-            onClick={() => onDismiss(eventId)}
-            aria-label="Dismiss notification"
-          >
-            <X aria-hidden="true" />
-          </button>
-
-          {copy.body && <p id={bodyId} className="sc-notify__body">{copy.body}</p>}
-          {copy.media && <Thumbnail media={copy.media} sample={false} />}
-
-          <div className="sc-notify__footer">
-            <span className="sc-notify__hint" aria-hidden="true">
-              {copy.actionLabel}<ChevronRight />
+            <span className="sc-notify__head">
+              <span className="sc-notify__title">{copy.title}</span>
+              {copy.contextLabel && <span className="sc-notify__label">{copy.contextLabel}</span>}
+              {queuedCount > 0 && (
+                <span id={queueId} className="sc-notify__queue">
+                  +{queuedCount}<span className="sr-only"> more waiting</span>
+                </span>
+              )}
             </span>
-            {(queuedCount > 0 || canMarkRead) && (
-              <span className="sc-notify__footer-end">
-                {queuedCount > 0 && (
-                  <span className="sc-notify__queue">
-                    +{queuedCount}<span className="sr-only"> more waiting</span>
-                  </span>
-                )}
-                {canMarkRead && (
-                  <button
-                    type="button"
-                    className="sc-notify__secondary"
-                    onClick={() => onMarkRead?.(envelope)}
-                  >
-                    Mark read
-                  </button>
-                )}
-              </span>
-            )}
+            {copy.body && <span id={bodyId} className="sc-notify__body">{copy.body}</span>}
+          </button>
+
+          <div className="sc-notify__end">
+            {copy.media && <Thumbnail media={copy.media} sample={false} />}
+            <span className="sc-notify__actions">
+              {canMarkRead && (
+                <button
+                  type="button"
+                  className="sc-notify__action"
+                  data-action="mark-read"
+                  onClick={() => onMarkRead?.(envelope)}
+                  aria-label="Mark read"
+                  title="Mark read"
+                >
+                  <CheckCheck aria-hidden="true" />
+                </button>
+              )}
+              <button
+                type="button"
+                className="sc-notify__action"
+                onClick={() => onDismiss(eventId)}
+                aria-label="Dismiss notification"
+                title="Dismiss"
+              >
+                <X aria-hidden="true" />
+              </button>
+            </span>
           </div>
         </div>
 
@@ -531,7 +545,7 @@ export function NotificationBanner({
 }
 
 /**
- * The same card with nothing interactive, for Settings. It renders through the
+ * The same row with nothing interactive, for Settings. It renders through the
  * real privacy rules, so the sample cannot drift from what a banner shows.
  * Sample pictures are drawn tiles; no image is ever requested.
  */
@@ -564,21 +578,24 @@ export function NotificationBannerSample({
         data-media={copy.media ? 'true' : 'false'}
         data-motion="none"
       >
-        <div className="sc-notify__grid" aria-hidden="true">
+        <div className="sc-notify__row" aria-hidden="true">
           <Portrait
             actor={copy.actor ? { ...copy.actor, avatarUrl: null } : null}
             Icon={copy.Icon}
             samplePicture={showsPictures}
           />
           <div className="sc-notify__main">
-            {copy.eyebrow && <span className="sc-notify__eyebrow">{copy.eyebrow}</span>}
-            <span className="sc-notify__title">{copy.title}</span>
+            <span className="sc-notify__head">
+              <span className="sc-notify__title">{copy.title}</span>
+              {copy.contextLabel && <span className="sc-notify__label">{copy.contextLabel}</span>}
+            </span>
+            {copy.body && <span className="sc-notify__body">{copy.body}</span>}
           </div>
-          <span className="sc-notify__dismiss"><X /></span>
-          {copy.body && <p className="sc-notify__body">{copy.body}</p>}
-          {copy.media && <Thumbnail media={copy.media} sample />}
-          <div className="sc-notify__footer">
-            <span className="sc-notify__hint">{copy.actionLabel}<ChevronRight /></span>
+          <div className="sc-notify__end">
+            {copy.media && <Thumbnail media={copy.media} sample />}
+            <span className="sc-notify__actions">
+              <span className="sc-notify__action"><X /></span>
+            </span>
           </div>
         </div>
       </div>

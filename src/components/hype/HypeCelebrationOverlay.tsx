@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import {
@@ -9,22 +9,49 @@ import {
 } from '../../hooks/useHype'
 import { useComfortPreferences } from '../../hooks/useComfortPreferences'
 import {
+  HALO_PARTY_TONES,
+  HALO_WAVE_ARM_LEAD_MS,
   HALO_WAVE_LIT_INTENSITY,
+  HALO_WAVE_RELEASE_MS,
+  HALO_WAVE_SETTLE_AFTER_RELEASE_MS,
+  HALO_WAVE_STAGE_MS,
   formatHypeNameList,
+  getConfettiVars,
+  getWaveBuildMotes,
+  getWaveCannonConfetti,
+  getWaveEncoreConfetti,
   getWaveEyebrow,
-  getWaveLattice,
+  getWavePhase,
+  getWaveRainConfetti,
+  getWaveStillConfetti,
+  getWaveStreamers,
   summarizeHypeCatchup,
+  type HaloConfettiPiece,
+  type HaloStreamer,
+  type HaloWavePhase,
 } from '../../lib/hypePresentation'
 import { Avatar } from '../ui/Avatar'
 import { HaloGlyph } from '../chat/MessageHypeBadge'
 import './halo-hype.css'
 
 const WAVE_ROW_LIMIT = 14
-const WAVE_FRONT_START_MS = 250
-const WAVE_FRONT_TRAVEL_MS = 1_150
+const WAVE_ROW_LIFT_START_MS = 60
+const WAVE_ROW_LIFT_TRAVEL_MS = 520
+// A stage that mounts this long after the release skips the row lift.
+const WAVE_ROW_LIFT_GRACE_MS = 400
 const MESSAGE_SHELL_SELECTOR = '[data-testid="message-bubble-shell"]'
 
+// Layouts are deterministic, so they are built once per session.
+const CANNON_CONFETTI = getWaveCannonConfetti()
+const RAIN_CONFETTI = getWaveRainConfetti()
+const ENCORE_CONFETTI = getWaveEncoreConfetti()
+const BUILD_MOTES = getWaveBuildMotes()
+const STILL_CONFETTI = getWaveStillConfetti()
+
 type WaveOrigin = { x: number; y: number }
+type StageSize = { width: number; height: number }
+
+const readStageSize = (): StageSize => ({ width: window.innerWidth, height: window.innerHeight })
 
 // The send button of a General Chat composer that is actually on screen.
 // DM and board composers never carry this marker.
@@ -49,9 +76,9 @@ const resolveWaveOrigin = (origin: HypeEventOrigin, generalButton: HTMLElement |
   return { x: window.innerWidth / 2, y: window.innerHeight }
 }
 
-// Each visible row lifts once as the front passes it. Web Animations leave
-// no styles behind and are cancelled with the stage.
-const liftVisibleRows = (origin: WaveOrigin) => {
+// Each visible row lifts once as the release front passes it. Web Animations
+// leave no styles behind and are cancelled with the stage.
+const liftVisibleRows = (origin: WaveOrigin, releaseInMs: number) => {
   const rows = Array.from(document.querySelectorAll<HTMLElement>(MESSAGE_SHELL_SELECTOR))
     .map(element => ({ element, rect: element.getBoundingClientRect() }))
     .filter(({ rect }) => rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight)
@@ -69,7 +96,7 @@ const liftVisibleRows = (origin: WaveOrigin) => {
       ],
       {
         duration: 560,
-        delay: WAVE_FRONT_START_MS + progress * WAVE_FRONT_TRAVEL_MS,
+        delay: releaseInMs + WAVE_ROW_LIFT_START_MS + progress * WAVE_ROW_LIFT_TRAVEL_MS,
         easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
       }
     )]
@@ -80,6 +107,162 @@ const liftVisibleRows = (origin: WaveOrigin) => {
 
 const findMessageElement = (messageId: string | null) =>
   messageId ? document.getElementById(`message-${messageId}`) : null
+
+function ConfettiPieces({
+  pieces,
+  size,
+  origin,
+}: {
+  pieces: readonly HaloConfettiPiece[]
+  size: StageSize
+  // Set for an encore, whose pieces all leave one point.
+  origin?: WaveOrigin
+}) {
+  return (
+    <>
+      {pieces.map((piece, index) => (
+        <span
+          key={index}
+          className="halo-confetti halo-confetti--fly"
+          data-shape={piece.shape}
+          data-spin={piece.spin}
+          style={{
+            left: origin ? `${Math.round(origin.x)}px` : `${piece.x * 100}%`,
+            top: origin ? `${Math.round(origin.y)}px` : `${piece.y * 100}%`,
+            ...getConfettiVars(piece, size.width, size.height),
+          } as React.CSSProperties}
+        />
+      ))}
+    </>
+  )
+}
+
+// Paper streamers, drawn in stage pixels. Each tone is a banded gradient so
+// a flat stroke reads as a twisted ribbon.
+function PartyStreamers({
+  streamers,
+  gradientId,
+  dropPx,
+}: {
+  streamers: readonly HaloStreamer[]
+  gradientId: string
+  dropPx: number
+}) {
+  const tones = Array.from(new Set(streamers.map(streamer => streamer.tone)))
+  return (
+    <svg className="halo-party__streamers" width="100%" height="100%" focusable="false">
+      <defs>
+        {tones.map(tone => {
+          const [face, shade] = HALO_PARTY_TONES[tone % HALO_PARTY_TONES.length]
+          return (
+            <linearGradient
+              key={tone}
+              id={`${gradientId}-${tone}`}
+              gradientUnits="userSpaceOnUse"
+              spreadMethod="repeat"
+              x1="0"
+              y1="0"
+              x2="13"
+              y2="22"
+            >
+              <stop offset="0" style={{ stopColor: face }} />
+              <stop offset="0.56" style={{ stopColor: face }} />
+              <stop offset="0.56" style={{ stopColor: shade }} />
+              <stop offset="1" style={{ stopColor: shade }} />
+            </linearGradient>
+          )
+        })}
+      </defs>
+      {streamers.map((streamer, index) => (
+        <path
+          key={index}
+          className={`halo-party__streamer halo-party__streamer--${streamer.kind}`}
+          d={streamer.d}
+          pathLength={100}
+          stroke={`url(#${gradientId}-${streamer.tone})`}
+          style={{
+            '--d': `${streamer.delayMs}ms`,
+            '--dur': `${streamer.durationMs}ms`,
+            '--drop': `${dropPx}px`,
+          } as React.CSSProperties}
+        />
+      ))}
+    </svg>
+  )
+}
+
+// A CSS animation's delay counts from the moment its own element starts
+// animating, not from when the stage mounted. Every subtree that can mount
+// on its own (the field, the release, a late avatar, the lit echo, the
+// banner after a motion-mode switch) therefore carries its own clock:
+// --halo-t0 is minus the stage time already spent when *this* node mounted.
+// Styles below a clock read delays as `timeline moment + --halo-t0`, so a
+// node mounted at 5,140 ms waits 500 ms for the 5,640 ms release, and one
+// mounted after it starts part-way through instead of replaying.
+function HaloClock({
+  startedAt,
+  as: Tag = 'div',
+  className,
+  testId,
+  hidden = false,
+  children,
+}: {
+  startedAt: number
+  as?: 'div' | 'span'
+  className: string
+  testId?: string
+  // Decorative subtrees are hidden from assistive technology.
+  hidden?: boolean
+  children?: React.ReactNode
+}) {
+  const [mountElapsedMs] = useState(() => Math.max(0, Math.round(Date.now() - startedAt)))
+  return (
+    <Tag
+      className={`halo-clock ${className}`}
+      data-testid={testId}
+      data-halo-clock-ms={mountElapsedMs}
+      aria-hidden={hidden ? 'true' : undefined}
+      style={{ '--halo-t0': `${-mountElapsedMs}ms` } as React.CSSProperties}
+    >
+      {children}
+    </Tag>
+  )
+}
+
+// Confetti and streamers of the main release. Mounted once, shortly before
+// the release, on its own clock. The streamer tier is fixed at mount so a
+// Hype that joins afterwards never adds streamers mid-party; it gets the
+// encore instead.
+function PartyRelease({
+  startedAt,
+  lit,
+  size,
+  gradientId,
+}: {
+  startedAt: number
+  lit: boolean
+  size: StageSize
+  gradientId: string
+}) {
+  const [streamerLit] = useState(lit)
+  const streamers = useMemo(
+    () => getWaveStreamers(size.width, size.height, streamerLit),
+    [size.height, size.width, streamerLit]
+  )
+  return (
+    <HaloClock startedAt={startedAt} className="halo-party__release" testId="hype-party-release">
+      <PartyStreamers
+        streamers={streamers}
+        gradientId={gradientId}
+        dropPx={Math.round(size.height * 0.3)}
+      />
+      <div className="halo-party__confetti" data-testid="hype-party-confetti">
+        <ConfettiPieces pieces={CANNON_CONFETTI} size={size} />
+        <ConfettiPieces pieces={RAIN_CONFETTI} size={size} />
+      </div>
+    </HaloClock>
+  )
+}
 
 function HaloWaveStage({
   celebration,
@@ -96,13 +279,63 @@ function HaloWaveStage({
       onGeneral: Boolean(generalButton),
     }
   })
-  const lattice = useMemo(() => (reducedMotion ? [] : getWaveLattice()), [reducedMotion])
+  // The stage may mount after its timeline began (lazy chunk, busy frame).
+  // Phases and clocks are all measured from the provider's `startedAt`, so
+  // the release still lands 5.64 s after the timeline start.
+  const [timeline] = useState(() => {
+    const now = Date.now()
+    const startedAt = Number.isFinite(celebration.startedAt) ? celebration.startedAt : now
+    return {
+      startedAt,
+      mountElapsedMs: Math.min(HALO_WAVE_STAGE_MS, Math.max(0, now - startedAt)),
+    }
+  })
+  const { startedAt, mountElapsedMs } = timeline
+  const [phase, setPhase] = useState<HaloWavePhase>(() => getWavePhase(mountElapsedMs))
+  const [armed, setArmed] = useState(() => mountElapsedMs >= HALO_WAVE_RELEASE_MS - HALO_WAVE_ARM_LEAD_MS)
+  const [encore, setEncore] = useState<number | null>(null)
+  const [size, setSize] = useState(readStageSize)
+  const seenPulseRef = useRef(celebration.pulse)
+  const gradientId = `halo-streamer-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
   const lit = celebration.intensity >= HALO_WAVE_LIT_INTENSITY
+  const stillStreamers = useMemo(
+    () => (reducedMotion
+      ? getWaveStreamers(size.width, size.height, lit).filter(streamer => streamer.kind === 'hang')
+      : []),
+    [lit, reducedMotion, size.height, size.width]
+  )
+
+  useEffect(() => {
+    const elapsed = Date.now() - startedAt
+    const schedule = (atMs: number, run: () => void) => window.setTimeout(run, Math.max(0, atMs - elapsed))
+    const timers = [
+      schedule(HALO_WAVE_RELEASE_MS - HALO_WAVE_ARM_LEAD_MS, () => setArmed(true)),
+      schedule(HALO_WAVE_RELEASE_MS, () => setPhase('release')),
+      schedule(HALO_WAVE_RELEASE_MS + HALO_WAVE_SETTLE_AFTER_RELEASE_MS, () => setPhase('settle')),
+    ]
+    return () => timers.forEach(timer => window.clearTimeout(timer))
+  }, [startedAt])
+
+  useEffect(() => {
+    const handleResize = () => setSize(readStageSize())
+    window.addEventListener('resize', handleResize)
+    return () => window.removeEventListener('resize', handleResize)
+  }, [])
+
+  // A Hype that joins before the release only adds to the buildup. One that
+  // joins after it pops an encore; the main release never replays.
+  useEffect(() => {
+    if (celebration.pulse === seenPulseRef.current) return
+    seenPulseRef.current = celebration.pulse
+    if (Date.now() - startedAt >= HALO_WAVE_RELEASE_MS) setEncore(celebration.pulse)
+  }, [celebration.pulse, startedAt])
 
   useEffect(() => {
     if (reducedMotion || !onGeneral) return
-    return liftVisibleRows(origin)
-  }, [onGeneral, origin, reducedMotion])
+    const releaseInMs = HALO_WAVE_RELEASE_MS - (Date.now() - startedAt)
+    if (releaseInMs < -WAVE_ROW_LIFT_GRACE_MS) return
+    return liftVisibleRows(origin, Math.max(0, releaseInMs))
+  }, [onGeneral, origin, reducedMotion, startedAt])
 
   const actors = celebration.actors.length
     ? celebration.actors
@@ -120,42 +353,95 @@ function HaloWaveStage({
       data-hype-intensity={celebration.intensity}
       data-halo-lit={lit ? 'true' : undefined}
       data-halo-leaving={celebration.leaving ? 'true' : undefined}
+      data-halo-phase={phase}
+      data-halo-release-ms={HALO_WAVE_RELEASE_MS}
+      data-halo-mount-elapsed-ms={mountElapsedMs}
       data-reduced-motion={reducedMotion ? 'true' : 'false'}
       style={{
         '--halo-origin-x': `${Math.round(origin.x)}px`,
         '--halo-origin-y': `${Math.round(origin.y)}px`,
+        '--halo-release-at': `${HALO_WAVE_RELEASE_MS}ms`,
       } as React.CSSProperties}
       role="status"
       aria-live="polite"
       aria-atomic="true"
     >
       {!reducedMotion && (
-        <div className="halo-wave__field" aria-hidden="true">
+        <HaloClock startedAt={startedAt} className="halo-wave__field" testId="hype-party-field" hidden>
           <div className="halo-wave__bloom" />
-          {lattice.map((dot, index) => (
-            <span
-              key={index}
-              className="halo-wave__dot"
-              style={{
-                left: `${dot.x}%`,
-                top: `${dot.y}%`,
-                '--halo-dot-delay': `${dot.delayMs}ms`,
-              } as React.CSSProperties}
-            />
-          ))}
+          {/* Buildup: the cannon corners warm up and sparks rise ever faster. */}
+          <div className="halo-party__build">
+            <span className="halo-party__glow halo-party__glow--left" />
+            <span className="halo-party__glow halo-party__glow--right" />
+            {BUILD_MOTES.map((mote, index) => (
+              <span
+                key={index}
+                className="halo-party__mote"
+                style={{
+                  '--mote-x': `${Math.round(mote.x * size.width)}px`,
+                  '--mote-rise': `${-Math.round(mote.rise * size.height)}px`,
+                  '--mote-sway': `${Math.round(mote.sway * size.width)}px`,
+                  '--d': `${mote.delayMs}ms`,
+                  '--dur': `${mote.durationMs}ms`,
+                  '--s': `${mote.size}px`,
+                  '--c': HALO_PARTY_TONES[mote.tone][0],
+                } as React.CSSProperties}
+              />
+            ))}
+          </div>
           <span className="halo-wave__burst" />
+          <span className="halo-party__flash" />
           <span className="halo-wave__front" />
-          {lit && <span className="halo-wave__front halo-wave__front--echo" />}
+          {/* May mount when the Wave becomes lit, so it keeps its own clock. */}
+          {lit && <HaloClock startedAt={startedAt} as="span" className="halo-wave__front halo-wave__front--echo" />}
           {celebration.pulse > 0 && (
             <span key={celebration.pulse} className="halo-wave__burst halo-wave__burst--repulse" />
           )}
+          {/* Release: mounted just ahead of the cymbal, on its own clock. */}
+          {armed && <PartyRelease startedAt={startedAt} lit={lit} size={size} gradientId={gradientId} />}
+          {encore !== null && (
+            <div
+              key={encore}
+              className="halo-party__confetti halo-party__confetti--encore"
+              data-testid="hype-party-encore"
+            >
+              <ConfettiPieces pieces={ENCORE_CONFETTI} size={size} origin={origin} />
+            </div>
+          )}
+        </HaloClock>
+      )}
+      {/* Reduced motion: one still frame of the party fades in at the release. */}
+      {reducedMotion && (
+        <div className="halo-party__still" data-testid="hype-party-still" aria-hidden="true">
+          <PartyStreamers streamers={stillStreamers} gradientId={gradientId} dropPx={0} />
+          {STILL_CONFETTI.map((fleck, index) => (
+            <span
+              key={index}
+              className="halo-confetti"
+              data-shape={fleck.shape}
+              style={{
+                left: `${fleck.x}%`,
+                top: `${fleck.y}%`,
+                transform: `rotate(${fleck.rotation}deg)`,
+                '--s': `${fleck.size}px`,
+                '--c': HALO_PARTY_TONES[fleck.tone][0],
+                '--c2': HALO_PARTY_TONES[fleck.tone][1],
+              } as React.CSSProperties}
+            />
+          ))}
         </div>
       )}
-      <div className="halo-wave__banner-slot">
+      {/* Re-clocked if the motion mode changes mid-stage, so its entrance and
+          release pop are never replayed against a stale clock. */}
+      <HaloClock
+        key={reducedMotion ? 'still' : 'motion'}
+        startedAt={startedAt}
+        className="halo-wave__banner-slot"
+      >
         <div className="halo-wave__banner">
           <div className="halo-wave__avatars" aria-hidden="true">
             {actors.map(actor => (
-              <span key={actor.id ?? actor.name} className="halo-wave__avatar">
+              <HaloClock key={actor.id ?? actor.name} startedAt={startedAt} as="span" className="halo-wave__avatar">
                 {actor.avatarUrl ? (
                   <Avatar src={actor.avatarUrl} alt={actor.name} size="lg" color={actor.color ?? undefined} loading="eager" />
                 ) : (
@@ -164,14 +450,14 @@ function HaloWaveStage({
                 <svg className="halo-wave__avatar-ring" viewBox="0 0 56 56" focusable="false">
                   <circle cx="28" cy="28" r="27" pathLength={100} />
                 </svg>
-              </span>
+              </HaloClock>
             ))}
             {celebration.pulse > 0 && <span key={celebration.pulse} className="halo-wave__avatar-pulse" />}
           </div>
           <p className="halo-wave__eyebrow">{getWaveEyebrow(celebration.intensity)}</p>
           <p className="halo-wave__title">{title}</p>
         </div>
-      </div>
+      </HaloClock>
     </div>
   )
 }

@@ -307,7 +307,7 @@ test('holds a live chat Hype until startup settles, then runs one Wave', async (
   expect(mockSound.playHypeWave).toHaveBeenCalledTimes(1)
   expect(mockSound.playHypeWave).toHaveBeenCalledWith({ intensity: 1 })
 
-  await advance(2_200)
+  await advance(8_250)
   expect(result.current.activeCelebration?.leaving).toBe(true)
 
   await advance(600)
@@ -321,7 +321,8 @@ test('stacks a same-window chat Hype into the running Wave without restarting it
   await deliver(makeEvent('hype-event-5'))
   const firstKey = result.current.activeCelebration?.key
 
-  await advance(2_300)
+  const firstStart = result.current.activeCelebration?.startedAt
+  await advance(8_350)
   expect(result.current.activeCelebration?.leaving).toBe(true)
 
   await deliver(makeEvent('hype-event-6', {
@@ -331,6 +332,7 @@ test('stacks a same-window chat Hype into the running Wave without restarting it
 
   expect(result.current.activeCelebration).toMatchObject({
     key: firstKey,
+    startedAt: firstStart,
     mode: 'live',
     intensity: 2,
     pulse: 1,
@@ -341,10 +343,10 @@ test('stacks a same-window chat Hype into the running Wave without restarting it
   expect(mockSound.playHypeWave).toHaveBeenLastCalledWith({ intensity: 2 })
 
   // The re-pulse extends the stage instead of ending at the first deadline.
-  await advance(600)
+  await advance(2_599)
   expect(result.current.activeCelebration?.key).toBe(firstKey)
 
-  await advance(900)
+  await advance(1)
   expect(result.current.activeCelebration).toBeNull()
 })
 
@@ -404,7 +406,7 @@ test('a message Strike during a Wave leaves the Wave untouched', async () => {
   expect(result.current.messageStrikes.has('message-10')).toBe(true)
   expect(result.current.edgeNotice).toBeNull()
 
-  await advance(2_300)
+  await advance(8_350)
   expect(result.current.activeCelebration).toBeNull()
 })
 
@@ -720,7 +722,7 @@ test('rejoins inside the cooldown coalesce into one trailing read with no later 
   expect(mockedFetchPendingHypeEvents).toHaveBeenCalledTimes(2)
 
   await deliver(seen)
-  await advance(3_000)
+  await advance(8_850)
   expect(result.current.activeCelebration).toBeNull()
 
   // A short drop: the channel rejoins repeatedly, still inside the cooldown.

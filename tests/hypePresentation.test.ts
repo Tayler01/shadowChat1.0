@@ -6,8 +6,11 @@ import {
   getHypeDisplayDurationMs,
   getHypeTier,
   getStrikeDots,
+  getWaveCannonConfetti,
   getWaveEyebrow,
-  getWaveLattice,
+  getWavePhase,
+  getWaveRainConfetti,
+  getWaveStreamers,
   isGeneralHypeSurface,
   shouldStrikeStampOnly,
   summarizeHypeCatchup,
@@ -18,11 +21,11 @@ test('maps exact Hype counts to stable tiers and seal levels', () => {
   expect([0, 1, 2, 3, 4, 9].map(getHaloSealLevel)).toEqual([0, 1, 2, 2, 3, 3])
 })
 
-test('bounds every presentation to a short stage', () => {
-  expect(getHypeDisplayDurationMs({ mode: 'live', intensity: 1 })).toBe(2800)
-  expect(getHypeDisplayDurationMs({ mode: 'live', intensity: 2 })).toBe(2800)
-  expect(getHypeDisplayDurationMs({ mode: 'live', intensity: 3 })).toBe(3400)
-  expect(getHypeDisplayDurationMs({ mode: 'live', intensity: 8, prefersReducedMotion: true })).toBe(2000)
+test('bounds every Wave to the approved 8.85 second timeline', () => {
+  expect(getHypeDisplayDurationMs({ mode: 'live', intensity: 1 })).toBe(8850)
+  expect(getHypeDisplayDurationMs({ mode: 'live', intensity: 2 })).toBe(8850)
+  expect(getHypeDisplayDurationMs({ mode: 'live', intensity: 3 })).toBe(8850)
+  expect(getHypeDisplayDurationMs({ mode: 'live', intensity: 8, prefersReducedMotion: true })).toBe(8850)
   expect(getHypeDisplayDurationMs({ mode: 'catchup', intensity: 8 })).toBe(6000)
   expect(getHypeDisplayDurationMs({ mode: 'catchup', intensity: 8, prefersReducedMotion: true })).toBe(6000)
 })
@@ -56,19 +59,14 @@ test('Strike dots start on the bubble edge and travel outward 24–48px', () => 
   })
 })
 
-test('the Wave lattice is capped and lights outward from its origin', () => {
-  const lattice = getWaveLattice()
-  expect(lattice).toHaveLength(48)
-  lattice.forEach(dot => {
-    expect(dot.x).toBeGreaterThan(0)
-    expect(dot.x).toBeLessThan(100)
-    expect(dot.delayMs).toBeGreaterThanOrEqual(250)
-    expect(dot.delayMs).toBeLessThanOrEqual(1400)
-  })
-
-  const nearest = lattice.reduce((best, dot) => (dot.y > best.y ? dot : best))
-  const farthest = lattice.reduce((best, dot) => (dot.y < best.y ? dot : best))
-  expect(nearest.delayMs).toBeLessThan(farthest.delayMs)
+test('bounds the release particles and keeps the phase anchored to the cymbal', () => {
+  expect(getWaveCannonConfetti()).toHaveLength(44)
+  expect(getWaveRainConfetti()).toHaveLength(36)
+  expect(getWaveStreamers(390, 844)).toHaveLength(9)
+  expect(getWaveStreamers(390, 844, true)).toHaveLength(11)
+  expect(getWavePhase(5639)).toBe('build')
+  expect(getWavePhase(5640)).toBe('release')
+  expect(getWavePhase(7140)).toBe('settle')
 })
 
 test('charge labels come only from the server status', () => {

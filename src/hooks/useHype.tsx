@@ -76,6 +76,10 @@ export type HypeCelebrationState = {
   intensity: number
   // Bumped when a same-window chat Hype joins a running Wave.
   pulse: number
+  // Wall-clock start of this stage's timeline. The Wave's buildup, release
+  // and settle are all measured from it, so a stage that mounts late (lazy
+  // chunk, slow frame) still releases on time.
+  startedAt: number
   leaving: boolean
   events: HypeEvent[]
   latestEvent: HypeEvent
@@ -481,6 +485,7 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
       origin: 'remote',
       intensity: cardEvents.length,
       pulse: 0,
+      startedAt: Date.now(),
       leaving: false,
       events: cardEvents,
       latestEvent: cardEvents[cardEvents.length - 1],
@@ -637,7 +642,8 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
     const current = celebrationRef.current
 
     if (current?.mode === 'live' && continuing) {
-      // Same-window stack: re-pulse and extend the running stage in place.
+      // Same-window stack: the running stage keeps its timeline and release
+      // moment. The newcomer joins the buildup, or pops an encore after it.
       commitCelebration({
         ...current,
         intensity,
@@ -665,6 +671,7 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
         origin,
         intensity,
         pulse: 0,
+        startedAt: now,
         leaving: false,
         events: stack.events,
         latestEvent: event,

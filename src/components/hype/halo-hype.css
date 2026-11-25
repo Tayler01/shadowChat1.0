@@ -1,11 +1,65 @@
-/* Halo Hype: two materials only, a thin gold ring and small gold dots.
-   A ring strikes a message (Strike); a ring wave crosses the room (Wave).
-   Stage motion animates transform and opacity only. */
+/* Halo Hype: a little party thrown together.
+   Resting state stays quiet: a thin gold rim and a seal. The moment itself
+   is paper: confetti and streamers in gold foil, champagne, coral and orchid.
+   Strike: ribbons wrap one exact message and confetti leaves its edges.
+   Wave: the whole chat builds for 5.64 s, then cannons and streamers release.
+   Confetti animates translate, transform and opacity; streamers and ribbons
+   animate stroke-dashoffset on a handful of paths. */
 
 :root {
   --halo-gold: rgb(var(--theme-accent-strong-rgb));
   --halo-gold-deep: rgb(var(--theme-accent-rgb));
   --halo-ink: rgb(10 10 13);
+  --halo-party-gold: rgb(var(--theme-accent-strong-rgb));
+  --halo-party-gold-deep: rgb(var(--theme-accent-rgb));
+  --halo-party-ivory: #fff4cc;
+  --halo-party-ivory-deep: #e2cf96;
+  --halo-party-coral: #ff9478;
+  --halo-party-coral-deep: #d8624b;
+  --halo-party-orchid: #cdaaff;
+  --halo-party-orchid-deep: #9a70e0;
+}
+
+/* ---------- Confetti (shared by Wave and Strike) ---------- */
+
+.halo-confetti {
+  position: absolute;
+  width: var(--s, 9px);
+  height: calc(var(--s, 9px) * 0.62);
+  margin: calc(var(--s, 9px) * -0.31) 0 0 calc(var(--s, 9px) * -0.5);
+  border-radius: 1.5px;
+  background: linear-gradient(135deg, var(--c, var(--halo-party-gold)) 45%, var(--c2, var(--halo-party-gold-deep)));
+}
+
+/* Strip */
+.halo-confetti[data-shape='1'] {
+  width: calc(var(--s, 9px) * 0.42);
+  height: calc(var(--s, 9px) * 1.5);
+}
+
+/* Disc */
+.halo-confetti[data-shape='2'] {
+  width: calc(var(--s, 9px) * 0.78);
+  height: calc(var(--s, 9px) * 0.78);
+  border-radius: 50%;
+}
+
+/* A flying piece starts at --at: thrown to an apex, hangs, flutters down. */
+.halo-confetti--fly {
+  --at: var(--d, 0ms);
+  opacity: 0;
+  animation:
+    halo-confetti-arc var(--dur, 3000ms) linear var(--at) both,
+    halo-confetti-life var(--dur, 3000ms) linear var(--at) both,
+    halo-confetti-tumble-a var(--spin, 800ms) linear var(--at) infinite;
+}
+
+.halo-confetti--fly[data-spin='1'] {
+  animation-name: halo-confetti-arc, halo-confetti-life, halo-confetti-tumble-b;
+}
+
+.halo-confetti--fly[data-spin='2'] {
+  animation-name: halo-confetti-arc, halo-confetti-life, halo-confetti-tumble-c;
 }
 
 .halo-glyph {
@@ -92,6 +146,28 @@
 
 .halo-seal[data-halo-stamp] .halo-seal__count {
   animation: halo-count-tick 360ms ease-out 160ms both;
+}
+
+/* A pinch of confetti leaves the seal as it stamps. */
+.halo-seal[data-halo-stamp]::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 3px;
+  margin: -1.5px 0 0 -1.5px;
+  border-radius: 1px;
+  box-shadow:
+    -15px -9px 0 var(--halo-party-gold),
+    -6px -15px 0 var(--halo-party-coral),
+    8px -14px 0 var(--halo-party-ivory),
+    17px -6px 0 var(--halo-party-orchid),
+    15px 9px 0 var(--halo-party-gold),
+    -13px 10px 0 var(--halo-party-ivory);
+  opacity: 0;
+  pointer-events: none;
+  animation: halo-seal-flecks 560ms cubic-bezier(0.15, 0.8, 0.3, 1) 150ms both;
 }
 
 .halo-seal__list {
@@ -182,8 +258,16 @@
   animation: halo-soft-pulse 900ms ease-in-out infinite alternate;
 }
 
+/* Timeline of a full Strike (3.5 s stage):
+   0-420 ms    two ribbons whip around the exact bubble or photo and close
+   420 ms      pop: the frame cinches, the message bumps, sparks leave its
+               edges and confetti carries out across the screen
+   0.8-2.9 s   ribbons hold as a frame, caption reads, confetti flutters down
+   2.9-3.4 s   ribbons loosen and fade into the resting rim and seal */
+
+/* The message takes the cinch with the pop, never before it. */
 [data-halo-strike='full'] > .message-focus-holdable {
-  animation: halo-bubble-impact 520ms cubic-bezier(0.3, 0, 0.3, 1);
+  animation: halo-bubble-impact 520ms cubic-bezier(0.3, 0, 0.3, 1) 200ms;
 }
 
 .halo-strike {
@@ -195,6 +279,7 @@
   pointer-events: none;
 }
 
+/* A glow on the message edge at the pop; the whole effect for a stamp. */
 .halo-strike__ring {
   position: absolute;
   inset: 0;
@@ -204,11 +289,39 @@
     0 0 14px rgb(var(--theme-accent-rgb) / 0.45),
     inset 0 0 10px rgb(var(--theme-accent-rgb) / 0.2);
   opacity: 0;
-  animation: halo-strike-ring 1600ms linear both;
+  animation: halo-strike-ring 900ms ease-out 400ms both;
 }
 
 .halo-strike[data-halo-variant='stamp'] .halo-strike__ring {
-  animation-name: halo-strike-ring-stamp;
+  animation: halo-strike-ring-stamp 1600ms linear both;
+}
+
+/* Ribbons: drawn in the message's own pixels, just outside its edge. */
+.halo-strike__ribbons {
+  position: absolute;
+  top: -5px;
+  left: -5px;
+  overflow: visible;
+  filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.45));
+  animation: halo-ribbon-frame 3400ms linear both;
+}
+
+.halo-strike__ribbon {
+  fill: none;
+  stroke: var(--halo-party-gold);
+  stroke-width: 3;
+  stroke-linecap: round;
+  /* Draws the first half of the outline, clockwise from the top-left. */
+  stroke-dasharray: 50 150;
+  stroke-dashoffset: 50;
+  animation: halo-ribbon-wrap 420ms cubic-bezier(0.3, 0.1, 0.2, 1) both;
+}
+
+/* The second ribbon chases the first all the way round and takes the
+   second half, so the two close the frame together. */
+.halo-strike__ribbon--chase {
+  stroke: var(--halo-party-ivory);
+  animation-name: halo-ribbon-chase;
 }
 
 .halo-strike__sheen {
@@ -226,7 +339,7 @@
   width: 45%;
   background: linear-gradient(100deg, transparent, rgb(255 244 204 / 0.38) 50%, transparent);
   opacity: 0;
-  animation: halo-strike-sheen 580ms ease-out 320ms both;
+  animation: halo-strike-sheen 580ms ease-out 460ms both;
 }
 
 .halo-strike[data-halo-variant='stamp'] .halo-strike__sheen {
@@ -243,7 +356,29 @@
   box-shadow: 0 0 6px rgb(var(--theme-accent-rgb) / 0.7);
   opacity: 0;
   animation: halo-strike-dot 620ms cubic-bezier(0.12, 0.8, 0.3, 1) both;
-  animation-delay: calc(300ms + var(--halo-dot-delay, 0ms));
+  animation-delay: calc(420ms + var(--halo-dot-delay, 0ms));
+}
+
+.halo-strike__dot:nth-of-type(3n) {
+  background: var(--halo-party-ivory);
+  box-shadow: 0 0 6px rgb(255 244 204 / 0.6);
+}
+
+.halo-strike__dot:nth-of-type(4n + 1) {
+  background: var(--halo-party-coral);
+  box-shadow: none;
+}
+
+/* Loose confetti from the message edges. Fixed to the screen so it can
+   cross the feed, header and composer without being clipped by the scroller;
+   it never follows a scroll and never takes a touch. */
+.halo-strike-flight {
+  position: fixed;
+  inset: 0;
+  z-index: 44;
+  overflow: hidden;
+  contain: layout paint;
+  pointer-events: none;
 }
 
 .halo-strike__caption {
@@ -318,9 +453,10 @@
   font-weight: 500;
 }
 
-/* A just-created marker waits for the Wave banner to land on it. */
+/* A just-created marker lands in the feed as the buildup starts; it is the
+   feed's own record while the stage plays above it. */
 .halo-marker[data-halo-fresh] {
-  animation: halo-marker-land 520ms cubic-bezier(0.2, 0.9, 0.3, 1) 2000ms both;
+  animation: halo-marker-land 520ms cubic-bezier(0.2, 0.9, 0.3, 1) 150ms both;
 }
 
 /* ---------- Composer entry and charge ---------- */
@@ -403,9 +539,24 @@
 
 /* ---------- Wave stage ---------- */
 
+/* One timeline, measured from the moment the Hype is presented (the first
+   beat of the drum roll):
+   0 s         a ring leaves the composer; banner and marker arrive
+   0-5.64 s    buildup: the cannon corners warm, sparks rise ever more
+               densely, the avatar ring charges, the banner shivers
+   5.64 s      release: cannons fire confetti from both bottom corners,
+               streamers fly in and unfurl from the top, a front crosses
+   5.8-8.25 s  settle: a second layer falls, everything flutters down
+   8.25-8.85 s the field fades and the banner drops away
+   A CSS delay counts from when its own element starts animating, so every
+   subtree that can mount by itself is a .halo-clock: its inline --halo-t0
+   is minus the stage time already spent when that subtree mounted. Delays
+   are written as `timeline moment + --halo-t0`, which keeps a node mounted
+   at 5.14 s, a late joiner's avatar and a late-mounted stage all on the one
+   clock, sound or no sound. */
 .halo-wave {
   --halo-front-size: min(170vw, 46rem);
-  --halo-dot-peak: 0.85;
+  --halo-release-at: 5640ms;
   position: fixed;
   inset: 0;
   z-index: 45;
@@ -414,8 +565,24 @@
   pointer-events: none;
 }
 
-.halo-wave[data-halo-lit] {
-  --halo-dot-peak: 1;
+/* Resolved on each clock with that clock's own --halo-t0. */
+.halo-clock {
+  --halo-release: calc(var(--halo-t0, 0ms) + var(--halo-release-at, 5640ms));
+}
+
+/* The whole celebration is see-through to touch, pointer and wheel: taps,
+   typing and scrolling always reach the chat underneath. */
+.halo-wave *,
+.halo-strike,
+.halo-strike *,
+.halo-strike-flight,
+.halo-strike-flight * {
+  pointer-events: none;
+}
+
+.halo-party__release {
+  position: absolute;
+  inset: 0;
 }
 
 .halo-wave__field {
@@ -428,26 +595,68 @@
   opacity: 0;
 }
 
-/* A bloom, not a flash: one slow rise per stage. */
+/* A bloom, not a flash: it rises with the roll and holds through the party. */
 .halo-wave__bloom {
   position: absolute;
   inset: 0 0 auto;
   height: 46%;
   background: radial-gradient(ellipse at 50% 0%, rgb(var(--theme-accent-rgb) / 0.26), transparent 70%);
   opacity: 0;
-  animation: halo-wave-bloom 2200ms ease-in-out 250ms both;
+  animation: halo-roll-bloom var(--halo-release-at) cubic-bezier(0.5, 0, 0.9, 0.6) var(--halo-t0) both;
 }
 
-.halo-wave__dot {
+/* ----- Buildup ----- */
+
+.halo-party__build {
   position: absolute;
-  width: 3px;
-  height: 3px;
-  margin: -1.5px 0 0 -1.5px;
-  border-radius: 50%;
-  background: var(--halo-gold);
-  opacity: 0;
-  animation: halo-wave-dot 1500ms ease-out var(--halo-dot-delay, 0ms) both;
+  inset: 0;
+  transition: opacity 700ms ease-out;
 }
+
+/* The release takes over from the buildup. */
+.halo-wave:not([data-halo-phase='build']) .halo-party__build {
+  opacity: 0;
+}
+
+/* The two cannon corners warm up and tremble with the roll. */
+.halo-party__glow {
+  position: absolute;
+  bottom: 0;
+  width: 78vmin;
+  height: 78vmin;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgb(var(--theme-accent-strong-rgb) / 0.5), rgb(var(--theme-accent-rgb) / 0.16) 42%, transparent 68%);
+  opacity: 0;
+  animation:
+    halo-roll-glow var(--halo-release-at) cubic-bezier(0.55, 0, 0.9, 0.55) var(--halo-t0) both,
+    halo-roll-tremble 300ms ease-in-out var(--halo-t0) infinite alternate;
+}
+
+.halo-party__glow--left {
+  left: 0;
+  translate: -50% 50%;
+}
+
+.halo-party__glow--right {
+  right: 0;
+  translate: 50% 50%;
+}
+
+.halo-party__mote {
+  position: absolute;
+  top: var(--halo-origin-y, 100%);
+  left: calc(var(--halo-origin-x, 50%) + var(--mote-x, 0px));
+  width: var(--s, 4px);
+  height: var(--s, 4px);
+  margin: calc(var(--s, 4px) / -2) 0 0 calc(var(--s, 4px) / -2);
+  border-radius: 50%;
+  background: var(--c, var(--halo-party-gold));
+  box-shadow: 0 0 6px rgb(var(--theme-accent-rgb) / 0.7);
+  opacity: 0;
+  animation: halo-roll-mote var(--dur, 1200ms) cubic-bezier(0.2, 0.6, 0.4, 1) calc(var(--halo-t0) + var(--d, 0ms)) both;
+}
+
+/* ----- Rings: start signal, joiners, and the release front ----- */
 
 .halo-wave__burst,
 .halo-wave__front {
@@ -463,12 +672,14 @@
   width: 4rem;
   height: 4rem;
   margin: -2rem 0 0 -2rem;
-  animation: halo-ring-burst 520ms cubic-bezier(0.2, 0.8, 0.3, 1) both;
+  animation: halo-ring-burst 520ms cubic-bezier(0.2, 0.8, 0.3, 1) var(--halo-t0) both;
 }
 
+/* Mounted when someone joins, so it runs on its own clock. */
 .halo-wave__burst--repulse {
   animation-name: halo-ring-burst-wide;
   animation-duration: 760ms;
+  animation-delay: 0ms;
 }
 
 .halo-wave__front {
@@ -476,13 +687,92 @@
   height: var(--halo-front-size);
   margin: calc(var(--halo-front-size) / -2) 0 0 calc(var(--halo-front-size) / -2);
   box-shadow: 0 0 18px rgb(var(--theme-accent-rgb) / 0.35);
-  animation: halo-wave-front 1150ms cubic-bezier(0.3, 0.6, 0.4, 1) 250ms both;
+  animation: halo-wave-front 1150ms cubic-bezier(0.3, 0.6, 0.4, 1) var(--halo-release) both;
 }
 
 .halo-wave__front--echo {
   border-color: rgb(var(--theme-accent-strong-rgb) / 0.5);
   box-shadow: none;
-  animation-delay: 470ms;
+  animation-delay: calc(var(--halo-release) + 220ms);
+}
+
+/* ----- Release ----- */
+
+/* A warm lift of light with the cymbal: soft, single and brief. */
+.halo-party__flash {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 50% 100%, rgb(255 244 204 / 0.3), rgb(var(--theme-accent-rgb) / 0.12) 45%, transparent 75%);
+  opacity: 0;
+  animation: halo-release-flash 1100ms ease-out var(--halo-release) both;
+}
+
+.halo-party__confetti {
+  position: absolute;
+  inset: 0;
+}
+
+/* Wave confetti waits for the release on the shared clock. */
+.halo-party__confetti:not(.halo-party__confetti--encore) > .halo-confetti--fly {
+  --at: calc(var(--halo-release) + var(--d, 0ms));
+}
+
+.halo-party__streamers {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  transform-origin: 50% 0;
+  animation: halo-streamer-sway 2400ms ease-in-out var(--halo-release) infinite alternate;
+}
+
+.halo-party__streamer {
+  --at: calc(var(--halo-release) + var(--d, 0ms));
+  fill: none;
+  stroke-width: 7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Unrolls down its own length from the top edge, hangs, then lets go. */
+.halo-party__streamer--hang {
+  stroke-dasharray: 100 200;
+  stroke-dashoffset: 100;
+  animation:
+    halo-streamer-unfurl var(--dur, 1000ms) cubic-bezier(0.25, 0.9, 0.35, 1) var(--at) both,
+    halo-streamer-drop 760ms cubic-bezier(0.5, 0, 0.9, 0.5) calc(var(--at) + 2150ms) both;
+}
+
+/* A length of ribbon flies its arc from the cannon and comes to rest
+   draped at the far end. */
+.halo-party__streamer--throw {
+  stroke-dasharray: 42 200;
+  stroke-dashoffset: 42;
+  animation:
+    halo-streamer-throw var(--dur, 1250ms) cubic-bezier(0.15, 0.75, 0.3, 1) var(--at) both,
+    halo-streamer-drop 760ms cubic-bezier(0.5, 0, 0.9, 0.5) calc(var(--at) + 2250ms) both;
+}
+
+/* ----- Reduced motion: one still frame at the release ----- */
+
+.halo-party__still {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 240ms ease;
+}
+
+.halo-wave:not([data-halo-phase='build']) .halo-party__still {
+  opacity: 1;
+}
+
+.halo-party__still .halo-party__streamers,
+.halo-party__still .halo-party__streamer {
+  animation: none;
+}
+
+.halo-party__still .halo-party__streamer {
+  stroke-dasharray: none;
+  stroke-dashoffset: 0;
 }
 
 .halo-wave__banner-slot {
@@ -516,13 +806,26 @@
   box-shadow: 0 18px 44px rgb(0 0 0 / 0.42);
   text-align: center;
   opacity: 0;
-  animation: halo-wave-banner 620ms cubic-bezier(0.2, 0.9, 0.3, 1) 600ms both;
+  animation: halo-wave-banner 620ms cubic-bezier(0.2, 0.9, 0.3, 1) calc(var(--halo-t0) + 250ms) both;
 }
 
+/* The avatars shiver through the last of the roll and jump on the release. */
 .halo-wave__avatars {
   position: relative;
   display: flex;
   justify-content: center;
+  animation:
+    halo-roll-shiver 110ms linear calc(var(--halo-release) - 880ms) 8 alternate,
+    halo-release-pop 640ms cubic-bezier(0.2, 0.9, 0.3, 1) var(--halo-release) 1;
+}
+
+.halo-wave__eyebrow,
+.halo-wave__title {
+  transition: text-shadow 300ms ease;
+}
+
+.halo-wave:not([data-halo-phase='build']) .halo-wave__eyebrow {
+  text-shadow: 0 0 14px rgb(var(--theme-accent-strong-rgb) / 0.75);
 }
 
 .halo-wave__avatar {
@@ -553,7 +856,9 @@
   stroke-width: 1.6;
   stroke-dasharray: 100;
   stroke-dashoffset: 100;
-  animation: halo-ring-draw 620ms ease-out 700ms both;
+  /* Charges through the buildup and closes exactly on the release. Someone
+     who joins late gets a ring already at the shared progress. */
+  animation: halo-ring-draw calc(var(--halo-release-at) - 500ms) cubic-bezier(0.4, 0, 0.8, 0.5) calc(var(--halo-t0) + 500ms) both;
 }
 
 .halo-wave__avatar-glyph {
@@ -797,25 +1102,251 @@
   }
 }
 
-/* Appears outside the bubble, snaps onto its edge, holds as the rim, fades. */
+/* The edge lights as the ribbons cinch, then hands over to the resting rim. */
 @keyframes halo-strike-ring {
   0% {
     opacity: 0;
-    transform: scale(var(--halo-ring-sx, 1.2), var(--halo-ring-sy, 1.6));
   }
-  11% {
+  12% {
     opacity: 1;
-    transform: scale(var(--halo-ring-sx, 1.2), var(--halo-ring-sy, 1.6));
-    animation-timing-function: cubic-bezier(0.5, 0, 0.2, 1.5);
-  }
-  20%,
-  56% {
-    opacity: 1;
-    transform: scale(1);
   }
   100% {
     opacity: 0;
+  }
+}
+
+/* The first ribbon draws the first half of the outline. */
+@keyframes halo-ribbon-wrap {
+  from {
+    stroke-dashoffset: 50;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* The second runs the whole way round and stops on the second half. */
+@keyframes halo-ribbon-chase {
+  from {
+    stroke-dashoffset: 50;
+  }
+  to {
+    stroke-dashoffset: -50;
+  }
+}
+
+/* 0-420 ms wrap, cinch on the pop, hold as a frame, then loosen and fade. */
+@keyframes halo-ribbon-frame {
+  0%,
+  12% {
+    opacity: 1;
     transform: scale(1);
+  }
+  15% {
+    opacity: 1;
+    transform: scale(0.985);
+    animation-timing-function: cubic-bezier(0.2, 1.4, 0.4, 1);
+  }
+  22%,
+  84% {
+    opacity: 1;
+    transform: scale(1);
+    animation-timing-function: ease-in;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.04);
+  }
+}
+
+/* Thrown to an apex with drag, a hang, then a steady flutter down. */
+@keyframes halo-confetti-arc {
+  0% {
+    translate: 0 0;
+    animation-timing-function: cubic-bezier(0.1, 0.8, 0.25, 1);
+  }
+  24% {
+    translate: var(--ax, 0) var(--ay, 0);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.75, 0.6);
+  }
+  58% {
+    translate: var(--mx, 0) var(--my, 0);
+    animation-timing-function: linear;
+  }
+  100% {
+    translate: var(--ex, 0) var(--ey, 0);
+  }
+}
+
+@keyframes halo-confetti-life {
+  0% {
+    opacity: 0;
+  }
+  3%,
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Three flip axes, so neighbouring pieces never tumble in step. */
+@keyframes halo-confetti-tumble-a {
+  from {
+    transform: rotate3d(1, 0.3, 0.1, 0turn);
+  }
+  to {
+    transform: rotate3d(1, 0.3, 0.1, 1turn);
+  }
+}
+
+@keyframes halo-confetti-tumble-b {
+  from {
+    transform: rotate3d(0.2, 1, 0.3, 0turn);
+  }
+  to {
+    transform: rotate3d(0.2, 1, 0.3, 1turn);
+  }
+}
+
+@keyframes halo-confetti-tumble-c {
+  from {
+    transform: rotate3d(0.5, 0.5, 1, 0turn);
+  }
+  to {
+    transform: rotate3d(0.5, 0.5, 1, -1turn);
+  }
+}
+
+@keyframes halo-seal-flecks {
+  0% {
+    opacity: 1;
+    transform: scale(0.25);
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.2) translateY(3px);
+  }
+}
+
+@keyframes halo-roll-bloom {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 0.75;
+  }
+}
+
+@keyframes halo-roll-glow {
+  0% {
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.2;
+  }
+  100% {
+    opacity: 0.95;
+  }
+}
+
+@keyframes halo-roll-tremble {
+  from {
+    scale: 0.95;
+  }
+  to {
+    scale: 1.05;
+  }
+}
+
+@keyframes halo-roll-mote {
+  0% {
+    opacity: 0;
+    translate: 0 0;
+    scale: 0.5;
+  }
+  18% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    translate: var(--mote-sway, 0) var(--mote-rise, -200px);
+    scale: 1;
+  }
+}
+
+@keyframes halo-roll-shiver {
+  from {
+    transform: translateX(-1.5px) rotate(-1deg);
+  }
+  to {
+    transform: translateX(1.5px) rotate(1deg);
+  }
+}
+
+@keyframes halo-release-pop {
+  0% {
+    transform: scale(1);
+  }
+  30% {
+    transform: scale(1.16);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes halo-release-flash {
+  0% {
+    opacity: 0;
+  }
+  14% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes halo-streamer-unfurl {
+  from {
+    stroke-dashoffset: 100;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes halo-streamer-throw {
+  from {
+    stroke-dashoffset: 42;
+  }
+  to {
+    stroke-dashoffset: -58;
+  }
+}
+
+@keyframes halo-streamer-drop {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(var(--drop, 240px));
+  }
+}
+
+@keyframes halo-streamer-sway {
+  from {
+    transform: translateX(-5px) rotate(-0.5deg);
+  }
+  to {
+    transform: translateX(5px) rotate(0.5deg);
   }
 }
 
@@ -886,37 +1417,6 @@
   to {
     opacity: 1;
     transform: none;
-  }
-}
-
-@keyframes halo-wave-bloom {
-  0% {
-    opacity: 0;
-  }
-  45% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0.55;
-  }
-}
-
-@keyframes halo-wave-dot {
-  0% {
-    opacity: 0;
-    transform: scale(0.4);
-  }
-  22% {
-    opacity: var(--halo-dot-peak, 0.85);
-    transform: scale(1.5);
-  }
-  60% {
-    opacity: 0.28;
-    transform: scale(1);
-  }
-  100% {
-    opacity: 0.16;
-    transform: scale(1);
   }
 }
 
@@ -996,20 +1496,41 @@
   }
 }
 
+/* Reduced motion: appear in place, hold, fade. No movement. */
+@keyframes halo-still-frame {
+  0% {
+    opacity: 0;
+  }
+  6%,
+  84% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
 /* ---------- Comfort ---------- */
 
-/* Reduced motion and Calm: no travel, scaling or lattice. Rim, seal, caption
-   and banner cross-fade in place. */
+/* Reduced motion and Calm: nothing flies, falls, unfurls or scales.
+   Strike: the two ribbons appear already closed around the exact message as
+   a still frame, with the caption, then fade into the rim and seal.
+   Wave: the banner holds through the buildup and one still frame of hung
+   streamers and resting confetti fades in at the same 5.64 s release. */
 html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) [data-halo-strike] > .message-focus-holdable,
 html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-marker[data-halo-fresh],
 html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) [data-halo-pending]::after,
 html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) [data-halo-charge='pending'] .halo-send-charge__fill,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-wave__avatars,
 html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-wave__avatar-ring circle {
   animation: none;
 }
 
 html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-strike__dot,
 html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-strike__sheen,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-strike__ring,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-strike-flight,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-seal[data-halo-stamp]::before,
 html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-wave__field,
 html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-wave__avatar-pulse,
 html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .hype-message-shell:is([data-hype-tier='4'], [data-hype-tier='5']) [data-halo-inview] > .hype-message-bubble::after,
@@ -1017,8 +1538,24 @@ html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) [data-hal
   display: none;
 }
 
-html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-strike__ring {
-  animation-name: halo-strike-ring-stamp;
+/* A burst-limited Strike has no ribbons, so its ring is the still emphasis. */
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-strike[data-halo-variant='stamp'] .halo-strike__ring {
+  display: block;
+  animation: halo-strike-ring-stamp 1600ms linear both;
+}
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-strike__ribbon {
+  stroke-dasharray: 50 150;
+  stroke-dashoffset: 0;
+  animation: none;
+}
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-strike__ribbon--chase {
+  stroke-dashoffset: -50;
+}
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-strike__ribbons {
+  animation: halo-still-frame 3400ms linear both;
 }
 
 html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-strike__caption {
@@ -1046,7 +1583,8 @@ html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .halo-sen
   transition: none;
 }
 
-html[data-comfort-motion='none'] .halo-strike__ring,
+/* Calm: no fades either. The still frames simply appear and go. */
+html[data-comfort-motion='none'] .halo-strike__ribbons,
 html[data-comfort-motion='none'] .halo-strike__caption,
 html[data-comfort-motion='none'] .halo-seal[data-halo-stamp],
 html[data-comfort-motion='none'] .halo-wave__banner,
@@ -1056,8 +1594,15 @@ html[data-comfort-motion='none'] .halo-pill {
   animation: none;
 }
 
-html[data-comfort-motion='none'] .halo-strike__ring {
-  display: none;
+html[data-comfort-motion='none'] .halo-strike[data-halo-variant='stamp'] .halo-strike__ring {
+  opacity: 1;
+  animation: none;
+}
+
+html[data-comfort-motion='none'] .halo-party__still,
+html[data-comfort-motion='none'] .halo-party__build,
+html[data-comfort-motion='none'] .halo-wave__eyebrow {
+  transition: none;
 }
 
 /* High visibility: solid readable rim, labelled seal, solid banner. */
@@ -1096,7 +1641,13 @@ html[data-comfort-contrast='high'] .halo-strike__caption {
     border-color: CanvasText;
   }
 
-  .halo-wave__field {
+  .halo-wave__field,
+  .halo-party__still,
+  .halo-strike-flight {
     display: none;
+  }
+
+  .halo-strike__ribbon {
+    stroke: CanvasText;
   }
 }

@@ -2,11 +2,14 @@
 /* Notification surfaces: in-app banner, feedback toast, Settings previews.    */
 /*                                                                            */
 /* Text sizes are rem so Comfort text scale applies. Chrome that must not eat  */
-/* the text column at 130% (portrait, dismiss, thumbnail) is sized in px.      */
-/* Gold is reserved for the primary action, the time rail and focus.           */
+/* the text column at 130% (portrait, actions, thumbnail, padding) is in px.   */
+/* Gold is reserved for the time rail and focus.                               */
 /* -------------------------------------------------------------------------- */
 
 /* ---- In-app banner -------------------------------------------------------- */
+/* One quiet row: portrait, a name line and up to two preview lines, then the  */
+/* optional thumbnail and the icon actions. The whole row opens the            */
+/* destination, so there is no action text and no footer.                      */
 
 .sc-notify-anchor {
   width: 100%;
@@ -17,7 +20,8 @@
 
 .sc-notify {
   --sc-notify-hit: clamp(44px, var(--comfort-control-min-size, 0px), 48px);
-  --sc-notify-portrait: 44px;
+  --sc-notify-portrait: 36px;
+  --sc-notify-thumb: 40px;
   container: sc-notify / inline-size;
   position: relative;
   overflow: hidden;
@@ -27,11 +31,12 @@
   color: var(--text-primary);
   border: 1px solid var(--border-panel);
   border-radius: var(--radius-md);
-  background:
-    linear-gradient(180deg, rgb(var(--theme-accent-rgb) / 0.06), transparent 3.5rem),
-    var(--theme-elevated, var(--bg-panel-strong));
-  box-shadow: var(--shadow-panel-strong), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  background: var(--theme-elevated, var(--bg-panel-strong));
+  box-shadow: var(--shadow-panel);
 }
+/* Urgent keeps the same shape; the edge and glyph carry it, with the assertive
+   announcement, so it is never colour alone. */
+.sc-notify[data-priority='urgent'] { border-color: var(--state-danger); }
 
 .sc-notify[data-motion='full'] { animation: sc-notify-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 .sc-notify[data-motion='reduced'] { animation: sc-notify-fade 80ms ease-out; }
@@ -45,18 +50,16 @@
   to { opacity: 1; }
 }
 
-.sc-notify__grid {
-  display: grid;
-  grid-template-columns: var(--sc-notify-portrait) minmax(0, 1fr) var(--sc-notify-hit);
-  column-gap: 0.625rem;
-  align-items: start;
-  padding: 0.625rem 0.375rem 0.5rem 0.75rem;
+.sc-notify__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 2px 8px 10px;
 }
 
 /* Sender portrait or category glyph. */
 .sc-notify__portrait {
-  grid-column: 1;
-  grid-row: 1;
+  flex: none;
   display: grid;
   place-items: center;
   width: var(--sc-notify-portrait);
@@ -66,30 +69,41 @@
   background: none;
   color: inherit;
 }
+/* The profile button keeps a full touch target around the smaller disc; the
+   negative margin gives the extra back, so it takes the disc's room only. */
+button.sc-notify__portrait {
+  position: relative;
+  z-index: 1;
+  width: var(--sc-notify-hit);
+  height: var(--sc-notify-hit);
+  margin: calc((var(--sc-notify-portrait) - var(--sc-notify-hit)) / 2);
+  cursor: pointer;
+}
 .sc-notify__disc {
   position: relative;
   display: grid;
   place-items: center;
-  width: 100%;
-  height: 100%;
+  width: var(--sc-notify-portrait);
+  height: var(--sc-notify-portrait);
   overflow: hidden;
   border-radius: 999px;
   /* A visible disc behind the initial, so a sender without a picture still
      reads as a portrait and lines up with the glyph disc of other banners. */
-  border: 1px solid rgb(var(--theme-accent-rgb) / 0.38);
-  background:
-    linear-gradient(rgb(var(--theme-accent-rgb) / 0.16), rgb(var(--theme-accent-rgb) / 0.16)),
-    var(--bg-panel-soft);
+  border: 1px solid var(--border-subtle);
+  background: var(--theme-accent-soft);
   color: var(--theme-accent-readable);
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 600;
   line-height: 1;
   user-select: none;
 }
 .sc-notify__disc[data-kind='glyph'] {
-  border-color: var(--border-subtle);
   background: var(--bg-panel-soft);
   color: var(--text-secondary);
+}
+.sc-notify[data-priority='urgent'] .sc-notify__disc[data-kind='glyph'] {
+  border-color: var(--state-danger);
+  color: var(--text-primary);
 }
 /* The picture sits over the initial and appears only once it has loaded. */
 .sc-notify__disc img {
@@ -101,22 +115,21 @@
   opacity: 0;
 }
 .sc-notify__disc img[data-loaded='true'] { opacity: 1; }
-.sc-notify__disc[data-kind='photo'] { border-color: var(--border-subtle); }
-.sc-notify__disc svg { width: 20px; height: 20px; }
+.sc-notify__disc svg { width: 18px; height: 18px; }
 /* Settings sample: a drawn stand-in for a profile picture. */
 .sc-notify__disc[data-kind='sample'] {
   background: linear-gradient(135deg, rgb(var(--theme-accent-rgb) / 0.28), rgb(var(--theme-accent-rgb) / 0.06));
 }
 
-/* The headline is the real "open" control; its ::after makes the whole card the hit target. */
+/* The text column is the real "open" control; its ::after makes the whole
+   banner the hit target. */
 .sc-notify__main {
-  grid-column: 2;
-  grid-row: 1;
+  flex: 1 1 0;
   display: flex;
   flex-direction: column;
   justify-content: center;
   min-width: 0;
-  min-height: 44px;
+  min-height: var(--sc-notify-hit);
   padding: 0;
   border: 0;
   background: none;
@@ -131,8 +144,9 @@ button.sc-notify__main::after {
   inset: 0;
   border-radius: calc(var(--radius-md) - 1px);
 }
-/* The ring is drawn on the whole card (the real hit target), so the global
-   focus outline on the headline box itself is replaced, not removed. */
+button.sc-notify__main:active::after { background: var(--theme-accent-softer); }
+/* The ring is drawn on the whole banner (the real hit target), so the global
+   focus outline on the text column itself is replaced, not removed. */
 button.sc-notify__main:focus,
 button.sc-notify__main:focus-visible { outline: none !important; }
 button.sc-notify__main:focus-visible::after {
@@ -143,15 +157,47 @@ button.sc-notify__main:focus-visible::after {
   .sc-notify:has(button.sc-notify__main:hover) { border-color: var(--border-strong); }
 }
 
-.sc-notify__eyebrow {
-  display: block;
+/* Name line: headline, then a quiet context label and the waiting count. */
+.sc-notify__head {
+  display: flex;
+  align-items: baseline;
+  gap: 0 0.375rem;
+  min-width: 0;
+}
+.sc-notify__title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-primary);
+}
+.sc-notify__label {
+  flex: none;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 0.75rem;
-  font-weight: 500;
   line-height: 1.3;
   color: var(--text-muted);
-  overflow-wrap: anywhere;
 }
-.sc-notify__title,
+.sc-notify__queue {
+  flex: none;
+  align-self: center;
+  margin-left: auto;
+  padding: 0 0.375rem;
+  border-radius: 999px;
+  background: var(--theme-surface-hover);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.125rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
 .sc-notify__body {
   display: -webkit-box;
   overflow: hidden;
@@ -159,35 +205,29 @@ button.sc-notify__main:focus-visible::after {
   -webkit-line-clamp: 2;
   line-clamp: 2;
   overflow-wrap: anywhere;
-}
-.sc-notify__title {
-  font-size: 0.9375rem;
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--text-primary);
-}
-.sc-notify__body {
-  grid-column: 2 / 4;
-  grid-row: 2;
-  margin: 0.0625rem 0 0;
-  padding-right: 0.375rem;
+  margin-top: 0.0625rem;
   font-size: 0.875rem;
-  line-height: 1.4;
+  line-height: 1.35;
   color: var(--text-secondary);
-  pointer-events: none;
 }
-.sc-notify[data-media='true'] .sc-notify__body { grid-column: 2 / 3; padding-right: 0; }
+
+/* Trailing side: optional thumbnail, then the icon actions. */
+.sc-notify__end {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.sc-notify__actions { display: flex; align-items: center; }
 
 .sc-notify__thumb {
-  grid-column: 3;
-  grid-row: 2;
   position: relative;
   display: block;
-  width: var(--sc-notify-hit);
-  height: var(--sc-notify-hit);
+  width: var(--sc-notify-thumb);
+  height: var(--sc-notify-thumb);
   overflow: hidden;
   border: 1px solid var(--border-subtle);
-  border-radius: 10px;
+  border-radius: var(--radius-xs);
   background: var(--bg-panel-soft);
   pointer-events: none;
 }
@@ -210,9 +250,8 @@ button.sc-notify__main:focus-visible::after {
 }
 .sc-notify__thumb-play svg { width: 16px; height: 16px; fill: currentColor; }
 
-.sc-notify__dismiss {
-  grid-column: 3;
-  grid-row: 1;
+/* Dismiss and the optional Mark read: icon buttons with full touch targets. */
+.sc-notify__action {
   position: relative;
   z-index: 1;
   display: grid;
@@ -225,82 +264,38 @@ button.sc-notify__main:focus-visible::after {
   color: var(--text-muted);
   transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
 }
-.sc-notify__dismiss svg { width: 16px; height: 16px; }
-span.sc-notify__dismiss { opacity: 0.6; }
-button.sc-notify__portrait { position: relative; z-index: 1; cursor: pointer; }
-:is(button.sc-notify__portrait, button.sc-notify__dismiss, .sc-notify__secondary):focus-visible {
-  outline: 2px solid var(--theme-accent-readable);
-  outline-offset: 1px;
-}
-button.sc-notify__dismiss:active,
-.sc-notify__secondary:active { background: var(--theme-accent-soft); color: var(--text-primary); }
-@media (hover: hover) {
-  button.sc-notify__dismiss:hover,
-  .sc-notify__secondary:hover { background: var(--theme-surface-hover); color: var(--text-primary); }
-}
-
-.sc-notify__footer {
-  grid-column: 2 / 4;
-  grid-row: 3;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.125rem 0.75rem;
-  min-height: 2rem;
-  margin-top: 0.125rem;
-  padding-right: 0.375rem;
-}
-.sc-notify__hint {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.125rem;
-  min-width: 0;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--theme-accent-readable);
-  overflow-wrap: anywhere;
-  pointer-events: none;
-}
-.sc-notify__hint svg { flex: none; width: 14px; height: 14px; }
-.sc-notify__footer-end {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  margin-left: auto;
-}
-.sc-notify__queue {
-  font-size: 0.75rem;
-  line-height: 1.3;
-  color: var(--text-muted);
-  white-space: nowrap;
-  pointer-events: none;
-}
-.sc-notify__secondary {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 44px;
-  min-height: var(--sc-notify-hit);
-  margin-right: -0.375rem;
-  padding: 0 0.75rem;
-  border-radius: 999px;
-  background: none;
-  font-size: 0.8125rem;
-  font-weight: 500;
-  line-height: 1.2;
+.sc-notify__action svg { width: 16px; height: 16px; }
+button.sc-notify__action { cursor: pointer; }
+span.sc-notify__action { opacity: 0.6; }
+/* Mark read is a distinct action, so it sits on a soft disc and is brighter
+   than the dismiss glyph. */
+.sc-notify__action[data-action='mark-read'] {
+  background-image: radial-gradient(circle, var(--theme-surface-hover) 0 15px, transparent 15.5px);
   color: var(--text-secondary);
-  cursor: pointer;
-  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+.sc-notify__action[data-action='mark-read'] svg { width: 18px; height: 18px; }
+button.sc-notify__portrait:focus-visible {
+  outline: 2px solid var(--theme-accent-readable);
+  outline-offset: -3px;
+}
+button.sc-notify__action:focus-visible {
+  outline: 2px solid var(--theme-accent-readable);
+  outline-offset: -4px;
+}
+button.sc-notify__action:active { background-color: var(--theme-accent-soft); color: var(--text-primary); }
+@media (hover: hover) {
+  button.sc-notify__action:hover { background-color: var(--theme-surface-hover); color: var(--text-primary); }
 }
 
-/* Time rail: real remaining time, frozen while the banner is held. */
+/* Time rail: real remaining time, frozen while the banner is held. It lies on
+   the bottom edge and adds no height. */
 .sc-notify__rail {
-  display: block;
+  position: absolute;
+  inset: auto 0 0;
   height: 2px;
   background: var(--theme-accent);
+  opacity: 0.7;
+  pointer-events: none;
   transform-origin: 0 50%;
   transform: scaleX(var(--sc-rail-from, 1));
   animation: sc-notify-rail var(--sc-rail-duration, 6500ms) linear forwards;
@@ -312,28 +307,39 @@ button.sc-notify__dismiss:active,
   to { transform: scaleX(0); }
 }
 
-/* Narrow card or large text: the message takes the full width under the headline. */
-@container sc-notify (max-width: 20em) {
-  .sc-notify__title,
-  .sc-notify__body { -webkit-line-clamp: 3; line-clamp: 3; }
-  .sc-notify__body { grid-column: 1 / 4; margin-top: 0.375rem; }
-  .sc-notify[data-media='true'] .sc-notify__body { grid-column: 1 / 3; }
-  .sc-notify__thumb { margin-top: 0.375rem; }
-  .sc-notify__footer { grid-column: 1 / 4; }
-}
-
-/* Very narrow card (the Settings sample inside a panel at 320px with large
-   text): give the headline more room and hyphenate rather than split a word
-   mid-syllable. Hit targets keep their size. */
-@container sc-notify (max-width: 13em) {
-  .sc-notify__grid { --sc-notify-portrait: 32px; column-gap: 0.5rem; }
-  .sc-notify__portrait { margin-top: 6px; }
+/* Narrow banner or large text: the text keeps the width. The headline may wrap
+   (its label drops beneath it), the preview gets a third line, and the
+   thumbnail moves under the actions instead of beside them. */
+@container sc-notify (max-width: 19em) {
+  .sc-notify__row { --sc-notify-portrait: 32px; align-items: flex-start; gap: 8px; }
+  span.sc-notify__portrait { margin-top: calc((var(--sc-notify-hit) - var(--sc-notify-portrait)) / 2); }
+  button.sc-notify__portrait { margin-top: 0; }
   .sc-notify__disc { font-size: 14px; }
   .sc-notify__disc svg { width: 16px; height: 16px; }
-  .sc-notify__title { -webkit-hyphens: auto; hyphens: auto; }
+  .sc-notify__head { flex-wrap: wrap; }
+  .sc-notify__title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .sc-notify__label { max-width: 100%; }
+  .sc-notify__body { -webkit-line-clamp: 3; line-clamp: 3; }
+  .sc-notify__end { flex-direction: column; align-items: flex-end; }
+  .sc-notify__thumb { order: 1; margin-right: calc((var(--sc-notify-hit) - var(--sc-notify-thumb)) / 2); }
 }
 
-/* Static sample used in Settings: same card, nothing interactive. */
+/* Very narrow banner (the Settings sample inside a panel at 320px with large
+   text): hyphenate rather than split a word mid-syllable. Hit targets keep
+   their size. */
+@container sc-notify (max-width: 13em) {
+  .sc-notify__row { --sc-notify-portrait: 28px; }
+  .sc-notify__title { -webkit-line-clamp: 3; line-clamp: 3; -webkit-hyphens: auto; hyphens: auto; }
+}
+
+/* Static sample used in Settings: same banner, nothing interactive. */
 .sc-notify[data-static='true'] {
   box-shadow: none;
   animation: none;
@@ -341,9 +347,10 @@ button.sc-notify__dismiss:active,
 
 @media (forced-colors: active) {
   .sc-notify { background: Canvas; border-color: CanvasText; box-shadow: none; }
-  .sc-notify__hint { color: LinkText; }
-  .sc-notify__rail { background: Highlight; }
+  .sc-notify__rail { background: Highlight; opacity: 1; }
   .sc-notify__disc { border-color: CanvasText; }
+  .sc-notify__queue { border: 1px solid CanvasText; }
+  .sc-notify__action[data-action='mark-read'] { background-image: none; }
   button.sc-notify__main:focus-visible::after { outline-color: Highlight; }
 }
 

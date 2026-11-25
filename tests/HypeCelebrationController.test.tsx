@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { HypeCelebrationController } from '../src/components/hype/HypeCelebrationController'
 import { useHype } from '../src/hooks/useHype'
 
@@ -130,7 +130,7 @@ test('renders a live chat Hype as a bounded, non-blocking Wave stage', async () 
   // A remote Wave rises from the top edge of the General composer.
   expect(stage.style.getPropertyValue('--halo-origin-x')).toBe('200px')
   expect(stage.style.getPropertyValue('--halo-origin-y')).toBe('700px')
-  expect(stage.querySelectorAll('.halo-wave__dot')).toHaveLength(48)
+  expect(stage.querySelectorAll('.halo-party__mote')).toHaveLength(16)
   expect(stage.querySelectorAll('*').length).toBeLessThanOrEqual(80)
   // Nothing in the stage takes focus or needs dismissing.
   expect(stage.querySelector('button, a, [tabindex]')).toBeNull()
@@ -162,7 +162,7 @@ test('a stacked Wave updates the same stage in place', async () => {
   mockHype({ activeCelebration: makeWave() })
   const { rerender } = render(<HypeCelebrationController />)
   const stage = await screen.findByTestId('hype-celebration-overlay')
-  const firstDot = stage.querySelector('.halo-wave__dot')
+  const firstMote = stage.querySelector('.halo-party__mote')
 
   mockHype({
     activeCelebration: makeWave({
@@ -176,17 +176,39 @@ test('a stacked Wave updates the same stage in place', async () => {
 
   const updated = screen.getByTestId('hype-celebration-overlay')
   expect(updated).toBe(stage)
-  expect(updated.querySelector('.halo-wave__dot')).toBe(firstDot)
+  expect(updated.querySelector('.halo-party__mote')).toBe(firstMote)
   expect(updated).toHaveAttribute('data-hype-intensity', '3')
   expect(updated).toHaveAttribute('data-halo-lit', 'true')
   expect(updated).toHaveAttribute('data-hype-event-ids', 'hype-event-1 hype-event-2 hype-event-3')
   expect(updated).toHaveTextContent('HYPE ×3')
   expect(updated).toHaveTextContent('Alice, Maya and Bob hyped the chat')
-  expect(updated.querySelectorAll('.halo-wave__dot')).toHaveLength(48)
+  expect(updated.querySelectorAll('.halo-party__mote')).toHaveLength(16)
   expect(updated.querySelectorAll('img')).toHaveLength(1)
-  // The fullest stage (lit, re-pulsed, three avatars) stays inside the budget,
-  // counting the root and every avatar and ring node.
+  // The stacked buildup stays lean until the confetti and streamers arm.
   expect(updated.querySelectorAll('*').length + 1).toBeLessThanOrEqual(80)
+})
+
+test('late-mounted release uses its own elapsed time and the original cymbal deadline', async () => {
+  jest.useFakeTimers()
+  try {
+    addComposer('general')
+    mockHype({ activeCelebration: makeWave({ startedAt: Date.now() }) })
+    render(<HypeCelebrationController />)
+    const stage = await screen.findByTestId('hype-celebration-overlay')
+    const elapsed = Number(stage.getAttribute('data-halo-mount-elapsed-ms'))
+    expect(screen.queryByTestId('hype-party-release')).toBeNull()
+    act(() => jest.advanceTimersByTime(5140 - elapsed))
+    const release = screen.getByTestId('hype-party-release')
+    expect(release).toHaveAttribute('data-halo-clock-ms', '5140')
+    expect(release.style.getPropertyValue('--halo-t0')).toBe('-5140ms')
+    expect(release.querySelectorAll('.halo-confetti')).toHaveLength(80)
+    expect(stage.querySelectorAll('*').length).toBeLessThanOrEqual(160)
+    expect(stage).toHaveAttribute('data-halo-phase', 'build')
+    act(() => jest.advanceTimersByTime(500))
+    expect(stage).toHaveAttribute('data-halo-phase', 'release')
+  } finally {
+    jest.useRealTimers()
+  }
 })
 
 test('reduced motion keeps the Wave banner and drops the travelling field', async () => {
@@ -198,7 +220,7 @@ test('reduced motion keeps the Wave banner and drops the travelling field', asyn
   const stage = await screen.findByTestId('hype-celebration-overlay')
   expect(stage).toHaveAttribute('data-reduced-motion', 'true')
   expect(stage).toHaveTextContent('Alice hyped the chat')
-  expect(stage.querySelectorAll('.halo-wave__dot')).toHaveLength(0)
+  expect(stage.querySelectorAll('.halo-party__mote')).toHaveLength(0)
   expect(stage.querySelector('.halo-wave__front')).toBeNull()
 })
 
