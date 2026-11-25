@@ -161,8 +161,9 @@ export const getNotificationDeliveryEnvironment = (
 
 export const classifyExpoTicket = (
   ticket: ExpoTicket | undefined,
+  managedIos = false,
 ): ExpoTicketDecision => {
-  if (ticket?.status === 'ok' && ticket.id) {
+  if (ticket?.status === 'ok' && ticket.id && (!managedIos || (typeof ticket.id === 'string' && ticket.id.trim()))) {
     return {
       status: 'accepted',
       retryable: false,
@@ -172,6 +173,10 @@ export const classifyExpoTicket = (
     }
   }
 
+  if (managedIos && ticket?.status !== 'error') {
+    return { status: 'failed', retryable: false, invalid: false, providerMessageId: null,
+      error: 'Provider acceptance unknown; automatic resend suppressed' }
+  }
   const errorCode = ticket?.details?.error
   const invalid = errorCode === 'DeviceNotRegistered'
   const permanentlyRejected = Boolean(errorCode && permanentlyRejectedExpoErrors.has(errorCode))
@@ -180,7 +185,7 @@ export const classifyExpoTicket = (
     retryable: !permanentlyRejected,
     invalid,
     providerMessageId: null,
-    error: ticket?.message?.slice(0, 500) ||
+    error: (typeof ticket?.message === 'string' && ticket.message.slice(0, 500)) ||
       (ticket ? 'Expo did not accept the notification' : 'Expo did not return a ticket'),
   }
 }
@@ -984,9 +989,9 @@ const processClaim = async (
     return { delivered: false, cancelled: true }
   }
 
-  const messages = attemptTokens.map(token => {
+  const preparedMessages = new Map(attemptTokens.map(token => {
     const installation = installationById.get(token.installation_id)!
-    return toExpoMessage(
+    return [token.installation_id, toExpoMessage(
       token,
       installation,
       deliveryEnvelope,
@@ -1001,35 +1006,44 @@ const processClaim = async (
           ((event.type === 'dm_message' && event.dm_message_id && event.conversation_id) ||
           (['group_message', 'mention', 'reply'].includes(event.type) && event.message_id))),
       },
-    )
-  })
+    )] as const
+  }))
   const controller = new AbortController()
   const providerTimeout = getNativeProviderTimeout(budget.deadlineMs)
   if (providerTimeout < 500 || budget.signal.aborted) throw new Error('Native canary time budget exhausted')
-  // Mark a submission terminal before crossing the provider boundary. A worker
-  // crash or lost response cannot replay a provider-accepted notification.
-  // Only an explicit retryable rejection can restore pending status.
-  const attemptStartedAt = new Date().toISOString()
-  for (const token of attemptTokens) {
+  const { data: decisions, error: decisionError } = await supabase.rpc('begin_native_notification_submissions_v1', {
+    target_outbox_id: claim.outbox_id,
+    target_lease_token: claim.lease_token,
+    target_targets: attemptTokens.map(token => {
+      const target = targetByInstallation.get(token.installation_id)!
+      return { id: target.id, attempt: target.attempt_count }
+    }),
+  })
+  if (decisionError) throw decisionError
+  const byTarget = new Map((decisions || []).map((entry: { target_id: string; disposition: string }) =>
+    [entry.target_id, entry.disposition] as const))
+  const managedTargets = new Set<string>()
+  const submittedTokens = attemptTokens.filter(token => {
     const target = targetByInstallation.get(token.installation_id)!
-    const { data: started, error: targetAttemptError } = await supabase
-      .from('notification_delivery_targets_v2')
-      .update({
-        status: 'failed',
-        attempt_count: target.attempt_count + 1,
-        last_error: 'Provider submission outcome unknown; automatic resend suppressed',
-        completed_at: attemptStartedAt,
-        updated_at: attemptStartedAt,
-      })
-      .eq('id', target.id)
-      .eq('status', 'pending')
-      .eq('attempt_count', target.attempt_count)
-      .select('id')
-    if (targetAttemptError) throw targetAttemptError
-    if (started?.length !== 1) throw new Error('Native target attempt is no longer owned')
-    target.attempt_count += 1
-    target.status = 'failed'
+    const decision = byTarget.get(target.id)
+    if (decision === 'submit' || decision === 'submit_managed') {
+      if (decision === 'submit_managed') managedTargets.add(target.id)
+      target.attempt_count += 1
+      target.status = 'failed' // Unknown outcome is terminal unless the provider explicitly rejects the attempt.
+      return true
+    }
+    if (decision === 'cancelled' || decision === 'foreground') target.status = 'cancelled'
+    if (decision === 'ambiguous') target.status = 'failed'
+    return false
+  })
+  if (!submittedTokens.length) {
+    if (tokens.every(token => targetByInstallation.get(token.installation_id)?.status === 'cancelled') && !waitingForDisplay) {
+      await completeOutbox(supabase, claim, 'cancelled', 'No eligible native presentation')
+      return { delivered: false, cancelled: true }
+    }
+    return completeFromCurrentTargets()
   }
+  const messages = submittedTokens.map(token => preparedMessages.get(token.installation_id)!)
   const timeout = setTimeout(() => controller.abort(), getNativeProviderTimeout(budget.deadlineMs))
   let response: Response
   try {
@@ -1038,7 +1052,7 @@ const processClaim = async (
     const message = caught instanceof Error
       ? caught.message.slice(0, 500)
       : 'Expo provider request failed'
-    for (const token of attemptTokens) {
+    for (const token of submittedTokens) {
       const target = targetByInstallation.get(token.installation_id)!
       const { error: targetError } = await supabase
         .from('notification_delivery_targets_v2')
@@ -1056,27 +1070,30 @@ const processClaim = async (
   }
 
   if (response.status === 429 || response.status >= 500) {
-    for (const token of attemptTokens) {
+    for (const token of submittedTokens) {
       const target = targetByInstallation.get(token.installation_id)!
+      const managed = managedTargets.has(target.id)
+      const retryable = !managed || response.status === 429
       const { error: targetError } = await supabase
         .from('notification_delivery_targets_v2')
         .update({
-          status: 'pending',
-          completed_at: null,
+          status: retryable ? 'pending' : 'failed',
+          completed_at: retryable ? null : new Date().toISOString(),
+          ...(managed ? { presentation_retry_safe: retryable } : {}),
           last_status_code: response.status,
-          last_error: 'Expo provider is temporarily unavailable',
+          last_error: retryable ? 'Expo provider is temporarily unavailable' : 'Provider acceptance unknown; automatic resend suppressed',
           updated_at: new Date().toISOString(),
         })
         .eq('id', target.id)
         .eq('status', 'failed')
       if (targetError) throw targetError
-      target.status = 'pending'
+      target.status = retryable ? 'pending' : 'failed'
     }
     return completeFromCurrentTargets()
   }
   if (!response.ok) {
     const now = new Date().toISOString()
-    for (const token of attemptTokens) {
+    for (const token of submittedTokens) {
       const target = targetByInstallation.get(token.installation_id)!
       const { error: targetError } = await supabase
         .from('notification_delivery_targets_v2')
@@ -1099,7 +1116,7 @@ const processClaim = async (
   try {
     responseJson = await response.json()
   } catch {
-    for (const token of attemptTokens) {
+    for (const token of submittedTokens) {
       const target = targetByInstallation.get(token.installation_id)!
       const { error: targetError } = await supabase
         .from('notification_delivery_targets_v2')
@@ -1115,22 +1132,26 @@ const processClaim = async (
     return completeFromCurrentTargets()
   }
   const tickets = (
-    Array.isArray(responseJson.data) ? responseJson.data : [responseJson.data]
+    Array.isArray(responseJson?.data) ? responseJson.data : [responseJson?.data]
   ) as ExpoTicket[]
-  for (let index = 0; index < attemptTokens.length; index += 1) {
-    const token = attemptTokens[index]
-    const ticket = tickets[index]
-    const decision = ticket ? classifyExpoTicket(ticket) : {
+  for (let index = 0; index < submittedTokens.length; index += 1) {
+    const token = submittedTokens[index]
+    const target = targetByInstallation.get(token.installation_id)!
+    const managed = managedTargets.has(target.id)
+    // Expo maps tickets by position. An incomplete response cannot identify the
+    // winner for a managed iPhone in a multi-installation request.
+    const ticket = managed && tickets.length !== submittedTokens.length ? undefined : tickets[index]
+    const decision = ticket ? classifyExpoTicket(ticket, managed) : {
       status: 'failed' as const, retryable: false, invalid: false,
       providerMessageId: null, error: 'Expo ticket missing; automatic resend suppressed',
     }
-    const target = targetByInstallation.get(token.installation_id)!
     const now = new Date().toISOString()
 
     const { error: targetUpdateError } = await supabase
       .from('notification_delivery_targets_v2')
       .update({
         status: decision.status,
+        ...(managed ? { presentation_retry_safe: decision.retryable && ticket?.status === 'error' } : {}),
         provider_message_id: decision.providerMessageId,
         next_receipt_check_at: decision.providerMessageId
           ? new Date(Date.now() + 15 * 60_000).toISOString()

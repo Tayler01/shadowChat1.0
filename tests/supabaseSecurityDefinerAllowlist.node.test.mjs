@@ -42,7 +42,9 @@ test('linked active-table grant cleanup removes only reviewed historical extras'
 test('SECURITY DEFINER allowlist is explicit, categorized, and duplicate-free', () => {
   assert.match(contract.reviewed_on, /^\d{4}-\d{2}-\d{2}$/)
   assert.deepEqual(contract.anon_signatures, [
+    'claim_notification_foreground_by_credential_v1(uuid,text,uuid,boolean,uuid)',
     'confirm_notification_foreground_display_by_credential_v2(uuid,text,uuid[])',
+    'enable_notification_presentation_arbitration_v1(uuid,text,uuid)',
     'is_username_available(text)',
     'mark_notification_read_by_credential_v2(uuid,text,uuid)',
     'redeem_native_notification_enrollment_ticket_v2(text,text,uuid,text,text,text,text,text,text,text,integer,text)',
