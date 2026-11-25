@@ -134,10 +134,10 @@ function ForegroundTray({ group, desktop, onDisplayed, children }: {
   )
 }
 
-export function NotificationCoordinatorRuntime({ children, Banner, omitPaused = false, mediaUrlPolicy }: {
+export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent, mediaUrlPolicy }: {
   children: ReactNode
   Banner: ComponentType<BannerProps>
-  omitPaused?: boolean
+  excludeEvent?: (event: NotificationEventRecord) => boolean
   mediaUrlPolicy?: NotificationMediaUrlPolicy
 }) {
   const { user } = useAuth()
@@ -264,10 +264,7 @@ export function NotificationCoordinatorRuntime({ children, Banner, omitPaused = 
   }, [user?.id])
 
   const handleEvent = useCallback(async (event: NotificationEventRecord) => {
-    if (!user?.id || event.user_id !== user.id) return
-
-    if (omitPaused && (event.category === 'games' || event.category === 'live' ||
-      ['shado_live', 'shadow_checkers', 'shadow_war', 'weather'].includes(getNotificationTypePolicyV2(event.type).category))) return
+    if (!user?.id || event.user_id !== user.id || excludeEvent?.(event)) return
 
     requestAppBadgeRefresh()
     if (isConnectionNotificationType(event.type)) {
@@ -369,7 +366,7 @@ export function NotificationCoordinatorRuntime({ children, Banner, omitPaused = 
     } finally {
       finishPresentationTiming()
     }
-  }, [confirmDisplayed, mediaUrlPolicy, omitPaused, refreshPreferences, user?.id])
+  }, [confirmDisplayed, excludeEvent, mediaUrlPolicy, refreshPreferences, user?.id])
 
   const recoverVisibleEvents = useCallback(async () => {
     const visibleSince = visibleSinceRef.current
