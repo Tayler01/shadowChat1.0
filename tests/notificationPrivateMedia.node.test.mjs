@@ -107,7 +107,8 @@ const recoverySource=pushSource.slice(pushSource.indexOf('const sendNotification
 const transpile=s=>ts.transpileModule(s,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
 const policyContext={exports:{}}
 vm.runInNewContext(transpile(readFileSync(new URL('../supabase/functions/_shared/web-push-policy.ts',import.meta.url),'utf8')),policyContext)
-function recoveryHarness({enabled=true,prefs={notification_preview_mode:'full',notification_media_enabled:true},failure}={}){
+const sender = { label: 'A', avatarUrl: config.projectUrl + '/storage/v1/object/public/avatars/' + ids.owner + '/profile.jpg' }
+function recoveryHarness({enabled=true,prefs={notification_preview_mode:'full',notification_media_enabled:true},actor=sender,failure}={}){
  const state={authorizations:[],signs:[],deliveries:[],jobs:[]}
  const job={job_id:'job',notification_event_id:ids.event,user_id:ids.recipient,entity_id:ids.pin,actor_id:ids.owner,event_type:'shadow_pin_post',expires_at:new Date(Date.now()+600000).toISOString(),attempt_count:1,route:'/?view=shadowpin&image='+ids.pin,payload:{title:'A shared a Pin',body:'Caption',image_id:ids.pin}}
  const chain={update(){return chain},eq(){return chain},is(){return Promise.resolve({error:null})}}
@@ -121,7 +122,13 @@ function recoveryHarness({enabled=true,prefs={notification_preview_mode:'full',n
   isConversationMuted:async()=>false,getUnreadBadgeCount:async()=>4,privateNotificationMediaEnabled:()=>enabled,notificationMediaSigningConfig:()=>config,
   getPrivateNotificationPinMedia:async(_db,request)=>{state.authorizations.push(request);if(failure)throw failure;if(request.includeMedia===false)return null;state.signs.push(request);return {thumbnailUrl:'https://example.supabase.co/storage/v1/object/sign/shadow-pin/poster?token=fresh'+state.signs.length}},
   recoveryNotificationTag:()=>`shadowpin-${ids.pin}`,
-  deliverPushToSubscriptions:async(_db,_vapid,_subscriptions,message,options)=>{state.deliveries.push({options:message.options,payload:policyContext.exports.resolveWebPushPayload(JSON.parse(message.data),options.preferences)});return {deliveredCount:1,retryableFailures:0}},
+  deliverPushToSubscriptions:async(_db,_vapid,_subscriptions,message,options)=>{
+    const raw=JSON.parse(message.data)
+    const profile=raw.data.senderId===ids.owner ? actor : null
+    state.deliveries.push({options:message.options,payload:policyContext.exports.resolveWebPushPayload(
+      raw, options.preferences, options.notificationEventId, profile)})
+    return {deliveredCount:1,retryableFailures:0}
+  },
   json:v=>v,
  }
  vm.runInNewContext(transpile(recoverySource+'\nexports.run=sendNotificationDeliveryRecovery'),context)
@@ -133,9 +140,16 @@ test('actual recovery adds fresh private media while preserving every existing e
  assert.equal(old.state.signs.length,0);assert.equal(fresh.state.signs.length,2)
  assert.deepEqual(JSON.parse(JSON.stringify(fresh.state.signs)),[{...request,includeMedia:true},{...request,includeMedia:true}])
  const first=JSON.parse(JSON.stringify(fresh.state.deliveries[0])),baseline=JSON.parse(JSON.stringify(old.state.deliveries[0]))
- assert.match(first.payload.image,/fresh1$/);assert.equal(first.payload.icon,first.payload.image)
+ assert.match(first.payload.image,/fresh1$/)
+ assert.equal(first.payload.icon,sender.avatarUrl)
+ assert.equal(first.payload.data.eventId,ids.event)
  assert.match(fresh.state.deliveries[1].payload.image,/fresh2$/)
- delete first.payload.icon;delete first.payload.image;assert.deepEqual(first,baseline)
+ delete first.payload.image
+ assert.deepEqual(first,baseline)
+ const noPortrait=recoveryHarness({actor:null})
+ await noPortrait.run()
+ assert.equal(noPortrait.state.deliveries[0].payload.icon,undefined)
+ assert.match(noPortrait.state.deliveries[0].payload.image,/fresh1$/)
 })
 test('actual recovery honors preview redaction before minting a media capability',async()=>{
  for(const prefs of [{notification_preview_mode:'private'},{notification_preview_mode:'sender_only'},{notification_preview_mode:'full',notification_media_enabled:false}]){

@@ -38,13 +38,17 @@ test('video notification preview never exposes caption JSON, filenames, or raw l
 test('video preview still obeys sender-only, private, and default lock-screen privacy', () => {
   for (const mode of ['sender_only', 'private', undefined]) {
     const payload = policy.exports.resolveWebPushPayload({
-      title: 'Sender', body: preview(captionMetadata),
+      title: 'Sensitive legacy caption', body: preview(captionMetadata),
       data: { preview: preview(captionMetadata), sender_id: 'sender' },
-    }, mode ? { notification_preview_mode: mode } : undefined)
+    }, mode ? { notification_preview_mode: mode } : undefined, 'event', { label: 'Sender', avatarUrl: null })
     assert.equal(payload.body, 'Open ShadowChat to view it.')
     assert.equal('preview' in payload.data, false)
     assert.equal(payload.title, mode === 'sender_only' ? 'Sender' : 'New ShadowChat notification')
+    assert.equal(JSON.stringify(payload).includes('Sensitive legacy caption'), false)
   }
+  const missingSender = policy.exports.resolveWebPushPayload(
+    { title: 'Sensitive legacy caption', body: preview(captionMetadata) }, { notification_preview_mode: 'sender_only' })
+  assert.equal(missingSender.title, 'ShadoChat')
 })
 
 test('existing attachment and text preview contracts remain intact', () => {
