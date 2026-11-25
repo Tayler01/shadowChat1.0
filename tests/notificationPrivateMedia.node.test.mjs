@@ -78,6 +78,7 @@ test('actual SQL adapter binds event, recipient, visibility and service role',as
 
 
 test('private and sender-only presentation never request media',()=>{
+ assert.equal(shouldIncludeNotificationMedia({notification_preview_mode:'full'}),false)
  for(const preferences of [null,undefined,{}, {notification_preview_mode:'private'}, {notification_preview_mode:'sender_only'}, {notification_preview_mode:'full',notification_media_enabled:false}])assert.equal(shouldIncludeNotificationMedia(preferences),false)
  assert.equal(shouldIncludeNotificationMedia({notification_preview_mode:'full',notification_media_enabled:true}),true)
 })

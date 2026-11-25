@@ -23,7 +23,7 @@ export const resolveWebPushPayload = (
   delete resolved.icon
   delete data.richActions
   data.previewMode = mode
-  if (mode === 'full' && preferences?.notification_media_enabled !== false && actor?.avatarUrl) resolved.icon = actor.avatarUrl
+  if (mode === 'full' && preferences?.notification_media_enabled === true && actor?.avatarUrl) resolved.icon = actor.avatarUrl
   if (mode === 'sender_only') resolved.title = actor?.label || 'ShadoChat'
   if (eventId && mode !== 'private' && preferences?.notification_quick_actions_enabled === true &&
       ['dm_message', 'group_message', 'mention', 'reply', 'reaction', 'hype_event', 'shadow_pin_post', 'shadow_pin_comment',
@@ -40,7 +40,7 @@ export const resolveWebPushPayload = (
       for (const key of ['senderId', 'actorId', 'sender_id', 'actor_id']) delete data[key]
     }
   }
-  if (mode !== 'full' || preferences?.notification_media_enabled === false) {
+  if (mode !== 'full' || preferences?.notification_media_enabled !== true) {
     delete resolved.icon
     delete resolved.image
     for (const key of ['avatarUrl', 'thumbnailUrl', 'image', 'icon', 'media']) delete data[key]

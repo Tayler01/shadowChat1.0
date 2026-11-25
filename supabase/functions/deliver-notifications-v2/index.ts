@@ -851,7 +851,7 @@ const processClaim = async (
   const deliveryEnvelope = buildNotificationDeliveryEnvelopeV2(envelope, {
     previewMode,
     actor: actor && !shouldIncludeNotificationMedia(preferences) ? { ...actor, avatarUrl: null } : actor,
-    media: preferences.notification_media_enabled === false ? null : media,
+    media: shouldIncludeNotificationMedia(preferences) ? media : null,
     soundId: resolveNotificationSoundPreference(
       eventSoundPreference.data?.sound_id,
       categorySoundPreference.data?.sound_id,
