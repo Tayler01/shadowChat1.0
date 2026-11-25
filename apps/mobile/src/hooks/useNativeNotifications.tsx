@@ -11,20 +11,27 @@ import React, {
   useState,
   type ReactNode,
 } from 'react';
-import {
-  AppState,
-  Image,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { AppState, Alert, Platform, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { getSupabase, isSupabaseConfigured, nativeRealtimeOptions, nativeRealtimeTopic } from '@/lib/supabase';
 import { appRuntime } from '@/lib/appRuntime';
 import {useCommunityBinding} from '@/community/NativeCommunityBoundary';
 import {isCurrentCommunity,runCommunityOperation,scopeMatchesInstallation,rememberedInstallation} from '@/community/communityBindings';
+import {
+  consumeAndroidResponses,
+  observeAndroidResponses,
+} from '@/lib/notifications/androidResponses';
+import { createNotificationActionLedger } from '@/lib/notifications/actionLedger';
+import {
+  readRichBinding,
+  permittedRichActions,
+  sameBinding,
+  type NotificationPolicy,
+  type RichBinding,
+} from '@/lib/notifications/richPolicy';
+import { readReplyDrafts, storeReplyDraft, forgetReplyDraft } from '@/lib/notifications/replyDraft';
+import { useRichNotificationPolicy } from './useRichNotificationPolicy';
 import { configureNativeNotifications } from '@/lib/notifications/config';
 import {
   bindCommunityRegistration,
@@ -34,7 +41,7 @@ import {
   parseNotifeeEnvelope,
   reconcileAndroidNotificationGroups,
 } from '@/lib/notifications/androidPresenter';
-import { publishNativeNotificationRoute } from '@/lib/nativeAppBridge';
+import { notifyForegroundReceipt, publishNativeNotificationRoute } from '@/lib/nativeAppBridge';
 import { normalizeNotificationRoute } from '@/lib/notifications/routes';
 import { readNativeNotificationData, readNativeNotificationEnvelope, type RouteDiagnostics } from '@/lib/notifications/transportData';
 import {
@@ -48,6 +55,9 @@ import { subscribeBadgeLifecycle } from '@/lib/notifications/badgeLifecycle';
 import { diagnosedBadgeOperations, type BadgeDiagnostics } from '@/lib/notifications/badgeDiagnostics';
 
 type NativeNotificationsContextValue = {
+  updatePolicy: (hint: NotificationPolicy & { userId: string; pending: boolean }) => void;
+  confirmDisplayed: (eventIds: string[], userId: string) => Promise<void>;
+  clearEvents: (eventIds: string[], userId: string) => Promise<void>;
   routeDiagnostics: RouteDiagnostics | null;
   enabled: boolean;
   permission: Notifications.PermissionStatus | 'unknown';
@@ -75,13 +85,14 @@ const createNativeNotificationRequestId = (prefix: string) =>
 
 const parseEnvelopeFromNotification = (
   notification: Notifications.Notification,
-  interaction = false
+  interaction = false,
+  scopedProjectRef?: string
 ) => {
   const data = readNativeNotificationData(notification.request.content.data);
-  return parseNotificationEnvelopeV2(
-    readNativeNotificationEnvelope(data),
-    { interaction: appRuntime.streamlined && interaction }
-  );
+  return parseNotificationEnvelopeV2(readNativeNotificationEnvelope(data), {
+    interaction: appRuntime.streamlined && interaction,
+    scopedProjectRef,
+  });
 };
 
 function NativeNotificationBanner({
@@ -151,12 +162,19 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
   const getEnvelopeFromNotification=useCallback((notification:Notifications.Notification, interaction = false)=>{
     const identity=rememberedInstallation(context.community);
     if(!valid()||(appRuntime.streamlined && (identity?.userId!==sessionRef.current?.user.id||!scopeMatchesInstallation(context.community,identity,readNativeNotificationData(notification.request.content.data)))))return null;
-    return parseEnvelopeFromNotification(notification, interaction);
+    return parseEnvelopeFromNotification(
+      notification,
+      interaction,
+      appRuntime.streamlined ? context.community.projectRef : undefined
+    );
   },[context,valid]);
   const scopedNotifee=useCallback((notification:Parameters<typeof parseNotifeeEnvelope>[0], interaction = false)=>{
     const identity=rememberedInstallation(context.community);
     if(!valid()||(appRuntime.streamlined && (identity?.userId!==sessionRef.current?.user.id||!scopeMatchesInstallation(context.community,identity,readNativeNotificationData(notification?.data)))))return null;
-    return parseNotifeeEnvelope(notification, { interaction: appRuntime.streamlined && interaction });
+    return parseNotifeeEnvelope(notification, {
+      interaction: appRuntime.streamlined && interaction,
+      scopedProjectRef: appRuntime.streamlined ? context.community.projectRef : undefined,
+    });
   },[context,valid]);
   const [routeDiagnostics, setRouteDiagnostics] = useState<RouteDiagnostics | null>(null);
   const [session, setSession] = useState<Session | null>(null);
@@ -169,12 +187,18 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
   const [stage, setStage] = useState<NativeNotificationStage>('idle');
   const [presentation, setPresentation] = useState<NotificationEnvelopeV2 | null>(null);
   const [badgeDiagnostics, setBadgeDiagnostics] = useState<BadgeDiagnostics | null>(null);
-  const handledResponseIds = useRef(new Set<string>());
-  const handledNotifeeActionIds = useRef(new Set<string>());
-  const pendingResponseRef =
-    useRef<Notifications.NotificationResponse | null>(null);
-  const pendingNotifeeEventRef =
-    useRef<Pick<NotifeeEvent, 'type' | 'detail'> | null>(null);
+  const lastOpen = useRef<{ key: string; source: string; at: number } | null>(null);
+  const runAction = useRef(createNotificationActionLedger()).current;
+  const richPolicy = useRichNotificationPolicy(
+    context,
+    client,
+    registration,
+    session?.user.id,
+    enabled
+  );
+  const clearRich = richPolicy.clear;
+  const pendingResponses = useRef<Notifications.NotificationResponse[]>([]);
+  const pendingNotifeeEvents = useRef<Pick<NotifeeEvent, 'type' | 'detail'>[]>([]);
   const sessionRef = useRef<Session | null>(null);
   const badgeProviderActive = useRef(true);
   const badgeUpdatesAllowed = useRef(true);
@@ -258,7 +282,7 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
     await Promise.allSettled(
       presented
         .filter(notification => {
-          const envelope = getEnvelopeFromNotification(notification);
+          const envelope = getEnvelopeFromNotification(notification, true);
           return envelope?.eventIds.some(eventId => targetIds.has(eventId));
         })
         .map(notification =>
@@ -270,7 +294,7 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
     await Promise.allSettled(
       displayed
         .filter(item => {
-          const envelope = scopedNotifee(item.notification);
+          const envelope = scopedNotifee(item.notification, true);
           const matches =
             envelope?.eventIds.some(eventId => targetIds.has(eventId)) ?? false;
           if (matches && envelope?.groupKey) {
@@ -312,79 +336,303 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
     });
   }, [markEnvelopeRead, valid]);
 
-  const consumeResponse = useCallback(async (
-    response: Notifications.NotificationResponse
-  ) => {
-    if(!valid())return;
-    await registration.getNativeNotificationInstallationCredential();
-    if(!valid())return;
-    if (!sessionRef.current?.user) {
-      if (appRuntime.streamlined) setRouteDiagnostics({ source: 'expo', status: 'waiting_for_session', at: Date.now() });
-      pendingResponseRef.current = response;
-      return;
-    }
-    const responseId = response.notification.request.identifier;
-    if (handledResponseIds.current.has(responseId)) return;
-
-    if (appRuntime.streamlined) setRouteDiagnostics({ source: 'expo', status: 'received', at: Date.now() });
-    const envelope = getEnvelopeFromNotification(response.notification, true);
-    if (!envelope) {
-      if (appRuntime.streamlined) {
-        const identity = rememberedInstallation(context.community);
-        const scoped = identity?.userId === sessionRef.current?.user.id && scopeMatchesInstallation(context.community, identity, readNativeNotificationData(response.notification.request.content.data));
-        setRouteDiagnostics({ source: 'expo', status: scoped ? 'envelope_rejected' : 'scope_rejected', at: Date.now() });
+  const sendReply = useCallback(
+    async (binding: RichBinding, eventId: string, type: string, text: string) => {
+      if (
+        !valid() ||
+        !sameBinding(readRichBinding(), binding) ||
+        sessionRef.current?.user.id !== binding.userId
+      )
+        throw new Error('Reopen this community to send your reply.');
+      const { data, error: replyError } = await client.rpc('reply_to_my_notification', {
+        target_event_id: eventId,
+        reply_text: text,
+      });
+      if (replyError || typeof data !== 'string')
+        throw new Error(
+          'Your notification reply was saved on this device. Open the conversation or retry when connected.'
+        );
+      await forgetReplyDraft(binding, eventId);
+      if (!valid()) return;
+      void client.functions
+        .invoke('send-push', {
+          body: { type: type === 'dm_message' ? 'dm_message' : 'group_message', messageId: data },
+        })
+        .catch(() => undefined);
+      await Promise.allSettled([dismissEnvelopeNotifications([eventId]), syncBadgeCount()]);
+    },
+    [client, dismissEnvelopeNotifications, syncBadgeCount, valid]
+  );
+  const warnedDrafts = useRef(new Set<string>());
+  const showSavedReply = useCallback((binding: RichBinding, eventId: string, type: string, text: string) => {
+    const canShow = () => AppState.currentState === 'active' && valid() &&
+      sessionRef.current?.user.id === binding.userId && sameBinding(readRichBinding(), binding);
+    const key = [binding.projectRef, binding.userId, binding.installationKey, eventId].join(':');
+    if (!canShow() || warnedDrafts.current.has(key)) return;
+    warnedDrafts.current.add(key);
+    Alert.alert('Reply saved on this device', text, [
+      { text: 'Keep draft', style: 'cancel' },
+      { text: 'Discard draft', style: 'destructive', onPress: () => {
+        if (canShow()) void forgetReplyDraft(binding, eventId).catch(() => setError('Could not discard your saved reply.'));
+      } },
+      { text: 'Retry', onPress: () => {
+        if (canShow()) void sendReply(binding, eventId, type, text).catch(() => {
+          if (canShow()) Alert.alert('Reply still saved', 'ShadoChat will retry when you reopen this community.');
+        });
+      } },
+    ]);
+  }, [sendReply, valid]);
+  const dispatchResponse = useCallback(
+    async (
+      envelope: NotificationEnvelopeV2,
+      data: Record<string, unknown> | null,
+      action: string | undefined,
+      input: string | undefined,
+      source: 'expo' | 'notifee',
+      identifier?: string
+    ) => {
+      const normalized =
+        action === Notifications.DEFAULT_ACTION_IDENTIFIER ||
+        action === 'default' ||
+        action === 'open' ||
+        !action
+          ? 'open'
+          : action;
+      if (!['open', 'mark_read', 'reply'].includes(normalized)) return;
+      const identity = rememberedInstallation(context.community);
+      const userId = sessionRef.current?.user.id;
+      if (
+        !valid() ||
+        !userId ||
+        (appRuntime.streamlined && (!identity || identity.userId !== userId))
+      )
+        return;
+      const binding = appRuntime.streamlined ? readRichBinding() : null;
+      const scope =
+        appRuntime.streamlined && identity
+          ? {
+              version: 1,
+              projectRef: context.community.projectRef,
+              userId,
+              installationKey: identity.installationKey,
+            }
+          : null;
+      const isRich = data?.richNotificationVersion === 1 || data?.richNotificationVersion === '1';
+      const allowed =
+        appRuntime.streamlined && isRich
+          ? permittedRichActions(data, scope, envelope, binding)
+          : envelope.actions;
+      if (normalized !== 'open' && !allowed.includes(normalized)) return;
+      const eventKey = [
+        context.community.projectRef,
+        userId,
+        identity?.installationKey,
+        envelope.eventId,
+        normalized,
+      ].join(':');
+      if (
+        normalized === 'open' &&
+        lastOpen.current?.key === eventKey &&
+        lastOpen.current.source !== source &&
+        Date.now() - lastOpen.current.at < 2000
+      )
+        return;
+      if (normalized === 'open') lastOpen.current = { key: eventKey, source, at: Date.now() };
+      await runAction(
+        normalized === 'open' ? eventKey + ':' + (identifier ?? '') : eventKey,
+        async () => {
+          if (!valid() || sessionRef.current?.user.id !== userId) return;
+          if (normalized === 'open') {
+            await openEnvelope(envelope);
+            return;
+          }
+          if (normalized === 'mark_read') {
+            await markEnvelopeRead(envelope);
+            return;
+          }
+          const message = input?.trim();
+          if (!binding || !message || Array.from(message).length > 2000) {
+            Alert.alert('Reply could not be sent', 'Reply with 1 to 2,000 characters.');
+            return;
+          }
+          await storeReplyDraft(binding, envelope, message);
+          try {
+            await sendReply(binding, envelope.eventId, envelope.type, message);
+          } catch (caught) {
+            showSavedReply(binding, envelope.eventId, envelope.type, message);
+            throw caught;
+          }
+        }
+      );
+    },
+    [context, markEnvelopeRead, openEnvelope, runAction, sendReply, showSavedReply, valid]
+  );
+  useEffect(() => {
+    if (!appRuntime.streamlined || !session?.user.id || !enabled) return;
+    const recover = async () => {
+      const binding = readRichBinding();
+      if (
+        !binding ||
+        !binding.quickActionsEnabled ||
+        binding.previewMode !== 'full' ||
+        binding.userId !== session.user.id ||
+        binding.projectRef !== context.community.projectRef
+      )
+        return;
+      for (const draft of await readReplyDrafts(binding)) {
+        if (!valid()) return;
+        await runAction(
+          [
+            binding.projectRef,
+            binding.userId,
+            binding.installationKey,
+            draft.eventId,
+            'reply',
+          ].join(':'),
+          () => sendReply(binding, draft.eventId, draft.type, draft.text)
+        ).catch(() => showSavedReply(binding, draft.eventId, draft.type, draft.text));
       }
-      return;
-    }
-    handledResponseIds.current.add(responseId);
-
-    if (response.actionIdentifier === 'mark_read') {
-      await markEnvelopeRead(envelope);
-      return;
-    }
-
-    await openEnvelope(envelope);
-    if (appRuntime.streamlined && valid()) setRouteDiagnostics({ source: 'expo', status: 'route_requested', at: Date.now() });
-  }, [context, getEnvelopeFromNotification, markEnvelopeRead, openEnvelope, registration, valid]);
-
-  const consumeNotifeeEvent = useCallback(async (
-    event: Pick<NotifeeEvent, 'type' | 'detail'>
-  ) => {
-    if (
-      event.type !== EventType.PRESS &&
-      event.type !== EventType.ACTION_PRESS
-    ) return;
-    if(!valid())return;
-    await registration.getNativeNotificationInstallationCredential();
-    if(!valid())return;
-    if (!sessionRef.current?.user) {
-      if (appRuntime.streamlined) setRouteDiagnostics({ source: 'notifee', status: 'waiting_for_session', at: Date.now() });
-      pendingNotifeeEventRef.current = event;
-      return;
-    }
-    const envelope = scopedNotifee(event.detail.notification, true);
-    if (!envelope) {
-      if (appRuntime.streamlined) {
-        const identity = rememberedInstallation(context.community);
-        const scoped = identity?.userId === sessionRef.current?.user.id && scopeMatchesInstallation(context.community, identity, readNativeNotificationData(event.detail.notification?.data));
-        setRouteDiagnostics({ source: 'notifee', status: scoped ? 'envelope_rejected' : 'scope_rejected', at: Date.now() });
+    };
+    void recover().catch(() => undefined);
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void recover().catch(() => undefined);
+    });
+    return () => subscription.remove();
+  }, [context, enabled, runAction, sendReply, showSavedReply, session?.user.id, valid]);
+  const consumeResponse = useCallback(
+    async (response: Notifications.NotificationResponse) => {
+      if (!valid()) return;
+      await registration.getNativeNotificationInstallationCredential();
+      if (!valid()) return;
+      if (!sessionRef.current?.user) {
+        if (appRuntime.streamlined)
+          setRouteDiagnostics({ source: 'expo', status: 'waiting_for_session', at: Date.now() });
+        pendingResponses.current = [...pendingResponses.current.filter(prior =>
+          prior.notification.request.identifier !== response.notification.request.identifier || prior.actionIdentifier !== response.actionIdentifier
+        ), response].slice(-16);
+        return;
       }
-      return;
-    }
-    const actionKey = [
-      event.detail.notification?.id ?? envelope.eventId,
-      event.detail.pressAction?.id ?? 'open',
-    ].join(':');
-    if (handledNotifeeActionIds.current.has(actionKey)) return;
-    handledNotifeeActionIds.current.add(actionKey);
-    if (appRuntime.streamlined) setRouteDiagnostics({ source: 'notifee', status: 'received', at: Date.now() });
-    if (event.detail.pressAction?.id === 'mark_read') {
-      await markEnvelopeRead(envelope);
-      return;
-    }
-    await openEnvelope(envelope);
-    if (appRuntime.streamlined && valid()) setRouteDiagnostics({ source: 'notifee', status: 'route_requested', at: Date.now() });
-  }, [context, markEnvelopeRead, openEnvelope, registration, scopedNotifee, valid]);
+
+      if (appRuntime.streamlined)
+        setRouteDiagnostics({ source: 'expo', status: 'received', at: Date.now() });
+      const envelope = getEnvelopeFromNotification(response.notification, true);
+      if (!envelope) {
+        if (appRuntime.streamlined) {
+          const identity = rememberedInstallation(context.community);
+          const scoped =
+            identity?.userId === sessionRef.current?.user.id &&
+            scopeMatchesInstallation(
+              context.community,
+              identity,
+              readNativeNotificationData(response.notification.request.content.data)
+            );
+          setRouteDiagnostics({
+            source: 'expo',
+            status: scoped ? 'envelope_rejected' : 'scope_rejected',
+            at: Date.now(),
+          });
+        }
+        return;
+      }
+      await dispatchResponse(
+        envelope,
+        readNativeNotificationData(response.notification.request.content.data),
+        response.actionIdentifier,
+        response.userText,
+        'expo',
+        response.notification.request.identifier
+      );
+      if (appRuntime.streamlined && valid())
+        setRouteDiagnostics({ source: 'expo', status: 'route_requested', at: Date.now() });
+      return true;
+    },
+    [context, dispatchResponse, getEnvelopeFromNotification, registration, valid]
+  );
+
+  const consumeNotifeeEvent = useCallback(
+    async (event: Pick<NotifeeEvent, 'type' | 'detail'>) => {
+      if (event.type !== EventType.PRESS && event.type !== EventType.ACTION_PRESS) return;
+      if (!valid()) return;
+      await registration.getNativeNotificationInstallationCredential();
+      if (!valid()) return;
+      if (!sessionRef.current?.user) {
+        if (appRuntime.streamlined)
+          setRouteDiagnostics({ source: 'notifee', status: 'waiting_for_session', at: Date.now() });
+        pendingNotifeeEvents.current = [...pendingNotifeeEvents.current.filter(prior =>
+          prior.detail.notification?.id !== event.detail.notification?.id || prior.detail.pressAction?.id !== event.detail.pressAction?.id
+        ), event].slice(-16);
+        return;
+      }
+      const envelope = scopedNotifee(event.detail.notification, true);
+      if (!envelope) {
+        if (appRuntime.streamlined) {
+          const identity = rememberedInstallation(context.community);
+          const scoped =
+            identity?.userId === sessionRef.current?.user.id &&
+            scopeMatchesInstallation(
+              context.community,
+              identity,
+              readNativeNotificationData(event.detail.notification?.data)
+            );
+          setRouteDiagnostics({
+            source: 'notifee',
+            status: scoped ? 'envelope_rejected' : 'scope_rejected',
+            at: Date.now(),
+          });
+        }
+        return;
+      }
+      await dispatchResponse(
+        envelope,
+        readNativeNotificationData(event.detail.notification?.data),
+        event.detail.pressAction?.id,
+        event.detail.input,
+        'notifee',
+        event.detail.notification?.id
+      );
+      if (appRuntime.streamlined && valid())
+        setRouteDiagnostics({ source: 'notifee', status: 'route_requested', at: Date.now() });
+    },
+    [context, dispatchResponse, registration, scopedNotifee, valid]
+  );
+
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !appRuntime.streamlined || !session?.user.id) return;
+    let running = false;
+    const recover = async () => {
+      if (running || !valid()) return;
+      running = true;
+      try {
+        const identity = await registration.getNativeNotificationInstallationCredential();
+        if (
+          identity &&
+          !identity.enrollmentPending &&
+          identity.userId === session.user.id &&
+          valid()
+        )
+          await consumeAndroidResponses(
+            context.community.projectRef,
+            identity.userId,
+            identity.installationKey,
+            consumeNotifeeEvent
+          );
+      } finally {
+        running = false;
+      }
+    };
+    const wake = () => {
+      void recover().catch(() => undefined);
+    };
+    wake();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') wake();
+    });
+    const stop = observeAndroidResponses(wake);
+    return () => {
+      stop();
+      subscription.remove();
+    };
+  }, [consumeNotifeeEvent, context, registration, session?.user.id, valid]);
 
   const register = useCallback((
     requestPermission: boolean,
@@ -489,37 +737,40 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
     [register]
   );
 
-  const disableThisDevice = useCallback((nextRequestId?: string | null) => runCommunityOperation(context,async () => {
-    badgeUpdatesAllowed.current = false;
-    setRequestId(
-      nextRequestId ?? createNativeNotificationRequestId('disable')
-    );
-    setBusy(true);
-    setStage('idle');
-    setError(null);
-    try {
-      await registration.setNativeNotificationDeviceOptOut(true);
-      setEnabled(false);
-      await registration.revokeNativeNotificationInstallation();
-      await Promise.all([
-        Notifications.dismissAllNotificationsAsync(),
-        notifee.cancelAllNotifications(),
-        queueBadgeWrite(async () => {
-          await Promise.all([Notifications.setBadgeCountAsync(0), notifee.setBadgeCount(0)]);
-        }),
-      ]);
-      setEnabled(false);
-      setStage('idle');
-      setError(null);
-    } catch (caught) {
-      setError(caught instanceof Error
-        ? caught.message
-        : 'Notification device revocation failed.');
-      throw caught;
-    } finally {
-      setBusy(false);
-    }
-  }), [context,registration]);
+  const disableThisDevice = useCallback(
+    (nextRequestId?: string | null) =>
+      runCommunityOperation(context, async () => {
+        badgeUpdatesAllowed.current = false;
+        setRequestId(nextRequestId ?? createNativeNotificationRequestId('disable'));
+        setBusy(true);
+        setStage('idle');
+        setError(null);
+        try {
+          clearRich();
+          await registration.setNativeNotificationDeviceOptOut(true);
+          setEnabled(false);
+          await registration.revokeNativeNotificationInstallation();
+          await Promise.all([
+            Notifications.dismissAllNotificationsAsync(),
+            notifee.cancelAllNotifications(),
+            queueBadgeWrite(async () => {
+              await Promise.all([Notifications.setBadgeCountAsync(0), notifee.setBadgeCount(0)]);
+            }),
+          ]);
+          setEnabled(false);
+          setStage('idle');
+          setError(null);
+        } catch (caught) {
+          setError(
+            caught instanceof Error ? caught.message : 'Notification device revocation failed.'
+          );
+          throw caught;
+        } finally {
+          setBusy(false);
+        }
+      }),
+    [clearRich, context, registration]
+  );
 
   useEffect(() => {
     if (!isSupabaseConfigured) return;
@@ -528,26 +779,27 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
     let authEventVersion = 0;
     void configureNativeNotifications()
       .then(() => Notifications.getPermissionsAsync())
-      .then(async nextPermissions => {
+      .then(async (nextPermissions) => {
         if (!active) return;
         const [optedOut, installationCredential] = await Promise.all([
           registration.getNativeNotificationDeviceOptOut(),
           registration.getNativeNotificationInstallationCredential(),
         ]);
-        if(!active || !valid())return;
+        if (!active || !valid()) return;
         setPermission(nextPermissions.status);
         const locallyEnabled =
           nextPermissions.status === 'granted' &&
           !optedOut &&
-          Boolean(installationCredential && !installationCredential.enrollmentPending)
+          Boolean(installationCredential && !installationCredential.enrollmentPending);
         setEnabled(locallyEnabled);
         if (locallyEnabled) void reconcileCredential(true);
         if (optedOut && installationCredential) {
           void registration.revokeNativeNotificationInstallation().catch(() => undefined);
         }
       })
-      .catch(caught => {
-        if (active) setError(caught instanceof Error ? caught.message : 'Notification setup failed.');
+      .catch((caught) => {
+        if (active)
+          setError(caught instanceof Error ? caught.message : 'Notification setup failed.');
       });
 
     const applySession = (nextSession: Session | null) => {
@@ -560,7 +812,10 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
       sessionRef.current = nextSession;
       setSession(nextSession);
 
-      if (priorSession?.user && !nextSession?.user) setPresentation(null);
+      if (priorSession?.user && priorSession.user.id !== nextSession?.user.id) {
+        clearRich();
+        setPresentation(null);
+      }
     };
 
     void client.auth.getSession().then(({ data }) => {
@@ -574,7 +829,7 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
       active = false;
       authListener.subscription.unsubscribe();
     };
-  }, [client.auth, reconcileCredential, registration, valid]);
+  }, [clearRich, client.auth, reconcileCredential, registration, valid]);
 
   useEffect(() => {
     if (!enabled || permission !== 'granted') return;
@@ -656,7 +911,10 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
       if(!valid())return;
       void registration.getNativeNotificationInstallationCredential().then(()=>{
       const envelope = getEnvelopeFromNotification(notification);
-      if (envelope && AppState.currentState === 'active') setPresentation(envelope);
+      if (envelope && AppState.currentState === 'active') {
+        if (appRuntime.streamlined) notifyForegroundReceipt();
+        else setPresentation(envelope);
+      }
       }).catch(()=>undefined);
     });
     const responseSubscription = Notifications.addNotificationResponseReceivedListener(response => {
@@ -667,9 +925,15 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
     });
     void Notifications.getLastNotificationResponseAsync().then(response => {
       if (!response) return;
-      return consumeResponse(response).finally(() =>
-        Notifications.clearLastNotificationResponseAsync()
-      );
+      return consumeResponse(response).then(async (handled) => {
+        if (!handled) return;
+        const latest = await Notifications.getLastNotificationResponseAsync();
+        if (
+          latest?.notification.request.identifier === response.notification.request.identifier &&
+          latest?.actionIdentifier === response.actionIdentifier
+        )
+          await Notifications.clearLastNotificationResponseAsync();
+      });
     }).catch(()=>undefined);
     void notifee.getInitialNotification().then(initial => {
       if (!initial) return;
@@ -690,24 +954,24 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
 
   useEffect(() => {
     if (!session?.user) return;
-    const pendingResponse = pendingResponseRef.current;
-    const pendingNotifeeEvent = pendingNotifeeEventRef.current;
-    pendingResponseRef.current = null;
-    pendingNotifeeEventRef.current = null;
-    if (pendingResponse) {
-      void consumeResponse(pendingResponse).catch(caught => {
-        setError(caught instanceof Error
-          ? caught.message
-          : 'Could not open notification.');
-      });
-    }
-    if (pendingNotifeeEvent) {
-      void consumeNotifeeEvent(pendingNotifeeEvent).catch(caught => {
-        setError(caught instanceof Error
-          ? caught.message
-          : 'Could not open notification.');
-      });
-    }
+    const responses = pendingResponses.current.splice(0);
+    const events = pendingNotifeeEvents.current.splice(0);
+    void (async () => {
+      for (const response of responses) {
+        try {
+          if (!await consumeResponse(response)) continue;
+          const latest = await Notifications.getLastNotificationResponseAsync();
+          if (latest?.notification.request.identifier === response.notification.request.identifier &&
+              latest.actionIdentifier === response.actionIdentifier) await Notifications.clearLastNotificationResponseAsync();
+        } catch (caught) {
+          setError(caught instanceof Error ? caught.message : 'Could not finish notification action.');
+        }
+      }
+      for (const event of events) {
+        try { await consumeNotifeeEvent(event); }
+        catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not finish notification action.'); }
+      }
+    })();
   }, [consumeNotifeeEvent, consumeResponse, session?.user]);
 
   useEffect(() => {
@@ -754,31 +1018,44 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
     return () => clearTimeout(timeoutId);
   }, [presentation]);
 
-  const value = useMemo<NativeNotificationsContextValue>(() => ({
-    routeDiagnostics,
-    enabled,
-    permission,
-    busy,
-    error,
-    requestId,
-    stage,
-    enable,
-    disableThisDevice,
-    refreshBadge: syncBadgeCount,
-    badgeDiagnostics,
-  }), [
-    badgeDiagnostics,
-    routeDiagnostics,
-    busy,
-    disableThisDevice,
-    enable,
-    enabled,
-    error,
-    permission,
-    requestId,
-    stage,
-    syncBadgeCount,
-  ]);
+  const value = useMemo<NativeNotificationsContextValue>(
+    () => ({
+      routeDiagnostics,
+      enabled,
+      permission,
+      busy,
+      error,
+      requestId,
+      stage,
+      enable,
+      disableThisDevice,
+      refreshBadge: syncBadgeCount,
+      updatePolicy: richPolicy.change,
+      confirmDisplayed: registration.confirmForegroundDisplay,
+      clearEvents: async (eventIds, userId) => {
+        if (valid() && sessionRef.current?.user.id === userId)
+          await dismissEnvelopeNotifications(eventIds);
+      },
+      badgeDiagnostics,
+    }),
+    [
+      badgeDiagnostics,
+      richPolicy.change,
+      registration.confirmForegroundDisplay,
+      dismissEnvelopeNotifications,
+      valid,
+      routeDiagnostics,
+      busy,
+      disableThisDevice,
+      enable,
+      enabled,
+      error,
+      permission,
+      requestId,
+      stage,
+      syncBadgeCount,
+    ]
+  );
 
   return (
     <NativeNotificationsContext.Provider value={value}>

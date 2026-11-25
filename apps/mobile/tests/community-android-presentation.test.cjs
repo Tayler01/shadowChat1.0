@@ -24,6 +24,7 @@ function fixture(displayed = []) {
     compilerOptions: { module: ts.ModuleKind.CommonJS },
   }).outputText, { module: transportModule, exports: transportModule.exports });
   const imports = {
+    './richPolicy':{readRichBinding:()=>null,sameBinding:()=>false},
     './transportData': transportModule.exports,
     '@notifee/react-native': { __esModule:true, default: {
       getDisplayedNotifications: async () => displayed,

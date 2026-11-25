@@ -51,6 +51,7 @@ test('real React StrictMode mounts, retries startup and remounts a selected comm
       initializeCommunity, drainCommunity: async () => {},
     };
     const boundary = load('src/community/NativeCommunityBoundary.tsx', {
+      '../lib/notifications/richPolicy':{supportsRichNotifications:()=>false,replaceRichBinding:()=>{}},
       react: React, 'react/jsx-runtime': require('react/jsx-runtime'),
       '@notifee/react-native': { __esModule: true, default: { cancelAllNotifications: async () => {}, setBadgeCount: async () => {} } },
       'expo-notifications': { dismissAllNotificationsAsync: async () => {}, cancelAllScheduledNotificationsAsync: async () => {}, setBadgeCountAsync: async () => {} },

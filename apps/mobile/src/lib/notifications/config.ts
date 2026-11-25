@@ -154,6 +154,34 @@ export const configureNativeNotifications = async () => {
   });
 
   await Promise.all([
+    ...(['view', 'read', 'reply_read'] as const).map((kind) =>
+      Notifications.setNotificationCategoryAsync('shadowchat_scoped_' + kind + '_v1', [
+        ...(kind === 'reply_read'
+          ? [
+              {
+                identifier: 'reply',
+                buttonTitle: 'Reply',
+                textInput: { submitButtonTitle: 'Send', placeholder: 'Message' },
+                options: { isAuthenticationRequired: true, opensAppToForeground: true },
+              },
+            ]
+          : []),
+        ...(kind !== 'view'
+          ? [
+              {
+                identifier: 'mark_read',
+                buttonTitle: 'Mark Read',
+                options: { isAuthenticationRequired: true, opensAppToForeground: false },
+              },
+            ]
+          : []),
+        {
+          identifier: 'open',
+          buttonTitle: 'View',
+          options: { opensAppToForeground: true, isAuthenticationRequired: true },
+        },
+      ])
+    ),
     Notifications.setNotificationCategoryAsync('shadowchat_message', [
       {
         identifier: 'open',

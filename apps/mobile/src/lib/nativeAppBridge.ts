@@ -84,3 +84,18 @@ export const subscribeToNativeNotificationRoutes=(listener:RouteListener)=>{
  if(pendingRoute?.context===context)listener(pendingRoute.url);pendingRoute=null;
  return()=>{if(routeListener===subscription)routeListener=null;};
 };
+
+let foregroundListener: {
+  context: ReturnType<typeof requireCommunity>;
+  signal: () => void;
+} | null = null;
+export function notifyForegroundReceipt() {
+  if (foregroundListener?.context === requireCommunity()) foregroundListener.signal();
+}
+export function listenForForegroundReceipt(signal: () => void) {
+  const listener = { context: requireCommunity(), signal };
+  foregroundListener = listener;
+  return () => {
+    if (foregroundListener === listener) foregroundListener = null;
+  };
+}

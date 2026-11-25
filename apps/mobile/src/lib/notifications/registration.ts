@@ -6,6 +6,7 @@ import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
+import { supportsRichNotifications, replaceRichBinding } from './richPolicy';
 import { registerNativeNotificationBackgroundTask } from './background';
 import { NOTIFICATION_CHANNEL_SCHEMA_VERSION } from './config';
 import { getFreshDevicePushTokenAsync } from './freshDevicePushToken';
@@ -128,6 +129,7 @@ export function createScopedRegistration(
     (await SecureStore.getItemAsync(DEVICE_OPT_OUT_KEY)) === 'true';
 
   const setNativeNotificationDeviceOptOut = async (optedOut: boolean) => {
+    if (optedOut && usesScopedJournal && supportsRichNotifications()) replaceRichBinding(null);
     if (optedOut) {
       await SecureStore.setItemAsync(DEVICE_OPT_OUT_KEY, 'true');
     } else {
@@ -175,6 +177,7 @@ export function createScopedRegistration(
   };
 
   const clearNativeNotificationInstallationCredential = async (confirmedRevocation = false) => {
+    if (usesScopedJournal && supportsRichNotifications()) replaceRichBinding(null);
     const previous = await getNativeNotificationInstallationCredential();
     if ((previous?.enrollmentPending || (await readPendingEnrollment())) && !confirmedRevocation)
       throw new Error('Previous notification enrollment must be resolved before continuing.');
@@ -379,9 +382,12 @@ export function createScopedRegistration(
     if (baseAppRuntime.streamlined && !scoped)
       throw new Error('This app must be updated before enabling community notifications.');
     const enrollmentRpc = scoped
-      ? 'redeem_scoped_native_notification_enrollment_ticket_v2'
+      ? supportsRichNotifications()
+        ? 'redeem_scoped_native_notification_enrollment_ticket_v3'
+        : 'redeem_scoped_native_notification_enrollment_ticket_v2'
       : 'redeem_native_notification_enrollment_ticket_v2';
     if (scoped) {
+      if (supportsRichNotifications()) replaceRichBinding(null);
       await settleNativeNotificationEnrollmentAttempt();
       await SecureStore.setItemAsync(
         pendingEnrollmentKey,
@@ -651,7 +657,53 @@ export function createScopedRegistration(
     return true;
   };
 
+  let confirmedCapability: string | null = null;
+  const confirmRichCapability = async (userId: string) => {
+    const identity = await getNativeNotificationInstallationCredential();
+    if (
+      !usesScopedJournal ||
+      !supportsRichNotifications() ||
+      !identity ||
+      identity.enrollmentPending ||
+      identity.userId !== userId ||
+      (await getNativeNotificationDeviceOptOut())
+    )
+      return false;
+    const binding = identity.installationKey + ':' + identity.credential;
+    if (binding === confirmedCapability) return true;
+    const confirmed = await invokeInstallationCredentialRpc<boolean>(
+      'set_notification_installation_rich_capability_v1',
+      {
+        target_installation_key: identity.installationKey,
+        target_credential: identity.credential,
+        target_user_id: userId,
+      }
+    );
+    if (confirmed === true) confirmedCapability = binding;
+    return confirmed === true;
+  };
+  const confirmForegroundDisplay = async (eventIds: string[], userId: string) => {
+    const identity = await getNativeNotificationInstallationCredential();
+    if (
+      !usesScopedJournal ||
+      !identity ||
+      identity.userId !== userId ||
+      identity.enrollmentPending ||
+      (await getNativeNotificationDeviceOptOut())
+    )
+      return;
+    await invokeInstallationCredentialRpc(
+      'confirm_notification_foreground_display_by_credential_v2',
+      {
+        target_installation_key: identity.installationKey,
+        target_credential: identity.credential,
+        target_event_ids: eventIds,
+      }
+    );
+  };
   return {
+    confirmRichCapability,
+    confirmForegroundDisplay,
     getNativeNotificationInstallationKey,
     adoptLegacyMemberInstallationKey,
     settleNativeNotificationEnrollmentAttempt,

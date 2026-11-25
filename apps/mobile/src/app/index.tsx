@@ -24,10 +24,12 @@ import {
   type WebViewNavigation,
 } from 'react-native-webview';
 
+import { notificationCapabilityScript, supportsRichNotifications } from '@/lib/notifications/richPolicy';
 import { useNativeNotifications } from '@/hooks/useNativeNotifications';
 import { useNativeClipboardBridge } from '@/hooks/useNativeClipboardBridge';
 import {
   parseNativeWebMessage,
+  listenForForegroundReceipt,
   publishNativeNotificationEnrollmentChallenge,
   publishNativeNotificationState,
   subscribeToNativeNotificationRoutes,
@@ -172,6 +174,16 @@ export default function ShadowChatAppScreen() {
     publishNotificationState();
   }, [publishNotificationState, webReady]);
 
+  useEffect(() => {
+    if (!appRuntime.streamlined || !webReady) return;
+    return listenForForegroundReceipt(() => {
+      if (isCurrentCommunity(context))
+        webViewRef.current?.injectJavaScript(
+          "window.dispatchEvent(new Event('shadowchat:native-notification-received'));true;"
+        );
+    });
+  }, [context, webReady]);
+
   const navigateInsideApp = useCallback((url: string) => {
     if (!isAllowedAppUrl(url)) return;
     if (appRuntime.streamlined) {
@@ -287,7 +299,26 @@ export default function ShadowChatAppScreen() {
       return;
     }
 
-    if (message.type === 'notifications_badge_refresh') {
+    if (message.type === 'notifications_clear_events') {
+        if (appRuntime.streamlined && nativeUserId)
+          void nativeNotifications
+            .clearEvents(message.eventIds, nativeUserId)
+            .catch(() => undefined);
+        return;
+      }
+      if (message.type === 'notifications_foreground_displayed') {
+        if (appRuntime.streamlined && nativeUserId)
+          void nativeNotifications
+            .confirmDisplayed(message.eventIds, nativeUserId)
+            .catch(() => undefined);
+        return;
+      }
+      if (message.type === 'notification_preferences_changed') {
+        if (appRuntime.streamlined && nativeUserId === message.userId)
+          nativeNotifications.updatePolicy(message);
+        return;
+      }
+      if (message.type === 'notifications_badge_refresh') {
       if (!appRuntime.streamlined) return;
       void nativeNotifications.refreshBadge().catch(() => undefined);
       return;
@@ -461,6 +492,7 @@ export default function ShadowChatAppScreen() {
     });
   }, [
     context,
+    nativeUserId,
     nativeNotifications,
     notificationState,
     prepareEnrollmentChallenge,
@@ -532,7 +564,7 @@ export default function ShadowChatAppScreen() {
         hideKeyboardAccessoryView
         contentInsetAdjustmentBehavior="never"
         decelerationRate="normal"
-        injectedJavaScriptBeforeContentLoaded={`window.__SHADOWCHAT_NATIVE_CLIPBOARD__ = ${JSON.stringify(clipboardBridge.available)};${NATIVE_BOOTSTRAP_SCRIPT}${NATIVE_MAIN_DOCUMENT_LINK_SCRIPT}${appRuntime.streamlined ? NATIVE_LOADING_PRESENTATION_SCRIPT + STREAMLINED_LAUNCH_SCRIPT : ''}`}
+        injectedJavaScriptBeforeContentLoaded={`${notificationCapabilityScript(APP_ORIGIN, appRuntime.streamlined && supportsRichNotifications())}window.__SHADOWCHAT_NATIVE_CLIPBOARD__ = ${JSON.stringify(clipboardBridge.available)};${NATIVE_BOOTSTRAP_SCRIPT}${NATIVE_MAIN_DOCUMENT_LINK_SCRIPT}${appRuntime.streamlined ? NATIVE_LOADING_PRESENTATION_SCRIPT + STREAMLINED_LAUNCH_SCRIPT : ''}`}
         javaScriptCanOpenWindowsAutomatically={false}
         javaScriptEnabled
         mediaPlaybackRequiresUserAction={false}
