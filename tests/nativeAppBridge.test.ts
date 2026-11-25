@@ -283,7 +283,8 @@ describe('foreground authorization on iPhone', () => {
     const round = async (decision: string) => {
       const waiting = requestNativeForegroundPresentation(userId, eventId)
       await settle()
-      const message = JSON.parse(postMessage.mock.calls.at(-1)![0])
+      const calls = postMessage.mock.calls
+      const message = JSON.parse(calls[calls.length - 1][0])
       window.dispatchEvent(
         new CustomEvent('shadowchat:native-foreground-decision', {
           detail: { ...message, decision },
