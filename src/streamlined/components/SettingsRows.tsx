@@ -79,7 +79,7 @@ export function SettingsNavRow({ rowId, icon: Icon, leading, overline, title, va
   onClick: () => void
 }) {
   return <button type="button" data-settings-row={rowId} onClick={onClick} aria-label={accessibleName}
-    className={`streamlined-settings-row${identity ? ' streamlined-settings-identity' : ''}`}>
+    className={`streamlined-settings-row${identity ? ' streamlined-settings-identity streamlined-settings-identity-nav' : ''}`}>
     {leading ?? (Icon && <Icon className="streamlined-settings-row-icon" aria-hidden="true" />)}
     <span className="streamlined-settings-row-body" data-stack={stacked ? 'true' : undefined}>
       <span className="streamlined-settings-row-text">

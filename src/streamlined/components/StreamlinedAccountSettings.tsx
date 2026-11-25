@@ -129,14 +129,19 @@ export function StreamlinedAccountSettings({ allowProfileEditing = true, initial
         {profile
           ? <span className="streamlined-settings-avatar-ring"><Avatar src={profile.avatar_thumbnail_url || profile.avatar_url} alt="" fallback={displayName.slice(0, 1).toUpperCase()} size="lg" color={profile.color} loading="eager" /></span>
           : <UserRound className="streamlined-settings-row-icon" aria-hidden="true" />}
-        <span id={identityId} className="streamlined-settings-row-text">
-          <span className="streamlined-settings-row-title">{displayName}</span>
-          {profile?.username && <span className="streamlined-settings-row-help">@{profile.username}</span>}
+        {/* The name keeps a readable measure; the disclosure drops beneath it when both cannot share a line. */}
+        <span className="streamlined-settings-identity-body">
+          <span id={identityId} className="streamlined-settings-row-text">
+            <span className="streamlined-settings-row-title">{displayName}</span>
+            {profile?.username && <span className="streamlined-settings-row-help">@{profile.username}</span>}
+          </span>
+          <span className="streamlined-settings-identity-action">
+            <span id={editLabelId}>Edit profile</span>
+            {profileOpen
+              ? <ChevronUp className="streamlined-settings-row-chevron" aria-hidden="true" />
+              : <ChevronDown className="streamlined-settings-row-chevron" aria-hidden="true" />}
+          </span>
         </span>
-        <span id={editLabelId} className="streamlined-settings-row-value" style={{ maxWidth: 'none', flex: 'none' }}>Edit profile</span>
-        {profileOpen
-          ? <ChevronUp className="streamlined-settings-row-chevron" aria-hidden="true" />
-          : <ChevronDown className="streamlined-settings-row-chevron" aria-hidden="true" />}
       </button>
       {profileOpen && <div id={profilePanelId} className="px-3 py-3">
         <Suspense fallback={<SettingsLoading label="Loading profile..." />}>

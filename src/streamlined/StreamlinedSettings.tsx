@@ -100,13 +100,18 @@ function SettingsLanding({ onOpen }: { onOpen: (section: SettingsSection) => voi
     : 'Blocked people and policies'
   const comfortValue = getComfortProfileLabel(comfort.preset)
   const displayName = profile?.display_name || profile?.username || ''
-  const identityLine = [profile?.username ? `@${profile.username}` : null, user?.email].filter(Boolean).join(' · ')
+  const identityParts = [profile?.username ? `@${profile.username}` : null, user?.email].filter((part): part is string => Boolean(part))
+  const identityLine = identityParts.join(' · ')
+  // Each detail wraps as a unit; the separator is drawn in CSS so it never dangles at a line end.
+  const identityDetails = identityParts.length > 0
+    ? <span className="streamlined-settings-identity-details">{identityParts.map(part => <span key={part}>{part}</span>)}</span>
+    : undefined
 
   return <SettingsSheet>
     <SettingsGroup>
       {profile && displayName
         // One row is both the identity and the way into Account.
-        ? <SettingsNavRow rowId="account" identity stacked overline="Account" title={displayName} value={identityLine || undefined} valueTone="muted"
+        ? <SettingsNavRow rowId="account" identity stacked overline="Account" title={displayName} value={identityDetails} valueTone="muted"
           accessibleName={['Account', displayName, identityLine.replace(' · ', ', ')].filter(Boolean).join(', ')}
           leading={<span className="streamlined-settings-avatar-ring"><Avatar src={profile.avatar_thumbnail_url || profile.avatar_url} alt="" fallback={displayName.slice(0, 1).toUpperCase()} size="lg" color={profile.color} loading="eager" /></span>}
           onClick={() => onOpen('account')} />

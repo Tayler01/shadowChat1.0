@@ -114,14 +114,15 @@ export function MyReportsPanel({ appearance = 'default', emptyHint }: MyReportsP
 
   return (
     <div className={ledger ? '' : 'space-y-4'}>
-      <div className={ledger ? 'flex items-end justify-between gap-3 px-4 pb-2' : 'flex items-start justify-between gap-3'}>
-        <div className="min-w-0">
+      {/* Ledger: the description keeps a readable measure; Refresh drops to its own right-aligned line when both cannot fit. */}
+      <div className={ledger ? 'flex flex-wrap items-end justify-between gap-x-3 gap-y-1 px-4 pb-2' : 'flex items-start justify-between gap-3'}>
+        <div className={ledger ? 'min-w-0 flex-1 basis-56' : 'min-w-0'}>
           <h2 className={ledger
             ? 'text-[0.6875rem] font-semibold uppercase leading-[1.4] tracking-[0.14em] text-[var(--theme-accent-readable)]'
             : 'text-lg font-semibold text-[var(--text-primary)]'}>My Safety Reports</h2>
           <p className={ledger ? 'mt-1 text-xs leading-5 text-[var(--text-muted)]' : 'mt-1 text-sm leading-5 text-[var(--text-muted)]'}>Private status and operator updates for concerns you submitted.</p>
         </div>
-        {!(error && !hasReports) && <Button variant="ghost" size="sm" className={ledger ? 'min-h-11 shrink-0' : undefined} onClick={() => void refresh()} disabled={loading}><RefreshCw className={`mr-2 h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />Refresh</Button>}
+        {!(error && !hasReports) && <Button variant="ghost" size="sm" className={ledger ? 'ml-auto min-h-11 shrink-0' : undefined} onClick={() => void refresh()} disabled={loading}><RefreshCw className={`mr-2 h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />Refresh</Button>}
       </div>
 
       {error && !hasReports ? (

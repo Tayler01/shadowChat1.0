@@ -118,6 +118,29 @@ html:is([data-comfort-text-scale='115'], [data-comfort-text-scale='130']) .strea
 .streamlined-settings-avatar-ring { display: inline-flex; flex: none; padding: 2px; border-radius: 999px; border: 1px solid var(--border-glow); box-shadow: 0 0 0 1px var(--theme-accent-border-soft); }
 .streamlined-settings-overline { display: block; font-size: .625rem; font-weight: 600; letter-spacing: .14em; line-height: 1.4; text-transform: uppercase; color: var(--theme-accent-readable); }
 .streamlined-settings-identity .streamlined-settings-row-title { font-size: 1.0625rem; font-weight: 600; }
+/* Account disclosure: name and "Edit profile" share a line while the name keeps a
+   10rem measure; below that the action wraps under the name, so words stay whole. */
+.streamlined-settings-identity-body { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: .375rem .75rem; min-width: 0; }
+.streamlined-settings-identity-body > .streamlined-settings-row-text { flex: 1 1 10rem; }
+.streamlined-settings-identity-action {
+  display: inline-flex; flex: none; align-items: center; gap: .5rem; max-width: 100%;
+  font-size: .8125rem; line-height: 1.3; color: var(--theme-accent-readable);
+}
+/* Landing identity details (@username, email): each wraps as a unit. The dot belongs
+   to the following item and is clipped away whenever that item starts a line. */
+.streamlined-settings-identity-details { display: flex; flex-wrap: wrap; min-width: 0; margin-left: -1em; clip-path: inset(0 0 0 1em); }
+.streamlined-settings-identity-details > span { position: relative; min-width: 0; max-width: 100%; padding-left: 1em; overflow-wrap: anywhere; }
+.streamlined-settings-identity-details > span + span::before { content: '\00B7'; position: absolute; left: 0; width: 1em; text-align: center; }
+/* Largest text or a narrow phone: the details run the full row width under the
+   avatar and name, and the chevron sits beside the name instead of a tall empty column. */
+html[data-comfort-text-scale='130'] .streamlined-settings-identity-nav { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .5rem .75rem; }
+html[data-comfort-text-scale='130'] .streamlined-settings-identity-nav > .streamlined-settings-row-body { display: contents; }
+html[data-comfort-text-scale='130'] .streamlined-settings-identity-nav .streamlined-settings-row-value { grid-column: 1 / -1; grid-row: 2; margin-top: 0; }
+@media (max-width: 21.5rem) {
+  .streamlined-settings-identity-nav { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .5rem .75rem; }
+  .streamlined-settings-identity-nav > .streamlined-settings-row-body { display: contents; }
+  html .streamlined-settings-identity-nav .streamlined-settings-row-value { grid-column: 1 / -1; grid-row: 2; margin-top: 0; }
+}
 
 /* Pill switch: position carries state as well as colour. */
 .streamlined-settings-switch {
