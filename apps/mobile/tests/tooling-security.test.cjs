@@ -30,19 +30,21 @@ test('RSA valid signatures work while nested algorithm garbage is rejected', () 
   }
 });
 
-test('the patched Zod version executes both actual Expo CLI schema consumers', () => {
+test('the installed Expo CLI validates plugin data and builds typed MCP commands', () => {
   assert.equal(cliRequire('zod/package.json').version, '4.6.7');
-  const { PluginSchema, DevToolsPluginOutputSchema } = require(path.join(cliPath, 'build/src/start/server/DevToolsPlugin.schema.js'));
-  const { createMCPDevToolsExtensionSchema } = require(path.join(cliPath, 'build/src/start/server/createMCPDevToolsExtensionSchema.js'));
-  const plugin = PluginSchema.parse({ packageName: 'synthetic-plugin', packageRoot: '/synthetic', cliExtensions: {
+  const { PluginSchema, DevToolsPluginOutputSchema } = require(path.join(cliPath, 'build/src/start/server/devtools/DevToolsPlugin.schema.js'));
+  const { createMCPDevToolsExtensionSchema } = require(path.join(cliPath, 'build/src/start/server/mcp/createMCPDevToolsExtensionSchema.js'));
+  const { validate, ValidationError } = cliRequire('@expo/schema-utils');
+  const plugin = { packageName: 'synthetic-plugin', packageRoot: '/synthetic', cliExtensions: {
     description: 'Release test', entryPoint: 'index.js', commands: [{ name: 'inspect', title: 'Inspect', environments: ['cli', 'mcp'], parameters: [{ name: 'count', type: 'number' }] }],
-  } });
-  const command = createMCPDevToolsExtensionSchema(plugin);
+  } };
+  validate(PluginSchema, plugin);
+  const command = createMCPDevToolsExtensionSchema(plugin, cliRequire('zod').z);
   assert.equal(command.parse({ command: 'inspect', count: 2 }).count, 2);
   assert.equal(command.safeParse({ command: 'unknown' }).success, false);
   assert.equal(command.safeParse({ command: 'inspect', unexpected: true }).success, false);
-  assert.equal(PluginSchema.safeParse({ packageName: '' }).success, false);
-  assert.equal(DevToolsPluginOutputSchema.parse([{ type: 'text', text: 'ok', level: 'info' }])[0].text, 'ok');
+  assert.throws(() => validate(PluginSchema, { ...plugin, packageName: '' }), ValidationError);
+  validate(DevToolsPluginOutputSchema, [{ type: 'text', text: 'ok', level: 'info' }]);
 });
 
 test('oversized constrained collections reject before collecting per-item issues', () => {
