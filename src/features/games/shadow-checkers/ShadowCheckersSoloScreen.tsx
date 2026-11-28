@@ -274,6 +274,7 @@ export function ShadowCheckersSoloScreen({
     pausedFocusRef.current = active instanceof HTMLElement && main.contains(active) ? active : null
     main.setAttribute('inert', '')
     const gate = gateRef.current
+    const menuTrigger = menuToggleRef.current
     return () => {
       main.removeAttribute('inert')
       const remembered = pausedFocusRef.current
@@ -282,10 +283,10 @@ export function ShadowCheckersSoloScreen({
       // Focus that has moved somewhere else entirely is left alone.
       if (current && current !== document.body && !gate?.contains(current) && !main.contains(current)) return
       // An open result reclaims focus itself once its own trap is back.
-      const target = remembered?.isConnected ? remembered : resultDialogRef.current ? null : menuToggleRef.current
+      const target = remembered?.isConnected ? remembered : main.querySelector('[aria-modal="true"]') ? null : menuTrigger
       target?.focus({ preventScroll: true })
     }
-  }, [gateRef, resultDialogRef, rotateGate])
+  }, [gateRef, rotateGate])
 
   // Rotating back always resumes, and never leaves a question behind.
   React.useEffect(() => {
