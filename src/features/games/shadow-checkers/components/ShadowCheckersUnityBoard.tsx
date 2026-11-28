@@ -7,6 +7,9 @@ import { useComfortPreferences } from '../../../../hooks/useComfortPreferences'
 import { ShadowCheckersBoard, type ShadowCheckersBoardProps } from './ShadowCheckersBoard'
 import { chooseSquare, makeUnitySnapshot, parseSquareEvent, UNITY_BRIDGE_VERSION, UNITY_FRAME_URL } from '../unity/bridge'
 import { SHADOW_CHECKERS_ASSETS } from '../assets/manifest'
+import { CheckersRouteChoice } from './CheckersRouteChoice'
+import { resolveSquare, routeChoiceKey } from '../routeChoices'
+import type { CheckersMove, CheckersPosition } from '../engine/types'
 
 export interface ShadowCheckersBoardControls {
   openCameraHelp: () => void
@@ -26,9 +29,13 @@ export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, 
   const [immersive, setImmersive] = useState(false)
   const [cinematic, setCinematic] = useState('')
   const [cameraHelp, setCameraHelp] = useState(false)
+  // A pending route question, shared by the 3D and accessible boards. It holds
+  // the tapped square and the routes offered then, never a move of its own.
+  const [routeChoice, setRouteChoice] = useState<{ square: CheckersPosition; key: string; rejected: boolean } | null>(null)
+  const routeSubmitted = useRef(false)
   useImperativeHandle(controlsRef, () => ({
-    openCameraHelp: () => setCameraHelp(true),
-    toggleAccessibleBoard: () => { setAccessible(current => !current); setCameraHelp(false); restart() },
+    openCameraHelp: () => { setRouteChoice(null); setCameraHelp(true) },
+    toggleAccessibleBoard: () => { setAccessible(current => !current); setCameraHelp(false); setRouteChoice(null); restart() },
     resetCamera: () => camera('reset'),
   }))
   const sequence = useRef(0)
@@ -43,6 +50,53 @@ export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, 
   latestSnapshot.current = snapshot
 
   useEffect(() => { submitted.current = null }, [props.state, props.disabled])
+
+  // The question stands only while this player may move and the host still
+  // offers exactly the routes that were shown. A turn change, a new position,
+  // a pause, a spectator seat or a different selection withdraws it.
+  const inputBlocked = Boolean(props.disabled || props.paused || props.state.winner || props.viewerSlot === 'spectator')
+  const offeredChoice = routeChoice && !inputBlocked ? resolveSquare(props.legalMoves, routeChoice.square) : null
+  const choiceRoutes = routeChoice && offeredChoice?.kind === 'choice' && routeChoiceKey(offeredChoice.routes) === routeChoice.key ? offeredChoice.routes : null
+  const choiceOpen = useRef(false)
+  choiceOpen.current = Boolean(choiceRoutes)
+  useEffect(() => {
+    if (routeChoice && !choiceRoutes) setRouteChoice(null)
+  }, [routeChoice, choiceRoutes])
+
+  const openRouteChoice = useCallback((routes: CheckersMove[], square: CheckersPosition) => {
+    const current = latest.current
+    if (current.disabled || current.paused || current.state.winner || current.viewerSlot === 'spectator' || document.hidden) return
+    routeSubmitted.current = false
+    setCameraHelp(false)
+    setRouteChoice({ square, key: routeChoiceKey(routes), rejected: false })
+  }, [])
+
+  const closeRouteChoice = useCallback(() => setRouteChoice(null), [])
+
+  // Sends the host the very move object it offered, once. A host that refuses
+  // (returns false) leaves the question open so the player can retry or cancel.
+  const submitRoute = (route: CheckersMove) => {
+    if (routeSubmitted.current) return
+    const current = latest.current
+    if (current.disabled || current.paused || current.state.winner || current.viewerSlot === 'spectator' || document.hidden || !current.legalMoves.includes(route)) {
+      setRouteChoice(null)
+      return
+    }
+    routeSubmitted.current = true
+    let accepted = false
+    try {
+      accepted = current.onSelectMove?.(route) !== false
+    } finally {
+      if (!accepted) routeSubmitted.current = false
+    }
+    if (accepted) {
+      // Same lock a direct 3D tap takes: no second move until the host reacts.
+      if (!accessible) submitted.current = latestSnapshot.current.revision
+      setRouteChoice(null)
+    } else {
+      setRouteChoice(open => open ? { ...open, rejected: true } : open)
+    }
+  }
 
   useEffect(() => {
     if (accessible) return
@@ -69,14 +123,15 @@ export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, 
       else {
         if (document.hidden || latest.current.paused) return
         const position = parseSquareEvent(event.data, latestSnapshot.current.revision)
-        if (!position || submitted.current) return
+        // Board taps wait while a route question is open; it is answered or cancelled first.
+        if (!position || submitted.current || choiceOpen.current) return
         const legal = latest.current.legalMoves.some(move => {
           const end = move.path[move.path.length - 1]
           return end.row === position.row && end.col === position.col
         })
         if (legal && !latest.current.disabled) submitted.current = latestSnapshot.current.revision
         try {
-          if (chooseSquare(latest.current, position) !== 'move') submitted.current = null
+          if (chooseSquare({ ...latest.current, onChooseRoute: openRouteChoice }, position) !== 'move') submitted.current = null
         } catch (error) {
           submitted.current = null
           throw error
@@ -96,7 +151,7 @@ export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, 
       window.removeEventListener('message', receive)
       document.removeEventListener('visibilitychange', visibility)
     }
-  }, [accessible, attempt])
+  }, [accessible, attempt, openRouteChoice])
 
   useEffect(() => {
     if (ready && !accessible) frame.current?.contentWindow?.postMessage({ version: UNITY_BRIDGE_VERSION, type: 'snapshot', value: snapshot }, window.location.origin)
@@ -135,9 +190,9 @@ export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, 
   const buttonClass = 'min-h-11 min-w-11 rounded-lg border border-[#b9934c]/25 bg-black/35 px-2.5 text-xs text-[#e6d2a8] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#f0d381] disabled:opacity-40'
   return (
     <div className={`${immersive ? 'fixed inset-0 z-[100] flex h-[100dvh] w-screen flex-col bg-black p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]' : props.fill ? 'relative flex h-full min-h-0 w-full flex-col' : 'relative mx-auto w-full max-w-[42rem]'}${!ready ? ' z-30' : ''}`} data-checkers-renderer={accessible ? 'accessible' : 'unity'} role={immersive ? 'dialog' : undefined} aria-modal={immersive || undefined} aria-label={immersive ? 'Shadow Checkers study' : undefined} onKeyDown={handleStudyKeys}>
-      {accessible ? <div className="mx-auto min-h-0 w-full flex-1 pt-12" style={props.fill ? { maxWidth: 'calc(100dvh - var(--checkers-fallback-reserve, 112px))' } : undefined}><ShadowCheckersBoard {...props} boardSkin="classic" /></div> : (
+      {accessible ? <div className="mx-auto min-h-0 w-full flex-1 pt-12" style={props.fill ? { maxWidth: 'calc(100dvh - var(--checkers-fallback-reserve, 112px))' } : undefined}><ShadowCheckersBoard {...props} onChooseRoute={openRouteChoice} boardSkin="classic" /></div> : (
         <div className={immersive || props.fill ? 'relative min-h-0 flex-1 overflow-hidden bg-black' : 'relative aspect-square overflow-hidden rounded-xl bg-black'}>
-          <ShadowCheckersCameraSurface disabled={!ready || Boolean(cinematic) || Boolean(props.paused) || cameraHelp} onChange={moveCamera} onReset={() => camera('reset')} />
+          <ShadowCheckersCameraSurface disabled={!ready || Boolean(cinematic) || Boolean(props.paused) || cameraHelp || Boolean(choiceRoutes)} onChange={moveCamera} onReset={() => camera('reset')} />
           <div className="checkers-player-viewport">
           {!failure && <iframe key={attempt} ref={frame} src={UNITY_FRAME_URL} title="Shadow Checkers 3D board"
             className="absolute inset-0 h-full w-full border-0" allow="fullscreen" tabIndex={-1} data-ready={ready ? 'true' : undefined} />}
@@ -160,6 +215,7 @@ export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, 
         <p>Tap pieces on the board to play. With a keyboard, focus the left area and use arrows, + / −, or Home to reset.</p>
         <div className="flex gap-2"><button type="button" className={buttonClass} disabled={!ready || Boolean(props.paused)} aria-label="Reset table camera" onClick={() => { camera('reset');setCameraHelp(false) }}>Reset view</button><button type="button" className={buttonClass} disabled={!ready || Boolean(props.paused)} aria-pressed={tactical} onClick={() => {camera('tactical');setCameraHelp(false)}}>Overhead</button></div>
       </section>}
+      {choiceRoutes && routeChoice && <CheckersRouteChoice key={routeChoice.key} routes={choiceRoutes} rejected={routeChoice.rejected} onChoose={submitRoute} onCancel={closeRouteChoice} />}
       <p className="sr-only" aria-live="polite">{props.state.winner ? 'Match complete.' : props.disabled ? 'Watching the table.' : 'Your turn. Select a piece, then its destination. Use Accessible board for keyboard controls.'}</p>
     </div>
   )

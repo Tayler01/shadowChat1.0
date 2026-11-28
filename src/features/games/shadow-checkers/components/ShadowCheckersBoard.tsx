@@ -3,6 +3,7 @@ import { Crown } from 'lucide-react'
 import { cn } from '../../../../lib/utils'
 import { SHADOW_CHECKERS_ASSETS } from '../assets/manifest'
 import type { CheckersBoardState, CheckersMove, CheckersPiece, CheckersPlayer, CheckersPosition } from '../engine/types'
+import { moveEnd, resolveSquare, squareName, type SquareResolution } from '../routeChoices'
 
 export interface ShadowCheckersBoardProps {
   state: CheckersBoardState
@@ -18,6 +19,9 @@ export interface ShadowCheckersBoardProps {
   // Returning false rejects stale/invalid input without holding the Unity lock.
   onSelectMove?: (move: CheckersMove) => void | boolean
   onInvalidDestination?: (position: CheckersPosition) => void
+  // One piece reaches this square by routes that take different pieces. The
+  // board never picks one itself; without a handler the square does nothing.
+  onChooseRoute?: (routes: CheckersMove[], square: CheckersPosition) => void
   disabled?: boolean
   showHints?: boolean
   boardSkin?: 'classic' | 'cinematic'
@@ -61,6 +65,7 @@ export function ShadowCheckersBoard({
   onSelectPiece,
   onSelectMove,
   onInvalidDestination,
+  onChooseRoute,
   disabled = false,
   showHints = true,
   boardSkin = 'classic',
@@ -74,10 +79,14 @@ export function ShadowCheckersBoard({
     return { row, col, visualRow, visualCol, playable: (row + col) % 2 === 1 }
   })
 
-  const legalByDestination = new Map<string, CheckersMove>()
+  // Resolved by the same rule as the Unity bridge, so both boards offer the
+  // same move, or the same choice of routes, for a tapped square.
+  const landingBySquare = new Map<string, Exclude<SquareResolution, { kind: 'none' }>>()
   legalMoves.forEach(move => {
-    const destination = move.path[move.path.length - 1]
-    legalByDestination.set(squareKey(destination), move)
+    const destination = moveEnd(move)
+    if (landingBySquare.has(squareKey(destination))) return
+    const resolution = resolveSquare(legalMoves, destination)
+    if (resolution.kind !== 'none') landingBySquare.set(squareKey(destination), resolution)
   })
   const helperSquares = new Set<string>()
   helperMoves.forEach(move => {
@@ -100,7 +109,11 @@ export function ShadowCheckersBoard({
     >
       {squares.map(square => {
         const piece = state.pieces.find(candidate => candidate.row === square.row && candidate.col === square.col)
-        const legalMove = legalByDestination.get(squareKey(square))
+        const landing = landingBySquare.get(squareKey(square))
+        const routes = landing?.kind === 'choice' ? landing.routes : null
+        // For a choice, the first route stands in for what every route shares:
+        // the piece, its origin and this landing square.
+        const legalMove = landing?.kind === 'move' ? landing.move : routes?.[0]
         const selected = Boolean(piece) && piece?.id === selectedPieceId
         const ownPiece = Boolean(piece) && piece?.owner === viewerSlot
         const helper = helperSquares.has(squareKey(square))
@@ -123,6 +136,10 @@ export function ShadowCheckersBoard({
             data-checkers-playable={square.playable ? 'true' : 'false'}
             disabled={disabled || (!piece && !legalMove && !canClickInvalidDestination)}
             onClick={() => {
+              if (routes) {
+                onChooseRoute?.(routes, { row: square.row, col: square.col })
+                return
+              }
               if (legalMove) {
                 onSelectMove?.(legalMove)
                 return
@@ -144,7 +161,8 @@ export function ShadowCheckersBoard({
             // Unplayable squares never hold a piece or accept input, so they are
             // left out of the accessibility tree instead of adding 32 dead stops.
             aria-hidden={square.playable ? undefined : true}
-            aria-label={square.playable ? getSquareLabel(square, piece, legalMove, selectedPieceId) : undefined}
+            aria-label={square.playable ? getSquareLabel(square, piece, legalMove, selectedPieceId, routes?.length ?? 0) : undefined}
+            aria-haspopup={routes ? 'dialog' : undefined}
             aria-pressed={selected || ownPiece ? selected : undefined}
           >
             {selected && (
@@ -219,12 +237,6 @@ function squareKey(position: CheckersPosition) {
   return `${position.row}:${position.col}`
 }
 
-// Canonical coordinate, matching the engine's move notation (A1 is Silver's
-// near-left corner). It never changes with the viewer's rotation.
-function squareName(position: CheckersPosition) {
-  return `${String.fromCharCode(65 + position.col)}${8 - position.row}`
-}
-
 function captureCount(move: CheckersMove) {
   return `${move.captures.length} ${move.captures.length === 1 ? 'piece' : 'pieces'}`
 }
@@ -235,17 +247,21 @@ function getSquareLabel(
   position: CheckersPosition,
   piece: CheckersPiece | undefined,
   legalMove: CheckersMove | undefined,
-  selectedPieceId: string | null | undefined
+  selectedPieceId: string | null | undefined,
+  routeCount: number
 ) {
   const here = squareName(position)
   if (piece) {
     const name = `${piece.owner === 'player_one' ? 'Silver' : 'Black'} ${piece.king ? 'king' : 'piece'}, ${here}`
     if (!legalMove) return name
+    if (routeCount > 1) return `${name}, choose 1 of ${routeCount} capture routes returning here`
     return legalMove.captures.length > 0 ? `${name}, capture ${captureCount(legalMove)} and return here` : `${name}, move here`
   }
   if (legalMove) {
     // A quick-tap landing with no piece selected names the piece that will move.
     const origin = legalMove.pieceId === selectedPieceId ? null : squareName(legalMove.path[0])
+    // Several routes: the name promises a choice, never one particular capture.
+    if (routeCount > 1) return `Choose 1 of ${routeCount} capture routes${origin ? ` from ${origin}` : ''} to ${here}`
     if (legalMove.captures.length > 0) {
       return `Capture ${captureCount(legalMove)}${origin ? ` from ${origin}` : ''}, land on ${here}`
     }
