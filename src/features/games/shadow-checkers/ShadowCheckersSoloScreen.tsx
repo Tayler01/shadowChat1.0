@@ -25,6 +25,30 @@ function sameMove(left: CheckersMove, right: CheckersMove) {
   return left.pieceId === right.pieceId && left.path.length === right.path.length && left.path.every((square, index) => square.row === right.path[index].row && square.col === right.path[index].col)
 }
 
+function destinationKey(move: CheckersMove) {
+  const end = move.path[move.path.length - 1]
+  return `${end.row}:${end.col}`
+}
+
+// Both boards resolve a tapped square to a move by destination alone, so the
+// host must never offer a destination that more than one piece can reach
+// until the player has chosen which piece moves.
+function originsByDestination(moves: CheckersMove[]) {
+  const origins = new Map<string, Set<string>>()
+  moves.forEach(move => {
+    const key = destinationKey(move)
+    const pieces = origins.get(key) ?? new Set<string>()
+    pieces.add(move.pieceId)
+    origins.set(key, pieces)
+  })
+  return origins
+}
+
+function withSingleOrigin(moves: CheckersMove[]) {
+  const origins = originsByDestination(moves)
+  return moves.filter(move => origins.get(destinationKey(move))?.size === 1)
+}
+
 function formatReason(reason: CheckersBoardState['winReason']) {
   if (reason === 'all_pieces_captured') return 'All pieces captured'
   if (reason === 'no_legal_moves') return 'No legal moves remain'
@@ -67,7 +91,10 @@ export function ShadowCheckersSoloScreen({
 
   const level = SHADOW_CHECKERS_AI_LEVELS.find(candidate => candidate.id === difficulty) ?? SHADOW_CHECKERS_AI_LEVELS[1]
   const humanTurn = state.turn === 'player_one' && !state.winner
-  const legalMoves = React.useMemo(() => humanTurn && !aiThinking ? getLegalMoves(state, 'player_one', selectedPieceId ?? undefined) : [], [aiThinking, humanTurn, selectedPieceId, state])
+  const humanMoves = React.useMemo(() => humanTurn && !aiThinking ? getLegalMoves(state, 'player_one') : [], [aiThinking, humanTurn, state])
+  // With an origin selected, offer only that piece's moves. Without one, keep
+  // quick taps only for destinations a single piece can reach.
+  const legalMoves = React.useMemo(() => selectedPieceId ? humanMoves.filter(move => move.pieceId === selectedPieceId) : withSingleOrigin(humanMoves), [humanMoves, selectedPieceId])
   const highlightedMove = showLastMove ? state.moveHistory[state.moveHistory.length - 1] ?? null : null
   const showResult = Boolean(state.winner && presentedBoard === state && !resultDismissed)
   const resultDialogRef = useDialogAccessibility<HTMLElement>({
@@ -155,6 +182,9 @@ export function ShadowCheckersSoloScreen({
     if (!humanTurn || aiThinking) return false
     const legal = getLegalMoves(state, 'player_one', move.pieceId).find(candidate => sameMove(candidate, move))
     if (!legal) return false
+    // Callback-boundary guard: a board may only commit the selected piece, or,
+    // with nothing selected, a destination no other piece could also reach.
+    if (selectedPieceId ? legal.pieceId !== selectedPieceId : (originsByDestination(humanMoves).get(destinationKey(legal))?.size ?? 0) !== 1) return false
     cancelSearch()
     const next = applyMove(state, 'player_one', legal.pieceId, legal.path).state
     setSelectedPieceId(null)

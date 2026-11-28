@@ -398,3 +398,10 @@ for obj in joined:
     obj.select_set(False)
 bpy.ops.wm.save_as_mainfile(filepath=str(ROOT/'ArtSource/MedievalStudy.blend'))
 print('STUDY_BAKE_READY',flush=True)
+# Authored hardware, turned work and relief are merged into the finished shared
+# groups. The bake above is saved first, so a failed craft pass leaves a
+# consistent baseline for the targeted study_craft.py command.
+from study_craft import finalize_study
+finalize_study(lambda name:export_model(name,colors_type='LINEAR'))
+bpy.ops.wm.save_as_mainfile(filepath=str(ROOT/'ArtSource/MedievalStudy.blend'))
+print('STUDY_CRAFT_READY',flush=True)

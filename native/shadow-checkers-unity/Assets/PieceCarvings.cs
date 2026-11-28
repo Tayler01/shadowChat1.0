@@ -76,19 +76,21 @@ public static class PieceCarvings
             }
         }
 
-        public void Rim(float y)
+        // inset moves the same turned profile toward the centre; glow is the
+        // share of the faction edge light its outside edge carries.
+        public void Rim(float y, float inset = 0f, float glow = .7f)
         {
             const int segments = 32;
             int first = vertices.Count;
             for (int ring = 0; ring < 3; ring++) {
-                float radius = ring == 0 ? .292f : ring == 1 ? .307f : .296f;
+                float radius = (ring == 0 ? .292f : ring == 1 ? .307f : .296f) - inset;
                 float height = y + (ring == 1 ? .003f : ring == 2 ? .012f : 0f);
                 for (int i = 0; i < segments; i++) {
                     float a = i * Mathf.PI * 2 / segments;
                     vertices.Add(new Vector3(Mathf.Cos(a) * radius, height, Mathf.Sin(a) * radius));
                     // Only the narrow outside edge carries the faction glow.
                     Color tint = Tone(ring == 1 ? .62f : .93f);
-                    tint.a = ring == 1 ? .7f : 0f;
+                    tint.a = ring == 1 ? glow : 0f;
                     colors.Add(tint);
                 }
             }
@@ -111,50 +113,47 @@ public static class PieceCarvings
     {
         var g = new Geometry();
         g.Rim(.293f);
-        // The marble remains visible inside a fine chased shield outline.
-        g.Bar(Vector2.zero, .43f, .014f, .80f, .274f, .289f, Tone(.62f));
-        g.Bar(Vector2.zero, .43f, .014f, 2.34f, .274f, .289f, Tone(.62f));
-        g.Bar(new Vector2(-.125f, -.128f), .085f, .012f, -.80f, .285f, .299f, Tone(.9f));
-        g.Bar(new Vector2(.125f, -.128f), .085f, .012f, .80f, .285f, .299f, Tone(.9f));
-        var shield = new[] { new Vector2(-.18f,.17f), new Vector2(0,.195f), new Vector2(.18f,.17f),
-            new Vector2(.17f,-.045f), new Vector2(.10f,-.17f), new Vector2(0,-.235f),
-            new Vector2(-.10f,-.17f), new Vector2(-.17f,-.045f) };
-        g.Stroke(shield, .026f, .279f, .302f, Tone(.88f), true);
-        var inset = new Vector2[shield.Length];
-        for (int i = 0; i < shield.Length; i++) inset[i] = shield[i] * .79f + Vector2.up * .014f;
-        g.Stroke(inset, .009f, .281f, .295f, Tone(.58f), true);
+        // One bold compass rose instead of fine shield linework: four long
+        // cardinal rays and four short ones still read when the whole piece is
+        // thirty pixels wide, and the marble stays visible between the rays.
+        // Heights are in this mesh's space; the stone face sits at .2845.
         var star = new Vector2[16];
         for (int i = 0; i < star.Length; i++) {
             float a = i * Mathf.PI / 8;
-            float r = i % 2 == 0 ? .090f : .025f;
-            star[i] = new Vector2(Mathf.Sin(a) * r, Mathf.Cos(a) * r - .012f);
+            float r = i % 2 == 1 ? .052f : i % 4 == 0 ? .225f : .13f;
+            star[i] = new Vector2(Mathf.Sin(a) * r, Mathf.Cos(a) * r);
         }
-        g.Relief(star, .285f, .311f, Tone(.91f));
+        g.Relief(star, .279f, .309f, Tone(.92f));
+        var boss = new Vector2[8];
+        for (int i = 0; i < boss.Length; i++) {
+            float a = i * Mathf.PI / 4;
+            boss[i] = new Vector2(Mathf.Sin(a), Mathf.Cos(a)) * .044f;
+        }
+        g.Relief(boss, .305f, .322f, Tone(1f));
         foreach (var point in new[] { Vector2.up, Vector2.down, Vector2.left, Vector2.right })
             g.Diamond(point * .303f, .022f, .278f, .295f, Tone(.94f));
-        return g.Finish("Carved shield and compass star");
+        return g.Finish("Carved compass rose");
     }
 
     static Mesh CreateKing()
     {
         var g = new Geometry();
         g.Rim(.517f);
-        // Scalloped, open metalwork follows the crown points. The marble cap
-        // shows through every valley instead of becoming a solid plaque.
-        g.Stroke(new[] {
-            new Vector2(-.20f,-.12f), new Vector2(-.20f,.055f),
-            new Vector2(-.17f,.035f), new Vector2(-.145f,.006f), new Vector2(-.11f,.012f),
-            new Vector2(-.085f,.11f), new Vector2(-.052f,.047f), new Vector2(-.025f,.054f),
-            new Vector2(0,.215f), new Vector2(.025f,.054f), new Vector2(.052f,.047f),
-            new Vector2(.085f,.11f), new Vector2(.11f,.012f), new Vector2(.145f,.006f),
-            new Vector2(.17f,.035f), new Vector2(.20f,.055f), new Vector2(.20f,-.12f)
-        }, .019f, .505f, .532f, Tone(.88f));
-        g.Bar(new Vector2(0,-.105f), .40f, .025f, 0, .508f, .536f, Tone(.92f));
-        g.Bar(new Vector2(0,-.145f), .36f, .010f, 0, .505f, .520f, Tone(.55f));
-        foreach (var tip in new[] { new Vector2(-.20f,.055f), new Vector2(-.085f,.11f),
-            new Vector2(0,.215f), new Vector2(.085f,.11f), new Vector2(.20f,.055f) })
-            g.Diamond(tip, tip.x == 0 ? .026f : .018f, .524f, .549f, Tone(.96f));
-        g.Diamond(new Vector2(0,-.073f), .047f, .536f, .561f, Tone(.97f));
+        // Rank without reading the symbol: a king wears a second, inner ring
+        // close inside the first. From straight overhead the pair reads as one
+        // heavy double band against the single fine ring of a regular piece,
+        // and it encloses the crown (which reaches .236) with stone between.
+        g.Rim(.517f, .042f, .45f);
+        // A solid heraldic crown: one broad band and three filled points with
+        // jewels. Solid shapes survive phone size where the former scalloped
+        // linework dissolved. The king's stone face sits at .5075 in this space.
+        g.Bar(new Vector2(0,-.095f), .40f, .06f, 0, .502f, .534f, Tone(.90f));
+        g.Relief(new[] { new Vector2(-.20f,-.065f), new Vector2(-.085f,-.065f), new Vector2(-.19f,.085f) }, .502f, .534f, Tone(.88f));
+        g.Relief(new[] { new Vector2(-.07f,-.065f), new Vector2(.07f,-.065f), new Vector2(0,.20f) }, .502f, .534f, Tone(.92f));
+        g.Relief(new[] { new Vector2(.085f,-.065f), new Vector2(.20f,-.065f), new Vector2(.19f,.085f) }, .502f, .534f, Tone(.88f));
+        foreach (var tip in new[] { new Vector2(-.19f,.085f), new Vector2(0,.20f), new Vector2(.19f,.085f) })
+            g.Diamond(tip, tip.x == 0 ? .032f : .026f, .526f, .550f, Tone(.97f));
+        g.Diamond(new Vector2(0,-.095f), .040f, .534f, .556f, Tone(1f));
         foreach (var point in new[] { Vector2.up, Vector2.down, Vector2.left, Vector2.right })
             g.Diamond(point * .303f, .023f, .502f, .519f, Tone(.94f));
         return g.Finish("Raised heraldic crown");
@@ -171,14 +170,41 @@ public static class PieceCarvings
         return material;
     }
 
+    // Comfort presentation. Changes properties on the two shared materials
+    // only; renderers keep their material, so batches are unchanged.
+    static bool highContrast;
+    public static void SetHighContrast(bool strong)
+    {
+        highContrast = strong;
+        if (silverBlue != null) {
+            // Normal: blued steel, dark enough to stand off the pale stone.
+            // Strong: flat ink symbol and ring, no glow to soften the edge.
+            silverBlue.SetColor("_Base", strong ? new Color(.06f,.09f,.18f) : new Color(.31f,.39f,.56f));
+            silverBlue.SetFloat("_Glow", strong ? 0f : 1.3f);
+            silverBlue.SetFloat("_Ink", 0f);
+        }
+        if (darkGold != null) {
+            // Strong: the gold mark is self-lit, independent of the room light.
+            darkGold.SetColor("_Base", strong ? new Color(1f,.80f,.32f) : new Color(.86f,.64f,.28f));
+            darkGold.SetFloat("_Glow", strong ? 1.6f : 1.3f);
+            darkGold.SetFloat("_Ink", strong ? .5f : 0f);
+        }
+    }
+
     public static Bounds Attach(Transform tokenRoot, bool isKing, bool isSilver)
     {
         if (regular == null) regular = CreateRegular();
         if (king == null) king = CreateKing();
-        if (silverBlue == null) silverBlue = Finish("Silver relief with blue perimeter glow",
-            new Color(.20f,.47f,.84f), new Color(.76f,.80f,.86f), 1.4f);
-        if (darkGold == null) darkGold = Finish("Silver relief with gold perimeter glow",
-            new Color(.95f,.58f,.20f), new Color(.76f,.80f,.86f), 1.1f);
+        // Blued steel with a moonlit edge on silver stone, antique gold with a
+        // candle-warm edge on dark stone. Each relief is the opposite value of
+        // the stone it sits on, so the rank mark never depends on the ring.
+        // SetHighContrast owns the relief colour and glow for both modes.
+        bool created = silverBlue == null || darkGold == null;
+        if (silverBlue == null) silverBlue = Finish("Blued steel relief with moonlit perimeter",
+            new Color(.26f,.52f,.92f), new Color(.31f,.39f,.56f), 1.3f);
+        if (darkGold == null) darkGold = Finish("Gold relief with candle-warm perimeter",
+            new Color(1f,.62f,.22f), new Color(.86f,.64f,.28f), 1.3f);
+        if (created) SetHighContrast(highContrast);
         var child = new GameObject(isKing ? "Carved crown relief" : "Carved shield relief");
         child.transform.SetParent(tokenRoot, false);
         child.transform.localPosition = Vector3.down * .025f;
@@ -200,5 +226,6 @@ public static class PieceCarvings
         if (king != null) Object.Destroy(king); king = null;
         if (silverBlue != null) Object.Destroy(silverBlue); silverBlue = null;
         if (darkGold != null) Object.Destroy(darkGold); darkGold = null;
+        highContrast = false;
     }
 }

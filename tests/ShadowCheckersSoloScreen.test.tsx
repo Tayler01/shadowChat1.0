@@ -6,9 +6,13 @@ import * as checkers from '../src/features/games/shadow-checkers/engine/checkers
 import type { ShadowCheckersAiChoice } from '../src/features/games/shadow-checkers/engine/checkersAi'
 import type { CheckersBoardState } from '../src/features/games/shadow-checkers/engine/types'
 import { ShadowCheckersSoloScreen } from '../src/features/games/shadow-checkers/ShadowCheckersSoloScreen'
+import { chooseSquare } from '../src/features/games/shadow-checkers/unity/bridge'
 
 const mockChooseMove = jest.fn<Promise<ShadowCheckersAiChoice | null>, [CheckersBoardState, { signal?: AbortSignal }]>()
 const mockDispose = jest.fn()
+// Latest props the solo host handed to its board: the shared contract that
+// both the Unity bridge and the accessible board consume.
+const mockBoard: { props: any } = { props: null }
 
 jest.mock('../src/features/games/shared/useLandscapeGate', () => ({ useLandscapeGate: () => false }))
 jest.mock('../src/features/games/shadow-checkers/engine/checkersAiClient', () => ({
@@ -19,11 +23,16 @@ jest.mock('../src/features/games/shadow-checkers/components/ShadowCheckersUnityB
   ShadowCheckersUnityBoard: React.forwardRef(function MockBoard(props: any, ref) {
     React.useImperativeHandle(ref, () => ({ openCameraHelp: jest.fn(), toggleAccessibleBoard: jest.fn(), resetCamera: jest.fn() }))
     const firstHumanPiece = props.state.pieces.find((piece: { owner: string }) => piece.owner === 'player_one')
+    const { ShadowCheckersBoard } = jest.requireActual('../src/features/games/shadow-checkers/components/ShadowCheckersBoard')
+    const { fill: _fill, paused: _paused, masterSoundEnabled: _sound, onPresentationComplete: _presented, ...boardProps } = props
+    React.useLayoutEffect(() => { mockBoard.props = props })
     return <div data-testid="solo-board" data-move-number={props.state.moveNumber} data-turn={props.state.turn} data-selected={props.selectedPieceId ?? ''} data-helpers={props.helperMoves.length}>
       {props.state.pieces.filter((piece: { owner: string }) => piece.owner === 'player_one').map((piece: { id: string }) => <button key={piece.id} onClick={() => props.onSelectPiece(piece)}>Select {piece.id}</button>)}
       <button type="button" onClick={() => props.onSelectPiece(firstHumanPiece)}>Select first piece</button>
       <button type="button" disabled={!props.legalMoves.length} onClick={() => props.onSelectMove(props.legalMoves[0])}>Make first move</button>
       <button type="button" onClick={() => props.onPresentationComplete(props.state)}>Present board</button>
+      {/* The real accessible board, fed exactly what the host gives the Unity board. */}
+      <div data-testid="accessible-board"><ShadowCheckersBoard {...boardProps} boardSkin="classic" /></div>
     </div>
   }),
 }))
@@ -32,10 +41,227 @@ function renderSolo(overrides: Partial<React.ComponentProps<typeof ShadowChecker
   return render(<ComfortProvider><ShadowCheckersSoloScreen difficulty="casual" onLeaveMode={jest.fn()} {...overrides} /></ComfortProvider>)
 }
 
+type BoardKind = 'unity' | 'accessible'
+const BOARDS: BoardKind[] = ['unity', 'accessible']
+
+function accessibleSquare(row: number, col: number) {
+  const square = screen.getByTestId('accessible-board').querySelector<HTMLButtonElement>(`[data-checkers-square="${row}-${col}"]`)
+  if (!square) throw new Error(`Missing accessible square ${row}-${col}`)
+  return square
+}
+
+// Taps a square the way each renderer does: Unity through the bridge's
+// chooseSquare with the host's props, the accessible board through its button.
+function tap(board: BoardKind, row: number, col: number) {
+  if (board === 'accessible') {
+    fireEvent.click(accessibleSquare(row, col))
+    return undefined
+  }
+  let result: ReturnType<typeof chooseSquare> | undefined
+  act(() => { result = chooseSquare(mockBoard.props, { row, col }) })
+  return result
+}
+
+function pieceIdAt(row: number, col: number): string | undefined {
+  return mockBoard.props.state.pieces.find((piece: { row: number; col: number }) => piece.row === row && piece.col === col)?.id
+}
+
+function expectUntouched(before: CheckersBoardState) {
+  const board = screen.getByTestId('solo-board')
+  expect(mockBoard.props.state).toBe(before)
+  expect(mockBoard.props.state.pieces).toEqual(before.pieces)
+  expect(mockBoard.props.state.moveHistory).toHaveLength(0)
+  expect(board).toHaveAttribute('data-move-number', '0')
+  expect(board).toHaveAttribute('data-turn', 'player_one')
+  expect(board).toHaveAttribute('data-selected', '')
+}
+
+function withPosition(pieces: CheckersBoardState['pieces'], run: () => void) {
+  const initial = jest.spyOn(checkers, 'createInitialBoard').mockReturnValue({ ...checkers.createInitialBoard(), pieces })
+  try { run() } finally { initial.mockRestore() }
+}
+
 describe('Shadow Checkers solo game', () => {
   beforeEach(() => {
     mockChooseMove.mockReset()
     mockDispose.mockReset()
+    mockBoard.props = null
+  })
+
+  describe('destinations shared by several pieces', () => {
+    test.each(BOARDS)('a bare tap of opening (4,1) changes nothing on the %s board', board => {
+      renderSolo()
+      const before: CheckersBoardState = mockBoard.props.state
+      const snapshot = JSON.parse(JSON.stringify(before))
+
+      // The host never offers the shared square, so neither board can resolve it to a piece.
+      expect(mockBoard.props.legalMoves.some((move: { path: Array<{ row: number; col: number }> }) => {
+        const end = move.path[move.path.length - 1]
+        return end.row === 4 && end.col === 1
+      })).toBe(false)
+      if (board === 'accessible') expect(accessibleSquare(4, 1)).toBeDisabled()
+
+      const result = tap(board, 4, 1)
+      if (board === 'unity') expect(result).toBe('ignored')
+      expectUntouched(before)
+      expect(JSON.parse(JSON.stringify(mockBoard.props.state))).toEqual(snapshot)
+      expect(mockChooseMove).not.toHaveBeenCalled()
+    })
+
+    test.each(BOARDS.flatMap(board => [[board, 0, 2], [board, 2, 0]] as Array<[BoardKind, number, number]>))(
+      'on the %s board, selecting (5,%i) then tapping (4,1) moves only that piece',
+      async (board, originCol, otherCol) => {
+        mockChooseMove.mockImplementation(() => new Promise(() => {}))
+        renderSolo()
+        const origin = `p1-5-${originCol}`
+        const other = `p1-5-${otherCol}`
+
+        const selected = tap(board, 5, originCol)
+        if (board === 'unity') expect(selected).toBe('piece')
+        expect(screen.getByTestId('solo-board')).toHaveAttribute('data-selected', origin)
+        expect(mockBoard.props.legalMoves.every((move: { pieceId: string }) => move.pieceId === origin)).toBe(true)
+
+        const moved = tap(board, 4, 1)
+        if (board === 'unity') expect(moved).toBe('move')
+        const state: CheckersBoardState = mockBoard.props.state
+        expect(pieceIdAt(4, 1)).toBe(origin)
+        expect(pieceIdAt(5, originCol)).toBeUndefined()
+        expect(pieceIdAt(5, otherCol)).toBe(other)
+        expect(state.pieces).toHaveLength(24)
+        expect(state.moveNumber).toBe(1)
+        expect(state.turn).toBe('player_two')
+        expect(state.moveHistory).toHaveLength(1)
+        expect(state.moveHistory[0]).toMatchObject({ pieceId: origin, player: 'player_one', path: [{ row: 5, col: originCol }, { row: 4, col: 1 }], captures: [] })
+        expect(screen.getByTestId('solo-board')).toHaveAttribute('data-selected', '')
+
+        // The AI handoff still waits for the presentation, then starts once.
+        expect(mockChooseMove).not.toHaveBeenCalled()
+        fireEvent.click(screen.getByRole('button', { name: /present board/i }))
+        await waitFor(() => expect(mockChooseMove).toHaveBeenCalledTimes(1))
+        expect(mockChooseMove.mock.calls[0][0]).toBe(state)
+      },
+    )
+
+    test.each(BOARDS)('on the %s board, switching the selected origin switches which piece moves', board => {
+      renderSolo()
+      tap(board, 5, 0)
+      tap(board, 5, 2)
+      expect(screen.getByTestId('solo-board')).toHaveAttribute('data-selected', 'p1-5-2')
+      tap(board, 4, 1)
+      expect(pieceIdAt(4, 1)).toBe('p1-5-2')
+      expect(pieceIdAt(5, 0)).toBe('p1-5-0')
+    })
+
+    test.each(BOARDS)('on the %s board, deselecting the origin makes the shared square inert again', board => {
+      renderSolo()
+      const before: CheckersBoardState = mockBoard.props.state
+      tap(board, 5, 0)
+      tap(board, 5, 0)
+      expect(screen.getByTestId('solo-board')).toHaveAttribute('data-selected', '')
+      const result = tap(board, 4, 1)
+      if (board === 'unity') expect(result).toBe('ignored')
+      expectUntouched(before)
+    })
+
+    test.each(BOARDS)('a quick tap of a destination only one piece can reach still moves on the %s board', board => {
+      renderSolo()
+      const result = tap(board, 4, 7)
+      if (board === 'unity') expect(result).toBe('move')
+      const state: CheckersBoardState = mockBoard.props.state
+      expect(pieceIdAt(4, 7)).toBe('p1-5-6')
+      expect(pieceIdAt(5, 6)).toBeUndefined()
+      expect(state.moveNumber).toBe(1)
+      expect(state.turn).toBe('player_two')
+      expect(state.moveHistory[0]).toMatchObject({ pieceId: 'p1-5-6' })
+    })
+
+    test.each(BOARDS)('two forced captures landing on one square wait for an origin on the %s board', board => {
+      withPosition([
+        { id: 'left', owner: 'player_one', row: 5, col: 0, king: false },
+        { id: 'right', owner: 'player_one', row: 5, col: 4, king: false },
+        { id: 'left-victim', owner: 'player_two', row: 4, col: 1, king: false },
+        { id: 'right-victim', owner: 'player_two', row: 4, col: 3, king: false },
+        { id: 'far', owner: 'player_two', row: 0, col: 7, king: false },
+      ], () => {
+        renderSolo()
+        const before: CheckersBoardState = mockBoard.props.state
+        const result = tap(board, 3, 2)
+        if (board === 'unity') expect(result).toBe('ignored')
+        expectUntouched(before)
+
+        tap(board, 5, 4)
+        expect(screen.getByTestId('solo-board')).toHaveAttribute('data-selected', 'right')
+        tap(board, 3, 2)
+        const state: CheckersBoardState = mockBoard.props.state
+        expect(pieceIdAt(3, 2)).toBe('right')
+        expect(pieceIdAt(5, 0)).toBe('left')
+        expect(pieceIdAt(4, 3)).toBeUndefined()
+        expect(pieceIdAt(4, 1)).toBe('left-victim')
+        expect(state.moveHistory[0]).toMatchObject({ pieceId: 'right', captures: [{ row: 4, col: 3 }] })
+        expect(state.stats.player_one.captures).toBe(1)
+        expect(state.turn).toBe('player_two')
+      })
+    })
+
+    test.each(BOARDS)('a lone forced capture stays a quick tap and bars quiet moves on the %s board', board => {
+      withPosition([
+        { id: 'jump', owner: 'player_one', row: 5, col: 0, king: false },
+        { id: 'bystander', owner: 'player_one', row: 5, col: 6, king: false },
+        { id: 'victim', owner: 'player_two', row: 4, col: 1, king: false },
+        { id: 'far', owner: 'player_two', row: 0, col: 7, king: false },
+      ], () => {
+        renderSolo()
+        const before: CheckersBoardState = mockBoard.props.state
+        // The bystander's quiet move is illegal while a capture is available.
+        if (board === 'accessible') expect(accessibleSquare(4, 7)).toBeDisabled()
+        const quiet = tap(board, 4, 7)
+        if (board === 'unity') expect(quiet).toBe('ignored')
+        expectUntouched(before)
+
+        const result = tap(board, 3, 2)
+        if (board === 'unity') expect(result).toBe('move')
+        const state: CheckersBoardState = mockBoard.props.state
+        expect(pieceIdAt(3, 2)).toBe('jump')
+        expect(pieceIdAt(4, 1)).toBeUndefined()
+        expect(pieceIdAt(5, 6)).toBe('bystander')
+        expect(state.moveHistory[0]).toMatchObject({ pieceId: 'jump', captures: [{ row: 4, col: 1 }] })
+      })
+    })
+
+    test('the host callback itself refuses an ambiguous or mismatched move', () => {
+      renderSolo()
+      const before: CheckersBoardState = mockBoard.props.state
+      const toSharedSquare = getLegalMoves(before, 'player_one').filter(move => {
+        const end = move.path[move.path.length - 1]
+        return end.row === 4 && end.col === 1
+      })
+      expect(toSharedSquare.map(move => move.pieceId).sort()).toEqual(['p1-5-0', 'p1-5-2'])
+      const fromLeft = toSharedSquare.find(move => move.pieceId === 'p1-5-0')!
+      const fromRight = toSharedSquare.find(move => move.pieceId === 'p1-5-2')!
+
+      // No origin selected: either candidate is refused, whichever a board might pick.
+      for (const move of [fromLeft, fromRight]) {
+        let accepted: unknown
+        act(() => { accepted = mockBoard.props.onSelectMove(move) })
+        expect(accepted).toBe(false)
+        expectUntouched(before)
+      }
+
+      // Origin selected: a move for a different piece is refused, the selected piece's is applied.
+      tap('unity', 5, 2)
+      let mismatched: unknown
+      act(() => { mismatched = mockBoard.props.onSelectMove(fromLeft) })
+      expect(mismatched).toBe(false)
+      expect(mockBoard.props.state).toBe(before)
+      expect(screen.getByTestId('solo-board')).toHaveAttribute('data-selected', 'p1-5-2')
+
+      let matched: unknown
+      act(() => { matched = mockBoard.props.onSelectMove(fromRight) })
+      expect(matched).not.toBe(false)
+      expect(pieceIdAt(4, 1)).toBe('p1-5-2')
+      expect(pieceIdAt(5, 0)).toBe('p1-5-0')
+      expect(mockBoard.props.state.moveNumber).toBe(1)
+    })
   })
 
   test('can deselect, switch pieces, and recover from choosing a piece barred by a mandatory jump', () => {

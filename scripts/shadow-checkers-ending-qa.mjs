@@ -28,7 +28,7 @@ function Workshop(){
  const match={id:'ending-match',session_id:'ending-session',status:board.winner?'completed':'active',player_one_id:playerOne.id,player_two_id:playerTwo.id,player_one:playerOne,player_two:playerTwo,player_one_character_key:'obsidian-sentinel',player_two_character_key:'amber-vow',board_skin:'cinematic',current_turn_user_id:board.winner?null:playerOne.id,board_state:serializeBoard(board),move_count:board.moveNumber}
  const actions=Object.fromEntries(['create','join','resign','cancel','queue','leaveQueue','rematch','nextChallenger','postChat','selectMatch'].map(action=>[action,async(...args)=>window.fixtureCalls.push({action,args})]))
  actions.submitMove=async(id,piece,path)=>{const next=applyMove(board,board.turn,piece,path).state;window.fixtureCalls.push({action:'submitMove',winner:next.winner});window.winningSnapshotAt=performance.now();setBoard(next)}
- window.checkersFixture={sessions:[],matches:[match],activeMatch:match,queue:[],moves:[],chat:[],leaderboard:[],selectedMatchId:match.id,loading:false,busy:null,error:null,actions}
+ window.checkersFixture={sessions:[],matches:[match],activeMatch:match,queue:[],myQueuedSessionIds:[],moves:[],chat:[],leaderboard:[],selectedMatchId:match.id,loading:false,busy:null,error:null,actions}
  return <ShadowCheckersScreen/>
 }
 createRoot(document.getElementById('root')).render(<ComfortProvider><Workshop/></ComfortProvider>)
