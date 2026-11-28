@@ -2,7 +2,7 @@
 
     python native/shadow-checkers-unity/ArtSource/bake_storm_sky.py
 
-writes Assets/Resources/Textures/StormSky.png (512 x 512 RGB, tileable both
+writes Assets/Resources/Textures/StormSky.png (256 x 256 RGB, tileable both
 ways). Only numpy is needed; the PNG is written with the standard library.
 Blender's bundled Python has numpy, so this also works:
 
@@ -11,6 +11,16 @@ Blender's bundled Python has numpy, so this also works:
 Add --preview <file.png> (after "--" under Blender) to also write a flat
 composite of the pane as StudyWindow.shader shades it from the seated view,
 without glass, rain or branches, for review before a Unity build.
+
+The art is always composed at the reviewed 512 master. The default 256 file
+is that master averaged 2 x 2 in linear light, which is what the GPU's own
+first mip of the 512 texture holds, so the phone build ships the same picture
+at a quarter of the texels rather than a re-rolled one. --size 512 writes the
+master itself, byte for byte the file reviewed before the default changed:
+
+    python native/shadow-checkers-unity/ArtSource/bake_storm_sky.py --size 512 --output <elsewhere.png>
+
+The shader's lookups are in tile fractions, so it needs no change with size.
 
 Channels, as the shader reads them after Unity's sRGB decode (the values are
 stored sRGB-encoded so the default importer for Resources/Textures applies):
@@ -45,6 +55,12 @@ OUTPUT = ROOT / 'Assets/Resources/Textures/StormSky.png'
 # Scene-unit layout of the ridge field. StudyWindow.shader assumes these.
 RIDGE_TILE = 9.0
 RIDGE_SPAN = 4.5
+
+# Resolution the layers are composed at. Smaller outputs are reduced from it.
+MASTER = 512
+# The shader clamps the ridge lookup to this band of v, so the rows outside
+# it are never read for the ridge.
+RIDGE_V_GUARD = .04
 
 
 # ------------------------------------------------------------------- noise
@@ -147,6 +163,34 @@ def ridge_layer(size):
     height = ridge_profile(size)
     y = (.5 - (np.arange(size) + .5) / size) * RIDGE_SPAN
     return np.clip(.5 + height[None, :] - y[:, None], 0, 1)
+
+
+def reduce(fields, factor):
+    """Average factor x factor texels of a linear (rows, columns, 3) stack.
+
+    Blocks are aligned to the tile, so the result still wraps, and its texel
+    centres sit where the master's blocks were centred: nothing shifts.
+    """
+    if factor == 1:
+        return fields
+    rows, columns, channels = fields.shape
+    return fields.reshape(rows // factor, factor, columns // factor, factor, channels).mean(axis=(1, 3))
+
+
+def reduction_loss(master, reduced):
+    """How far the reduced file, magnified bilinearly, strays from the master.
+
+    In linear 8-bit steps per channel (R cloud, G relief, B ridge), compared
+    at every master texel. The ridge is compared only inside the band of v
+    the shader reads, since outside it the field would wrap from land to sky.
+    """
+    size = master.shape[0]
+    t = (np.arange(size) + .5) / size
+    again = sample(reduced, t[None, :] + np.zeros((size, 1)), 1 - t[:, None] + np.zeros((1, size)))
+    error = np.abs(again - master) * 255
+    guard = (t >= RIDGE_V_GUARD) & (t <= 1 - RIDGE_V_GUARD)
+    parts = [error[..., 0], error[..., 1], error[guard, :, 2]]
+    return {'mean': [round(float(p.mean()), 3) for p in parts], 'max': [round(float(p.max()), 2) for p in parts]}
 
 
 # ---------------------------------------------------------------- encoding
@@ -255,17 +299,25 @@ def main():
         arguments = [] if 'bpy' in sys.modules else sys.argv[1:]
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('--output', type=Path, default=OUTPUT)
-    parser.add_argument('--size', type=int, default=512, choices=[256, 512, 1024])
+    parser.add_argument('--size', type=int, default=256, choices=[256, 512, 1024],
+                        help='256 ships; 512 is the reviewed master, for comparison')
     parser.add_argument('--preview', type=Path, help='also write a flat composite of the pane to this PNG')
     parser.add_argument('--time', type=float, default=0, help='study clock in seconds for the preview')
     parser.add_argument('--lean', type=float, nargs=2, default=[0, 0], metavar=('X', 'Y'),
                         help='camera lean from the seated view for the preview')
     options = parser.parse_args(arguments)
 
-    thickness, relief = cloud_layers(options.size)
-    ridge = ridge_layer(options.size)
-    packed = np.round(srgb_encode(np.stack([thickness, relief, ridge], axis=2)) * 255).astype(np.uint8)
+    composed = max(options.size, MASTER)
+    thickness, relief = cloud_layers(composed)
+    master = np.stack([thickness, relief, ridge_layer(composed)], axis=2)
+    fields = reduce(master, composed // options.size)
+    thickness, relief, ridge = fields[..., 0], fields[..., 1], fields[..., 2]
+    packed = np.round(srgb_encode(fields) * 255).astype(np.uint8)
     data = write_png(options.output, packed)
+    if composed != options.size:
+        stored = srgb_decode(packed.astype(np.float64) / 255)
+        print('STORM_SKY_REDUCTION', {'composed': composed, 'size': options.size,
+                                      'linear_8bit_loss_rgb': reduction_loss(master, stored)}, flush=True)
     print('STORM_SKY_READY', {
         'output': str(options.output), 'size': options.size, 'bytes': len(data),
         'sha256': hashlib.sha256(packed.tobytes()).hexdigest()[:16],
