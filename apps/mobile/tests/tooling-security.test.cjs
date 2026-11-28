@@ -9,7 +9,7 @@ const cliPath = path.dirname(expoRequire.resolve('@expo/cli/package.json'));
 const cliRequire = createRequire(path.join(cliPath, 'package.json'));
 
 test('the installed forge matches the reviewed upstream security release', () => {
-  assert.equal(verifyOrApply().version, '1.4.2');
+  assert.equal(verifyOrApply().version, '1.4.3');
   assert.equal(verifyOrApply().upstreamFixed, true);
 });
 
