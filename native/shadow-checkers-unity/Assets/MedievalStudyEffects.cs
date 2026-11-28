@@ -98,13 +98,19 @@ public class MedievalStudyEffects : MonoBehaviour
         // was hidden or depth-clipped until the smoke was already on the
         // cornice face. The sheet now starts a quarter-unit back and a
         // fifth-unit below the underside, in the open mouth of the firebox,
-        // and passes the lip a tenth of a unit in front of it: from a level
+        // and passes the lip .135 in front of it: from a level
         // or low view the onset shows against the opening, and from the
         // seated view the cornice still covers the part behind its edge.
+        // Above the lip the earlier profile (z 11.43 at y 1.66, 11.38 at
+        // 1.78) ran through the lower arcs of the mantel rosettes, whose
+        // ring tubes occupy z 11.358-11.422 from y 1.63 up: the depth test
+        // cut a hard ring-shaped bite out of the smoke. The sheet now rolls
+        // outward as it turns the lip and stays at least .027 clear of the
+        // rings, so nothing on the mantel face can cut it.
         var profile=new[]{
             new Vector2(11.85f,1.30f),new Vector2(11.70f,1.31f),new Vector2(11.60f,1.34f),new Vector2(11.53f,1.40f),
-            new Vector2(11.49f,1.48f),new Vector2(11.47f,1.525f),new Vector2(11.43f,1.66f),new Vector2(11.38f,1.78f),
-            new Vector2(11.31f,1.94f),new Vector2(11.27f,2.2f),new Vector2(11.23f,2.7f),new Vector2(11.19f,3.3f),new Vector2(11.16f,3.75f)};
+            new Vector2(11.49f,1.47f),new Vector2(11.44f,1.525f),new Vector2(11.36f,1.60f),new Vector2(11.29f,1.70f),
+            new Vector2(11.26f,1.94f),new Vector2(11.25f,2.2f),new Vector2(11.23f,2.7f),new Vector2(11.19f,3.3f),new Vector2(11.16f,3.75f)};
         const int lip=5;const float half=2.6f,centre=-10.5f;
         float before=0;for(int index=0;index<lip;index++) before+=Vector2.Distance(profile[index],profile[index+1]);
         var vertices=new Vector3[profile.Length*2];var uv=new Vector2[profile.Length*2];

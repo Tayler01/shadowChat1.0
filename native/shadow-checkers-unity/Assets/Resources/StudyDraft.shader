@@ -6,6 +6,8 @@ Shader "ShadowChat/StudyDraft"
     // and stands just clear of the carved face above it. MedievalStudyEffects
     // supplies one event at a time from the shared room clock and disables
     // the renderer between events, so a dormant draft costs no draw.
+    // Each event opens with a thin feeder trail from the firebox mouth to the
+    // lip, which breaks off once the lip thread has turned the edge.
     // The smoke is an optical depth, never a mask: a wide soft halo and two
     // wandering, fragmenting filaments are summed and passed through
     // 1-exp(-depth), so it stays translucent where they overlap and has no
@@ -98,9 +100,28 @@ Shader "ShadowChat/StudyDraft"
                 float depth=halo*.30*(.5+.5*n1)+exp(-d1*d1)*f1*.8+exp(-d2*d2)*f2*.6;
                 // No cap at either end: both simply run out.
                 float ends=smoothstep(-.25,.1,q.x)*(1-smoothstep(reach*.6,reach*1.25+.3,q.x));
-                float life=smoothstep(0,.12,age)*(1-smoothstep(.6,1,age));
+                // The lip thread waits for the feeder below to reach it.
+                float life=smoothstep(.05,.16,age)*(1-smoothstep(.6,1,age));
                 // The same smoke occupies more air as it rises and ages.
                 depth*=ends*life*(1-.55*high)*(1-.5*age);
+                // Feeder: one thin trail out of the firebox mouth. It runs
+                // across the lip (along the sheet, not along the mantel), from
+                // the sheet's faded lower border up to the origin end of the
+                // lip thread, bending into it. Its front climbs first, so the
+                // smoke is seen leaving the opening before it gathers at the
+                // edge; then the supply stops, the tail lifts away from the
+                // opening and clear air breaks what is left.
+                const float mouth=-.46;
+                float u=saturate((q.y-mouth)/(hang-mouth));
+                float feedX=.10*u*u+.022*sin(q.y*11+seed*13+seconds*.7)*(1-u);
+                float feedWidth=.03+.03*u+.02*age;
+                float fd=(q.x-feedX)/feedWidth;
+                float front=lerp(mouth,hang+.06,smoothstep(0,.09,age));
+                float tail=lerp(mouth-.12,hang,smoothstep(.26,.5,age));
+                float feedGap=saturate((n2-lerp(-.1,.55,smoothstep(.18,.45,age)))*2.4+.35);
+                depth+=exp(-fd*fd)*feedGap*.5*(1-.4*age)
+                    *(1-smoothstep(front-.1,front+.02,q.y))*smoothstep(tail-.02,tail+.12,q.y)
+                    *smoothstep(0,.04,age)*(1-smoothstep(.3,.55,age));
                 // Nothing reaches the sheet's borders from any view.
                 float border=(1-smoothstep(2.2,2.6,abs(i.uv.x)))
                     *smoothstep(-.47,-.33,s)*(1-smoothstep(1.85,2.25,s));
