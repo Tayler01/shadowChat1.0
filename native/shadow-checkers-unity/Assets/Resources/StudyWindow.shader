@@ -3,6 +3,7 @@ Shader "ShadowChat/StudyWindow"
     Properties {
         _Branch ("Exterior branch silhouette", Float) = 0
         _Rain ("Rain on the outer glass", Range(0,1.5)) = 1
+        _Sky ("Baked storm sky (R cloud, G relief, B ridge depth)", 2D) = "black" {}
     }
     SubShader {
         Tags { "RenderType"="Opaque" }
@@ -14,6 +15,9 @@ Shader "ShadowChat/StudyWindow"
             #include "UnityCG.cginc"
             struct Input { float4 vertex:POSITION; float2 uv:TEXCOORD0; };
             half _Branch, _Rain;
+            // ArtSource/bake_storm_sky.py: cloud thickness, cloud relief and
+            // the depth below a tree line, all tileable across the pane.
+            sampler2D _Sky;
             float _StudyTime;
             float4 _StudyRoomFlicker[6];
             struct Varying { float4 position:SV_POSITION; float2 uv:TEXCOORD0; float3 world:TEXCOORD1; };
@@ -77,12 +81,6 @@ Shader "ShadowChat/StudyWindow"
                 float bead=(1-smoothstep(1-max(.25,px/re),1,length(slope)))*visible*visible*step(.5,kind.y)*(1-swept)*.75;
                 lens.xy+=slope*bead;lens.z=max(lens.z,bead);
             }
-            float skyHash(float2 p) { return frac(sin(dot(p,float2(127.1,311.7)))*43758.5453); }
-            float skyNoise(float2 p) {
-                float2 cell=floor(p),f=frac(p);f=f*f*(3-2*f);
-                return lerp(lerp(skyHash(cell),skyHash(cell+float2(1,0)),f.x),
-                    lerp(skyHash(cell+float2(0,1)),skyHash(cell+1),f.x),f.y);
-            }
             // Rain falling through the air beyond the glass: slanted, short
             // streaks in their own layer. q: position in that layer in scene
             // units, px: one screen pixel on the pane. A streak is about .02
@@ -122,7 +120,7 @@ Shader "ShadowChat/StudyWindow"
                 }
                 // The night beyond is layered by distance. Each layer is
                 // looked up where the eye's ray meets it, so the moon, cloud,
-                // far wood and falling rain slide behind the leadwork at
+                // wooded ridges and falling rain slide behind the leadwork at
                 // different rates as the camera moves, while the rain on the
                 // glass stays locked to its pane. The lean is measured from
                 // the seated view, which therefore keeps its composition.
@@ -170,39 +168,59 @@ Shader "ShadowChat/StudyWindow"
                 float2 through=(uv-.5)*float2(2.6,9.3)+ripple*.03;
                 float height=saturate(uv.y+wave*.009+lean.y*.25);
                 float3 sky=lerp(float3(.018,.034,.062),float3(.085,.14,.22),smoothstep(.05,.95,height));
-                // A low moon behind the branches gives the room its one cool
-                // accent opposite the hearth, and a pale glint for the polished
-                // board to reflect. It is the brightest thing in the frame
-                // after the flames: a tight corona, a wide soft scatter in the
-                // wet air, and a disc above display white that the grade
-                // rolls off (the high-contrast view simply shows it white).
                 float2 moonFar=through+lean*2.5-float2(.573,2.153);
-                float moonDistance=length(moonFar);
-                float moonSq=moonDistance*moonDistance;
-                float moonEdge=max(.03,fwidth(moonDistance));
-                float disc=1-smoothstep(.30-moonEdge,.30+moonEdge,moonDistance);
-                float maria=skyNoise(moonFar*5.2+3.1);
-                sky+=float3(.11,.15,.20)*exp(-moonSq*3.25)+float3(.030,.043,.058)*exp(-moonSq*.30)
-                    +float3(1.25,1.36,1.42)*(.80+.20*maria)*disc;
-                // Broken cloud in front of the moon: dark where it is thick
-                // and far from the light, silvered where the moon is behind it.
+                float moonSq=dot(moonFar,moonFar);
+                // Storm cloud is read twice from the baked sky: a heavy low
+                // deck, and a smaller layer that sits further back and drifts
+                // more slowly. The two never line up the same way twice, and
+                // each tile is larger than the sky the opening can show, so
+                // no bank appears twice. All drift follows the study clock.
                 float2 drift=through+lean*2;
-                float cloud=skyNoise(drift*float2(.55,1.5)+float2(_StudyTime*.012,3.7))*.65
-                    +skyNoise(drift*float2(1.3,3.4)+float2(_StudyTime*.02,9.2))*.35;
-                cloud=smoothstep(.48,.82,cloud);
-                float3 cloudTone=lerp(float3(.020,.032,.052),float3(.17,.215,.27),exp(-moonSq*.55));
-                sky=lerp(sky,cloudTone,cloud*.55*(1-.6*disc));
-                // The far wood: a soft ridge of trees much further off than
-                // the branches at the glass. Haze lifts the sky just above it
-                // and keeps the ridge itself paler than the near boughs, so
-                // sky, ridge and branch read as three distances.
+                half3 deck=tex2D(_Sky,drift*float2(.125,.1)+float2(_StudyTime*.0027,.37)).rgb;
+                half3 scud=tex2D(_Sky,(drift+lean*.6)*float2(.164,.127)+float2(_StudyTime*.0016,.81)).rgb;
+                float thick=deck.r*.7+scud.r*.5;
+                // Toward the ground the banks sink into the wet air.
+                float cover=smoothstep(.12,.62,thick)*lerp(.45,1,saturate((drift.y+3.2)*.3));
+                float relief=deck.g*.65+scud.g*.35;
+                float thin=1-smoothstep(.30,1,thick);
+                // The high overcast between the banks is itself uneven.
+                sky*=.9+.2*scud.g;
+                // The moon's scatter in the wet air: a corona and a wide veil.
+                sky+=float3(.09,.125,.17)*exp(-moonSq*3.25)+float3(.030,.043,.058)*exp(-moonSq*.30);
+                // A bank is dim on its underside and paler along its top.
+                // Near the moon its thin edges fill with light while the
+                // thick cores stay dark, so the cloud has body.
+                float3 cloudTone=float3(.030,.049,.078)*(.45+1.1*relief)
+                    +float3(.19,.24,.30)*exp(-moonSq*.55)*(.12+.88*thin)*(.7+.6*relief);
+                sky=lerp(sky,cloudTone,cover*.8);
+                // A low moon behind the branches gives the room its one cool
+                // accent opposite the hearth. It is a small soft disc seen
+                // through the weather, darker toward its limb, clear only in
+                // a gap and a veiled glow when cloud crosses it.
+                float moonDistance=sqrt(moonSq);
+                float moonEdge=max(.05,fwidth(moonDistance));
+                float disc=1-smoothstep(.23-moonEdge,.23+moonEdge,moonDistance);
+                sky+=float3(.52,.59,.65)*disc*(1-moonSq*5)*(1-.82*cover)*(.8+.4*relief);
+                // Two wooded ridges, each a depth below its own tree line
+                // read from the same texture. The far one moves most behind
+                // the leadwork and stands in haze: dark along its crest
+                // against the lifted sky, paling into mist at its foot. The
+                // near one is darker and cuts across that mist, though never
+                // as dark as the boughs at the glass. Sky, far wood, near
+                // wood and branch read as four distances.
                 float2 wood=through+lean*7;
-                float ridge=-3.05+skyNoise(float2(wood.x*1.1,2.7))*.75+skyNoise(float2(wood.x*3.7,8.1))*.22
-                    +skyNoise(float2(wood.x*11,4.4))*.07;
-                float ridgeEdge=max(.02,fwidth(wood.y)*1.5);
-                float land=1-smoothstep(ridge-ridgeEdge,ridge+ridgeEdge,wood.y);
-                sky+=float3(.022,.034,.048)*exp(-max(wood.y-ridge,0)*1.1)*(1-land);
-                sky=lerp(sky,float3(.020,.033,.054)*(.75+.25*saturate((wood.y+4.65)/1.6)),land);
+                float underMoon=1+.7*exp(-moonFar.x*moonFar.x*.15);
+                sky+=float3(.024,.037,.052)*underMoon*exp(-max(wood.y+2.45,0));
+                float soft=px*1.5;
+                float farDepth=tex2D(_Sky,float2(wood.x*.1111+.11,clamp(wood.y*.2222+1.0444,.04,.96))).b-.5;
+                float farEdge=max(.05,soft);
+                float3 farTone=lerp(float3(.019,.032,.053),float3(.034,.055,.086)*underMoon,saturate(farDepth*1.5+.1)*.8);
+                sky=lerp(sky,farTone,smoothstep(-farEdge,farEdge,farDepth));
+                float2 copse=through+lean*4.5;
+                float nearDepth=(tex2D(_Sky,float2(copse.x*.1818+.57,clamp(copse.y*.3636+1.7364,.04,.96))).b-.5)*.611;
+                float nearEdge=max(.022,soft);
+                float3 nearTone=lerp(float3(.017,.028,.046),float3(.008,.014,.024),saturate(nearDepth*2.6));
+                sky=lerp(sky,nearTone,smoothstep(-nearEdge,nearEdge,nearDepth));
                 // Rain falling in the air outside, between the glass and the wood.
                 sky+=float3(.060,.075,.090)*farRain(through+lean*1.2,px)*_Rain*(.35+.65*exp(-moonSq*.2));
                 float2 edge=min(pure,1-pure);

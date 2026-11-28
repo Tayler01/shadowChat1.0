@@ -4,8 +4,9 @@ using System.Collections.Generic;
 
 // A framed night view with shallow exterior depth and tapered bare branches.
 // Rain on the outer glass is drawn by the same two materials from the shared,
-// pause-aware study clock. No additional light, shadow map, texture download,
-// render pass or per-frame script work is required.
+// pause-aware study clock. Cloud and the wooded ridges come from one small
+// baked texture (ArtSource/bake_storm_sky.py). No additional light, shadow
+// map, render pass or per-frame script work is required.
 public sealed class StudyWindow : MonoBehaviour
 {
     Material glass;
@@ -15,6 +16,10 @@ public sealed class StudyWindow : MonoBehaviour
     {
         glass=new Material(Resources.Load<Shader>("StudyWindow"));
         glass.name="Moonlit hand-blown window glass";
+        // The sky tiles both ways. Without it the shader shows open sky.
+        var sky=Resources.Load<Texture2D>("Textures/StormSky");
+        if(sky!=null) {sky.wrapMode=TextureWrapMode.Repeat;glass.SetTexture("_Sky",sky);}
+        else Debug.LogWarning("StudyWindow: Textures/StormSky is missing; run ArtSource/bake_storm_sky.py");
         var pane=GameObject.CreatePrimitive(PrimitiveType.Quad);
         pane.name="Luminous study window";
         pane.transform.SetParent(transform,false);
