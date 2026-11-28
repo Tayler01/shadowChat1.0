@@ -135,7 +135,7 @@ export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, 
   const buttonClass = 'min-h-11 min-w-11 rounded-lg border border-[#b9934c]/25 bg-black/35 px-2.5 text-xs text-[#e6d2a8] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#f0d381] disabled:opacity-40'
   return (
     <div className={`${immersive ? 'fixed inset-0 z-[100] flex h-[100dvh] w-screen flex-col bg-black p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]' : props.fill ? 'relative flex h-full min-h-0 w-full flex-col' : 'relative mx-auto w-full max-w-[42rem]'}${!ready ? ' z-30' : ''}`} data-checkers-renderer={accessible ? 'accessible' : 'unity'} role={immersive ? 'dialog' : undefined} aria-modal={immersive || undefined} aria-label={immersive ? 'Shadow Checkers study' : undefined} onKeyDown={handleStudyKeys}>
-      {accessible ? <div className="mx-auto min-h-0 w-full flex-1 pt-12" style={props.fill ? { maxWidth: 'calc(100dvh - 112px)' } : undefined}><ShadowCheckersBoard {...props} boardSkin="classic" /></div> : (
+      {accessible ? <div className="mx-auto min-h-0 w-full flex-1 pt-12" style={props.fill ? { maxWidth: 'calc(100dvh - var(--checkers-fallback-reserve, 112px))' } : undefined}><ShadowCheckersBoard {...props} boardSkin="classic" /></div> : (
         <div className={immersive || props.fill ? 'relative min-h-0 flex-1 overflow-hidden bg-black' : 'relative aspect-square overflow-hidden rounded-xl bg-black'}>
           <ShadowCheckersCameraSurface disabled={!ready || Boolean(cinematic) || Boolean(props.paused) || cameraHelp} onChange={moveCamera} onReset={() => camera('reset')} />
           <div className="checkers-player-viewport">

@@ -308,7 +308,7 @@ export function ShadowCheckersSoloScreen({
   }
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-black pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-[#f6e0a2]">
+    <div className="shadow-checkers-solo relative flex h-full min-h-0 flex-col overflow-hidden bg-black pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-[#f6e0a2]">
       <main className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]">
         <section className="relative min-h-0 flex-1 overflow-hidden">
           <ShadowCheckersUnityBoard
@@ -378,7 +378,7 @@ export function ShadowCheckersSoloScreen({
             </>}
           </div>
 
-          {aiError && <div role="alert" className="absolute bottom-3 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-red-300/35 bg-red-950/92 px-3 py-2 text-xs text-red-100"><span>{aiError}</span><button type="button" onClick={() => { startedForMove.current = null; setAiError(null); setAiRetryNonce(value => value + 1) }} className="min-h-11 font-semibold text-[#f0d381]">Retry</button></div>}
+          {aiError && <div role="alert" className="shadow-checkers-solo-alert absolute bottom-3 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-red-300/35 bg-red-950/92 px-3 py-2 text-xs text-red-100"><span>{aiError}</span><button type="button" onClick={() => { startedForMove.current = null; setAiError(null); setAiRetryNonce(value => value + 1) }} className="min-h-11 min-w-11 shrink-0 font-semibold text-[#f0d381]">Retry</button></div>}
 
           {showResult && <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/70 p-3 backdrop-blur-[2px]">
             <section ref={resultDialogRef} role="dialog" aria-modal="true" aria-label="Solo game result" className="relative grid w-full max-w-2xl grid-cols-[1fr_1.1fr] overflow-hidden rounded-[1.1rem] border border-[#f0d381]/35 bg-black shadow-[0_28px_80px_rgba(0,0,0,.8)]">
@@ -399,7 +399,7 @@ export function ShadowCheckersSoloScreen({
       </main>
 
       {rotateGate && <div className="absolute inset-0 z-[150] flex flex-col items-center justify-center gap-3 bg-black p-8 text-center" role="dialog" aria-modal="true" aria-label="Rotate phone to play"><img src={SHADOW_CHECKERS_ASSETS.logo} alt="Shadow Checkers" className="h-16 max-w-[min(60vw,22rem)] object-contain" /><p className="font-serif text-2xl text-[#f0d381]">Rotate your phone</p><p className="text-sm text-[#d9c79f]">Your solo game is paused until the study is sideways.</p></div>}
-      {audioBlocked && <div className="pointer-events-none absolute bottom-3 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#b9934c]/35 bg-black/85 px-3 py-2 text-xs text-[#d9c79f]">Open the menu and tap Music to start the soundtrack.</div>}
+      {audioBlocked && <div className="shadow-checkers-solo-audio-note pointer-events-none absolute bottom-3 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#b9934c]/35 bg-black/85 px-3 py-2 text-xs text-[#d9c79f]">Open the menu and tap Music to start the soundtrack.</div>}
     </div>
   )
 }

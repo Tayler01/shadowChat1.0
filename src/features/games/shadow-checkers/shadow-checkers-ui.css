@@ -98,6 +98,37 @@ html[data-comfort-contrast='high'] .shadow-checkers-solo-menu {
   }
 }
 
+/* Solo accessible board on a phone held sideways. Solo has nothing under the
+   board, so it keeps the 3rem that clears the status pill and gives back most
+   of the shared 64px bottom reserve (matches keep the 112px default for chat).
+   The two bottom-centre notices would then sit on the near ranks, so they move
+   into the side gutters: the retry alert left, the soundtrack note right. */
+@media (orientation: landscape) and (max-height: 500px) and (min-aspect-ratio: 16/9) {
+  .shadow-checkers-solo {
+    --checkers-fallback-reserve: calc(4.25rem + env(safe-area-inset-bottom));
+    /* Half of what the board leaves across, less 0.5rem either side. */
+    --solo-gutter-room: calc((100vw - env(safe-area-inset-left) - env(safe-area-inset-right) - 100dvh + var(--checkers-fallback-reserve)) / 2 - 1rem);
+  }
+
+  .shadow-checkers-solo:has([data-checkers-renderer='accessible']) .shadow-checkers-solo-alert,
+  .shadow-checkers-solo:has([data-checkers-renderer='accessible']) .shadow-checkers-solo-audio-note {
+    max-width: var(--solo-gutter-room);
+    transform: none;
+    translate: none;
+  }
+
+  .shadow-checkers-solo:has([data-checkers-renderer='accessible']) .shadow-checkers-solo-alert {
+    left: 0.5rem;
+  }
+
+  /* Positioned from the screen root, outside its side safe-area padding. */
+  .shadow-checkers-solo:has([data-checkers-renderer='accessible']) .shadow-checkers-solo-audio-note {
+    left: auto;
+    right: calc(env(safe-area-inset-right) + 0.5rem);
+    border-radius: 0.75rem;
+  }
+}
+
 .shadow-checkers-chat-feed {
   text-shadow: 0 1px 2px #000, 0 0 8px #000;
 }
