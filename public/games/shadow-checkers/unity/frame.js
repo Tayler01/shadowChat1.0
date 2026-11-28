@@ -14,6 +14,24 @@
     if (instance && started) instance.SendMessage('ShadowBoard', 'SetPaused', String(isPaused()))
     if (isPaused()) press = null
   }
+  // Unity cannot see CSS pixels or touch capability. Report how phone-like the
+  // landscape viewport is: 1 up to 460px tall, easing to 0 (the desktop seat) at
+  // 580px, so tablets, portrait and pointer devices keep the original framing.
+  let seat = 0
+  const phoneSeat = () => {
+    const width = window.innerWidth, height = window.innerHeight
+    const touch = window.navigator?.maxTouchPoints > 0 || 'ontouchstart' in window
+    if (!touch || !(width > height)) return 0
+    return Math.round(Math.max(0, Math.min(1, (580 - height) / 120)) * 100) / 100
+  }
+  const updateSeat = () => {
+    if (disposed || !instance || !started) return
+    const next = phoneSeat()
+    if (next === seat) return
+    seat = next
+    instance.SendMessage('ShadowBoard', 'SetTouchSeat', String(seat))
+  }
+  window.addEventListener('resize', updateSeat)
   const canvas = document.getElementById('board')
   const unlockAudio = () => {
     if (isPaused()) return
@@ -54,6 +72,8 @@
   const ready = () => {
     if (disposed || !instance || !started) return
     updatePresentation()
+    // Seat the camera before the first snapshot starts the room reveal.
+    updateSeat()
     if (snapshot) instance.SendMessage('ShadowBoard', 'ReceiveSnapshot', JSON.stringify(snapshot))
     send('ready')
   }

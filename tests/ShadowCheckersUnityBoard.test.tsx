@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, act } from '@testing-library/react'
-import { createRef } from 'react'
+import { cleanup, fireEvent, render, screen, act, within } from '@testing-library/react'
+import React, { createRef } from 'react'
 import { ComfortProvider } from '../src/hooks/useComfortPreferences'
 import { ShadowCheckersUnityBoard, type ShadowCheckersBoardControls } from '../src/features/games/shadow-checkers/components/ShadowCheckersUnityBoard'
 import { createInitialBoard, getLegalMoves } from '../src/features/games/shadow-checkers/engine/checkers'
@@ -14,10 +14,105 @@ test('rejects messages from another frame and releases Unity for accessible cont
   expect(screen.queryByText('Preparing your table')).not.toBeInTheDocument()
   act(() => controls.current?.toggleAccessibleBoard())
   expect(screen.queryByTitle('Shadow Checkers 3D board')).not.toBeInTheDocument()
-  expect(screen.getAllByRole('button', { name: /player_one piece/ })).toHaveLength(12)
+  expect(screen.getAllByRole('button', { name: /^Silver piece, [A-H][1-3]$/ })).toHaveLength(12)
+  expect(screen.getAllByRole('button', { name: /^Black piece, [A-H][6-8]$/ })).toHaveLength(12)
+  expect(screen.queryByRole('button', { name: /player_|board square|move here/i })).not.toBeInTheDocument()
 })
 
-test('the accessible board submits a king loop capture when its selected starting square is tapped', () => {
+function renderAccessibleBoard(props: Partial<React.ComponentProps<typeof ShadowCheckersUnityBoard>> = {}) {
+  const controls = createRef<ShadowCheckersBoardControls>()
+  const view = render(<ComfortProvider><ShadowCheckersUnityBoard ref={controls} state={createInitialBoard()} viewerSlot="player_one" legalMoves={[]} {...props} /></ComfortProvider>)
+  act(() => controls.current?.toggleAccessibleBoard())
+  const board = within(screen.getByRole('group', { name: 'Checkers board' }))
+  const square = (row: number, col: number) => view.container.querySelector<HTMLButtonElement>(`[data-checkers-square="${row}-${col}"]`)!
+  return { board, square }
+}
+
+test.each(['player_one', 'player_two', 'spectator'] as const)('every playable square has one canonical name from the %s viewpoint', viewerSlot => {
+  const { board, square } = renderAccessibleBoard({ viewerSlot })
+  const buttons = board.getAllByRole('button')
+  const names = buttons.map(button => button.getAttribute('aria-label'))
+  expect(names).toHaveLength(32)
+  expect(new Set(names).size).toBe(32)
+  // The reading order follows the rotated table; the names do not.
+  expect(names[0]).toBe(viewerSlot === 'player_two' ? 'Silver piece, G1' : 'Black piece, B8')
+  expect(square(5, 0)).toHaveAccessibleName('Silver piece, A3')
+  expect(square(2, 7)).toHaveAccessibleName('Black piece, H6')
+  expect(square(4, 1)).toHaveAccessibleName('Empty, B4')
+  expect(square(4, 1)).toBeDisabled()
+  // Unplayable squares stay inert and out of the accessibility tree.
+  expect(square(0, 0)).toBeDisabled()
+  expect(square(0, 0)).toHaveAttribute('aria-hidden', 'true')
+  // Only the viewer's own pieces carry a selected state.
+  const own = viewerSlot === 'spectator' ? [] : buttons.filter(button => button.getAttribute('aria-label')!.startsWith(viewerSlot === 'player_one' ? 'Silver' : 'Black'))
+  expect(buttons.filter(button => button.hasAttribute('aria-pressed'))).toEqual(own)
+  own.forEach(button => expect(button).toHaveAttribute('aria-pressed', 'false'))
+})
+
+test.each(['player_one', 'player_two'] as const)('a selected piece and its landing are named for what they do from the %s viewpoint', viewerSlot => {
+  const state = { ...createInitialBoard(), turn: viewerSlot }
+  const origin = viewerSlot === 'player_one' ? { id: 'p1-5-0', row: 5, col: 0, name: 'Silver piece, A3', landing: [4, 1], move: 'Move to B4' } : { id: 'p2-2-7', row: 2, col: 7, name: 'Black piece, H6', landing: [3, 6], move: 'Move to G5' }
+  const onSelectMove = jest.fn()
+  const onSelectPiece = jest.fn()
+  const { board, square } = renderAccessibleBoard({ state, viewerSlot, selectedPieceId: origin.id, legalMoves: getLegalMoves(state, viewerSlot, origin.id), onSelectMove, onSelectPiece })
+  expect(board.getAllByRole('button', { pressed: true })).toEqual([square(origin.row, origin.col)])
+  expect(square(origin.row, origin.col)).toHaveAccessibleName(origin.name)
+  const landing = board.getByRole('button', { name: origin.move })
+  expect(landing).toBe(square(origin.landing[0], origin.landing[1]))
+  expect(landing).not.toHaveAttribute('aria-pressed')
+  // Native buttons: focusable in place, with no tabindex of their own.
+  landing.focus()
+  expect(landing).toHaveFocus()
+  expect(landing).not.toHaveAttribute('tabindex')
+  fireEvent.click(landing)
+  expect(onSelectMove).toHaveBeenCalledTimes(1)
+  expect(onSelectMove.mock.calls[0][0]).toMatchObject({ pieceId: origin.id, captures: [] })
+  expect(onSelectMove.mock.calls[0][0].path.slice(-1)[0]).toEqual({ row: origin.landing[0], col: origin.landing[1] })
+  fireEvent.click(square(origin.row, origin.col))
+  expect(onSelectPiece).toHaveBeenCalledWith(state.pieces.find(piece => piece.id === origin.id))
+})
+
+test('quick-tap and capture landings say which piece moves and what it takes', () => {
+  const opening = createInitialBoard()
+  const quiet = getLegalMoves(opening, 'player_one', 'p1-5-6').filter(move => move.path[1].col === 7)
+  const first = renderAccessibleBoard({ legalMoves: quiet })
+  expect(first.square(4, 7)).toHaveAccessibleName('Move G3 to H4')
+  expect(first.board.queryByRole('button', { pressed: true })).not.toBeInTheDocument()
+  cleanup()
+
+  const state = {
+    ...opening,
+    pieces: [
+      { id: 'jump', owner: 'player_one' as const, row: 5, col: 0, king: false },
+      { id: 'victim', owner: 'player_two' as const, row: 4, col: 1, king: true },
+    ],
+  }
+  const legalMoves = getLegalMoves(state, 'player_one', 'jump')
+  const unselected = renderAccessibleBoard({ state, legalMoves })
+  expect(unselected.square(3, 2)).toHaveAccessibleName('Capture 1 piece from A3, land on C5')
+  expect(unselected.square(4, 1)).toHaveAccessibleName('Black king, B4')
+  cleanup()
+
+  const onSelectMove = jest.fn()
+  const selected = renderAccessibleBoard({ state, legalMoves, selectedPieceId: 'jump', onSelectMove })
+  fireEvent.click(selected.board.getByRole('button', { name: 'Capture 1 piece, land on C5' }))
+  expect(onSelectMove.mock.calls[0][0]).toMatchObject({ pieceId: 'jump', captures: [{ row: 4, col: 1 }] })
+  // With a piece selected, other empty playable squares stay reachable to explain a wrong landing.
+  expect(selected.square(4, 3)).toHaveAccessibleName('Empty, D4')
+  expect(selected.square(4, 3)).toBeEnabled()
+})
+
+test('a disabled board keeps its names and state but takes no input', () => {
+  const onSelectPiece = jest.fn()
+  const { board, square } = renderAccessibleBoard({ disabled: true, selectedPieceId: 'p1-5-0', onSelectPiece })
+  board.getAllByRole('button').forEach(button => expect(button).toBeDisabled())
+  expect(square(5, 0)).toHaveAccessibleName('Silver piece, A3')
+  expect(square(5, 0)).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.click(square(5, 0))
+  expect(onSelectPiece).not.toHaveBeenCalled()
+})
+
+test.each(['player_one', 'player_two'] as const)('the accessible board submits a king loop capture when its selected starting square is tapped (table seen as %s)', tableView => {
   const controls = createRef<ShadowCheckersBoardControls>()
   const state = {
     ...createInitialBoard(),
@@ -29,9 +124,20 @@ test('the accessible board submits a king loop capture when its selected startin
   const legalMoves = getLegalMoves(state, 'player_one', 'king')
   const onSelectMove = jest.fn()
   const onSelectPiece = jest.fn()
-  render(<ComfortProvider><ShadowCheckersUnityBoard ref={controls} state={state} viewerSlot="player_one" selectedPieceId="king" legalMoves={legalMoves} onSelectMove={onSelectMove} onSelectPiece={onSelectPiece} /></ComfortProvider>)
+  // The flipped table is the opponent's seat: same squares, same names, reversed order.
+  render(<ComfortProvider><ShadowCheckersUnityBoard ref={controls} state={state} viewerSlot={tableView} selectedPieceId="king" legalMoves={legalMoves} onSelectMove={onSelectMove} onSelectPiece={onSelectPiece} /></ComfortProvider>)
   act(() => controls.current?.toggleAccessibleBoard())
-  fireEvent.click(screen.getByRole('button', { name: 'player_one piece' }))
+  const board = within(screen.getByRole('group', { name: 'Checkers board' }))
+  const names = board.getAllByRole('button').map(button => button.getAttribute('aria-label'))
+  expect(new Set(names).size).toBe(32)
+  expect(names.filter(name => name!.startsWith('Black piece')).sort()).toEqual(['Black piece, B4', 'Black piece, B6', 'Black piece, D4', 'Black piece, D6'])
+  expect(names.filter(name => /^(Move|Capture)/.test(name!))).toEqual([])
+  // The occupied origin is the landing: its name says the tap captures, not deselects.
+  const origin = board.getByRole('button', { name: 'Silver king, C3, capture 4 pieces and return here' })
+  expect(origin).toHaveAttribute('data-checkers-square', '5-2')
+  expect(origin).toHaveAttribute('aria-pressed', 'true')
+  expect(board.getAllByRole('button', { pressed: true })).toEqual([origin])
+  fireEvent.click(origin)
   expect(onSelectMove).toHaveBeenCalledTimes(1)
   expect(onSelectMove.mock.calls[0][0]).toMatchObject({ pieceId: 'king', captures: expect.any(Array) })
   expect(onSelectMove.mock.calls[0][0].captures).toHaveLength(4)
@@ -100,6 +206,31 @@ test('a Unity load failure releases results without waiting for an animation tim
   const iframe = screen.getByTitle('Shadow Checkers 3D board') as HTMLIFrameElement
   act(() => {window.dispatchEvent(new MessageEvent('message',{origin:location.origin,source:iframe.contentWindow,data:{version:1,type:'error'}}))})
   expect(onPresentationComplete).toHaveBeenCalledWith(state)
+})
+
+test.each(['loading', 'failed'])('the %s table offers a playable board and releases its Unity frame', phase => {
+  const state = createInitialBoard()
+  const controls = createRef<ShadowCheckersBoardControls>()
+  const onSelectPiece = jest.fn()
+  render(<ComfortProvider><ShadowCheckersUnityBoard ref={controls} state={state} viewerSlot="player_one" legalMoves={[]} onSelectPiece={onSelectPiece} /></ComfortProvider>)
+  const title = 'Shadow Checkers 3D board'
+  const frame = screen.getByTitle(title) as HTMLIFrameElement
+  const source = frame.contentWindow
+  const send = (type: string) => act(() => {
+    window.dispatchEvent(new MessageEvent('message', { origin: location.origin, source, data: { version: 1, type } }))
+  })
+  if (phase === 'failed') send('error')
+  fireEvent.click(screen.getByRole('button', { name: 'Play now on accessible board (no 3D)' }))
+  expect(screen.queryByTitle(title)).toBeNull()
+  send('ready')
+  expect(screen.queryByTitle(title)).toBeNull()
+  const back = screen.getByRole('button', { name: 'Back to 3D table' })
+  back.focus()
+  fireEvent.click(back)
+  expect(screen.getByRole('button', { name: 'Play now on accessible board (no 3D)' })).toHaveFocus()
+  expect(screen.getAllByTitle(title)).toHaveLength(1)
+  expect(screen.getByTitle(title)).not.toBe(frame)
+  expect(onSelectPiece).not.toHaveBeenCalled()
 })
 
 test('graphics failure removes the old player and retry sends the latest match state', () => {

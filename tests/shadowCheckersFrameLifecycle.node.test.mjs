@@ -37,6 +37,21 @@ test('a refreshed host recovers ready state without replaying an old snapshot', 
   assert.equal(p.sent.length, sent, 'A disposed player must not claim readiness')
 })
 
+test('a rollback reaches the player at once, in order, with its game ply intact', async () => {
+  const p = await player()
+  const forwarded = () => p.calls.filter(call => call[1] === 'ReceiveSnapshot').map(call => JSON.parse(call[2]))
+  p.host('snapshot', { revision: '3', ply: 4, plyKnown: true, disabled: false })
+  p.host('snapshot', { revision: '4', ply: 5, plyKnown: true, disabled: true })
+  p.host('snapshot', { revision: '5', ply: 4, plyKnown: true, disabled: false })
+  assert.deepEqual(forwarded().map(s => [s.revision, s.ply, s.plyKnown, s.disabled]), [['3', 4, true, false], ['4', 5, true, true], ['5', 4, true, false]])
+  // The frame holds no tap back for later: the next press goes straight to the player.
+  p.pointer('pointerdown'); p.pointer('pointerup')
+  assert.equal(p.calls.at(-1)[1], 'ReceivePointer')
+  // An older host that sends no ply is forwarded unchanged, not given one.
+  p.host('snapshot', { revision: '6' })
+  assert.equal('plyKnown' in forwarded().at(-1), false)
+})
+
 test('frame forwards piece and ambience settings independently', async () => {
   const p = await player()
   p.host('snapshot', { revision: 'quiet-pieces', soundEnabled: false, ambienceEnabled: true })
@@ -64,8 +79,9 @@ function target() {
   }
 }
 
-async function player({ pending = false } = {}) {
+async function player({ pending = false, viewport } = {}) {
   const window = target(), canvas = target(), document = target()
+  if (viewport) Object.assign(window, { innerWidth: viewport.width, innerHeight: viewport.height, navigator: { maxTouchPoints: viewport.touch ? 5 : 0 } })
   const calls = [], sent = [], audio = [], gestures = []
   let quits = 0, disposals = 0, resolvePlayer
   const unity = { SendMessage: (...args) => calls.push(args), Quit: async () => { quits++ } }
@@ -92,6 +108,48 @@ async function player({ pending = false } = {}) {
     pointer: type => canvas.emit(type, { pointerId: 1, isPrimary: true, button: 0, clientX: 120, clientY: 100 }),
   }
 }
+
+const seats = p => p.calls.filter(call => call[1] === 'SetTouchSeat').map(call => call[2])
+const resize = (p, width, height) => { Object.assign(p.window, { innerWidth: width, innerHeight: height }); p.window.emit('resize') }
+
+test('a landscape touch phone is seated before its first snapshot', async () => {
+  const p = await player({ pending: true, viewport: { width: 844, height: 390, touch: true } })
+  p.host('snapshot', { revision: 'opening' })
+  await p.finish()
+  assert.deepEqual(seats(p), ['1'])
+  const order = p.calls.map(call => call[1])
+  assert.ok(order.indexOf('SetTouchSeat') < order.indexOf('ReceiveSnapshot'), 'The reveal must start from the phone seat')
+  p.host('requestReady', null); p.window.emit('resize')
+  assert.deepEqual(seats(p), ['1'], 'An unchanged viewport must not reseat the camera')
+})
+
+test('the phone seat follows resize and rotation and eases out by height', async () => {
+  const p = await player({ viewport: { width: 667, height: 320, touch: true } })
+  assert.deepEqual(seats(p), ['1'])
+  resize(p, 320, 667)
+  resize(p, 915, 412)
+  resize(p, 1000, 520)
+  resize(p, 1180, 820)
+  assert.deepEqual(seats(p), ['1', '0', '1', '0.5', '0'])
+  p.host('paused', true)
+  resize(p, 844, 390)
+  assert.equal(seats(p).at(-1), '1', 'A paused board must still be framed for its return')
+  p.window.emit('pagehide', { persisted: false })
+  resize(p, 1180, 820)
+  assert.equal(seats(p).length, 6, 'A disposed player must not be reseated')
+})
+
+test('pointer devices and tablets keep the original seat', async () => {
+  const desktop = await player({ viewport: { width: 1366, height: 768, touch: false } })
+  resize(desktop, 844, 390)
+  assert.deepEqual(seats(desktop), [], 'A short desktop window is not a phone')
+  const tablet = await player({ viewport: { width: 1024, height: 768, touch: true } })
+  tablet.window.emit('resize')
+  assert.deepEqual(seats(tablet), [])
+  const unknown = await player()
+  unknown.window.emit('resize')
+  assert.deepEqual(seats(unknown), [])
+})
 
 test('board touches synchronously unlock the host soundtrack and respect pause', async () => {
   const p = await player()

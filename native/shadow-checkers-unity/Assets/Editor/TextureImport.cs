@@ -29,9 +29,13 @@ public class TextureImport : AssetPostprocessor
         web.name="WebGL"; web.overridden=true;
         // Foreground maps/books have dedicated detail now; the remaining small
         // furnishings no longer need a 2K lighting atlas.
-        bool detailedAtlas=assetPath.Contains("StudyArchitectureLightmap") || assetPath.Contains("BookSpines") || assetPath.Contains("StudyMap");
+        bool detailedAtlas=assetPath.Contains("StudyArchitectureLightmap") || assetPath.Contains("StudyMap");
         bool fineNormal=assetPath.Contains("Rough") || assetPath.Contains("SilverMarble") || assetPath.Contains("OakNormal") || assetPath.Contains("HearthStoneNormal");
         web.maxTextureSize=detailedAtlas?2048:fineNormal?512:1024;
+        if(assetPath.Contains("StudyArchitectureLightmap")) web.maxTextureSize=1024;
+        // The shelf spines never fill enough screen to sample the 2K top mip
+        // (importer A/B at seat, tour and close diagnostic); web ships 1024x512.
+        if(assetPath.Contains("BookSpines")) web.maxTextureSize=1024;
         // One shared, mipmapped grain map for the table folios and library.
         if(assetPath.Contains("LeatherRough")) web.maxTextureSize=256;
         if(assetPath.Contains("StudyPortrait")) web.maxTextureSize=512;

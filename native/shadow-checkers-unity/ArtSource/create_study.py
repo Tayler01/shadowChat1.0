@@ -136,8 +136,9 @@ def lathe(name,xyz,profile,mat,segments=24):
     o=bpy.data.objects.new(name,mesh);bpy.context.collection.objects.link(o);o.location=p(xyz)
     for f in mesh.polygons:f.use_smooth=True
     return register(o,name,mat)
-def torus(name,xyz,radius,tube,mat,rotation=None):
-    bpy.ops.mesh.primitive_torus_add(major_segments=40,minor_segments=6,major_radius=radius,minor_radius=tube,location=p(xyz))
+def torus(name,xyz,radius,tube,mat,rotation=None,segments=(40,6)):
+    # Steps around the ring and its tube. Only the engraved candlesticks override the default.
+    bpy.ops.mesh.primitive_torus_add(major_segments=segments[0],minor_segments=segments[1],major_radius=radius,minor_radius=tube,location=p(xyz))
     o=bpy.context.object
     if rotation:o.rotation_euler=rotation
     for face in o.data.polygons:face.use_smooth=True
@@ -398,3 +399,10 @@ for obj in joined:
     obj.select_set(False)
 bpy.ops.wm.save_as_mainfile(filepath=str(ROOT/'ArtSource/MedievalStudy.blend'))
 print('STUDY_BAKE_READY',flush=True)
+# Authored hardware, turned work and relief are merged into the finished shared
+# groups. The bake above is saved first, so a failed craft pass leaves a
+# consistent baseline for the targeted study_craft.py command.
+from study_craft import finalize_study
+finalize_study(lambda name:export_model(name,colors_type='LINEAR'))
+bpy.ops.wm.save_as_mainfile(filepath=str(ROOT/'ArtSource/MedievalStudy.blend'))
+print('STUDY_CRAFT_READY',flush=True)

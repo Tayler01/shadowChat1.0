@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -9,8 +10,22 @@ public partial class ShadowBoard
     Coroutine cameraGestureMotion;
     bool introPlayed;
     int movingCount;
-    int capturingCount;
-    int rippleCount;
+    // Every flying victim and ripple is listed with its coroutine, so a
+    // corrected table can end them at once. The gates count the lists: a
+    // cancelled or interrupted effect can never leave a counter raised.
+    sealed class Effect {public GameObject root;public Coroutine routine;}
+    readonly List<Effect> captureGhosts=new List<Effect>(),ripples=new List<Effect>();
+    int capturingCount { get { return captureGhosts.Count; } }
+    int rippleCount { get { return ripples.Count; } }
+    void CancelEffects(List<Effect> effects)
+    {
+        if(effects.Count==0) return;
+        var stale=effects.ToArray();effects.Clear();
+        foreach(var effect in stale) {
+            if(effect.routine!=null) StopCoroutine(effect.routine);
+            if(effect.root!=null) Destroy(effect.root);
+        }
+    }
     string presentedRevision;
     bool presentationPaused;
     // A resumed WebGL frame can include the time spent hidden. Advance every
@@ -124,71 +139,84 @@ public partial class ShadowBoard
         for(int i=0;i<move.captures.Length;i++) if(move.captures[i].row==victim.row && move.captures[i].col==victim.col) return i*.58f+.24f;
         return .2f;
     }
-    IEnumerator CaptureToken(GameObject victim,float delay)
+    void BeginCapture(GameObject victim,float delay)
     {
-        capturingCount++;
-        try {yield return AnimateCapture(victim,delay);}
-        finally {capturingCount=Mathf.Max(0,capturingCount-1);}
+        var ghost=new Effect {root=victim};captureGhosts.Add(ghost);
+        ghost.routine=StartCoroutine(CaptureToken(ghost,delay));
     }
-    IEnumerator AnimateCapture(GameObject victim,float delay)
+    // One coroutine with no nested stage: stopping it ends the wait, the
+    // sound and the flight together.
+    IEnumerator CaptureToken(Effect ghost,float delay)
     {
-        yield return WaitForPresentation(delay);
-        if(victim==null) yield break;
-        var origin=victim.transform.position;
-        Sound("capture");
-        StartCoroutine(ImpactRing(origin,.5f));
-        for(float t=0;t<1;t+=PresentationDelta/.5f) {
-            if(presentationPaused) {yield return null;continue;}
-            if(victim==null) yield break;if(current.reducedMotion) break;
-            victim.transform.position=origin+new Vector3(.11f*t,Mathf.Sin(t*Mathf.PI)*.42f-t*.12f,.1f*t);
-            victim.transform.localRotation=Quaternion.Euler(t*68,t*35,t*-24);
-            victim.transform.localScale=Vector3.one*(1-Mathf.SmoothStep(0,1,t));yield return null;
-        }
-        Destroy(victim);
+        var victim=ghost.root;
+        try {
+            for(float elapsed=0;presentationPaused || elapsed<delay;elapsed+=PresentationDelta) yield return null;
+            if(victim==null) yield break;
+            var origin=victim.transform.position;
+            Sound("capture");
+            // The taken piece leaves an ember ripple; landings ripple in gold.
+            BeginRipple(origin,.62f,MarkerEmber);
+            for(float t=0;t<1;t+=PresentationDelta/.5f) {
+                if(presentationPaused) {yield return null;continue;}
+                if(victim==null) yield break;if(current.reducedMotion) break;
+                victim.transform.position=origin+new Vector3(.11f*t,Mathf.Sin(t*Mathf.PI)*.42f-t*.12f,.1f*t);
+                victim.transform.localRotation=Quaternion.Euler(t*68,t*35,t*-24);
+                victim.transform.localScale=Vector3.one*(1-Mathf.SmoothStep(0,1,t));yield return null;
+            }
+            Destroy(victim);
+        } finally {captureGhosts.Remove(ghost);}
     }
     IEnumerator CrownReveal(Token token,Piece king)
     {
         if(presentationPaused) yield return WaitForPresentation();
         CinematicState(true,"kinging");
         var origin=token.root.transform.position;
-        StartCoroutine(ImpactRing(origin,1));
-        // A separate solid marble tier descends onto the original piece.
-        CreateTokenModel(token,king);
+        BeginRipple(origin,1,MarkerGold);
+        // A separate solid marble tier descends onto the original piece. Its
+        // pearls and carved crown ride down with it instead of waiting in the air.
+        CreateTokenModel(token,king);token.revealing=true;
         var tiers=new System.Collections.Generic.List<Transform>();
+        var rests=new System.Collections.Generic.List<Vector3>();
         bool landed=false;
-        foreach(Transform child in token.root.transform) if(child.name.StartsWith("Crown ")) tiers.Add(child);
+        foreach(Transform child in token.root.transform)
+            if(child.name.StartsWith("Crown ") || child.name=="Carved crown relief") {tiers.Add(child);rests.Add(child.localPosition);}
         for(float t=0;t<1;t+=PresentationDelta/1.05f) {
             if(presentationPaused) {yield return null;continue;}
             if(token.root==null) yield break;if(current.reducedMotion) break;
             float fall=Mathf.Clamp01(t/.72f);float height=(1-fall)*(1-fall)*1.25f;
             if(!landed && fall>=1) {Sound("crown");landed=true;}
-            foreach(var tier in tiers) {tier.localPosition=Vector3.up*height;tier.localRotation=Quaternion.Euler(0,Mathf.Lerp(55,0,fall),0);}
+            for(int i=0;i<tiers.Count;i++) {tiers[i].localPosition=rests[i]+Vector3.up*height;tiers[i].localRotation=Quaternion.Euler(0,Mathf.Lerp(55,0,fall),0);}
             yield return null;
         }
-        foreach(var tier in tiers) {tier.localPosition=Vector3.zero;tier.localRotation=Quaternion.identity;}
+        for(int i=0;i<tiers.Count;i++) {tiers[i].localPosition=rests[i];tiers[i].localRotation=Quaternion.identity;}
+        token.revealing=false;
         if(!landed) Sound("crown");
         token.root.transform.position=origin;token.root.transform.localRotation=Quaternion.identity;token.root.transform.localScale=Vector3.one;
-        StartCoroutine(ImpactRing(origin,.75f));
+        BeginRipple(origin,.75f,MarkerGold);
     }
-    IEnumerator ImpactRing(Vector3 origin,float size)
+    void BeginRipple(Vector3 origin,float size,Color color)
     {
-        rippleCount++;
-        try {yield return AnimateImpactRing(origin,size);}
-        finally {rippleCount=Mathf.Max(0,rippleCount-1);}
+        var ripple=new Effect();ripples.Add(ripple);
+        ripple.routine=StartCoroutine(ImpactRing(ripple,origin,size,color));
     }
-    IEnumerator AnimateImpactRing(Vector3 origin,float size)
+    IEnumerator ImpactRing(Effect ripple,Vector3 origin,float size,Color color)
     {
-        if(presentationPaused) yield return WaitForPresentation();
-        var obj=new GameObject("Cinematic silver ripple");obj.transform.SetParent(transform);
-        var line=obj.AddComponent<LineRenderer>();line.sharedMaterial=glow;line.positionCount=48;line.loop=true;
-        line.shadowCastingMode=ShadowCastingMode.Off;line.receiveShadows=false;
-        for(float t=0;t<1;t+=PresentationDelta/.55f) {
-            if(presentationPaused) {yield return null;continue;}
-            if(current.reducedMotion) break;
-            line.widthMultiplier=(1-t)*.026f;float radius=Mathf.Lerp(.32f,size,t);
-            for(int i=0;i<48;i++) {float a=i*Mathf.PI*2/48;line.SetPosition(i,new Vector3(origin.x+Mathf.Cos(a)*radius,.186f,origin.z+Mathf.Sin(a)*radius));}
-            yield return null;
-        }
-        Destroy(obj);
+        try {
+            while(presentationPaused) yield return null;
+            var obj=new GameObject("Cinematic silver ripple");obj.transform.SetParent(transform);ripple.root=obj;
+            // The shared self-lit marker material reads on dark stone; the previous
+            // lit stone ripple disappeared there. Line colours reach it as vertex colour.
+            var line=obj.AddComponent<LineRenderer>();line.sharedMaterial=markerMaterial;line.positionCount=48;line.loop=true;
+            line.startColor=color;line.endColor=color;
+            line.shadowCastingMode=ShadowCastingMode.Off;line.receiveShadows=false;
+            for(float t=0;t<1;t+=PresentationDelta/.55f) {
+                if(presentationPaused) {yield return null;continue;}
+                if(current.reducedMotion) break;
+                line.widthMultiplier=(1-t)*.05f;float radius=Mathf.Lerp(.32f,size,t);
+                for(int i=0;i<48;i++) {float a=i*Mathf.PI*2/48;line.SetPosition(i,new Vector3(origin.x+Mathf.Cos(a)*radius,.186f,origin.z+Mathf.Sin(a)*radius));}
+                yield return null;
+            }
+            Destroy(obj);
+        } finally {ripples.Remove(ripple);}
     }
 }

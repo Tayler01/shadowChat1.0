@@ -49,47 +49,119 @@ public sealed class StudyChair : MonoBehaviour
             }
         }
 
+        public void Reserve(int vertexCount,int indexCount)
+        {
+            vertices.Capacity=vertexCount;uv.Capacity=vertexCount;colors.Capacity=vertexCount;indices.Capacity=indexCount;
+        }
+
+        void Tri(int a,int b,int c) {indices.Add(a);indices.Add(b);indices.Add(c);}
+
+        void Put(Vector3 point,Vector2 map,Color tint) {vertices.Add(point);uv.Add(map);colors.Add(tint);}
+
+        // Seals two edge runs of different density with a single fan-marched
+        // strip, so a coarse hidden face can close against a detailed one.
+        void Bridge(int a,int aStep,int aCount,int b,int bStep,int bCount,bool flip)
+        {
+            int i=0,j=0;
+            while(i<aCount||j<bCount) {
+                int p=a+i*aStep,q=b+j*bStep;
+                if(j>=bCount||(i<aCount&&(i+1)*bCount<=(j+1)*aCount)) {
+                    if(flip)Tri(p,q,p+aStep);else Tri(p,p+aStep,q);
+                    i++;
+                } else {
+                    if(flip)Tri(p,q,q+bStep);else Tri(p,q+bStep,q);
+                    j++;
+                }
+            }
+        }
+
         public void Back(Color tint)
         {
-            const int columns=32,rows=40;
-            // Small depressions pull the leather towards four offset button rows.
-            // Broad padding between them remains curved, not a flat printed grid.
-            for(int side=0;side<2;side++) {
-                int first=vertices.Count;
-                for(int y=0;y<=rows;y++)for(int x=0;x<=columns;x++) {
-                    float u=x/(float)columns,v=y/(float)rows;
-                    float px=(u-.5f)*2.8f,py=2.5f+v*2.85f;
-                    float edge=Mathf.Sin(u*Mathf.PI)*Mathf.Sin(v*Mathf.PI);
-                    float dent=0;
-                    for(int row=0;row<4;row++)for(int column=0;column<3;column++) {
-                        float dx=px-ButtonX(row,column),dy=py-(2.92f+row*.64f);
-                        dent+=Mathf.Exp(-(dx*dx+dy*dy)/.038f)*.15f;
-                    }
-                    float fold=.018f*Mathf.Sin(py*13f+px*2.4f)*edge;
-                    float z=1.04f+(py-2.5f)*.085f+(side==0?-.10f-edge*.16f+dent+fold:.13f);
-                    vertices.Add(new Vector3(px,py+.20f*Mathf.Sin(u*Mathf.PI)*v*v,z));
-                    uv.Add(new Vector2(u,v));
-                    // Light catches cracked high spots and rubbed outer edges.
-                    float grain=.94f+.035f*Mathf.Sin(px*18.7f+py*11.3f)*Mathf.Sin(py*23.1f);
-                    float rubbed=1f+.18f*Mathf.Pow(1-edge,3);
-                    colors.Add(tint*grain*rubbed);
-                    if(x<columns&&y<rows) {
-                        int a=first+y*(columns+1)+x,b=a+1,c=a+columns+1,d=c+1;
-                        indices.AddRange(side==0?new[]{a,c,b,b,c,d}:new[]{a,b,c,b,d,c});
+            // Grid lines follow the button lattice: every button is a vertex,
+            // lines crowd towards each pocket and each quad is split along the
+            // pleat that would cross it, so creases are edges, not sampled noise.
+            const int left=-7,right=47,low=-5,high=30,stride=right-left+1,rows=high-low,columns=right-left;
+            int first=vertices.Count;
+            for(int ky=low;ky<=high;ky++) {
+                float y=ky==low?2.5f:ky==high?5.35f:FirstY+Rise*Station(ky);
+                for(int kx=left;kx<=right;kx++) {
+                    float x=kx==left?-1.4f:kx==right?1.4f:FirstX+Pitch*Station(kx);
+                    float tone;
+                    var point=Hide(x,y,out tone);
+                    Put(point,new Vector2((x+1.4f)/2.8f,(y-2.5f)/2.85f),tint*tone);
+                    if(kx<right&&ky<high) {
+                        int a=first+(ky-low)*stride+(kx-left),b=a+1,c=a+stride,d=c+1;
+                        if(((kx&7)<4)==((ky&7)<4)) {Tri(a,c,d);Tri(a,d,b);}
+                        else {Tri(a,c,b);Tri(b,c,d);}
                     }
                 }
             }
-            int stride=columns+1,back=stride*(rows+1);
-            // Stitch all four edges, keeping the chair opaque during the room sweep.
-            for(int edge=0;edge<4;edge++) {
-                int count=edge<2?columns:rows;
-                for(int i=0;i<count;i++) {
-                    int a=edge==0?i:edge==1?rows*stride+i:edge==2?i*stride:i*stride+columns;
-                    int b=a+(edge<2?1:stride);
-                    if(edge==1||edge==2)indices.AddRange(new[]{a,b,a+back,b,b+back,a+back});
-                    else indices.AddRange(new[]{a,a+back,b,b,a+back,b+back});
+            // The rear is a flat board against the wall side of the room: nine
+            // stations hold the arched top, nothing else needs tessellation.
+            int rear=vertices.Count;
+            for(int row=0;row<2;row++)for(int column=0;column<=8;column++) {
+                float u=column/8f,y=row==0?2.5f:5.35f;
+                Put(new Vector3(-1.4f+2.8f*u,y+(row==0?0:.20f*Mathf.Sin(u*Mathf.PI)),1.04f+(y-2.5f)*.085f+.13f),new Vector2(u,row),tint);
+                if(row==0&&column<8) {
+                    int a=rear+column,b=a+1,c=a+9,d=c+1;
+                    Tri(a,b,c);Tri(b,d,c);
                 }
             }
+            // Outward-facing edge bands share the border vertices, so the pad
+            // rolls over into its sides and the panel stays sealed.
+            Bridge(first,1,columns,rear,1,8,false);
+            Bridge(first+rows*stride,1,columns,rear+9,1,8,true);
+            Bridge(first,stride,rows,rear,9,1,true);
+            Bridge(first+columns,stride,rows,rear+8,9,1,false);
+        }
+
+        // A loose stuffed cushion over the rigid seat frame: rolled rim, low
+        // crown and a slight sat-in hollow, with no pleats scored into it.
+        public void Seat(Color tint)
+        {
+            const int stride=SeatAcross+1,around=2*(SeatAcross+SeatDeep);
+            int first=vertices.Count;
+            for(int k=0;k<=SeatDeep;k++)for(int i=0;i<=SeatAcross;i++) {
+                // Sine spacing gathers the rows where the rim turns over.
+                float sx=Mathf.Sin((i/(float)SeatAcross-.5f)*Mathf.PI),sz=Mathf.Sin((k/(float)SeatDeep-.5f)*Mathf.PI);
+                float x=1.425f*sx,z=SeatDepth(sx,sz),settled=z-.1f;
+                float rim=Roll((1-Mathf.Abs(sx))*3.17f)*Roll((1-Mathf.Abs(sz))*2.48f);
+                float y=2.27f+.14f*rim+.025f*(1-sx*sx)*(1-sz*sz)-.022f*Mathf.Exp(-(x*x*.9f+settled*settled*1.4f));
+                var point=new Vector3(x,y,z);
+                // The turned-over rim is where hands and sleeves rub the dye.
+                Put(point,SolidMap(point),tint*(1f+.10f*(1-rim)));
+                if(i<SeatAcross&&k<SeatDeep) {
+                    int a=first+k*stride+i,b=a+1,c=a+stride,d=c+1;
+                    Tri(a,c,b);Tri(b,c,d);
+                }
+            }
+            int ring=vertices.Count;
+            for(int r=0;r<around;r++) {
+                var top=vertices[first+SeatRim(r)];
+                var point=new Vector3(top.x,2f,top.z);
+                Put(point,SolidMap(point),tint*.9f);
+            }
+            int hub=vertices.Count;
+            var centre=new Vector3(0,2f,-.02f);
+            Put(centre,SolidMap(centre),tint*.9f);
+            for(int r=0;r<around;r++) {
+                int next=(r+1)%around,p=first+SeatRim(r),q=first+SeatRim(next);
+                Tri(p,q,ring+r);Tri(q,ring+next,ring+r);Tri(hub,ring+r,ring+next);
+            }
+        }
+
+        static Vector2 SolidMap(Vector3 p) {return new Vector2(p.x*.32f+p.z*.17f,p.y*.38f+p.z*.24f);}
+
+        // Walks the cushion's top border once: front, right, back, left.
+        static int SeatRim(int r)
+        {
+            const int stride=SeatAcross+1;
+            if(r<SeatAcross)return r;
+            r-=SeatAcross;
+            if(r<SeatDeep)return r*stride+SeatAcross;
+            r-=SeatDeep;
+            if(r<SeatAcross)return SeatDeep*stride+SeatAcross-r;
+            return (SeatDeep-(r-SeatAcross))*stride;
         }
 
         public void Crest(Color tint,float radiusY,float radiusZ,float depth)
@@ -121,7 +193,73 @@ public sealed class StudyChair : MonoBehaviour
         }
     }
 
-    static float ButtonX(int row,int column) {return (column-1)*.78f+(row%2==0?-.14f:.14f);}
+    // Twelve buttons on a diamond lattice: six half-columns, four rows, a
+    // button wherever column and row share parity.
+    const float FirstX=-.975f,Pitch=.39f,FirstY=2.92f,Rise=.64f;
+    const int SeatAcross=18,SeatDeep=12;
+    static readonly float[] Ease={0,.07f,.17f,.32f,.5f,.68f,.83f,.93f};
+
+    // Eight grid lines per lattice step, close together beside each button.
+    static float Station(int k) {return (k>>3)+Ease[k&7];}
+
+    static float Roll(float r) {return r>=1?1:r<=0?0:r*(2-r);}
+
+    // Integer hash: each button keeps the same hand-set character on every
+    // platform and every launch.
+    static float Vary(int i,int j,int salt)
+    {
+        unchecked {
+            uint h=(uint)(i*73856093)^(uint)(j*19349663)^(uint)(salt*83492791);
+            h^=h>>13;h*=0x5bd1e995u;h^=h>>15;
+            return (h&0xffffu)/65535f;
+        }
+    }
+
+    // One pleat running out of a button: deepest just clear of the shank,
+    // narrow there, widening and dying before it reaches the next button.
+    static float Fold(float along,float across,float length)
+    {
+        if(along<=0||along>=length)return 0;
+        float fade=1-along/length;
+        return Mathf.Min(1,along*14f)*fade*fade*Mathf.Exp(-Mathf.Abs(across)/(.03f+.16f*along));
+    }
+
+    // The upholstered face of the back. Stuffing stands in one broad pad that
+    // rolls over at the frame; each button draws a tight pocket, a wider
+    // settling of the pad around it and four tapered pleats towards its
+    // neighbours. Buttons were set by hand, so each sits a little off the
+    // lattice and pulls with its own tension. The tacks are seated with the
+    // same function, so brass and hide cannot drift apart.
+    static Vector3 Hide(float x,float y,out float tone)
+    {
+        float u=(x+1.4f)/2.8f,v=(y-2.5f)/2.85f;
+        float rim=Roll((1.4f-Mathf.Abs(x))/.30f)*Roll(Mathf.Min(y-2.5f,5.35f-y)/.26f);
+        float height=.07f+.145f*rim+.028f*Mathf.Sin(u*Mathf.PI)*Mathf.Sin(v*Mathf.PI)
+            +.012f*rim*Mathf.Sin(x*2.3f+.7f)*Mathf.Sin(y*1.9f+2.1f);
+        float crown=height,pocket=0,crease=0,shiftX=0,shiftY=0;
+        for(int j=0;j<4;j++)for(int i=j&1;i<6;i+=2) {
+            float dx=x-(FirstX+Pitch*i),dy=y-(FirstY+Rise*j),r2=dx*dx+dy*dy;
+            if(r2>.5f)continue;
+            float reach=.115f+.03f*Vary(i,j,1);
+            float pit=Mathf.Exp(-r2/(reach*reach)),settle=Mathf.Exp(-r2/.09f);
+            float p=(dx/Pitch+dy/Rise)*.5f,q=(dx/Pitch-dy/Rise)*.5f;
+            float folds=Fold(p,q,.6f+.3f*Vary(i,j,4))+Fold(-p,q,.6f+.3f*Vary(i,j,5))
+                +Fold(q,p,.6f+.3f*Vary(i,j,6))+Fold(-q,p,.6f+.3f*Vary(i,j,7));
+            height-=(.86f+.28f*Vary(i,j,0))*(.092f*pit+.034f*settle+.05f*folds);
+            pocket+=pit;crease+=folds;
+            shiftX+=settle*(Vary(i,j,2)-.5f)*.08f;shiftY+=settle*(Vary(i,j,3)-.5f)*.07f;
+        }
+        height=Mathf.Max(height,.03f);
+        // Sheltered pockets and pleats hold shade and old polish; the proud
+        // pads and the turned-over rim are rubbed a little lighter.
+        tone=.96f+.07f*Mathf.Clamp01((height-crown+.03f)*30f)+.10f*(1-rim)
+            -.24f*Mathf.Min(1,pocket)-.12f*Mathf.Min(1,crease);
+        return new Vector3(x+shiftX*rim,y+shiftY*rim+.20f*Mathf.Sin(u*Mathf.PI)*v*v,1.04f+(y-2.5f)*.085f-height);
+    }
+
+    // The cushion's plan: straight sides under the arms, front and back
+    // bowed so the corners sit a little behind the middle.
+    static float SeatDepth(float sx,float sz) {return -.02f+1.115f*sz*(1-.05f*sx*sx*sz*sz);}
 
     public void Build(Material walnut,Material leather,Material brass)
     {
@@ -150,19 +288,26 @@ public sealed class StudyChair : MonoBehaviour
         frame.Box(new Vector3(0,2.51f,.99f),new Vector3(2.68f,.09f,.10f),.025f,oak*.86f,identity);
         // Continuous curved molding, with a fine bead carved along its front.
         frame.Crest(oak,.14f,.18f,1.33f);frame.Crest(oak,.028f,.035f,1.155f);
+        // 2498 vertices, 4820 triangles: tufted face, flat rear, cushion, welts.
+        upholstery.Reserve(2498,14460);
         upholstery.Back(hide);
-        upholstery.Box(new Vector3(0,2.19f,-.02f),new Vector3(2.85f,.38f,2.23f),.16f,hide,identity);
-        // Discrete welt seams follow the padded panel rather than printing a
-        // fabric grid over its surface.
-        foreach(float x in new[]{-1.32f,1.32f})
-            upholstery.Box(new Vector3(x,3.92f,.90f),new Vector3(.025f,2.55f,.025f),.008f,hide*1.28f,Quaternion.Euler(5,0,0));
+        upholstery.Seat(hide);
+        // Welt seams lie in the junction where the pad turns into the stiles.
+        foreach(float x in new[]{-1.30f,1.30f})
+            upholstery.Box(new Vector3(x,3.92f,1.005f),new Vector3(.03f,2.55f,.03f),.008f,hide*1.12f,Quaternion.Euler(5,0,0));
         var button=new[]{new Vector2(.053f,0),new Vector2(.061f,.02f),new Vector2(.038f,.043f)};
-        for(int row=0;row<4;row++)for(int column=0;column<3;column++) {
-            float x=ButtonX(row,column),y=2.92f+row*.64f,u=(x+1.4f)/2.8f,v=(y-2.5f)/2.85f;
-            float z=1.04f+(y-2.5f)*.085f-.10f-Mathf.Sin(u*Mathf.PI)*Mathf.Sin(v*Mathf.PI)*.16f+.15f;
-            nails.Turn(new Vector3(x,y+.20f*Mathf.Sin(u*Mathf.PI)*v*v,z),button,Color.white,Quaternion.Euler(-90,0,0),8);
+        // Each button stands on the panel's own slope at the floor of its
+        // pocket, its foot pressed just into the hide that rises around it.
+        var bedded=new Vector3(0,0,.005f);var leaning=Quaternion.Euler(-85.1f,0,0);
+        for(int j=0;j<4;j++)for(int i=j&1;i<6;i+=2) {
+            float tone;
+            nails.Turn(Hide(FirstX+Pitch*i,FirstY+Rise*j,out tone)+bedded,button,Color.white,leaning,8);
         }
-        for(int i=0;i<19;i++)nails.Turn(new Vector3(-1.3f+i*2.6f/18,2.18f,-1.145f),button,Color.white,Quaternion.Euler(-90,0,0),8);
+        // The tack line follows the bowed front of the cushion.
+        for(int i=0;i<19;i++) {
+            float x=-1.3f+i*2.6f/18;
+            nails.Turn(new Vector3(x,2.18f,SeatDepth(x/1.425f,-1)+.004f),button,Color.white,Quaternion.Euler(-90,0,0),8);
+        }
         Add("Turned walnut chair frame",frame,walnut,true);Add("Worn oxblood upholstery",upholstery,leather,true);Add("Antique upholstery tacks",nails,brass,false);
     }
 

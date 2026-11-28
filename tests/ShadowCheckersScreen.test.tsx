@@ -1,5 +1,6 @@
 import { act, fireEvent, render as renderBase, screen, waitFor, within } from '@testing-library/react'
 import type { ReactElement } from 'react'
+import * as landscape from '../src/features/games/shared/useLandscapeGate'
 import { ComfortProvider } from '../src/hooks/useComfortPreferences'
 import { ShadowCheckersScreen } from '../src/features/games/shadow-checkers/ShadowCheckersScreen'
 import { applyMove, createInitialBoard, serializeBoard } from '../src/features/games/shadow-checkers/engine/checkers'
@@ -250,6 +251,55 @@ test('rejected move restores the authoritative pieces and reports the failure', 
   board.post.mockRestore()
 })
 
+test('a refused move restores one enabled snapshot that already carries the mandatory helpers and takes the first tap', async () => {
+  const fixture = mockUseShadowCheckers()
+  const state = {
+    ...createInitialBoard(),
+    pieces: [
+      { id: 'jump', owner: 'player_one' as const, row: 5, col: 0, king: false },
+      { id: 'other-jump', owner: 'player_one' as const, row: 5, col: 4, king: false },
+      { id: 'victim', owner: 'player_two' as const, row: 4, col: 1, king: false },
+      { id: 'other-victim', owner: 'player_two' as const, row: 4, col: 5, king: false },
+    ],
+  }
+  mockUseShadowCheckers.mockReturnValue({ ...fixture, activeMatch: { ...activeMatch, board_state: serializeBoard(state) } })
+  let rejectMove!: (error: Error) => void
+  fixture.actions.submitMove.mockImplementation(() => new Promise((_, reject) => { rejectMove = reject }))
+  const board = openMoveFrame()
+  const mandatoryHelpers = [
+    { row: 5, col: 0 }, { row: 4, col: 1 }, { row: 3, col: 2 },
+    { row: 5, col: 4 }, { row: 4, col: 5 }, { row: 3, col: 6 },
+  ]
+  const initial = board.latest()
+  expect(initial.helpers).toHaveLength(mandatoryHelpers.length)
+  expect(initial.helpers).toEqual(expect.arrayContaining(mandatoryHelpers))
+
+  board.move({ row: 5, col: 4 }, { row: 3, col: 6 })
+  expect(fixture.actions.submitMove).toHaveBeenCalledTimes(1)
+  expect(board.latest().disabled).toBe(true)
+  expect(board.latest().helpers).toEqual([])
+  const sentBeforeRefusal = board.snapshots().length
+
+  await act(async () => rejectMove(new Error('Capture required')))
+  const restored = board.snapshots().slice(sentBeforeRefusal)
+  // The host must not follow the restored board with a helper-only revision a frame later.
+  expect([...new Set(restored.map(snapshot => snapshot.revision))]).toHaveLength(1)
+  const firstEnabled = restored.find(snapshot => !snapshot.disabled)
+  expect(firstEnabled).toBeDefined()
+  expect(firstEnabled.pieces).toEqual(initial.pieces)
+  expect(firstEnabled.selectedPieceId).toBe('')
+  expect(firstEnabled.helpers).toEqual(initial.helpers)
+  expect(board.latest().revision).toBe(firstEnabled.revision)
+
+  // A native tap answered against that first restored revision is still current.
+  board.emit({ type: 'square', revision: firstEnabled.revision, row: 5, col: 4 })
+  expect(board.latest().selectedPieceId).toBe('other-jump')
+  expect(board.latest().destinations).toEqual([{ row: 3, col: 6 }])
+  expect(board.latest().helpers).toEqual(initial.helpers)
+  expect(fixture.actions.submitMove).toHaveBeenCalledTimes(1)
+  board.post.mockRestore()
+})
+
 test('a confirmed RPC keeps the preview until the authoritative board revision arrives', async () => {
   const fixture = mockUseShadowCheckers()
   fixture.actions.submitMove.mockResolvedValue({ matchId: 'match-1', completed: false })
@@ -379,6 +429,92 @@ test('shows a compact feed and toggles the composer without a room header', () =
   expect(screen.queryByRole('region', { name: 'Match chat composer' })).not.toBeInTheDocument()
   expect(screen.getByRole('region', { name: 'Recent match chat' })).toBeInTheDocument()
 })
+
+test('the feed previews the newest four messages and the composer keeps the whole history', () => {
+  const fixture = mockUseShadowCheckers()
+  const chat = Array.from({ length: 6 }, (_, index) => ({ ...fixture.chat[0], id: `chat-${index + 1}`, body: `Message ${index + 1}` }))
+  mockUseShadowCheckers.mockReturnValue({ ...fixture, chat })
+  render(<ShadowCheckersScreen />)
+  const feed = screen.getByRole('region', { name: 'Recent match chat' })
+  expect(feed).not.toHaveAttribute('data-empty')
+  expect(Array.from(feed.children).map(row => row.textContent)).toEqual([3, 4, 5, 6].map(n => expect.stringMatching(new RegExp(`: Message ${n}$`))))
+  fireEvent.click(screen.getByRole('button', { name: 'Open match chat' }))
+  const history = screen.getByRole('log', { name: 'Match chat history' })
+  expect(history.querySelectorAll('p')).toHaveLength(6)
+  expect(history).toHaveTextContent('Message 1')
+  expect(history).toHaveTextContent('Message 6')
+})
+
+test('an empty feed is marked so phones can drop the placeholder, and the composer has no history', () => {
+  const fixture = mockUseShadowCheckers()
+  mockUseShadowCheckers.mockReturnValue({ ...fixture, chat: [] })
+  render(<ShadowCheckersScreen />)
+  const feed = screen.getByRole('region', { name: 'Recent match chat' })
+  expect(feed).toHaveAttribute('data-empty', 'true')
+  expect(feed).toHaveTextContent('Match chat will appear here.')
+  fireEvent.click(screen.getByRole('button', { name: 'Open match chat' }))
+  expect(screen.queryByRole('log', { name: 'Match chat history' })).not.toBeInTheDocument()
+  expect(screen.getByRole('textbox', { name: 'Match message' })).toBeInTheDocument()
+})
+
+test('rotating a live match keeps the chat draft and moves keyboard focus through the rotate dialog', () => {
+  const orientation = jest.spyOn(landscape, 'useLandscapeGate').mockReturnValue(false)
+  const game = () => <ComfortProvider><ShadowCheckersScreen /></ComfortProvider>
+  const view = renderBase(game())
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Open match chat' }))
+    const input = screen.getByRole('textbox', { name: 'Match message' })
+    fireEvent.change(input, { target: { value: 'Your turn' } })
+    input.focus()
+    orientation.mockReturnValue(true)
+    view.rerender(game())
+
+    const gate = screen.getByRole('dialog', { name: 'Rotate phone to play' })
+    const buttons = within(gate).getAllByRole('button')
+    expect(gate).toHaveTextContent(/opponent may move/i)
+    expect(buttons[0]).toHaveFocus()
+    fireEvent.keyDown(buttons[0], { key: 'Tab', shiftKey: true })
+    expect(buttons[buttons.length - 1]).toHaveFocus()
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab' })
+    expect(buttons[0]).toHaveFocus()
+    expect(input.closest('[inert]')).toBeTruthy()
+
+    orientation.mockReturnValue(false)
+    view.rerender(game())
+    expect(screen.queryByRole('dialog', { name: 'Rotate phone to play' })).toBeNull()
+    expect(input).toHaveValue('Your turn')
+    expect(screen.getByRole('region', { name: 'Match chat composer' })).toHaveFocus()
+  } finally {
+    view.unmount()
+    orientation.mockRestore()
+  }
+})
+
+test('rotation returns to the safe action in an open resignation dialog when focus was still behind it', async () => {
+  const orientation = jest.spyOn(landscape, 'useLandscapeGate').mockReturnValue(false)
+  const game = () => <ComfortProvider><ShadowCheckersScreen /></ComfortProvider>
+  const view = renderBase(game())
+  try {
+    const menu = screen.getByRole('button', { name: 'Open Shadow Checkers menu' })
+    fireEvent.click(menu)
+    fireEvent.click(screen.getByRole('button', { name: 'Resign' }))
+    const keepPlaying = within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Keep playing' })
+    await waitFor(() => expect(keepPlaying).toHaveFocus())
+    menu.focus()
+    orientation.mockReturnValue(true)
+    view.rerender(game())
+    const gate = screen.getByRole('dialog', { name: 'Rotate phone to play' })
+    fireEvent.keyDown(within(gate).getAllByRole('button')[0], { key: 'Escape' })
+    orientation.mockReturnValue(false)
+    view.rerender(game())
+    expect(keepPlaying).toHaveFocus()
+    expect(screen.getByRole('alertdialog')).toContainElement(keepPlaying)
+  } finally {
+    view.unmount()
+    orientation.mockRestore()
+  }
+})
+
 
 test('chat send closes the composer only on success and preserves a failed draft', async () => {
   const fixture = mockUseShadowCheckers()

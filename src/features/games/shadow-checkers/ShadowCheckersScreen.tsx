@@ -140,6 +140,10 @@ export function ShadowCheckersScreen({
   unreadMatchCounts = {},
 }: ShadowCheckersScreenProps) {
   const rotateGate = useLandscapeGate()
+  // The rotate screen is opaque, so the room behind it is not fetched until
+  // this screen is first seen sideways; after that it stays mounted.
+  const [backdropShown, setBackdropShown] = React.useState(!rotateGate)
+  if (!rotateGate && !backdropShown) setBackdropShown(true)
   const [notice, setNotice] = React.useState<CheckersNoticeMessage | null>(null)
   const noticeSequence = React.useRef(0)
   const dismissNotice = React.useCallback(() => setNotice(null), [])
@@ -186,7 +190,6 @@ export function ShadowCheckersScreen({
   const [selectedPieceId, setSelectedPieceId] = React.useState<string | null>(null)
   const [showHints, setShowHints] = React.useState(true)
   const [showLastMove, setShowLastMove] = React.useState(true)
-  const [helperMoves, setHelperMoves] = React.useState<CheckersMove[]>([])
   const [rulesOpen, setRulesOpen] = React.useState(false)
   const [menuOpen, setMenuOpen] = React.useState(false)
   const [chatDraft, setChatDraft] = React.useState('')
@@ -206,6 +209,95 @@ export function ShadowCheckersScreen({
   const [confirmError, setConfirmError] = React.useState<string | null>(null)
   const confirmInFlight = React.useRef(false)
   const confirmationId = React.useId()
+  const gateId = React.useId()
+  const gateRef = React.useRef<HTMLDivElement>(null)
+  const gatedContentRef = React.useRef<HTMLDivElement>(null)
+  const gateReturnFocus = React.useRef<HTMLElement | null>(null)
+  const gateWasUp = React.useRef(false)
+  const chatComposerRef = React.useRef<HTMLElement>(null)
+
+  // While the phone is upright the room behind the rotate screen takes no
+  // focus, pointer or assistive input, and nothing in it is closed or reset:
+  // open menus, dialogs, the chat draft and the board all wait as they were.
+  // This runs after the commit so the room is visible again before focus
+  // returns to it.
+  React.useLayoutEffect(() => {
+    const content = gatedContentRef.current
+    if (!content) return
+    if (rotateGate) {
+      gateWasUp.current = true
+      const active = document.activeElement
+      gateReturnFocus.current = active instanceof HTMLElement && content.contains(active) ? active : null
+      content.setAttribute('inert', '')
+      // WebKit keeps focus on a control that has just been hidden.
+      gateReturnFocus.current?.blur()
+      gateRef.current?.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus({ preventScroll: true })
+      return
+    }
+    if (!gateWasUp.current) return
+    gateWasUp.current = false
+    content.removeAttribute('inert')
+    const remembered = gateReturnFocus.current
+    gateReturnFocus.current = null
+    const current = document.activeElement
+    // Focus that has moved somewhere else entirely is left alone.
+    if (current instanceof HTMLElement && current !== document.body && !content.contains(current)) return
+    const menuTrigger = menuRef.current?.querySelector<HTMLButtonElement>('button')
+    let target: HTMLElement | null | undefined
+    const rememberedUsable = Boolean(remembered?.isConnected && !remembered.matches(':disabled'))
+    // An open dialog outranks whatever was focused when the phone turned: its
+    // own focus transfer may not have run yet, leaving a control behind it
+    // remembered. The confirmation sits above every other dialog here.
+    const modals = Array.from(content.querySelectorAll<HTMLElement>('[aria-modal="true"]'))
+    const modal = modals.filter(element => element.getAttribute('role') === 'alertdialog').pop() ?? modals.pop()
+    if (modal) {
+      if (current instanceof HTMLElement && modal.contains(current)) return
+      if (remembered && rememberedUsable && modal.contains(remembered) && !remembered.matches('input, textarea, select, [contenteditable="true"]')) {
+        target = remembered
+      } else {
+        // Never the destructive choice: the marked safe action, else the
+        // dialog's first control, else the dialog itself.
+        target = modal.querySelector<HTMLElement>('[data-safe-action]:not([disabled])')
+          ?? (modal.getAttribute('role') === 'alertdialog' ? null : modal.querySelector<HTMLElement>('button:not([disabled])'))
+        if (!target) {
+          if (!modal.hasAttribute('tabindex')) modal.tabIndex = -1
+          target = modal
+        }
+      }
+    } else if (remembered && rememberedUsable) {
+      // Refocusing a text field would raise the soft keyboard unasked, so the
+      // composer itself takes focus and the field is the next Tab stop.
+      target = remembered.matches('input, textarea, select, [contenteditable="true"]')
+        ? (chatComposerRef.current?.contains(remembered) ? chatComposerRef.current : menuTrigger)
+        : remembered
+    } else {
+      target = menuTrigger
+    }
+    target?.focus({ preventScroll: true })
+  }, [rotateGate])
+
+  // Tab and Shift+Tab stay on the rotate screen. Listening on the window's
+  // capture phase runs ahead of any dialog trap still mounted underneath, so
+  // a covered dialog can neither pull focus back nor be dismissed by Escape.
+  React.useEffect(() => {
+    if (!rotateGate) return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab' && event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      if (event.key === 'Escape') return
+      const stops = Array.from(gateRef.current?.querySelectorAll<HTMLButtonElement>('button:not([disabled])') ?? [])
+      if (stops.length === 0) return
+      const index = stops.indexOf(document.activeElement as HTMLButtonElement)
+      const next = index < 0
+        ? (event.shiftKey ? stops.length - 1 : 0)
+        : (index + (event.shiftKey ? -1 : 1) + stops.length) % stops.length
+      stops[next].focus({ preventScroll: true })
+    }
+    window.addEventListener('keydown', handleKeyDown, true)
+    return () => window.removeEventListener('keydown', handleKeyDown, true)
+  }, [rotateGate])
+
   const confirmationRef = useDialogAccessibility<HTMLDivElement>({
     open: Boolean(confirmation),
     dismissible: !confirmPending,
@@ -256,6 +348,9 @@ export function ShadowCheckersScreen({
     if (!state || !myTurn || viewerSlot === 'spectator' || !hasMandatoryCapture(state, viewerSlot)) return []
     return getLegalMoves(state, viewerSlot).filter(move => move.captures.length > 0)
   }, [myTurn, state, viewerSlot])
+  // Helper cues are exactly the current mandatory jumps. They are derived in the same render
+  // that re-enables the board, so a restored snapshot never needs a follow-up helper revision.
+  const helperMoves = mandatoryMoves
   const highlightedLastMove = React.useMemo(() => {
     if (!showLastMove) return null
     const visibleMoves = viewerSlot === 'spectator'
@@ -304,16 +399,11 @@ export function ShadowCheckersScreen({
 
   React.useEffect(() => {
     setSelectedPieceId(null)
-    setHelperMoves([])
   }, [activeMatch?.id, activeMatch?.move_count])
 
   React.useEffect(() => {
     setDismissedResultMatchId(null)
   }, [activeMatch?.id])
-
-  React.useEffect(() => {
-    setHelperMoves(mandatoryMoves)
-  }, [mandatoryMoves])
 
   React.useEffect(() => {
     if (!myTurn || state?.winner) {
@@ -328,6 +418,9 @@ export function ShadowCheckersScreen({
   }, [activeMatch?.id, activeMatch?.current_turn_user_id, myTurn, state?.winner])
 
   React.useEffect(() => {
+    // A tap on the rotate screen is not a tap outside the menu: the menu the
+    // player left open is still there when the phone turns back.
+    if (rotateGate) return
     const handlePointerDown = (event: PointerEvent) => {
       if (!menuRef.current?.contains(event.target as Node)) {
         setMenuOpen(false)
@@ -335,7 +428,7 @@ export function ShadowCheckersScreen({
     }
     window.addEventListener('pointerdown', handlePointerDown)
     return () => window.removeEventListener('pointerdown', handlePointerDown)
-  }, [])
+  }, [rotateGate])
 
   React.useEffect(() => {
     setMenuOpen(false)
@@ -393,8 +486,6 @@ export function ShadowCheckersScreen({
     if (pieceMoves.length === 0) {
       setSelectedPieceId(null)
       if (hasMandatoryCapture(state, viewerSlot)) {
-        const captureMoves = getLegalMoves(state, viewerSlot).filter(move => move.captures.length > 0)
-        setHelperMoves(captureMoves)
         notify('error', 'Mandatory jump available')
       } else {
         notify('error', 'That piece has no legal moves')
@@ -403,14 +494,11 @@ export function ShadowCheckersScreen({
     }
 
     setSelectedPieceId(current => current === piece.id ? null : piece.id)
-    setHelperMoves(mandatoryMoves)
   }
 
   const handleInvalidDestination = () => {
     if (!state || !myTurn || viewerSlot === 'spectator') return
-    const captureMoves = getLegalMoves(state, viewerSlot).filter(move => move.captures.length > 0)
-    if (captureMoves.length > 0) {
-      setHelperMoves(captureMoves)
+    if (mandatoryMoves.length > 0) {
       notify('error', 'Mandatory jump available. You have to take the jump.')
       return
     }
@@ -435,7 +523,6 @@ export function ShadowCheckersScreen({
     setPendingMovePreview(preview)
     setMoveLocked(true)
     setSelectedPieceId(null)
-    setHelperMoves([])
     moveTimeout.current = window.setTimeout(() => {
       if (pendingMoveRef.current?.id !== id || currentIdentity.current.matchId !== matchId || currentIdentity.current.userId !== userId) return
       pendingMoveRef.current = null
@@ -454,10 +541,6 @@ export function ShadowCheckersScreen({
         setMoveLocked(false)
         if (moveTimeout.current !== null) window.clearTimeout(moveTimeout.current)
         moveTimeout.current = null
-        if (isMandatoryJumpError(err)) {
-          const captureMoves = getLegalMoves(state, viewerSlot).filter(candidate => candidate.captures.length > 0)
-          setHelperMoves(captureMoves)
-        }
         notify('error', formatCheckersActionError(err, 'That move is not legal.'))
       } finally {
         if (moveInFlight.current?.id === id) moveInFlight.current = null
@@ -868,7 +951,7 @@ export function ShadowCheckersScreen({
   const renderLobby = () => (
     <main className="shadow-checkers-lobby relative z-10 flex min-h-0 flex-1 flex-col gap-2 overflow-hidden px-3 pb-[max(.4rem,env(safe-area-inset-bottom))] pt-2">
       <div className="flex min-h-0 items-center gap-2 pr-[3rem]">
-        <img src={SHADOW_CHECKERS_ASSETS.logo} alt="Shadow Checkers" className="h-[clamp(2.4rem,14vh,5.5rem)] w-[min(20vw,9rem)] shrink-0 object-contain" />
+        <img src={SHADOW_CHECKERS_ASSETS.pickerLogo} alt="Shadow Checkers" className="h-[clamp(2.4rem,14vh,5.5rem)] w-[min(20vw,9rem)] shrink-0 object-contain" />
         <div className="flex min-w-0 flex-wrap gap-2">
           <CheckersButton aria-label="Create Public Match" loading={busy === 'create'} onClick={() => setBoardModalOpen(true)}><Plus className="mr-1 h-4 w-4" />Create Match</CheckersButton>
           {myMatch && <CheckersButton aria-label="Continue Current Match" variant="secondary" onClick={() => handleSelectMatch(myMatch.id)}><Swords className="mr-1 h-4 w-4" />Continue Match</CheckersButton>}
@@ -967,10 +1050,17 @@ export function ShadowCheckersScreen({
             </div>
           </section>
 
-          {chatFeedVisible && !matchChatOpen && <section aria-label="Recent match chat" className="shadow-checkers-chat-feed pointer-events-none absolute bottom-[max(0.6rem,env(safe-area-inset-bottom))] right-2 z-20 w-[min(18rem,38vw)] space-y-1 text-xs text-[#f6e0a2]">
+          {/* Up to four rows are rendered; on a phone held sideways the stylesheet
+              moves the feed into the right gutter and shows only the newest two. */}
+          {chatFeedVisible && !matchChatOpen && <section aria-label="Recent match chat" data-empty={chat.length === 0 || undefined} className="shadow-checkers-chat-feed pointer-events-none absolute bottom-[max(0.6rem,env(safe-area-inset-bottom))] right-2 z-20 w-[min(18rem,38vw)] text-xs text-[#f6e0a2]">
             {chat.length === 0 ? <p className="text-[#d9c79f]">Match chat will appear here.</p> : chat.slice(-4).map(message => <p key={message.id} className="line-clamp-2 break-words"><strong className="text-[#f0d381]">{displayName(message.user)}:</strong> {message.body}</p>)}
           </section>}
-          {matchChatOpen && activeMatch.status === 'active' && <section aria-label="Match chat composer" className="shadow-checkers-chat-composer absolute bottom-[max(0.6rem,env(safe-area-inset-bottom))] right-2 z-40 w-[min(22rem,48vw)] rounded-xl border border-[#b9934c]/45 bg-black/90 p-2 shadow-xl backdrop-blur-sm" onKeyDown={event => { if (event.key === 'Escape') { setMatchChatOpen(false); chatInputRef.current?.blur() } }}>
+          {matchChatOpen && activeMatch.status === 'active' && <section ref={chatComposerRef} tabIndex={-1} aria-label="Match chat composer" className="shadow-checkers-chat-composer focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#f0d381] absolute bottom-[max(0.6rem,env(safe-area-inset-bottom))] right-2 z-40 w-[min(22rem,48vw)] rounded-xl border border-[#b9934c]/45 bg-black/90 p-2 shadow-xl backdrop-blur-sm" onKeyDown={event => { if (event.key === 'Escape') { setMatchChatOpen(false); chatInputRef.current?.blur() } }}>
+            {chat.length > 0 && <div role="log" aria-label="Match chat history" tabIndex={0} className="shadow-checkers-chat-history mb-1.5 px-1 text-xs text-[#f6e0a2] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#f0d381]">
+              <div className="space-y-1">
+                {chat.map(message => <p key={message.id} className="break-words"><strong className="text-[#f0d381]">{displayName(message.user)}:</strong> {message.body}</p>)}
+              </div>
+            </div>}
             <form onSubmit={handlePostChat} className="flex items-center gap-1">
               <input ref={chatInputRef} autoFocus aria-label="Match message" enterKeyHint="send" value={chatDraft} onChange={event => setChatDraft(event.target.value.slice(0, 120))} placeholder="Say something" className="min-h-11 min-w-0 flex-1 rounded-lg border border-[#b9934c]/35 bg-black/55 px-2 text-base text-[#f6e0a2] focus:outline-none focus:ring-2 focus:ring-[#f0d381]" />
               <button type="submit" disabled={chatSending || !chatDraft.trim()} aria-label="Send match message" className="flex min-h-11 items-center justify-center rounded-lg border border-[#f0d381]/60 bg-[#d7aa46] px-3 text-sm font-bold text-[#120d08] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#f0d381] disabled:opacity-50">Send</button>
@@ -983,18 +1073,36 @@ export function ShadowCheckersScreen({
     )
   }
 
+  // The rotate screen says where the player actually is. A remote opponent
+  // keeps their own clock, so a live match is never described as paused.
+  const gateContext = !selectedMatchId ? 'lobby'
+    : !activeMatch || !state ? 'opening'
+    : state.winner || (activeMatch.status !== 'active' && activeMatch.status !== 'waiting') ? 'finished'
+    : activeMatch.status === 'waiting' ? 'waiting'
+    : activePlayer ? 'playing' : 'watching'
+  const gateDetail = {
+    lobby: 'Shadow Checkers plays sideways. Turn your phone to open the lobby.',
+    opening: 'Shadow Checkers plays sideways. Turn your phone to open the table.',
+    finished: 'This match has finished. Turn your phone sideways to see the table.',
+    waiting: 'This table is still open and waiting for a challenger. Turn your phone sideways to return to it.',
+    playing: 'Your match is still live and your place at the table is kept. Your opponent may move while you turn your phone sideways.',
+    watching: 'This match is still live. Turn your phone sideways to keep watching.',
+  }[gateContext] + (gateContext !== 'lobby' && gateContext !== 'opening' && chatDraft.trim() ? ' Your unsent message is kept.' : '')
+
   return (
     <div ref={gameRoot} className="relative flex h-full min-h-0 flex-col overflow-hidden bg-black pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-[#f6e0a2]">
       {!rotateGate && <CheckersNotice notice={notice} onDismiss={dismissNotice} />}
-      {rotateGate && <div className="absolute inset-0 z-[150] flex flex-col items-center justify-center gap-3 bg-black px-8 text-center" role="dialog" aria-modal="true" aria-label="Rotate phone to play">
-        <img src={SHADOW_CHECKERS_ASSETS.logo} alt="Shadow Checkers" className="h-16 max-w-[min(60vw,22rem)] object-contain" />
-        <p className="text-2xl font-semibold text-[#f0d381]">Rotate your phone</p>
-        <p className="max-w-xs text-sm text-[#d9c79f]">Shadow Checkers plays sideways. Turn your phone to enter the study.</p>
-        <CheckersButton onClick={() => void requestLandscape(true)}>Enter landscape</CheckersButton>
-        <CheckersButton variant="ghost" onClick={onExit}>Back to entertainment</CheckersButton>
+      {rotateGate && <div ref={gateRef} data-gate-context={gateContext} className="absolute inset-0 z-[150] flex flex-col overflow-y-auto bg-black pb-[max(1.5rem,env(safe-area-inset-bottom))] pl-[max(2rem,env(safe-area-inset-left))] pr-[max(2rem,env(safe-area-inset-right))] pt-[max(1.5rem,env(safe-area-inset-top))] text-center" role="dialog" aria-modal="true" aria-label="Rotate phone to play" aria-describedby={`${gateId}-title ${gateId}-detail`}>
+        <div className="m-auto flex w-full max-w-xs flex-col items-center gap-3">
+          <img src={SHADOW_CHECKERS_ASSETS.pickerLogo} alt="Shadow Checkers" className="h-16 max-w-[min(60vw,22rem)] object-contain" />
+          <h2 id={`${gateId}-title`} className="text-2xl font-semibold text-[#f0d381]">Rotate your phone</h2>
+          <p id={`${gateId}-detail`} className="text-sm text-[#d9c79f]">{gateDetail}</p>
+          <CheckersButton onClick={() => void requestLandscape(true)}>Enter landscape</CheckersButton>
+          <CheckersButton variant="ghost" onClick={onExit}>Back to entertainment</CheckersButton>
+        </div>
       </div>}
-      <div className={cn('relative flex min-h-0 flex-1 flex-col', rotateGate && 'invisible')} aria-hidden={rotateGate || undefined}>
-      <img src={SHADOW_CHECKERS_ASSETS.background} alt="" className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-[0.56]" />
+      <div ref={gatedContentRef} className={cn('relative flex min-h-0 flex-1 flex-col', rotateGate && 'invisible')} aria-hidden={rotateGate || undefined}>
+      {(backdropShown || !rotateGate) && <img src={SHADOW_CHECKERS_ASSETS.background} alt="" className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-[0.56]" />}
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_0%,rgba(215,170,70,0.18),transparent_30%),linear-gradient(180deg,rgba(0,0,0,0.58),rgba(0,0,0,0.20)_42%,rgba(0,0,0,0.84))]" />
       <div className="pointer-events-none absolute right-[max(.4rem,env(safe-area-inset-right))] top-[max(.3rem,env(safe-area-inset-top))] z-[60] flex items-center gap-1">
         {activeMatch && <button type="button" aria-label={matchChatOpen ? 'Close match chat' : 'Open match chat'} aria-expanded={matchChatOpen} onClick={() => { setMatchChatOpen(open => !open); setChatError(null); if (matchChatOpen) chatInputRef.current?.blur() }} className="pointer-events-auto flex h-11 min-w-11 items-center justify-center border-0 bg-transparent text-[#f0d381] drop-shadow-[0_2px_3px_#000] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#f0d381]"><MessageSquare className="h-5 w-5" /></button>}
@@ -1027,7 +1135,7 @@ export function ShadowCheckersScreen({
           <p id={`${confirmationId}-description`} className="mt-3 text-sm leading-6 text-[#d9c79f]">{confirmation.kind === 'resign' ? 'Resigning awards the win to your opponent.' : confirmation.adminRemoval ? 'This match will be removed from the lobby.' : 'This unfinished match will be removed from the lobby.'}</p>
           {confirmError && <p role="alert" className="mt-3 text-sm text-red-100">{confirmError}</p>}
           <div className="mt-4 grid grid-cols-2 gap-2">
-            <CheckersButton variant="secondary" disabled={confirmPending} onClick={() => setConfirmation(null)}>{confirmation.kind === 'resign' ? 'Keep playing' : 'Keep table'}</CheckersButton>
+            <CheckersButton variant="secondary" data-safe-action="" disabled={confirmPending} onClick={() => setConfirmation(null)}>{confirmation.kind === 'resign' ? 'Keep playing' : 'Keep table'}</CheckersButton>
             <CheckersButton variant="danger" loading={confirmPending} onClick={() => void confirmMatchAction()}>{confirmation.kind === 'resign' ? 'Resign match' : confirmation.adminRemoval ? 'Remove table' : 'Cancel table'}</CheckersButton>
           </div>
         </div>

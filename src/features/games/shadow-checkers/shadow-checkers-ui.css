@@ -18,13 +18,191 @@ html[data-comfort-contrast='high'] .shadow-checkers-chat-composer {
   background: #000;
 }
 
+/* Solo turn and move-feedback pill. It never takes pointer events (its wrapper
+   is pointer-events-none), so the far ranks beneath it stay tappable. */
+.shadow-checkers-status-pill {
+  text-wrap: balance;
+}
+
+.shadow-checkers-status-pill[data-table-hint='true'] {
+  border-color: rgba(240, 211, 129, 0.7);
+  color: #f6e0a2;
+}
+
+html[data-comfort-transparency='solid'] .shadow-checkers-status-pill {
+  background: #000;
+  backdrop-filter: none;
+}
+
+html[data-comfort-contrast='high'] .shadow-checkers-status-pill {
+  border-color: #f0d381;
+  background: #000;
+  color: #fff5d6;
+}
+
+/* Solo menu. The trigger carries the pill's plate so it reads over the bright
+   bookshelf. The panel hangs below it and is sized from what is left of the
+   screen: trigger inset + 44px trigger + gap above, safe area below. */
+html[data-comfort-transparency='solid'] .shadow-checkers-menu-trigger,
+html[data-comfort-transparency='solid'] .shadow-checkers-solo-menu {
+  background: #000;
+  backdrop-filter: none;
+}
+
+html[data-comfort-contrast='high'] .shadow-checkers-menu-trigger,
+html[data-comfort-contrast='high'] .shadow-checkers-solo-menu {
+  border-color: #f0d381;
+  background: #000;
+  color: #fff5d6;
+}
+
+.shadow-checkers-solo-menu {
+  --solo-menu-room: calc(100vw - max(0.4rem, env(safe-area-inset-left)) - max(0.4rem, env(safe-area-inset-right)));
+  width: min(37rem, var(--solo-menu-room));
+  max-height: calc(100vh - max(0.3rem, env(safe-area-inset-top)) - 3.1rem - max(0.5rem, env(safe-area-inset-bottom)));
+  max-height: calc(100dvh - max(0.3rem, env(safe-area-inset-top)) - 3.1rem - max(0.5rem, env(safe-area-inset-bottom)));
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(185, 147, 76, 0.6) transparent;
+}
+
+.shadow-checkers-solo-menu[data-confirming] {
+  width: min(22rem, var(--solo-menu-room));
+}
+
+/* Game | Table | Sound. Four 44px rows at most, so every control is on screen
+   at 667x320 without scrolling; DOM order runs down each column in turn. */
+.shadow-checkers-solo-menu-groups {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr);
+}
+
+.shadow-checkers-solo-menu-groups > * + * {
+  border-left: 1px solid rgba(185, 147, 76, 0.22);
+}
+
+/* Too narrow for three columns: one scrolling list in the same order. */
+@media (max-width: 559px) {
+  .shadow-checkers-solo-menu {
+    width: min(16rem, var(--solo-menu-room));
+  }
+
+  .shadow-checkers-solo-menu-groups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .shadow-checkers-solo-menu-groups > * + * {
+    border-left: 0;
+    border-top: 1px solid rgba(185, 147, 76, 0.22);
+  }
+}
+
+/* Solo accessible board on a phone held sideways. Solo has nothing under the
+   board, so it keeps the 3rem that clears the status pill and gives back most
+   of the shared 64px bottom reserve (matches keep the 112px default for chat).
+   The two bottom-centre notices would then sit on the near ranks, so they move
+   into the side gutters: the retry alert left, the soundtrack note right. */
+@media (orientation: landscape) and (max-height: 500px) and (min-aspect-ratio: 16/9) {
+  .shadow-checkers-solo {
+    --checkers-fallback-reserve: calc(4.25rem + env(safe-area-inset-bottom));
+    /* Half of what the board leaves across, less 0.5rem either side. */
+    --solo-gutter-room: calc((100vw - env(safe-area-inset-left) - env(safe-area-inset-right) - 100dvh + var(--checkers-fallback-reserve)) / 2 - 1rem);
+  }
+
+  .shadow-checkers-solo:has([data-checkers-renderer='accessible']) .shadow-checkers-solo-alert,
+  .shadow-checkers-solo:has([data-checkers-renderer='accessible']) .shadow-checkers-solo-audio-note {
+    max-width: var(--solo-gutter-room);
+    transform: none;
+    translate: none;
+  }
+
+  .shadow-checkers-solo:has([data-checkers-renderer='accessible']) .shadow-checkers-solo-alert {
+    left: 0.5rem;
+  }
+
+  /* Positioned from the screen root, outside its side safe-area padding. */
+  .shadow-checkers-solo:has([data-checkers-renderer='accessible']) .shadow-checkers-solo-audio-note {
+    left: auto;
+    right: calc(env(safe-area-inset-right) + 0.5rem);
+    border-radius: 0.75rem;
+  }
+}
+
 .shadow-checkers-chat-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
   text-shadow: 0 1px 2px #000, 0 0 8px #000;
 }
 
 html[data-comfort-contrast='high'] .shadow-checkers-chat-feed {
   color: #fff5d6;
   text-shadow: 0 1px 2px #000, 0 0 12px #000;
+}
+
+/* Every message of the match, inside the composer. The reversed column keeps
+   the newest row in view without script; the cap leaves room for the input and
+   collapses to nothing when a resizing keyboard takes the height. */
+.shadow-checkers-chat-history {
+  display: flex;
+  flex-direction: column-reverse;
+  max-height: min(9rem, calc(100vh - 9rem));
+  max-height: min(9rem, calc(100dvh - 9rem));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(185, 147, 76, 0.6) transparent;
+}
+
+/* Match chat on a phone held sideways. Both boards are centred and sized from
+   the screen height: the 3D table's frame reaches about half the height either
+   side of centre (squares about 0.4), the accessible board less. The feed takes
+   what is left on the right, so it never sits on a square. The 136px floor, for
+   screens nearer 16:9, reaches the frame but stays outside the squares. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .shadow-checkers-match-surface .shadow-checkers-chat-feed {
+    width: clamp(136px, calc((100vw - env(safe-area-inset-left) - env(safe-area-inset-right)) / 2 - 50vh - 0.5rem), 18rem);
+    width: clamp(136px, calc((100vw - env(safe-area-inset-left) - env(safe-area-inset-right)) / 2 - 50dvh - 0.5rem), 18rem);
+    /* Stay under the chat and menu buttons; larger text drops old rows first. */
+    max-height: calc(100vh - 4.25rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    max-height: calc(100dvh - 4.25rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    justify-content: flex-end;
+    overflow: hidden;
+    font-size: max(12px, 0.75rem);
+    line-height: 1.35;
+  }
+
+  /* The chat button already says where chat lives. */
+  .shadow-checkers-match-surface .shadow-checkers-chat-feed[data-empty] {
+    display: none;
+  }
+
+  /* Two newest rows on screen; the older two stay readable to assistive
+     technology and the whole history is in the composer. */
+  .shadow-checkers-match-surface .shadow-checkers-chat-feed > p:nth-last-child(n + 3) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .shadow-checkers-match-surface .shadow-checkers-chat-feed > p {
+    flex: none;
+  }
+
+  .shadow-checkers-match-surface .shadow-checkers-chat-feed > p:last-child {
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+  }
+
+  .shadow-checkers-chat-history {
+    max-height: min(6rem, calc(100vh - 9rem));
+    max-height: min(6rem, calc(100dvh - 9rem));
+  }
 }
 
 .checkers-picker-overlay {

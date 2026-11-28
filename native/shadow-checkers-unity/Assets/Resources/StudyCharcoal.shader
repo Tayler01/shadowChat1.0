@@ -54,7 +54,10 @@ Shader "ShadowChat/StudyCharcoal"
             float2 p=IN.uv*float2(.95,6.8);
             p+=float2(sin(p.y*2.1),sin(p.x*1.7))*.18;
             float width=max(length(ddx(p)),length(ddy(p)));
-            float cracks=1-smoothstep(.012,.045+width*.35,charSeam(p));
+            float seam=charSeam(p);
+            float cracks=1-smoothstep(.012,.045+width*.35,seam);
+            // Heat soaks a little way into the char beside each open check.
+            float soak=1-smoothstep(.02,.26+width,seam);
             float mottle=charNoise(IN.uv*float2(.67,1.3)+IN.worldPos.z*.17);
             float endGrain=0;
             if(IN.color.b>.5) {
@@ -67,12 +70,24 @@ Shader "ShadowChat/StudyCharcoal"
             float ash=(1-cracks)*mottle*IN.color.g;
             float grain=dot(tex2D(_MainTex,IN.uv*.35).rgb,float3(.2126,.7152,.0722));
             float3 charcoal=lerp(float3(.008,.007,.006),float3(.063,.057,.049),ash)*(.65+grain*2)*(1-endGrain);
-            float breathing=.79+.13*sin(_StudyTime*.85+IN.worldPos.x*2.1)+.08*sin(_StudyTime*1.27+IN.worldPos.z*3);
+            // Coals brighten with the same draught that lifts the flames.
+            float breathing=.79+.13*sin(_StudyTime*.85+IN.worldPos.x*2.1)+.08*sin(_StudyTime*1.27+IN.worldPos.z*3)
+                +.22*_StudyRoomFlicker[0].w;
             // Heat emerges from scattered fissures and the small ember bed;
             // most cracks in the large logs remain cool, black charcoal.
             float hotPatch=smoothstep(.38,.78,mottle);
-            float glow=cracks*IN.color.r*breathing*hotPatch*(.25+.75*saturate(IN.color.r*1.5));
-            return float4(charcoal*IN.lighting+float3(.72,.052,.003)*glow,1);
+            float source=IN.color.r*breathing*hotPatch*(.25+.75*saturate(IN.color.r*1.5));
+            float glow=cracks*source;
+            // Incandescence follows temperature: dull red at the margins of a
+            // fissure, orange within, and a pale core only in the hottest
+            // embers. Total output stays close to the previous single red.
+            float heat=saturate(glow);
+            float3 ember=lerp(float3(.50,.030,.002),float3(.95,.21,.016),heat*heat);
+            ember=lerp(ember,float3(1.25,.52,.11),smoothstep(.62,1,heat)*hotPatch);
+            // A thin skin of pale ash dulls embers that are not drawing air.
+            float ashSkin=ash*(1-heat)*.55;
+            float3 lit=charcoal*IN.lighting*(1+ashSkin*1.6);
+            return float4(lit+ember*glow*(1-ashSkin*.5)+float3(.30,.016,.001)*soak*source*(1-cracks)*.55,1);
         }
         ENDCG
         }
