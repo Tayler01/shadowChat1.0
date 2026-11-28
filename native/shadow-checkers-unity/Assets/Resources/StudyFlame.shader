@@ -14,7 +14,15 @@ Shader "ShadowChat/StudyFlame"
             struct appdata {float4 vertex:POSITION;float2 uv:TEXCOORD0;};
             struct v2f {float4 vertex:SV_POSITION;float2 uv:TEXCOORD0;};
             sampler2D _MainTex;float _Kind,_Phase,_Intensity,_StudyTime,_Flicker,_Rate,_Mirror;float4 _Sway;
-            v2f vert(appdata v) {v2f o;o.vertex=UnityObjectToClipPos(v.vertex);o.uv=v.uv;return o;}
+            v2f vert(appdata v) {
+                // Candle only: the plane continues .14 of its height below the
+                // wick tip (uv.y -.14..0) so the blue combustion base can wrap
+                // the exposed wick. uv.y 0..1 stays exactly where it was, and
+                // the hearth factor is (1, 0): its plane is bit-identical.
+                float skirt=.14*step(.5,_Kind);
+                v.vertex.y=v.vertex.y*(1+skirt)-skirt;v.uv.y=v.uv.y*(1+skirt)-skirt;
+                v2f o;o.vertex=UnityObjectToClipPos(v.vertex);o.uv=v.uv;return o;
+            }
             float3 frame(float2 uv,float index) {
                 float2 tile=float2(fmod(index,4),1-floor(index/4));
                 return tex2D(_MainTex,(tile+clamp(uv,.002,.998))/float2(4,2)).rgb;
@@ -25,7 +33,8 @@ Shader "ShadowChat/StudyFlame"
                     uv.y/=lerp(1,_Flicker,.45);
                     // Every lean term vanishes at the wick: the body bends
                     // (y^2), tilts (y) and only the tip flutters (y^3).
-                    float y=uv.y;float center=.5+_Sway.x*y*y+_Sway.y*y+_Sway.z*y*y*y;
+                    // Below the wick tip (y<0) the base stays plumb.
+                    float y=uv.y,bend=max(y,0);float center=.5+_Sway.x*bend*bend+_Sway.y*bend+_Sway.z*bend*bend*bend;
                     float width=.19*pow(max(0,sin(y*3.14159)),.72)*(1-.6*y);
                     float d=abs(uv.x-center)/max(.004,width);
                     float edge=1-smoothstep(.65,1,d);
@@ -33,7 +42,18 @@ Shader "ShadowChat/StudyFlame"
                     float core=(1-smoothstep(.04,.8,d))*(1-smoothstep(.3,.82,y));
                     float3 color=lerp(float3(1,.30,.045),float3(1,.86,.48),core);
                     color=lerp(float3(.12,.20,.8),color,smoothstep(.015,.14,y));
-                    return float4(color*edge*envelope*_Intensity*_Flicker,0);
+                    // Combustion base: a thin blue sheet where vapour first
+                    // meets air. It cups the wick from .12 below its tip,
+                    // joins the luminous body's edge near y .13 and is spent
+                    // by .15. Seen through, a sheet is brightest at its limb
+                    // and nearly clear in the middle, so the wick shows inside
+                    // it. Additive and dim: it adds about 1.5% luminance and
+                    // scales with the same height and energy as the body, so
+                    // the light stays matched. Zero outside the bowl.
+                    float bowl=max(width,.092*sqrt(saturate((y+.12)*5)));
+                    float r=abs(uv.x-center)/max(.004,bowl);
+                    float sheet=(1-smoothstep(.7,1,r))*(.3+.7*r*r)*smoothstep(-.12,-.09,y)*(1-smoothstep(0,.15,y));
+                    return float4((color*edge*envelope+float3(.05,.16,.8)*(.5*sheet))*_Intensity*_Flicker,0);
                 }
                 // Each tongue reaches between 80% and 100% of its plane with
                 // its own slow draw of air. The plane above the tip is empty,
