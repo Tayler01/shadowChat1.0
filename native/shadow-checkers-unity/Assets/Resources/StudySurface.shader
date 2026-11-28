@@ -103,25 +103,41 @@ Shader "ShadowChat/StudySurface"
             float3 bedGlow=0;
             if(_HearthSoot>.001) {
                 float3 p=IN.worldPos;
-                float center=(p.x+10.5)/2.25;
-                // The fireback is already blackened behind the flames and
-                // darkens further up the throat, so the tongues keep dark
-                // gaps between them instead of standing on bright brick.
-                float plume=exp(-center*center)*lerp(.42,1,saturate((p.y+3.3)/4.4));
-                float back=smoothstep(13.1,13.8,p.z);
-                float mottling=.8+.2*surfaceNoise(p.xy*3.7);
-                o.Albedo*=1-plume*back*mottling*.92*_HearthSoot;
-                o.Smoothness*=1-plume*back*.6;
+                float3 stoneNormal=WorldNormalVector(IN,o.Normal);
+                float3 bare=o.Albedo;
+                // The whole cavity is blackened, not a plume on the fireback:
+                // the courses (faces near z 14.15), the jambs' inner cheeks
+                // (|x+10.5| 2.80) and the slab under the fire. The jamb and
+                // capital fronts (z 12.325, 11.625), the jambs' outer sides
+                // (3.50), the slab's front apron and the chimney breast
+                // (from y 1.98) fall outside every edge and stay clean.
+                float within=1-smoothstep(2.9,3.3,abs(p.x+10.5));
+                float under=1-smoothstep(1.55,1.95,p.y);
+                float depth=smoothstep(12.45,13.25,p.z);
+                float cavity=within*under*depth*_HearthSoot;
+                // Heavy at the fuel and heavier up the throat, so the tongues
+                // stand against dark stone with dark gaps between them.
+                float soot=cavity*lerp(.80,.96,saturate((p.y+3.6)/3));
+                // Up-facing slabs hold pale ash instead of half the soot.
+                float level=smoothstep(.55,.9,stoneNormal.y);
+                float ashen=dot(bare,float3(.2126,.7152,.0722));
+                o.Albedo=lerp(bare,ashen*float3(1,.98,.94),level*cavity*.6);
+                soot*=1-.5*level;
+                // Joints and pits in the photograph hold the most; the worn
+                // crowns are rubbed thinner, so courses still read as stone.
+                o.Albedo*=1-soot*saturate(.94+(1-relief)*.6);
+                // Soot is matte: no highlight from the hearth light.
+                o.Smoothness*=1-.9*soot;
                 // Heat from the ember bed itself: strongest on the slab and
                 // the stone that faces the fuel, gone within a few courses.
-                // It scales the stone's own colour, so joints, pits and soot
-                // stay visible, and it follows the hearth's energy signal.
+                // It scales the stone's colour under the soot, so the base
+                // stays red-orange with its joints and pits visible, and it
+                // follows the hearth's energy signal.
                 float3 toBed=float3(-10.5,-3.75,12.9)-p;
                 float3 reachBed=toBed*float3(.45,1,1);
-                float3 stoneNormal=WorldNormalVector(IN,o.Normal);
                 float facingBed=saturate(dot(stoneNormal,normalize(toBed))*.8+.2);
-                bedGlow=o.Albedo*float3(1.5,.46,.11)*facingBed*(1+_StudyRoomFlicker[0].w)
-                    *.6*_HearthSoot/(1+dot(reachBed,reachBed)*1.6);
+                bedGlow=bare*(1-.5*soot)*float3(1.5,.46,.11)*facingBed*(1+_StudyRoomFlicker[0].w)
+                    *.7*_HearthSoot/(1+dot(reachBed,reachBed)*1.6);
             }
             if(_CandleContact>.001) {
                 // The two desk candles without a shadow map still shade their
