@@ -73,6 +73,29 @@ def plank_grain_uv(index, world, axis):
             unfold(y, over_y, drop if down_end else 0) * .16 + cv)
 
 
+# Study position (x, foot height y, z) and wax height of the five candles.
+CANDLE_POSITIONS = [(-7.6, -.955, -3.5, 1.6), (7.1, -.955, 4.5, 1.2), (7.9, -.955, -5.8, .85),
+                    (8, 2.13, 13.1, 1.6), (13.3, 2.13, 13.1, 1.15)]
+# (height above the foot, radius) of the five engraved rings on each stick.
+CANDLESTICK_RINGS = [(.06, .38), (.12, .32), (.57, .14), (1.015, .24), (1.075, .24)]
+CANDLESTICK_RING_TUBE = .009
+# Thirty-two steps around register vertex for vertex with the 32-segment
+# candlestick lathe, so the bead no longer alternately sinks and stands proud
+# as forty steps did. Four steps around the tube put a vertex on the outer
+# edge (the silhouette radius is unchanged), the top, the buried inner edge
+# and the underside; smooth shading carries the glint across them. Every
+# other brass ring keeps create_study.torus()'s (40, 6): study_craft.py counts
+# on that for the folio tooling.
+CANDLESTICK_RING_SEGMENTS = (32, 4)
+
+
+def engraved_candlestick_rings(torus, brass, x, y, z):
+    """The five rings of one candlestick, in the order the study joins them."""
+    return [torus('Engraved candlestick ring', (x, y + ring_height, z), radius, CANDLESTICK_RING_TUBE, brass,
+                  segments=CANDLESTICK_RING_SEGMENTS)
+            for ring_height, radius in CANDLESTICK_RINGS]
+
+
 def enrich_study(g):
     rng = random.Random(92426)
     groups = g['groups']
@@ -197,17 +220,15 @@ def enrich_study(g):
         paint(obj, palette[level])
 
     # Model wax pooling and asymmetry; broad drips and small runs have distinct shapes.
-    candle_positions = [(-7.6, -.955, -3.5, 1.6), (7.1, -.955, 4.5, 1.2), (7.9, -.955, -5.8, .85), (8, 2.13, 13.1, 1.6), (13.3, 2.13, 13.1, 1.15)]
     g['group'] = 'StudyWax'
-    for x, y, z, height in candle_positions:
+    for x, y, z, height in CANDLE_POSITIONS:
         lathe('Pooled beeswax in drip cup', (x, y + 1.045, z), [(0, 0), (.16, 0), (.195, .012), (.17, .038), (.13, .045)], wax, 32)
         for drip in range(4):
             angle = drip * 1.7 + .6
             length = rng.uniform(.09, .32)
             lathe('Fine wax run', (x + .126 * math.cos(angle), y + 1.08 + height - length - .09, z + .126 * math.sin(angle)),
                   [(0, 0), (.013, .008), (.018, .035), (.013, length * .7), (.008, length), (0, length + .018)], wax, 10)
-        for ring_height, radius in [(.06, .38), (.12, .32), (.57, .14), (1.015, .24), (1.075, .24)]:
-            torus('Engraved candlestick ring', (x, y + ring_height, z), radius, .009, brass)
+        engraved_candlestick_rings(torus, brass, x, y, z)
         for mark in range(8):
             angle = mark * math.tau / 8
             tick = box('Candlestick chased radial mark',
