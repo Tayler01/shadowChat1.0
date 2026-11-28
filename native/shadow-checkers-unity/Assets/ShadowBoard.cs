@@ -190,9 +190,10 @@ public partial class ShadowBoard : MonoBehaviour
         // warm-of-neutral in linear so it lands as neutral charcoal, and the
         // silver body carries more red under the candle key so it lands as
         // neutral silver. High contrast keeps its own cooler silver stone.
+        // Brighten Silver while keeping graphite distinct from the dark squares.
         whiteMarble.SetColor("_Color",strong?new Color(.63f,.72f,.84f):new Color(.69f,.77f,.81f));
         whiteMarble.SetColor("_Vein",strong?new Color(.29f,.36f,.50f):new Color(.32f,.39f,.48f));
-        whiteMarble.SetColor("_FaceLight",strong?new Color(.40f,.46f,.56f,1):new Color(0,.14f,.30f,1));
+        whiteMarble.SetColor("_FaceLight",strong?new Color(.56f,.64f,.76f,1):new Color(0,.14f,.30f,1));
         whiteMarble.SetFloat("_FaceVein",strong?-.35f:0);
         whiteMarble.SetColor("_Keyline",strong?new Color(.05f,.07f,.13f,1):Color.clear);
         blackMarble.SetColor("_FaceLight",strong?new Color(.36f,.40f,.47f,.6f):new Color(.117f,.133f,.154f,.25f));
