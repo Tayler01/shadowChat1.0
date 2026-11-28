@@ -469,7 +469,7 @@ public partial class ShadowBoard : MonoBehaviour
         if(newRevision) Emit(new BoardEvent {type="rendered",revision=next.revision});
         SendProjection();
         if(!reflectionCaptured) { reflectionCaptured=true; roomReflection.RenderProbe(); }
-        if(!introPlayed) {introPlayed=true;if(!next.reducedMotion) cameraMotion=StartCoroutine(RoomReveal());else CinematicState(false,"ready");}
+        if(!introPlayed) {introPlayed=true;if(!next.reducedMotion) cameraMotion=StartCoroutine(SeatedReveal());else CinematicState(false,"ready");}
     }
     void CreateTokenModel(Token token, Piece piece)
     {
@@ -646,12 +646,63 @@ public partial class ShadowBoard : MonoBehaviour
         tactical=false;ApplyViewLighting();BeginCameraGestureMotion();
     }
     public void SetPaused(string value) { presentationPaused=value=="true";if(presentationPaused) pressed=false;Application.targetFrameRate=presentationPaused?5:60;GetComponent<MedievalStudyEffects>()?.Configure(current?.reducedMotion??false,presentationPaused); }
+    // Landscape touch phones have little height: a 43-degree lens aimed below
+    // the board left its far rank about 10px deep with a quarter of the screen
+    // empty beneath it. Their seat sits a little closer and about 8 degrees
+    // steeper, and looks at the playing surface instead of the table under it,
+    // which lowers the board in the frame without tipping the study's window
+    // wall out of the top. The page reports how phone-like its viewport is
+    // (0..1); zero, or no report at all, is exactly the desktop seat.
+    const float TouchSeatPitch=35.6f,TouchSeatReach=.953f,TouchSeatAimLift=.73f;
+    float touchSeat;
+    public void SetTouchSeat(string value)
+    {
+        float next;
+        if(!float.TryParse(value,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out next) || float.IsNaN(next)) return;
+        next=Mathf.Clamp01(next);
+        if(next==touchSeat) return;
+        touchSeat=next;
+        if(view==null) return;
+        // Same policy as a resize: a running reveal or glide settles on the new seat itself.
+        if(cameraMotion==null && cameraGestureMotion==null) UpdateCamera();
+        SendProjection();
+    }
+    // Narrow touch windows keep the wider seat so the near corners stay in frame.
+    float SeatAmount() { return touchSeat<=0 || tactical || view==null?0:touchSeat*Mathf.InverseLerp(1.45f,1.75f,view.aspect); }
+    // The reveal rail ends looking at the desktop aim. Bend its last stretch
+    // toward the phone aim so a seated phone never snaps on arrival.
+    IEnumerator SeatedReveal()
+    {
+        var reveal=RoomReveal();
+        while(reveal.MoveNext()) {
+            // A paused rail does not rewrite the camera; never bend the same frame twice.
+            if(cameraMotion!=null && !presentationPaused && SeatAmount()>0) {
+                CameraPose(out var seatPosition,out var seatRotation);
+                float t=Mathf.Clamp01(1-Vector3.Distance(view.transform.position,seatPosition)/5);
+                if(t>0) {
+                    var desk=Quaternion.LookRotation(new Vector3(0,-.65f,0)-seatPosition);
+                    view.transform.rotation*=Quaternion.Slerp(Quaternion.identity,Quaternion.Inverse(desk)*seatRotation,t*t*(3-2*t));
+                }
+            }
+            yield return reveal.Current;
+        }
+    }
     void CameraPose(out Vector3 position,out Quaternion rotation)
     {
         float a=cameraAngle*Mathf.Deg2Rad;
         float distance=(view.aspect>1.3f?11.8f:13.8f)*Mathf.Max(1,1/Mathf.Max(.8f,view.aspect));
+        float seat=SeatAmount(),pitchDegrees=cameraPitch,aimHeight=-.65f;
+        if(seat>0) {
+            distance*=Mathf.Lerp(1,TouchSeatReach,seat);
+            // Compress the tilt range toward its 65-degree top instead of offsetting
+            // it, so the steepest views and the ceiling limit are unchanged.
+            pitchDegrees=65-(65-cameraPitch)*Mathf.Lerp(1,(65-TouchSeatPitch)/(65-27.144f),seat);
+            // The raised aim fades out as the user zooms in or tilts up, where it
+            // would push the near corners off the bottom edge.
+            aimHeight+=TouchSeatAimLift*seat*Mathf.InverseLerp(.75f,1,cameraZoom)*Mathf.InverseLerp(65,TouchSeatPitch,pitchDegrees);
+        }
         // The room ceiling is at 12.2; keep the overhead lens inside the study.
-        float pitch=cameraPitch*Mathf.Deg2Rad;
+        float pitch=pitchDegrees*Mathf.Deg2Rad;
         // Follow an arc around the board. Clamping only Y froze the real viewing
         // angle at 42 degrees while the requested pitch kept accumulating.
         float arm=distance/Mathf.Cos(27.144f*Mathf.Deg2Rad);
@@ -660,7 +711,7 @@ public partial class ShadowBoard : MonoBehaviour
         // Optical zoom stays responsive even when the orbit meets the ceiling.
         // It also avoids pushing the lens through nearby room furnishings.
         position=new Vector3(Mathf.Sin(a)*(tactical?.01f:radius),tactical?10:height,-Mathf.Cos(a)*(tactical?.01f:radius));
-        rotation=Quaternion.LookRotation(new Vector3(0,-.65f,0)-position);
+        rotation=Quaternion.LookRotation(new Vector3(0,aimHeight,0)-position);
     }
     void UpdateCamera()
     {
