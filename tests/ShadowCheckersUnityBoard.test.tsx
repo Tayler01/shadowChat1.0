@@ -208,6 +208,29 @@ test('a Unity load failure releases results without waiting for an animation tim
   expect(onPresentationComplete).toHaveBeenCalledWith(state)
 })
 
+test.each(['loading', 'failed'])('the %s table offers a playable board and releases its Unity frame', phase => {
+  const state = createInitialBoard()
+  const controls = createRef<ShadowCheckersBoardControls>()
+  const onSelectPiece = jest.fn()
+  render(<ComfortProvider><ShadowCheckersUnityBoard ref={controls} state={state} viewerSlot="player_one" legalMoves={[]} onSelectPiece={onSelectPiece} /></ComfortProvider>)
+  const title = 'Shadow Checkers 3D board'
+  const frame = screen.getByTitle(title) as HTMLIFrameElement
+  const source = frame.contentWindow
+  const send = (type: string) => act(() => {
+    window.dispatchEvent(new MessageEvent('message', { origin: location.origin, source, data: { version: 1, type } }))
+  })
+  if (phase === 'failed') send('error')
+  fireEvent.click(screen.getByRole('button', { name: 'Play now on accessible board (no 3D)' }))
+  expect(screen.queryByTitle(title)).toBeNull()
+  send('ready')
+  expect(screen.queryByTitle(title)).toBeNull()
+  const back = screen.getByRole('button', { name: 'Back to 3D table' })
+  fireEvent.click(back)
+  expect(screen.getAllByTitle(title)).toHaveLength(1)
+  expect(screen.getByTitle(title)).not.toBe(frame)
+  expect(onSelectPiece).not.toHaveBeenCalled()
+})
+
 test('graphics failure removes the old player and retry sends the latest match state', () => {
   const controls = createRef<ShadowCheckersBoardControls>()
   const state = createInitialBoard()
