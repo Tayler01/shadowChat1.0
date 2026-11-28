@@ -8,6 +8,12 @@ public class PlanarBoardReflection : MonoBehaviour
     RenderTexture texture;
     bool rendering;
     float nextRefresh;
+    int refreshedFrame=-2;
+    // Set by the board while a piece, capture or ripple is animating, and for
+    // the frame after: those frames always get a fresh mirror.
+    public bool sceneInMotion;
+    // The next visible frame re-renders the mirror regardless of the throttle.
+    public void Invalidate() { nextRefresh=0; refreshedFrame=-2; }
     Matrix4x4 reflectedView, reflectedProjection;
     readonly Plane[] viewPlanes=new Plane[6];
     // Only the two tile meshes sample this texture. Include their bevels and
@@ -24,12 +30,15 @@ public class PlanarBoardReflection : MonoBehaviour
         if(rendering || source==null) return;
         if(!BoardInView()) {
             Shader.SetGlobalFloat("_HasBoardReflection",0);
-            nextRefresh=0;
+            Invalidate();
             return;
         }
-        // Camera motion needs a fresh reflection immediately. At rest, flames
-        // and moving pieces still refresh at 30 Hz while the main view runs 60 Hz.
-        if(texture!=null && Time.unscaledTime<nextRefresh &&
+        // Camera and piece motion need a fresh reflection immediately. At rest
+        // the mirror is reused for at most one presented frame: the 30 Hz clock
+        // covers fast devices, and the frame count keeps the same 2:1 ratio on
+        // devices whose frames are longer than that clock.
+        if(texture!=null && !sceneInMotion &&
+           (Time.unscaledTime<nextRefresh || Time.frameCount-refreshedFrame<2) &&
            source.worldToCameraMatrix==reflectedView && source.projectionMatrix==reflectedProjection) {
             Shader.SetGlobalTexture("_BoardReflection",texture);
             Shader.SetGlobalFloat("_HasBoardReflection",1);
@@ -61,13 +70,13 @@ public class PlanarBoardReflection : MonoBehaviour
         Shader.SetGlobalTexture("_BoardReflection",texture);
         Shader.SetGlobalFloat("_HasBoardReflection",1);
         reflectedView=source.worldToCameraMatrix;reflectedProjection=source.projectionMatrix;
-        nextRefresh=Time.unscaledTime+1f/30;
+        nextRefresh=Time.unscaledTime+1f/30;refreshedFrame=Time.frameCount;
     }
     void OnDisable()
     {
         if(mirror!=null) Destroy(mirror.gameObject);
         if(texture!=null) { texture.Release(); Destroy(texture); }
-        nextRefresh=0;
+        Invalidate();
         Shader.SetGlobalFloat("_HasBoardReflection",0);
     }
 }

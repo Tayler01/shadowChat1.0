@@ -30,6 +30,8 @@ public partial class ShadowBoard : MonoBehaviour
     readonly List<Renderer> darkTiles = new List<Renderer>();
     readonly List<Renderer> lightTiles = new List<Renderer>();
     Camera view;
+    PlanarBoardReflection boardMirror;
+    bool mirrorWasBusy;
     Snapshot current;
     Material silver, oldGold, whiteMarble, blackMarble, frameMarble, boardWhite, boardBlack, slateStone, blackStone, trim, markerMaterial;
     // Static board dressing and every tactical marker are combined meshes:
@@ -249,7 +251,7 @@ public partial class ShadowBoard : MonoBehaviour
         view=new GameObject("Table Camera").AddComponent<Camera>(); view.transform.SetParent(transform);view.tag="MainCamera";
         view.clearFlags=CameraClearFlags.SolidColor; view.backgroundColor=new Color(.012f,.024f,.033f);
         view.orthographic=false; view.fieldOfView=43; view.nearClipPlane=.1f; view.farClipPlane=85;
-        view.gameObject.AddComponent<PlanarBoardReflection>();
+        boardMirror=view.gameObject.AddComponent<PlanarBoardReflection>();
         view.gameObject.AddComponent<StudyColorGrade>();
         var light=new GameObject("Soft study key").AddComponent<Light>(); light.transform.SetParent(transform);
         light.type=LightType.Directional; light.color=new Color(.98f,.85f,.68f); light.intensity=.85f;
@@ -468,6 +470,8 @@ public partial class ShadowBoard : MonoBehaviour
         RefreshHighlights();
         if(newRevision) Emit(new BoardEvent {type="rendered",revision=next.revision});
         SendProjection();
+        // Placed, removed, re-skinned or re-seated pieces are mirrored on the very next frame.
+        boardMirror.Invalidate();
         if(!reflectionCaptured) { reflectionCaptured=true; roomReflection.RenderProbe(); }
         if(!introPlayed) {introPlayed=true;if(!next.reducedMotion) cameraMotion=StartCoroutine(SeatedReveal());else CinematicState(false,"ready");}
     }
@@ -645,7 +649,7 @@ public partial class ShadowBoard : MonoBehaviour
         cameraZoom=Mathf.Clamp(cameraZoom*Mathf.Clamp(delta.zoomRatio,.75f,1.25f),.75f,1.18f);
         tactical=false;ApplyViewLighting();BeginCameraGestureMotion();
     }
-    public void SetPaused(string value) { presentationPaused=value=="true";if(presentationPaused) pressed=false;Application.targetFrameRate=presentationPaused?5:60;GetComponent<MedievalStudyEffects>()?.Configure(current?.reducedMotion??false,presentationPaused); }
+    public void SetPaused(string value) { presentationPaused=value=="true";boardMirror?.Invalidate();if(presentationPaused) pressed=false;Application.targetFrameRate=presentationPaused?5:60;GetComponent<MedievalStudyEffects>()?.Configure(current?.reducedMotion??false,presentationPaused); }
     // Landscape touch phones have little height: a 43-degree lens aimed below
     // the board left its far rank about 10px deep with a quarter of the screen
     // empty beneath it. Their seat sits a little closer and about 8 degrees
@@ -776,6 +780,17 @@ public partial class ShadowBoard : MonoBehaviour
             SelectRay(view.ScreenPointToRay(Input.mousePosition));
         }
 #endif
+    }
+    // Runs after this frame's coroutines. A slide, jump, capture, crowning or
+    // ripple gets a fresh board mirror on every frame, and the frame in which
+    // the last one ends is still counted, so a final pose is never left stale.
+    // Camera poses need no flag: the mirror compares the view matrices itself.
+    void LateUpdate()
+    {
+        if(boardMirror==null) return;
+        bool busy=movingCount>0 || capturingCount>0 || rippleCount>0;
+        boardMirror.sceneInMotion=busy || mirrorWasBusy;
+        mirrorWasBusy=busy;
     }
     void SendProjection()
     {
