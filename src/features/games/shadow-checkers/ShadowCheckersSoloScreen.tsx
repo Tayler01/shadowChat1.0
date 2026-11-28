@@ -24,6 +24,17 @@ const TABLE_HINTS = {
   pieceFirst: 'Choose a piece first',
 } as const
 
+// Restart and Concede throw away a game in progress, so the menu asks once
+// before either runs. Nothing about the game changes until the second tap.
+type SoloMenuConfirm = 'restart' | 'concede'
+const MENU_CONFIRM_COPY: Record<SoloMenuConfirm, { title: string; detail: string; action: string }> = {
+  restart: { title: 'Restart this game?', detail: 'The board resets and this game’s progress is lost.', action: 'Restart now' },
+  concede: { title: 'Concede this game?', detail: 'The computer takes the win. This cannot be undone.', action: 'Concede now' },
+}
+const MENU_ROW = 'flex min-h-11 w-full items-center gap-2 px-3 py-1 text-left leading-tight hover:bg-white/[.08] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#f0d381]'
+const MENU_ICON = 'h-4 w-4 shrink-0 text-[#f0d381]'
+const MENU_GROUP_TITLE = 'px-3 pb-0.5 pt-1 text-[10px] font-semibold uppercase leading-[15px] tracking-[.18em] text-[#b9a16f]'
+
 interface ShadowCheckersSoloScreenProps {
   difficulty: ShadowCheckersAiDifficulty
   onLeaveMode: () => void
@@ -91,6 +102,7 @@ export function ShadowCheckersSoloScreen({
   const [aiError, setAiError] = React.useState<string | null>(null)
   const [aiRetryNonce, setAiRetryNonce] = React.useState(0)
   const [menuOpen, setMenuOpen] = React.useState(false)
+  const [pendingConfirm, setPendingConfirm] = React.useState<SoloMenuConfirm | null>(null)
   const [showHints, setShowHints] = React.useState(true)
   const [showLastMove, setShowLastMove] = React.useState(true)
   const [resultDismissed, setResultDismissed] = React.useState(false)
@@ -100,6 +112,11 @@ export function ShadowCheckersSoloScreen({
   const hintTimer = React.useRef<number | null>(null)
   const boardControls = React.useRef<ShadowCheckersBoardControls>(null)
   const menuRef = React.useRef<HTMLDivElement>(null)
+  const menuToggleRef = React.useRef<HTMLButtonElement>(null)
+  const restartRef = React.useRef<HTMLButtonElement>(null)
+  const concedeRef = React.useRef<HTMLButtonElement>(null)
+  const keepPlayingRef = React.useRef<HTMLButtonElement>(null)
+  const lastConfirmRef = React.useRef<SoloMenuConfirm | null>(null)
   const resultDismissRef = React.useRef<HTMLButtonElement>(null)
   const stateRef = React.useRef(state)
   const requestRef = React.useRef<{ controller: AbortController; generation: number } | null>(null)
@@ -168,7 +185,42 @@ export function ShadowCheckersSoloScreen({
     setAiError(null)
     setResultDismissed(false)
     setMenuOpen(false)
+    setPendingConfirm(null)
   }, [cancelSearch, clearTableHint])
+
+  // A game that has ended, or has no move played yet, has nothing to lose, so
+  // only a game in progress asks before restarting. A concession that the
+  // game has already overtaken is dropped rather than left on screen.
+  const gameInProgress = !state.winner && state.moveNumber > 0
+  const confirming = menuOpen && !(pendingConfirm === 'concede' && state.winner) ? pendingConfirm : null
+
+  // Return to play: closes the menu and any open question, changing nothing.
+  const closeMenu = React.useCallback(() => {
+    setMenuOpen(false)
+    setPendingConfirm(null)
+    menuToggleRef.current?.focus()
+  }, [])
+
+  const restartFromMenu = () => {
+    resetGame()
+    menuToggleRef.current?.focus()
+  }
+
+  const concedeFromMenu = () => {
+    cancelSearch()
+    setState(current => resign(current, 'player_one'))
+    setPresentedBoard(null)
+    closeMenu()
+  }
+
+  // The safe choice takes focus when a question opens. Stepping back from it
+  // lands on the control that raised it, or on the trigger if that is gone.
+  React.useEffect(() => {
+    const previous = lastConfirmRef.current
+    lastConfirmRef.current = confirming
+    if (confirming) keepPlayingRef.current?.focus()
+    else if (previous) ((previous === 'restart' ? restartRef.current : concedeRef.current) ?? menuToggleRef.current)?.focus()
+  }, [confirming])
 
   const leaveMode = React.useCallback(() => {
     cancelSearch()
@@ -286,22 +338,42 @@ export function ShadowCheckersSoloScreen({
             </p>
           </div>
 
-          <div ref={menuRef} className="absolute right-[max(.4rem,env(safe-area-inset-right))] top-[max(.3rem,env(safe-area-inset-top))] z-[60]" onKeyDown={event => { if (event.key === 'Escape' && menuOpen) { event.stopPropagation(); setMenuOpen(false); menuRef.current?.querySelector<HTMLButtonElement>('button')?.focus() } }}>
-            <button type="button" aria-label="Open solo game menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(value => !value)} className="flex h-11 w-11 items-center justify-center text-[#f0d381] drop-shadow-[0_2px_3px_#000] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#f0d381]"><MoreHorizontal className="h-5 w-5" /></button>
+          <div ref={menuRef} className="absolute right-[max(.4rem,env(safe-area-inset-right))] top-[max(.3rem,env(safe-area-inset-top))] z-[60]" onKeyDown={event => { if (event.key === 'Escape' && menuOpen) { event.stopPropagation(); if (confirming) setPendingConfirm(null); else closeMenu() } }}>
+            <button ref={menuToggleRef} type="button" aria-label="Open solo game menu" aria-expanded={menuOpen} onClick={() => { if (menuOpen) closeMenu(); else setMenuOpen(true) }} className="shadow-checkers-menu-trigger relative z-[96] flex h-11 w-11 items-center justify-center rounded-full border border-[#b9934c]/45 bg-black/76 text-[#f0d381] shadow-lg backdrop-blur-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f0d381]"><MoreHorizontal className="h-5 w-5" /></button>
             {menuOpen && <>
-              <button type="button" tabIndex={-1} aria-label="Close solo game menu" className="fixed inset-0 z-[90] cursor-default bg-transparent" onClick={() => { setMenuOpen(false); menuRef.current?.querySelector<HTMLButtonElement>('button')?.focus() }} />
-              <div role="region" aria-label="Solo game menu" className="absolute right-0 top-[calc(100%+.35rem)] z-[95] w-64 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-[#b9934c]/35 bg-black/95 py-1.5 text-sm shadow-2xl" style={{ maxHeight: 'calc(100dvh - 4rem)' }}>
-                <p className="px-3 py-2 font-serif text-base tracking-[.1em] text-[#f0d381]">Solo · {level.label}</p>
-                <button type="button" onClick={leaveMode} className="flex min-h-11 w-full items-center gap-2 px-3 text-left hover:bg-white/[.08]"><LogOut className="h-4 w-4 text-[#f0d381]" />Choose game mode</button>
-                <button type="button" onClick={resetGame} className="flex min-h-11 w-full items-center gap-2 px-3 text-left hover:bg-white/[.08]"><RotateCcw className="h-4 w-4 text-[#f0d381]" />Restart game</button>
-                <button type="button" onClick={() => { boardControls.current?.openCameraHelp(); setMenuOpen(false) }} className="flex min-h-11 w-full items-center gap-2 px-3 text-left hover:bg-white/[.08]"><HelpCircle className="h-4 w-4 text-[#f0d381]" />Camera help</button>
-                <button type="button" onClick={() => { boardControls.current?.toggleAccessibleBoard(); setMenuOpen(false) }} className="flex min-h-11 w-full items-center gap-2 px-3 text-left hover:bg-white/[.08]"><Accessibility className="h-4 w-4 text-[#f0d381]" />Toggle accessible board</button>
-                <button type="button" aria-pressed={masterSoundEnabled} onClick={onToggleMasterSound} className="flex min-h-11 w-full items-center gap-2 px-3 text-left hover:bg-white/[.08]">{masterSoundEnabled ? <Volume2 className="h-4 w-4 text-[#f0d381]" /> : <VolumeX className="h-4 w-4 text-[#f0d381]" />}Master Sound: {masterSoundEnabled ? 'On' : 'Off'}</button>
-                <button type="button" aria-pressed={effectivePreferences.gameSfx} onClick={() => updatePreferences({ gameSfx: !effectivePreferences.gameSfx })} className="flex min-h-11 w-full items-center gap-2 px-3 text-left hover:bg-white/[.08]"><Volume2 className="h-4 w-4 text-[#f0d381]" />Piece Sounds: {effectivePreferences.gameSfx ? 'On' : 'Off'}</button>
-                <button type="button" aria-pressed={musicEnabled} onClick={onToggleMusic} className="flex min-h-11 w-full items-center gap-2 px-3 text-left hover:bg-white/[.08]"><Music className="h-4 w-4 text-[#f0d381]" />Music: {musicEnabled ? 'On' : 'Off'}{musicPlaying && masterSoundEnabled ? ' · Playing' : ''}</button>
-                <button type="button" aria-pressed={showLastMove} onClick={() => setShowLastMove(value => !value)} className="flex min-h-11 w-full items-center gap-2 px-3 text-left hover:bg-white/[.08]"><Eye className="h-4 w-4 text-[#f0d381]" />Last Move: {showLastMove ? 'Shown' : 'Hidden'}</button>
-                <button type="button" aria-pressed={showHints} onClick={() => setShowHints(value => !value)} className="flex min-h-11 w-full items-center gap-2 px-3 text-left hover:bg-white/[.08]"><Eye className="h-4 w-4 text-[#f0d381]" />Move Hints: {showHints ? 'On' : 'Off'}</button>
-                {!state.winner && <button type="button" onClick={() => { cancelSearch(); setState(current => resign(current, 'player_one')); setPresentedBoard(null); setMenuOpen(false) }} className="flex min-h-11 w-full items-center gap-2 px-3 text-left text-red-100 hover:bg-red-950/45"><X className="h-4 w-4" />Concede game</button>}
+              <button type="button" tabIndex={-1} aria-label="Close solo game menu" className="fixed inset-0 z-[90] cursor-default bg-transparent" onClick={closeMenu} />
+              <div role="region" aria-label="Solo game menu" data-confirming={confirming ?? undefined} className="shadow-checkers-solo-menu absolute right-0 top-[calc(100%+.35rem)] z-[95] overflow-y-auto rounded-xl border border-[#b9934c]/35 bg-black/95 py-1 text-[13px] shadow-2xl">
+                {confirming ? <div role="group" aria-labelledby="shadow-checkers-solo-confirm-title" className="px-3 pb-2 pt-1.5">
+                  <p id="shadow-checkers-solo-confirm-title" className="font-serif text-base tracking-[.04em] text-[#f0d381]">{MENU_CONFIRM_COPY[confirming].title}</p>
+                  <p id="shadow-checkers-solo-confirm-detail" className="mt-0.5 text-xs leading-snug text-[#d9c79f]">{MENU_CONFIRM_COPY[confirming].detail}</p>
+                  <div className="mt-2.5 grid grid-cols-2 gap-2">
+                    <button ref={keepPlayingRef} type="button" aria-describedby="shadow-checkers-solo-confirm-title shadow-checkers-solo-confirm-detail" onClick={closeMenu} className="min-h-11 rounded-lg border border-[#f0d381]/60 bg-[#d7aa46] px-3 text-sm font-bold text-[#120d08] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#fff5d6]">Keep playing</button>
+                    <button type="button" onClick={confirming === 'restart' ? restartFromMenu : concedeFromMenu} className="min-h-11 rounded-lg border border-red-300/35 bg-red-950/60 px-3 text-sm font-semibold text-red-100 hover:bg-red-950/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#fff5d6]">{MENU_CONFIRM_COPY[confirming].action}</button>
+                  </div>
+                </div> : <>
+                  <p className="px-3 py-1 font-serif text-sm tracking-[.1em] text-[#f0d381]">Solo · {level.label}</p>
+                  <div className="shadow-checkers-solo-menu-groups">
+                    <div role="group" aria-labelledby="shadow-checkers-solo-menu-game">
+                      <p id="shadow-checkers-solo-menu-game" className={MENU_GROUP_TITLE}>Game</p>
+                      <button type="button" onClick={leaveMode} className={MENU_ROW}><LogOut className={MENU_ICON} />Choose game mode</button>
+                      <button ref={restartRef} type="button" onClick={() => { if (gameInProgress) setPendingConfirm('restart'); else restartFromMenu() }} className={MENU_ROW}><RotateCcw className={MENU_ICON} />Restart game</button>
+                      {!state.winner && <button ref={concedeRef} type="button" onClick={() => setPendingConfirm('concede')} className={`${MENU_ROW} text-red-100 hover:bg-red-950/45`}><X className="h-4 w-4 shrink-0" />Concede game</button>}
+                    </div>
+                    <div role="group" aria-labelledby="shadow-checkers-solo-menu-table">
+                      <p id="shadow-checkers-solo-menu-table" className={MENU_GROUP_TITLE}>Table</p>
+                      <button type="button" onClick={() => { boardControls.current?.openCameraHelp(); setMenuOpen(false) }} className={MENU_ROW}><HelpCircle className={MENU_ICON} />Camera help</button>
+                      <button type="button" onClick={() => { boardControls.current?.toggleAccessibleBoard(); setMenuOpen(false) }} className={MENU_ROW}><Accessibility className={MENU_ICON} />Toggle accessible board</button>
+                      <button type="button" aria-pressed={showLastMove} onClick={() => setShowLastMove(value => !value)} className={MENU_ROW}><Eye className={MENU_ICON} />Last Move: {showLastMove ? 'Shown' : 'Hidden'}</button>
+                      <button type="button" aria-pressed={showHints} onClick={() => setShowHints(value => !value)} className={MENU_ROW}><Eye className={MENU_ICON} />Move Hints: {showHints ? 'On' : 'Off'}</button>
+                    </div>
+                    <div role="group" aria-labelledby="shadow-checkers-solo-menu-sound">
+                      <p id="shadow-checkers-solo-menu-sound" className={MENU_GROUP_TITLE}>Sound</p>
+                      <button type="button" aria-pressed={masterSoundEnabled} onClick={onToggleMasterSound} className={MENU_ROW}>{masterSoundEnabled ? <Volume2 className={MENU_ICON} /> : <VolumeX className={MENU_ICON} />}Master Sound: {masterSoundEnabled ? 'On' : 'Off'}</button>
+                      <button type="button" aria-pressed={effectivePreferences.gameSfx} onClick={() => updatePreferences({ gameSfx: !effectivePreferences.gameSfx })} className={MENU_ROW}><Volume2 className={MENU_ICON} />Piece Sounds: {effectivePreferences.gameSfx ? 'On' : 'Off'}</button>
+                      <button type="button" aria-pressed={musicEnabled} onClick={onToggleMusic} className={MENU_ROW}><Music className={MENU_ICON} />Music: {musicEnabled ? 'On' : 'Off'}{musicPlaying && masterSoundEnabled ? ' · Playing' : ''}</button>
+                    </div>
+                  </div>
+                </>}
               </div>
             </>}
           </div>
