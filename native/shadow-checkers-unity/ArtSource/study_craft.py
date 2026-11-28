@@ -34,6 +34,14 @@ defaults to <project>/ArtSource/MedievalStudy.blend and the grouped FBXs to
 <project>/Assets/Resources/Models. create_study.py calls finalize_study() so a
 full rebuild reproduces the same result. A version marker on each changed
 group makes a repeated run a no-op for geometry.
+
+Seal colours alone, on an isolated copy of an already crafted blend (no craft
+pass, no bake; only StudyWax.fbx is exported and both outputs must be named):
+
+  blender --background <copy>.blend --python-exit-code 1
+          --python <project>/ArtSource/study_craft.py
+          -- --repaint-seal --blend-out <file.blend> --models-out <dir>
+             [--staging <dir>] [--report <file.json>]
 """
 import argparse
 import json
@@ -77,6 +85,14 @@ CAPITAL_FACE_Z = 11.625
 OVERMANTEL = (10.5, 3.9, 12.49)
 CHART = (7.3, 1.5)
 PARCHMENT = (-7.1, -5.6)
+SEAL = (-6.3, PAPER_TOP, -4.75)
+# Marks a StudyWax whose seal carries the painted impression below. It is
+# separate from VERSION so that repainting the seal relabels nothing else.
+SEAL_MARKER, SEAL_PAINT = 'study_craft_seal', 'impression-2026.11'
+# The sunk field ends at the .100 floor ring; the squeezed rim begins at .105.
+# The device's own vertices lie between .012 and .085 from the axis, and the
+# floor is .024 above the paper. 71 turned vertices and 20 on the device.
+SEAL_FIELD, SEAL_DEVICE, SEAL_POLE, SEAL_FLOOR, SEAL_VERTICES = .1025, .095, .006, .024, 91
 
 
 def to_blender(v):
@@ -136,7 +152,9 @@ class CraftGroup:
         self.points.extend(points)
         self.faces.extend(tuple(base + index for index in face) for face in faces)
         self.smooth.extend([smooth] * len(faces))
-        self.colors.extend((color[0] * s, color[1] * s, color[2] * s, alpha) for s in shades)
+        # A shade is one light value, or a per-channel (r, g, b) multiplier.
+        shades = [s if isinstance(s, tuple) else (s, s, s) for s in shades]
+        self.colors.extend((color[0] * s[0], color[1] * s[1], color[2] * s[2], alpha) for s in shades)
         low, high = self.bounds.setdefault(tag, ([math.inf] * 3, [-math.inf] * 3))
         for v in verts:
             for axis in range(3):
@@ -480,10 +498,37 @@ def build_hearth(groups):
 
 # ---------------------------------------------------------------------- desk
 
+def seal_tone(radius, height, angle):
+    """Authored (r, g, b) light of one wax-seal vertex, as multipliers of SEALING_WAX.
+
+    radius: distance from the seal's axis; height: above the parchment;
+    angle: about the axis, from study +x toward +z. The seal is joined after
+    the AO bake and its .010 recess is too shallow for the candle to shade, so
+    the impression is painted. The squeezed rim rises from a contact shadow at
+    the paper to a crest burnished unevenly round its length; the sunk field is
+    a deeper, less orange oxblood, darkest in the crease under the rim; and the
+    device stands light on it from foot to ridge. Green stays far below the .25
+    at which StudyWax.shader begins its beeswax treatment.
+    """
+    if radius > SEAL_FIELD:
+        rise = min(1, max(0, height) / .034)
+        burnish = 1 + .13 * math.sin(2 * angle + 1.3) + .08 * math.sin(5 * angle + .4)
+        tone, warmth = .42 + .68 * rise ** .7 * burnish, .88 + .27 * rise
+    elif SEAL_POLE < radius < SEAL_DEVICE:
+        tone, warmth = .78 + .47 * min(1, max(0, height - SEAL_FLOOR) / .012), 1.05
+    else:
+        tone, warmth = (.48 if radius <= SEAL_POLE else .36), .72
+    return (tone, tone * warmth, tone * warmth)
+
+
 def build_desk(groups):
     metals, wax = groups['StudyMetals'], groups['StudyWax']
     # Squeezed sealing wax with a signet impression, on the desk parchment.
-    seal = Vector((-6.3, PAPER_TOP, -4.75))
+    seal = Vector(SEAL)
+
+    def tones(verts):
+        return [seal_tone(math.hypot(v.x - seal.x, v.z - seal.z), v.y - seal.y,
+                          math.atan2(v.z - seal.z, v.x - seal.x)) for v in verts]
 
     def squeeze(j, i, angle):
         if j <= 2:
@@ -492,14 +537,14 @@ def build_desk(groups):
 
     verts, faces, ids = lathe(seal, [(.150, 0), (.160, .012), (.142, .030), (.108, .034), (.100, .024), (0, .024)],
                               14, radial=squeeze)
-    wax.add('wax seal', verts, faces, SEALING_WAX, shades=[(.6, .9, 1, 1, .8, .85)[j] for j, i in ids], alpha=0)
+    wax.add('wax seal', verts, faces, SEALING_WAX, shades=tones(verts), alpha=0)
 
     def impression(u, v, height):
         return Vector((seal.x + u, seal.y + .024 + height, seal.z + v))
 
     for k in range(4):
         verts, faces, shades = relief_point(impression, (0, 0), .4 + k * math.pi / 2, .012, .035, .016, .085, .012)
-        wax.add('wax seal', verts, faces, SEALING_WAX, shades=[s * 1.1 for s in shades], smooth=False, hint=UP, alpha=0)
+        wax.add('wax seal', verts, faces, SEALING_WAX, shades=tones(verts), smooth=False, hint=UP, alpha=0)
     for dx, dz, radius in [(-.48, .20, .045), (-.30, .52, .03), (.55, .12, .026)]:
         verts, faces, ids = lathe((CANDLES[0][0] + dx, TABLE_TOP, CANDLES[0][2] + dz),
                                   [(radius, 0), (radius * .8, radius * .22), (0, radius * .3)], 7)
@@ -681,6 +726,77 @@ def cull_hidden_tooling(obj):
     return {'removed_vertices': removed}
 
 
+def repaint_wax_seal(obj):
+    """Give the seal of an already crafted StudyWax the colours build_desk paints.
+
+    Only colour elements of the seal's 91 vertices are written, and the object
+    gains the SEAL_MARKER property. Positions are read; no other mesh data,
+    object or version marker is altered.
+    """
+    import numpy as np
+    mesh = obj.data
+    pts = study_points(obj)
+    dx, dz = pts[:, 0] - SEAL[0], pts[:, 2] - SEAL[2]
+    radius, height = np.hypot(dx, dz), pts[:, 1] - SEAL[1]
+    found = (radius < .20) & (height > -.003) & (height < .045)
+    if int(found.sum()) != SEAL_VERTICES:
+        raise RuntimeError('Wax seal has %d vertices, expected %d' % (int(found.sum()), SEAL_VERTICES))
+    paint = np.zeros((len(pts), 3), dtype=np.float32)
+    for index in np.nonzero(found)[0]:
+        tone = seal_tone(float(radius[index]), float(height[index]), math.atan2(float(dz[index]), float(dx[index])))
+        paint[index] = [channel * light for channel, light in zip(SEALING_WAX, tone)]
+    if paint.max() > 1 or paint[:, 1].max() >= .2:
+        raise RuntimeError('Wax seal paint leaves the sealing-wax range')
+    corners = np.empty(len(mesh.loops), dtype=np.int32)
+    mesh.loops.foreach_get('vertex_index', corners)
+    layers = {}
+    for attribute in mesh.color_attributes:
+        order = corners if attribute.domain == 'CORNER' else np.arange(len(pts))
+        flat = np.empty(len(order) * 4, dtype=np.float32)
+        attribute.data.foreach_get('color', flat)
+        before = flat.copy().reshape(-1, 4)
+        colors = flat.reshape(-1, 4)
+        chosen = found[order]
+        if (colors[chosen, 3] != 0).any() or (colors[chosen, 1] >= .2).any():
+            raise RuntimeError('%s holds something other than sealing wax at the seal' % attribute.name)
+        colors[chosen, :3] = paint[order[chosen]]
+        attribute.data.foreach_set('color', flat)
+        after = np.empty(len(order) * 4, dtype=np.float32)
+        attribute.data.foreach_get('color', after)
+        differs = (after.reshape(-1, 4) != before).any(axis=1)
+        if (differs & ~chosen).any():
+            raise RuntimeError('%s changed outside the wax seal' % attribute.name)
+        layers[attribute.name] = {'domain': attribute.domain, 'elements': int(len(order)),
+                                  'seal_elements': int(chosen.sum()), 'changed': int(differs.sum())}
+    mesh.update()
+    field = found & (radius <= SEAL_FIELD)
+    device = field & (radius > SEAL_POLE) & (radius < SEAL_DEVICE)
+    obj[SEAL_MARKER] = SEAL_PAINT
+    return {'paint': SEAL_PAINT, 'vertices': int(found.sum()), 'rim': int((found & ~field).sum()),
+            'device': int(device.sum()), 'floor': int((field & ~device).sum()), 'layers': layers,
+            'red_range': [round(float(paint[found, 0].min()), 4), round(float(paint[found, 0].max()), 4)],
+            'green_max': round(float(paint[found, 1].max()), 4)}
+
+
+def repaint_seal_only():
+    """Scoped update of a crafted blend: the seal's colours and nothing else."""
+    wax = bpy.data.objects.get('StudyWax')
+    if wax is None or wax.type != 'MESH' or wax.get(MARKER) != VERSION:
+        raise RuntimeError('Open a blend whose StudyWax carries %s' % VERSION)
+    if bpy.context.object and bpy.context.object.mode != 'OBJECT':
+        bpy.ops.object.mode_set(mode='OBJECT')
+    bpy.context.view_layer.update()
+    state = _layer_state(wax.data)
+    counts = (len(wax.data.vertices), len(wax.data.loops), len(wax.data.polygons))
+    seal = repaint_wax_seal(wax)
+    if _layer_state(wax.data) != state or (len(wax.data.vertices), len(wax.data.loops), len(wax.data.polygons)) != counts:
+        raise RuntimeError('StudyWax layout changed while repainting the seal')
+    report = {'version': VERSION, 'applied': False, 'repainted_seal': True, 'groups': ['StudyWax'], 'seal': seal,
+              'vertices': {'StudyWax': {'before': counts[0], 'added': 0, 'removed_hidden': 0, 'after': counts[0]}}}
+    print('STUDY_CRAFT_SEAL_REPAINTED', json.dumps(report), flush=True)
+    return report
+
+
 # ------------------------------------------------------------------ assembly
 
 def _layer_state(mesh):
@@ -812,6 +928,8 @@ def apply_study_craft(categories=CATEGORIES, cull_hidden=True, check_baseline=Tr
             _restore_layers(target, state)
         target[MARKER] = VERSION
         target['study_craft_categories'] = ','.join(categories)
+        if name == 'StudyWax' and 'desk' in categories:
+            target[SEAL_MARKER] = SEAL_PAINT
         report['groups'].append(name)
         report['vertices'][name] = {'before': before, 'added': len(group.points),
                                     'removed_hidden': cull['removed_vertices'] if cull else 0,
@@ -846,7 +964,10 @@ def main():
     parser.add_argument('--only', default=','.join(CATEGORIES))
     parser.add_argument('--keep-hidden-tooling', action='store_true')
     parser.add_argument('--skip-baseline-checks', action='store_true')
+    parser.add_argument('--repaint-seal', action='store_true')
     args = parser.parse_args(argv)
+    if args.repaint_seal and not (args.blend_out and args.models_out):
+        raise RuntimeError('--repaint-seal needs explicit --blend-out and --models-out')
     project = args.project.resolve()
     blend_out = (args.blend_out or project / 'ArtSource/MedievalStudy.blend').resolve()
     models = (args.models_out or project / 'Assets/Resources/Models').resolve()
@@ -858,8 +979,13 @@ def main():
     for folder in (models, staging, blend_out.parent):
         folder.mkdir(parents=True, exist_ok=True)
 
-    report = apply_study_craft(categories, cull_hidden=not args.keep_hidden_tooling,
-                               check_baseline=not args.skip_baseline_checks)
+    if args.repaint_seal:
+        active = bpy.context.view_layer.objects.active
+        selected = list(bpy.context.selected_objects)
+        report = repaint_seal_only()
+    else:
+        report = apply_study_craft(categories, cull_hidden=not args.keep_hidden_tooling,
+                                   check_baseline=not args.skip_baseline_checks)
     exported = []
     for name in report['groups']:
         _select_only(bpy.data.objects[name])
@@ -872,7 +998,13 @@ def main():
         exported.append(str(models / pending.name))
     bpy.ops.object.select_all(action='DESELECT')
     bpy.context.preferences.filepaths.save_version = 0
-    bpy.ops.wm.save_as_mainfile(filepath=str(blend_out))
+    if args.repaint_seal:
+        for obj in selected:
+            obj.select_set(True)
+        bpy.context.view_layer.objects.active = active
+        bpy.ops.wm.save_as_mainfile(filepath=str(blend_out), copy=True, relative_remap=False)
+    else:
+        bpy.ops.wm.save_as_mainfile(filepath=str(blend_out))
     report['exported'] = exported
     report['blend'] = str(blend_out)
     if args.report:
