@@ -18,6 +18,28 @@ html[data-comfort-contrast='high'] .shadow-checkers-chat-composer {
   background: #000;
 }
 
+/* Solo turn and move-feedback pill. It never takes pointer events (its wrapper
+   is pointer-events-none), so the far ranks beneath it stay tappable. */
+.shadow-checkers-status-pill {
+  text-wrap: balance;
+}
+
+.shadow-checkers-status-pill[data-table-hint='true'] {
+  border-color: rgba(240, 211, 129, 0.7);
+  color: #f6e0a2;
+}
+
+html[data-comfort-transparency='solid'] .shadow-checkers-status-pill {
+  background: #000;
+  backdrop-filter: none;
+}
+
+html[data-comfort-contrast='high'] .shadow-checkers-status-pill {
+  border-color: #f0d381;
+  background: #000;
+  color: #fff5d6;
+}
+
 .shadow-checkers-chat-feed {
   text-shadow: 0 1px 2px #000, 0 0 8px #000;
 }

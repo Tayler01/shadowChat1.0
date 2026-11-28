@@ -264,6 +264,167 @@ describe('Shadow Checkers solo game', () => {
     })
   })
 
+  describe('move feedback in the status pill', () => {
+    const HINT_MS = 2600
+    const pill = () => screen.getByRole('status')
+
+    beforeEach(() => { jest.useFakeTimers() })
+    afterEach(() => { jest.useRealTimers() })
+
+    test.each(BOARDS)('a blocked piece is explained, then the turn prompt returns, on the %s board', board => {
+      renderSolo()
+      const before: CheckersBoardState = mockBoard.props.state
+      expect(pill()).toHaveTextContent('Your move · Silver')
+
+      const result = tap(board, 7, 0)
+      if (board === 'unity') expect(result).toBe('piece')
+      expect(pill()).toHaveTextContent('That piece has no move')
+      expectUntouched(before)
+
+      act(() => { jest.advanceTimersByTime(HINT_MS - 1) })
+      expect(pill()).toHaveTextContent('That piece has no move')
+      act(() => { jest.advanceTimersByTime(1) })
+      expect(pill()).toHaveTextContent('Your move · Silver')
+    })
+
+    test.each(BOARDS)('a required capture is named for a barred piece and a wrong landing on the %s board', board => {
+      withPosition([
+        { id: 'jump', owner: 'player_one', row: 5, col: 0, king: false },
+        { id: 'bystander', owner: 'player_one', row: 5, col: 6, king: false },
+        { id: 'victim', owner: 'player_two', row: 4, col: 1, king: false },
+        { id: 'far', owner: 'player_two', row: 0, col: 7, king: false },
+      ], () => {
+        renderSolo()
+        const before: CheckersBoardState = mockBoard.props.state
+        const soloBoard = screen.getByTestId('solo-board')
+        expect(pill()).toHaveTextContent('Your move · Capture required')
+
+        tap(board, 5, 6)
+        expect(pill()).toHaveTextContent('Capture required · use another piece')
+        expect(soloBoard).toHaveAttribute('data-helpers', '1')
+        expectUntouched(before)
+
+        // A valid selection clears the hint at once, without waiting for the timer.
+        tap(board, 5, 0)
+        expect(soloBoard).toHaveAttribute('data-selected', 'jump')
+        expect(pill()).toHaveTextContent('Your move · Capture required')
+
+        const wrong = tap(board, 4, 7)
+        if (board === 'unity') expect(wrong).toBe('invalid')
+        expect(pill()).toHaveTextContent('Capture required · that piece must jump')
+        expect(soloBoard).toHaveAttribute('data-selected', 'jump')
+        expect(mockBoard.props.state).toBe(before)
+
+        // The capture still goes through, and the hint leaves with the position.
+        const moved = tap(board, 3, 2)
+        if (board === 'unity') expect(moved).toBe('move')
+        expect(pieceIdAt(3, 2)).toBe('jump')
+        expect(pill()).toHaveTextContent('Computer move · Black')
+        act(() => { jest.advanceTimersByTime(HINT_MS) })
+        expect(pill()).toHaveTextContent('Computer move · Black')
+      })
+    })
+
+    test.each(BOARDS)('a wrong landing keeps the selection and is explained on the %s board', board => {
+      renderSolo()
+      const before: CheckersBoardState = mockBoard.props.state
+      tap(board, 5, 0)
+      const wrong = tap(board, 3, 2)
+      if (board === 'unity') expect(wrong).toBe('invalid')
+      expect(pill()).toHaveTextContent('That piece cannot land there')
+      expect(pill()).toHaveAttribute('data-table-hint', 'true')
+      expect(screen.getByTestId('solo-board')).toHaveAttribute('data-selected', 'p1-5-0')
+      expect(mockBoard.props.state).toBe(before)
+
+      // An opposing piece is not a landing square either.
+      expect(pieceIdAt(2, 1)).toBeDefined()
+      tap(board, 2, 1)
+      expect(pill()).toHaveTextContent('That piece cannot land there')
+      expect(screen.getByTestId('solo-board')).toHaveAttribute('data-selected', 'p1-5-0')
+
+      tap(board, 4, 1)
+      expect(pieceIdAt(4, 1)).toBe('p1-5-0')
+      expect(pill()).not.toHaveAttribute('data-table-hint')
+      expect(pill()).toHaveTextContent('Computer move · Black')
+    })
+
+    test.each(BOARDS)('tapping an opposing piece with nothing selected asks for a Silver piece on the %s board', board => {
+      renderSolo()
+      const before: CheckersBoardState = mockBoard.props.state
+      expect(pieceIdAt(2, 1)).toBeDefined()
+      tap(board, 2, 1)
+      expect(pill()).toHaveTextContent('Choose a Silver piece')
+      expectUntouched(before)
+      act(() => { jest.advanceTimersByTime(HINT_MS) })
+      expect(pill()).toHaveTextContent('Your move · Silver')
+    })
+
+    test.each(BOARDS)('a bare tap of a shared square reaches no host callback, so the %s board shows no hint', board => {
+      renderSolo()
+      const before: CheckersBoardState = mockBoard.props.state
+      const result = tap(board, 4, 1)
+      if (board === 'unity') expect(result).toBe('ignored')
+      expect(pill()).toHaveTextContent('Your move · Silver')
+      expect(pill()).not.toHaveAttribute('data-table-hint')
+      expectUntouched(before)
+    })
+
+    test('the host callback explains an ambiguous move if a board ever sends one', () => {
+      renderSolo()
+      const before: CheckersBoardState = mockBoard.props.state
+      const shared = getLegalMoves(before, 'player_one').find(move => {
+        const end = move.path[move.path.length - 1]
+        return end.row === 4 && end.col === 1
+      })!
+      let accepted: unknown
+      act(() => { accepted = mockBoard.props.onSelectMove(shared) })
+      expect(accepted).toBe(false)
+      expect(pill()).toHaveTextContent('Choose a piece first')
+      expectUntouched(before)
+    })
+
+    test('a repeated refusal restarts the hint window instead of cutting it short', () => {
+      renderSolo()
+      tap('unity', 7, 0)
+      act(() => { jest.advanceTimersByTime(HINT_MS - 100) })
+      tap('unity', 7, 2)
+      act(() => { jest.advanceTimersByTime(HINT_MS - 100) })
+      expect(pill()).toHaveTextContent('That piece has no move')
+      act(() => { jest.advanceTimersByTime(100) })
+      expect(pill()).toHaveTextContent('Your move · Silver')
+    })
+
+    test('restart drops a showing hint', () => {
+      renderSolo()
+      tap('unity', 7, 0)
+      expect(pill()).toHaveTextContent('That piece has no move')
+      fireEvent.click(screen.getByRole('button', { name: /open solo game menu/i }))
+      fireEvent.click(screen.getByRole('button', { name: /restart game/i }))
+      expect(pill()).toHaveTextContent('Your move · Silver')
+      expect(pill()).not.toHaveAttribute('data-table-hint')
+      act(() => { jest.advanceTimersByTime(HINT_MS) })
+      expect(pill()).toHaveTextContent('Your move · Silver')
+    })
+
+    test('conceding retires a showing hint', () => {
+      renderSolo()
+      tap('unity', 7, 0)
+      fireEvent.click(screen.getByRole('button', { name: /open solo game menu/i }))
+      fireEvent.click(screen.getByRole('button', { name: /concede game/i }))
+      expect(pill()).toHaveTextContent('Game complete')
+      expect(pill()).not.toHaveAttribute('data-table-hint')
+    })
+
+    test('unmounting cancels the pending hint timer', () => {
+      const { unmount } = renderSolo()
+      const idle = jest.getTimerCount()
+      tap('unity', 7, 0)
+      expect(jest.getTimerCount()).toBe(idle + 1)
+      unmount()
+      expect(jest.getTimerCount()).toBeLessThanOrEqual(idle)
+    })
+  })
+
   test('can deselect, switch pieces, and recover from choosing a piece barred by a mandatory jump', () => {
     const state = {
       ...checkers.createInitialBoard(),

@@ -5,10 +5,24 @@ import { useDialogAccessibility } from '../../../hooks/useDialogAccessibility'
 import { useLandscapeGate } from '../shared/useLandscapeGate'
 import { SHADOW_CHECKERS_ASSETS } from './assets/manifest'
 import { ShadowCheckersUnityBoard, type ShadowCheckersBoardControls } from './components/ShadowCheckersUnityBoard'
-import { applyMove, createInitialBoard, getLegalMoves, hasMandatoryCapture, resign } from './engine/checkers'
+import { applyMove, createInitialBoard, getLegalMoves, resign } from './engine/checkers'
 import { type ShadowCheckersAiDifficulty, SHADOW_CHECKERS_AI_LEVELS } from './engine/checkersAi'
 import { chooseShadowCheckersAiMoveAsync, disposeSharedShadowCheckersAiClient } from './engine/checkersAiClient'
 import type { CheckersBoardState, CheckersMove, CheckersPiece } from './engine/types'
+import './shadow-checkers-ui.css'
+
+// Long enough to read one short line, short enough that the pill returns to
+// the turn prompt before the next deliberate tap.
+const TABLE_HINT_MS = 2600
+// Kept under ~40 characters so each fits the 46vw pill on one line at 667px.
+const TABLE_HINTS = {
+  blocked: 'That piece has no move',
+  blockedByCapture: 'Capture required · use another piece',
+  landing: 'That piece cannot land there',
+  landingCapture: 'Capture required · that piece must jump',
+  opponentPiece: 'Choose a Silver piece',
+  pieceFirst: 'Choose a piece first',
+} as const
 
 interface ShadowCheckersSoloScreenProps {
   difficulty: ShadowCheckersAiDifficulty
@@ -80,6 +94,10 @@ export function ShadowCheckersSoloScreen({
   const [showHints, setShowHints] = React.useState(true)
   const [showLastMove, setShowLastMove] = React.useState(true)
   const [resultDismissed, setResultDismissed] = React.useState(false)
+  // A hint belongs to the position it was raised on, so any move, restart or
+  // concession retires it in the same render without a separate reset.
+  const [tableHint, setTableHint] = React.useState<{ text: string; board: CheckersBoardState } | null>(null)
+  const hintTimer = React.useRef<number | null>(null)
   const boardControls = React.useRef<ShadowCheckersBoardControls>(null)
   const menuRef = React.useRef<HTMLDivElement>(null)
   const resultDismissRef = React.useRef<HTMLButtonElement>(null)
@@ -96,6 +114,29 @@ export function ShadowCheckersSoloScreen({
   // quick taps only for destinations a single piece can reach.
   const legalMoves = React.useMemo(() => selectedPieceId ? humanMoves.filter(move => move.pieceId === selectedPieceId) : withSingleOrigin(humanMoves), [humanMoves, selectedPieceId])
   const highlightedMove = showLastMove ? state.moveHistory[state.moveHistory.length - 1] ?? null : null
+  const playerCanMove = humanTurn && !aiThinking
+  const captureRequired = humanMoves.some(move => move.captures.length > 0)
+  const visibleHint = playerCanMove && tableHint?.board === state ? tableHint.text : null
+
+  const clearTableHint = React.useCallback(() => {
+    if (hintTimer.current !== null) window.clearTimeout(hintTimer.current)
+    hintTimer.current = null
+    setTableHint(null)
+  }, [])
+
+  const showTableHint = React.useCallback((text: string) => {
+    if (hintTimer.current !== null) window.clearTimeout(hintTimer.current)
+    setTableHint({ text, board: stateRef.current })
+    hintTimer.current = window.setTimeout(() => {
+      hintTimer.current = null
+      setTableHint(null)
+    }, TABLE_HINT_MS)
+  }, [])
+
+  React.useEffect(() => () => {
+    if (hintTimer.current !== null) window.clearTimeout(hintTimer.current)
+  }, [])
+
   const showResult = Boolean(state.winner && presentedBoard === state && !resultDismissed)
   const resultDialogRef = useDialogAccessibility<HTMLElement>({
     open: showResult,
@@ -122,11 +163,12 @@ export function ShadowCheckersSoloScreen({
     setRound(value => value + 1)
     setSelectedPieceId(null)
     setHelperMoves([])
+    clearTableHint()
     setPresentedBoard(null)
     setAiError(null)
     setResultDismissed(false)
     setMenuOpen(false)
-  }, [cancelSearch])
+  }, [cancelSearch, clearTableHint])
 
   const leaveMode = React.useCallback(() => {
     cancelSearch()
@@ -167,15 +209,28 @@ export function ShadowCheckersSoloScreen({
   }, [aiRetryNonce, difficulty, presentedBoard, rotateGate, state])
 
   const selectPiece = (piece: CheckersPiece) => {
-    if (!humanTurn || aiThinking || piece.owner !== 'player_one') return
-    const moves = getLegalMoves(state, 'player_one', piece.id)
-    if (!moves.length) {
+    if (!humanTurn || aiThinking) return
+    if (piece.owner !== 'player_one') {
+      // An opposing piece is never a landing square; the selection is kept.
+      showTableHint(selectedPieceId ? (captureRequired ? TABLE_HINTS.landingCapture : TABLE_HINTS.landing) : TABLE_HINTS.opponentPiece)
+      return
+    }
+    const movable = humanMoves.some(move => move.pieceId === piece.id)
+    if (!movable) {
       setSelectedPieceId(null)
-      setHelperMoves(hasMandatoryCapture(state, 'player_one') ? getLegalMoves(state, 'player_one').filter(move => move.captures.length > 0) : [])
+      setHelperMoves(captureRequired ? humanMoves : [])
+      showTableHint(captureRequired ? TABLE_HINTS.blockedByCapture : TABLE_HINTS.blocked)
       return
     }
     setSelectedPieceId(current => current === piece.id ? null : piece.id)
     setHelperMoves([])
+    clearTableHint()
+  }
+
+  const rejectDestination = () => {
+    if (!humanTurn || aiThinking) return
+    setHelperMoves(captureRequired ? humanMoves : legalMoves)
+    showTableHint(captureRequired ? TABLE_HINTS.landingCapture : TABLE_HINTS.landing)
   }
 
   const selectMove = (move: CheckersMove) => {
@@ -184,11 +239,17 @@ export function ShadowCheckersSoloScreen({
     if (!legal) return false
     // Callback-boundary guard: a board may only commit the selected piece, or,
     // with nothing selected, a destination no other piece could also reach.
-    if (selectedPieceId ? legal.pieceId !== selectedPieceId : (originsByDestination(humanMoves).get(destinationKey(legal))?.size ?? 0) !== 1) return false
+    if (selectedPieceId ? legal.pieceId !== selectedPieceId : (originsByDestination(humanMoves).get(destinationKey(legal))?.size ?? 0) !== 1) {
+      // Neither board sends these today (shared squares are not offered), but
+      // a caller that does is told why the move was refused.
+      showTableHint(selectedPieceId ? (captureRequired ? TABLE_HINTS.landingCapture : TABLE_HINTS.landing) : TABLE_HINTS.pieceFirst)
+      return false
+    }
     cancelSearch()
     const next = applyMove(state, 'player_one', legal.pieceId, legal.path).state
     setSelectedPieceId(null)
     setHelperMoves([])
+    clearTableHint()
     setPresentedBoard(null)
     setResultDismissed(false)
     setState(next)
@@ -212,7 +273,7 @@ export function ShadowCheckersSoloScreen({
             highlightedMove={highlightedMove}
             onSelectPiece={selectPiece}
             onSelectMove={selectMove}
-            onInvalidDestination={() => setHelperMoves(hasMandatoryCapture(state, 'player_one') ? getLegalMoves(state, 'player_one').filter(move => move.captures.length > 0) : legalMoves)}
+            onInvalidDestination={rejectDestination}
             onPresentationComplete={setPresentedBoard}
             disabled={rotateGate || aiThinking || !humanTurn || Boolean(state.winner)}
             showHints={showHints}
@@ -220,8 +281,8 @@ export function ShadowCheckersSoloScreen({
           />
 
           <div className="pointer-events-none absolute left-1/2 top-[max(.45rem,env(safe-area-inset-top))] z-30 -translate-x-1/2">
-            <p role="status" aria-live="polite" className="rounded-full border border-[#b9934c]/35 bg-black/76 px-3 py-1.5 text-xs text-[#f0d381] shadow-lg backdrop-blur-sm">
-              {state.winner ? 'Game complete' : aiThinking ? <><Loader2 className="mr-1 inline h-3 w-3 animate-spin" />{level.label} is thinking</> : humanTurn ? 'Your move · Silver' : 'Computer move · Black'}
+            <p role="status" aria-live="polite" data-table-hint={visibleHint ? 'true' : undefined} className="shadow-checkers-status-pill w-max max-w-[46vw] rounded-2xl border border-[#b9934c]/35 bg-black/76 px-3 py-1.5 text-center text-xs leading-tight text-[#f0d381] shadow-lg backdrop-blur-sm">
+              {state.winner ? 'Game complete' : aiThinking ? <><Loader2 className="mr-1 inline h-3 w-3 animate-spin" />{level.label} is thinking</> : humanTurn ? visibleHint ?? (captureRequired ? 'Your move · Capture required' : 'Your move · Silver') : 'Computer move · Black'}
             </p>
           </div>
 
