@@ -130,12 +130,79 @@ html[data-comfort-contrast='high'] .shadow-checkers-solo-menu {
 }
 
 .shadow-checkers-chat-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
   text-shadow: 0 1px 2px #000, 0 0 8px #000;
 }
 
 html[data-comfort-contrast='high'] .shadow-checkers-chat-feed {
   color: #fff5d6;
   text-shadow: 0 1px 2px #000, 0 0 12px #000;
+}
+
+/* Every message of the match, inside the composer. The reversed column keeps
+   the newest row in view without script; the cap leaves room for the input and
+   collapses to nothing when a resizing keyboard takes the height. */
+.shadow-checkers-chat-history {
+  display: flex;
+  flex-direction: column-reverse;
+  max-height: min(9rem, calc(100vh - 9rem));
+  max-height: min(9rem, calc(100dvh - 9rem));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(185, 147, 76, 0.6) transparent;
+}
+
+/* Match chat on a phone held sideways. Both boards are centred and sized from
+   the screen height: the 3D table's frame reaches about half the height either
+   side of centre (squares about 0.4), the accessible board less. The feed takes
+   what is left on the right, so it never sits on a square. The 136px floor, for
+   screens nearer 16:9, reaches the frame but stays outside the squares. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .shadow-checkers-match-surface .shadow-checkers-chat-feed {
+    width: clamp(136px, calc((100vw - env(safe-area-inset-left) - env(safe-area-inset-right)) / 2 - 50vh - 0.5rem), 18rem);
+    width: clamp(136px, calc((100vw - env(safe-area-inset-left) - env(safe-area-inset-right)) / 2 - 50dvh - 0.5rem), 18rem);
+    /* Stay under the chat and menu buttons; larger text drops old rows first. */
+    max-height: calc(100vh - 4.25rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    max-height: calc(100dvh - 4.25rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    justify-content: flex-end;
+    overflow: hidden;
+    font-size: max(12px, 0.75rem);
+    line-height: 1.35;
+  }
+
+  /* The chat button already says where chat lives. */
+  .shadow-checkers-match-surface .shadow-checkers-chat-feed[data-empty] {
+    display: none;
+  }
+
+  /* Two newest rows on screen; the older two stay readable to assistive
+     technology and the whole history is in the composer. */
+  .shadow-checkers-match-surface .shadow-checkers-chat-feed > p:nth-last-child(n + 3) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .shadow-checkers-match-surface .shadow-checkers-chat-feed > p {
+    flex: none;
+  }
+
+  .shadow-checkers-match-surface .shadow-checkers-chat-feed > p:last-child {
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+  }
+
+  .shadow-checkers-chat-history {
+    max-height: min(6rem, calc(100vh - 9rem));
+    max-height: min(6rem, calc(100dvh - 9rem));
+  }
 }
 
 .checkers-picker-overlay {

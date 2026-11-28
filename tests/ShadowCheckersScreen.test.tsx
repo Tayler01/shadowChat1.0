@@ -429,6 +429,33 @@ test('shows a compact feed and toggles the composer without a room header', () =
   expect(screen.getByRole('region', { name: 'Recent match chat' })).toBeInTheDocument()
 })
 
+test('the feed previews the newest four messages and the composer keeps the whole history', () => {
+  const fixture = mockUseShadowCheckers()
+  const chat = Array.from({ length: 6 }, (_, index) => ({ ...fixture.chat[0], id: `chat-${index + 1}`, body: `Message ${index + 1}` }))
+  mockUseShadowCheckers.mockReturnValue({ ...fixture, chat })
+  render(<ShadowCheckersScreen />)
+  const feed = screen.getByRole('region', { name: 'Recent match chat' })
+  expect(feed).not.toHaveAttribute('data-empty')
+  expect(Array.from(feed.children).map(row => row.textContent)).toEqual([3, 4, 5, 6].map(n => expect.stringMatching(new RegExp(`: Message ${n}$`))))
+  fireEvent.click(screen.getByRole('button', { name: 'Open match chat' }))
+  const history = screen.getByRole('log', { name: 'Match chat history' })
+  expect(history.querySelectorAll('p')).toHaveLength(6)
+  expect(history).toHaveTextContent('Message 1')
+  expect(history).toHaveTextContent('Message 6')
+})
+
+test('an empty feed is marked so phones can drop the placeholder, and the composer has no history', () => {
+  const fixture = mockUseShadowCheckers()
+  mockUseShadowCheckers.mockReturnValue({ ...fixture, chat: [] })
+  render(<ShadowCheckersScreen />)
+  const feed = screen.getByRole('region', { name: 'Recent match chat' })
+  expect(feed).toHaveAttribute('data-empty', 'true')
+  expect(feed).toHaveTextContent('Match chat will appear here.')
+  fireEvent.click(screen.getByRole('button', { name: 'Open match chat' }))
+  expect(screen.queryByRole('log', { name: 'Match chat history' })).not.toBeInTheDocument()
+  expect(screen.getByRole('textbox', { name: 'Match message' })).toBeInTheDocument()
+})
+
 test('chat send closes the composer only on success and preserves a failed draft', async () => {
   const fixture = mockUseShadowCheckers()
   fixture.actions.postChat.mockRejectedValueOnce(new Error('Connection lost'))
