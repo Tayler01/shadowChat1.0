@@ -490,7 +490,7 @@ export function ShadowCheckersSoloScreen({
 
       {rotateGate && <div ref={gateRef} role="dialog" aria-modal="true" aria-label="Rotate phone to play" aria-describedby="shadow-checkers-solo-gate-title shadow-checkers-solo-gate-detail" data-confirming={confirmingLeave ? 'leave' : undefined} className="absolute inset-0 z-[150] flex flex-col overflow-y-auto bg-black px-[max(1.5rem,env(safe-area-inset-left))] pb-[max(1.5rem,env(safe-area-inset-bottom))] pr-[max(1.5rem,env(safe-area-inset-right))] pt-[max(1.5rem,env(safe-area-inset-top))] text-center">
         <div className="m-auto flex w-full max-w-xs flex-col items-center gap-3">
-          <img src={SHADOW_CHECKERS_ASSETS.logo} alt="Shadow Checkers" className="h-16 max-w-[min(60vw,22rem)] object-contain" />
+          <img src={SHADOW_CHECKERS_ASSETS.pickerLogo} alt="Shadow Checkers" className="h-16 max-w-[min(60vw,22rem)] object-contain" />
           {/* A fixed-height copy block keeps the buttons below it in the same
               place for both views, so a double tap cannot fall through. */}
           <div className="flex min-h-[6.75rem] w-full flex-col items-center justify-center gap-2">

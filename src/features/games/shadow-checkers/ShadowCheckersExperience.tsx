@@ -20,10 +20,22 @@ const levelDetails: Record<ShadowCheckersAiDifficulty, string> = {
   master: 'Searches deepest for the strongest mobile play.',
 }
 
+// The drawn width of the chooser logo, mirroring the layout below: the first
+// grid track (.72fr of 2.17fr, never under 7.5rem) of a panel that is at most
+// 64rem wide inside 1rem page gutters, less its border, padding and gap, and
+// capped by the logo's own max-height (3:1 art) and max-width. Keep this in
+// step with those classes; an overestimate only costs bytes, never sharpness.
+const CHOOSER_LOGO_SIZES = 'min(max(7.5rem, (min(100vw - 2rem, 64rem) - 2px - 2 * clamp(0.55rem, 1.8vw, 1.25rem) - clamp(0.45rem, 2vw, 2.2rem)) * 0.3318), 3 * clamp(4.2rem, 28vh, 10rem), 24rem)'
+
 export function ShadowCheckersExperience(props: ShadowCheckersExperienceProps) {
   const [mode, setMode] = React.useState<ExperienceMode>(props.initialMatchId ? 'multiplayer' : 'choose')
   const [difficulty, setDifficulty] = React.useState<ShadowCheckersAiDifficulty>('casual')
   const rotateGate = useLandscapeGate()
+  // The rotate screen is opaque, so the room behind it is not fetched until
+  // the chooser is first seen sideways. From then on it stays mounted, and
+  // later rotations uncover an image that is already decoded.
+  const [backdropShown, setBackdropShown] = React.useState(!rotateGate)
+  if (!rotateGate && !backdropShown) setBackdropShown(true)
   const rootRef = React.useRef<HTMLDivElement>(null)
   const orientationLocked = React.useRef(false)
   const landscapeRequest = React.useRef(0)
@@ -92,7 +104,7 @@ export function ShadowCheckersExperience(props: ShadowCheckersExperienceProps) {
     <>
       {rotateGate && (
         <div className="absolute inset-0 z-[150] flex flex-col items-center justify-center gap-3 bg-black px-8 text-center" role="dialog" aria-modal="true" aria-label="Rotate phone to play">
-          <img src={SHADOW_CHECKERS_ASSETS.logo} alt="Shadow Checkers" className="h-16 max-w-[min(60vw,22rem)] object-contain" />
+          <img src={SHADOW_CHECKERS_ASSETS.pickerLogo} alt="Shadow Checkers" className="h-16 max-w-[min(60vw,22rem)] object-contain" />
           <p className="font-serif text-2xl text-[#f0d381]">Rotate your phone</p>
           <p className="max-w-sm text-sm text-[#d9c79f]">Turn sideways to enter the study and choose your contest.</p>
           <button ref={chooserGateRef} type="button" onClick={() => void requestLandscape()} className="min-h-11 rounded-lg border border-[#f0d381]/60 bg-[linear-gradient(180deg,#e7c873,#8d5c19)] px-5 font-semibold text-[#120d08] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#fff5d6]">Enter landscape</button>
@@ -100,13 +112,13 @@ export function ShadowCheckersExperience(props: ShadowCheckersExperienceProps) {
         </div>
       )}
 
-      <img src={SHADOW_CHECKERS_ASSETS.background} alt="" className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-55" />
+      {(backdropShown || !rotateGate) && <img src={SHADOW_CHECKERS_ASSETS.background} alt="" className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-55" />}
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_18%,rgba(215,170,70,0.20),transparent_36%),linear-gradient(90deg,rgba(0,0,0,.94),rgba(0,0,0,.42)_50%,rgba(0,0,0,.9))]" />
 
       <main className={cn('relative z-10 flex min-h-0 flex-1 items-center justify-center overflow-hidden px-[max(1rem,env(safe-area-inset-left))] py-[max(.55rem,env(safe-area-inset-top))] pr-[max(1rem,env(safe-area-inset-right))]', rotateGate && 'invisible')}>
         <section className="grid h-full max-h-[34rem] w-full max-w-5xl grid-cols-[minmax(7.5rem,.72fr)_minmax(0,1.45fr)] items-center gap-[clamp(.45rem,2vw,2.2rem)] overflow-hidden rounded-[1.3rem] border border-[#b9934c]/35 bg-black/72 p-[clamp(.55rem,1.8vw,1.25rem)] shadow-[0_28px_90px_rgba(0,0,0,.78)] backdrop-blur-sm">
           <div className="flex min-w-0 flex-col items-center text-center">
-            <img src={SHADOW_CHECKERS_ASSETS.logo} alt="Shadow Checkers" className="max-h-[clamp(4.2rem,28vh,10rem)] w-full max-w-sm object-contain" />
+            <img sizes={CHOOSER_LOGO_SIZES} srcSet={SHADOW_CHECKERS_ASSETS.logoSrcSet} src={SHADOW_CHECKERS_ASSETS.logo} alt="Shadow Checkers" className="max-h-[clamp(4.2rem,28vh,10rem)] w-full max-w-sm object-contain" />
             <p className="mt-1 max-w-xs text-[clamp(.72rem,2.2vh,.95rem)] leading-snug text-[#d9c79f]">Choose a human rival or face the study's computer opponent.</p>
             <button type="button" onClick={props.onExit} className="mt-3 inline-flex min-h-11 items-center gap-2 px-3 text-sm text-[#d9c79f] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#f0d381]"><ChevronLeft className="h-4 w-4" />Entertainment</button>
           </div>

@@ -12,9 +12,20 @@ function svgDataUrl(svg: string) {
 
 const ASSET_ROOT = '/games/shadow-checkers'
 
+// The same gilt logo at two sizes: the 1800x600 original and the 960x320
+// rendition first shipped for the games picker.
+const LOGO = `${ASSET_ROOT}/shadow-checkers-logo.webp`
+const PICKER_LOGO = `${ASSET_ROOT}/shadow-checkers-picker-logo.webp`
+
 export const SHADOW_CHECKERS_ASSETS = {
-  logo: `${ASSET_ROOT}/shadow-checkers-logo.webp`,
-  pickerLogo: `${ASSET_ROOT}/shadow-checkers-picker-logo.webp`,
+  logo: LOGO,
+  pickerLogo: PICKER_LOGO,
+  // For logos whose drawn width varies with the layout. Pair it with a `sizes`
+  // value that matches the drawn width, so the browser takes the original only
+  // when the physical pixels call for it. A logo that never draws wider than
+  // about 190 CSS pixels can use `pickerLogo` directly: 960 pixels cover it
+  // up to 5x density.
+  logoSrcSet: `${PICKER_LOGO} 960w, ${LOGO} 1800w`,
   pickerArt: `${ASSET_ROOT}/shadow-checkers-picker-background.webp`,
   background: `${ASSET_ROOT}/shadow-checkers-background.webp`,
   victory: `${ASSET_ROOT}/victory-banner.webp`,

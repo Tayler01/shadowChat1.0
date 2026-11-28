@@ -140,6 +140,10 @@ export function ShadowCheckersScreen({
   unreadMatchCounts = {},
 }: ShadowCheckersScreenProps) {
   const rotateGate = useLandscapeGate()
+  // The rotate screen is opaque, so the room behind it is not fetched until
+  // this screen is first seen sideways; after that it stays mounted.
+  const [backdropShown, setBackdropShown] = React.useState(!rotateGate)
+  if (!rotateGate && !backdropShown) setBackdropShown(true)
   const [notice, setNotice] = React.useState<CheckersNoticeMessage | null>(null)
   const noticeSequence = React.useRef(0)
   const dismissNotice = React.useCallback(() => setNotice(null), [])
@@ -855,7 +859,7 @@ export function ShadowCheckersScreen({
   const renderLobby = () => (
     <main className="shadow-checkers-lobby relative z-10 flex min-h-0 flex-1 flex-col gap-2 overflow-hidden px-3 pb-[max(.4rem,env(safe-area-inset-bottom))] pt-2">
       <div className="flex min-h-0 items-center gap-2 pr-[3rem]">
-        <img src={SHADOW_CHECKERS_ASSETS.logo} alt="Shadow Checkers" className="h-[clamp(2.4rem,14vh,5.5rem)] w-[min(20vw,9rem)] shrink-0 object-contain" />
+        <img src={SHADOW_CHECKERS_ASSETS.pickerLogo} alt="Shadow Checkers" className="h-[clamp(2.4rem,14vh,5.5rem)] w-[min(20vw,9rem)] shrink-0 object-contain" />
         <div className="flex min-w-0 flex-wrap gap-2">
           <CheckersButton aria-label="Create Public Match" loading={busy === 'create'} onClick={() => setBoardModalOpen(true)}><Plus className="mr-1 h-4 w-4" />Create Match</CheckersButton>
           {myMatch && <CheckersButton aria-label="Continue Current Match" variant="secondary" onClick={() => handleSelectMatch(myMatch.id)}><Swords className="mr-1 h-4 w-4" />Continue Match</CheckersButton>}
@@ -981,14 +985,14 @@ export function ShadowCheckersScreen({
     <div ref={gameRoot} className="relative flex h-full min-h-0 flex-col overflow-hidden bg-black pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-[#f6e0a2]">
       {!rotateGate && <CheckersNotice notice={notice} onDismiss={dismissNotice} />}
       {rotateGate && <div className="absolute inset-0 z-[150] flex flex-col items-center justify-center gap-3 bg-black px-8 text-center" role="dialog" aria-modal="true" aria-label="Rotate phone to play">
-        <img src={SHADOW_CHECKERS_ASSETS.logo} alt="Shadow Checkers" className="h-16 max-w-[min(60vw,22rem)] object-contain" />
+        <img src={SHADOW_CHECKERS_ASSETS.pickerLogo} alt="Shadow Checkers" className="h-16 max-w-[min(60vw,22rem)] object-contain" />
         <p className="text-2xl font-semibold text-[#f0d381]">Rotate your phone</p>
         <p className="max-w-xs text-sm text-[#d9c79f]">Shadow Checkers plays sideways. Turn your phone to enter the study.</p>
         <CheckersButton onClick={() => void requestLandscape(true)}>Enter landscape</CheckersButton>
         <CheckersButton variant="ghost" onClick={onExit}>Back to entertainment</CheckersButton>
       </div>}
       <div className={cn('relative flex min-h-0 flex-1 flex-col', rotateGate && 'invisible')} aria-hidden={rotateGate || undefined}>
-      <img src={SHADOW_CHECKERS_ASSETS.background} alt="" className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-[0.56]" />
+      {(backdropShown || !rotateGate) && <img src={SHADOW_CHECKERS_ASSETS.background} alt="" className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-[0.56]" />}
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_0%,rgba(215,170,70,0.18),transparent_30%),linear-gradient(180deg,rgba(0,0,0,0.58),rgba(0,0,0,0.20)_42%,rgba(0,0,0,0.84))]" />
       <div className="pointer-events-none absolute right-[max(.4rem,env(safe-area-inset-right))] top-[max(.3rem,env(safe-area-inset-top))] z-[60] flex items-center gap-1">
         {activeMatch && <button type="button" aria-label={matchChatOpen ? 'Close match chat' : 'Open match chat'} aria-expanded={matchChatOpen} onClick={() => { setMatchChatOpen(open => !open); setChatError(null); if (matchChatOpen) chatInputRef.current?.blur() }} className="pointer-events-auto flex h-11 min-w-11 items-center justify-center border-0 bg-transparent text-[#f0d381] drop-shadow-[0_2px_3px_#000] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#f0d381]"><MessageSquare className="h-5 w-5" /></button>}
