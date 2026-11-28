@@ -244,14 +244,34 @@ export function ShadowCheckersScreen({
     if (current instanceof HTMLElement && current !== document.body && !content.contains(current)) return
     const menuTrigger = menuRef.current?.querySelector<HTMLButtonElement>('button')
     let target: HTMLElement | null | undefined
-    if (remembered?.isConnected && !remembered.matches(':disabled')) {
+    const rememberedUsable = Boolean(remembered?.isConnected && !remembered.matches(':disabled'))
+    // An open dialog outranks whatever was focused when the phone turned: its
+    // own focus transfer may not have run yet, leaving a control behind it
+    // remembered. The confirmation sits above every other dialog here.
+    const modals = Array.from(content.querySelectorAll<HTMLElement>('[aria-modal="true"]'))
+    const modal = modals.filter(element => element.getAttribute('role') === 'alertdialog').pop() ?? modals.pop()
+    if (modal) {
+      if (current instanceof HTMLElement && modal.contains(current)) return
+      if (remembered && rememberedUsable && modal.contains(remembered) && !remembered.matches('input, textarea, select, [contenteditable="true"]')) {
+        target = remembered
+      } else {
+        // Never the destructive choice: the marked safe action, else the
+        // dialog's first control, else the dialog itself.
+        target = modal.querySelector<HTMLElement>('[data-safe-action]:not([disabled])')
+          ?? (modal.getAttribute('role') === 'alertdialog' ? null : modal.querySelector<HTMLElement>('button:not([disabled])'))
+        if (!target) {
+          if (!modal.hasAttribute('tabindex')) modal.tabIndex = -1
+          target = modal
+        }
+      }
+    } else if (remembered && rememberedUsable) {
       // Refocusing a text field would raise the soft keyboard unasked, so the
       // composer itself takes focus and the field is the next Tab stop.
       target = remembered.matches('input, textarea, select, [contenteditable="true"]')
         ? (chatComposerRef.current?.contains(remembered) ? chatComposerRef.current : menuTrigger)
         : remembered
     } else {
-      target = content.querySelector<HTMLElement>('[aria-modal="true"] button:not([disabled])') ?? menuTrigger
+      target = menuTrigger
     }
     target?.focus({ preventScroll: true })
   }, [rotateGate])
@@ -1115,7 +1135,7 @@ export function ShadowCheckersScreen({
           <p id={`${confirmationId}-description`} className="mt-3 text-sm leading-6 text-[#d9c79f]">{confirmation.kind === 'resign' ? 'Resigning awards the win to your opponent.' : confirmation.adminRemoval ? 'This match will be removed from the lobby.' : 'This unfinished match will be removed from the lobby.'}</p>
           {confirmError && <p role="alert" className="mt-3 text-sm text-red-100">{confirmError}</p>}
           <div className="mt-4 grid grid-cols-2 gap-2">
-            <CheckersButton variant="secondary" disabled={confirmPending} onClick={() => setConfirmation(null)}>{confirmation.kind === 'resign' ? 'Keep playing' : 'Keep table'}</CheckersButton>
+            <CheckersButton variant="secondary" data-safe-action="" disabled={confirmPending} onClick={() => setConfirmation(null)}>{confirmation.kind === 'resign' ? 'Keep playing' : 'Keep table'}</CheckersButton>
             <CheckersButton variant="danger" loading={confirmPending} onClick={() => void confirmMatchAction()}>{confirmation.kind === 'resign' ? 'Resign match' : confirmation.adminRemoval ? 'Remove table' : 'Cancel table'}</CheckersButton>
           </div>
         </div>
