@@ -20,6 +20,9 @@ Shader "ShadowChat/VeinedMarble"
         _FaceLight ("Polished face sheen (a: share kept at grazing angles)", Color) = (0,0,0,0)
         _FaceVein ("Face sheen gain along veins", Range(-1,3)) = 0
         _Keyline ("Comfort collar on the turned lip (a: strength)", Color) = (0,0,0,0)
+        _Inlay ("Metal inlay sharing the solid-cut mesh (a: enabled)", Color) = (0,0,0,0)
+        _InlayVein ("Inlay streaks", Color) = (0,0,0,0)
+        _InlayFinish ("Inlay metallic (x) and polish (y)", Vector) = (0,0,0,0)
     }
     SubShader {
         Tags { "RenderType"="Opaque" }
@@ -30,7 +33,8 @@ Shader "ShadowChat/VeinedMarble"
         #pragma surface surf Standard fullforwardshadows addshadow
         #pragma target 3.0
         struct Input { float3 worldPos; float3 worldNormal; float4 screenPos; float2 uv_MainTex; };
-        fixed4 _Color, _Vein, _RimLight, _FaceLight, _Keyline;
+        fixed4 _Color, _Vein, _RimLight, _FaceLight, _Keyline, _Inlay, _InlayVein;
+        half4 _InlayFinish;
         half _Metallic, _Glossiness, _PlanarStrength, _PlanarFloor, _UseTexture, _InvertMap;
         half _VeinRemap, _PolishVariation, _StoneProjection, _ContactShade, _FaceVein;
         float4 _VeinRange;
@@ -45,9 +49,19 @@ Shader "ShadowChat/VeinedMarble"
             float3 i=floor(p), f=frac(p); f=f*f*(3-2*f);
             return lerp(lerp(lerp(hash(i),hash(i+float3(1,0,0)),f.x),lerp(hash(i+float3(0,1,0)),hash(i+float3(1,1,0)),f.x),f.y),lerp(lerp(hash(i+float3(0,0,1)),hash(i+float3(1,0,1)),f.x),lerp(hash(i+float3(0,1,1)),hash(i+float3(1,1,1)),f.x),f.y),f.z);
         }
+        // Untextured stone and metal: object-space streaks over a faint haze.
+        float3 streaked(float3 p,float3 body,float3 streak,out float vein) {
+            float warp=noise(p*2)*2+noise(p*5)*.7+noise(p*13)*.22;
+            float veinDistance=abs(sin(p.x*5+p.z*3+p.y*4+warp*8));
+            vein=1-smoothstep(.01,.085,veinDistance);
+            float haze=noise(p*22)*.018;
+            return lerp(body+haze,streak,vein*.72);
+        }
         void surf(Input IN, inout SurfaceOutputStandard o) {
             float vein=0;
-            half contact=1, collar=0;
+            half contact=1, collar=0, stoneShare=1;
+            half metallic=_Metallic, polish=_Glossiness, variation=_PolishVariation;
+            bool inlay=false;
             // Textured stone/leather skips the procedural noise work on phone GPUs.
             if(_UseTexture>.5) {
                 float4 cut=UNITY_ACCESS_INSTANCED_PROP(StoneCuts,_SurfaceUV);
@@ -58,6 +72,10 @@ Shader "ShadowChat/VeinedMarble"
                     // Reuse existing interpolants to stay within mobile SM3 limits.
                     float3 localPos=mul(unity_WorldToObject,float4(IN.worldPos,1)).xyz;
                     float3 localNormal=mul(IN.worldNormal,(float3x3)unity_ObjectToWorld);
+                    // The solid cut never reads its UVs, so on a piece they
+                    // carry the mark of its metal triangles (x=1) at no
+                    // interpolant cost. Off unless the material names an inlay.
+                    inlay=_Inlay.a>.5 && IN.uv_MainTex.x>.5;
                     float3 weights=pow(abs(localNormal),4);
                     weights/=max(dot(weights,1),.0001);
                     stone=tex2D(_MainTex,localPos.zy*cut.xy+cut.zw).rgb*weights.x
@@ -76,29 +94,31 @@ Shader "ShadowChat/VeinedMarble"
                 float3 tinted=lerp(_Color.rgb,_Vein.rgb,vein);
                 stone=lerp(stone,1-stone,_InvertMap);
                 o.Albedo=lerp(stone*_Color.rgb,tinted,_VeinRemap);
-            } else {
-                float3 p=mul(unity_WorldToObject,float4(IN.worldPos,1)).xyz;
-                float warp=noise(p*2)*2+noise(p*5)*.7+noise(p*13)*.22;
-                float veinDistance=abs(sin(p.x*5+p.z*3+p.y*4+warp*8));
-                vein=1-smoothstep(.01,.085,veinDistance);
-                float haze=noise(p*22)*.018;
-                o.Albedo=lerp(_Color.rgb+haze,_Vein.rgb,vein*.72);
+            } else o.Albedo=streaked(mul(unity_WorldToObject,float4(IN.worldPos,1)).xyz,_Color.rgb,_Vein.rgb,vein);
+            // Inlay triangles take the untextured metal finish in full and
+            // none of the stone's foot shading, collar or sheen. A real branch
+            // with no texture reads inside, so stone pixels skip the noise.
+            UNITY_BRANCH
+            if(inlay) {
+                o.Albedo=streaked(mul(unity_WorldToObject,float4(IN.worldPos,1)).xyz,_Inlay.rgb,_InlayVein.rgb,vein);
+                metallic=_InlayFinish.x; polish=_InlayFinish.y; variation=0;
+                contact=1; collar=0; stoneShare=0;
             }
             o.Albedo=lerp(o.Albedo,_Keyline.rgb,collar);
             o.Albedo*=contact; o.Occlusion=contact;
-            o.Metallic=_Metallic; o.Smoothness=saturate(_Glossiness-vein*_PolishVariation); o.Alpha=1;
+            o.Metallic=metallic; o.Smoothness=saturate(polish-vein*variation); o.Alpha=1;
             float3 toCamera=normalize(_WorldSpaceCameraPos-IN.worldPos);
             float grazing=1-saturate(dot(toCamera,normalize(IN.worldNormal)));
             // A restrained sheen along turned edges separates dark stone from
             // dark squares. It is view-dependent polish, not an added light.
-            o.Emission=_RimLight.rgb*grazing*grazing*grazing*contact;
+            o.Emission=_RimLight.rgb*grazing*grazing*grazing*contact*stoneShare;
             // The counterpart for faces seen straight on: the overhead view
             // has no grazing edge at all, so the polished cap itself returns a
             // little of the room. It follows the veining and keeps the stone
             // body, not only its metal ring, apart from the square beneath.
             half facing=1-grazing;
             o.Emission+=_FaceLight.rgb*lerp(_FaceLight.a,1,facing*facing)
-                *max(0,1+vein*_FaceVein)*contact*(1-collar);
+                *max(0,1+vein*_FaceVein)*contact*(1-collar)*stoneShare;
             o.Emission+=_Keyline.rgb*collar*.35;
             if(_PlanarStrength>.001 && _HasBoardReflection>.5) {
                 // Polished stone under glass: the room stays readable from the
