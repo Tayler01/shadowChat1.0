@@ -46,6 +46,11 @@ Shader "ShadowChat/StudyWindow"
                 // Hold while water gathers, then run and settle again.
                 float surge=smoothstep(.32,1,x);
                 float progress=(floor(stage)+lerp(x,surge,.88))/pauses;
+                // Each lane holds at its own heights. The bend is zero at both
+                // ends of the descent, which lie off the pane, and its slope
+                // stays within .30 to 1.70, so the bead only ever falls.
+                float2 uneven=float2(frac(s.x*3),frac(s.y*5.3+s.z*3.1))-.5;
+                progress+=progress*(1-progress)*(uneven.x+.4*uneven.y*(2*progress-1));
                 float rel=a.y-9.3*(1.12-1.5*progress);
                 float r=radius*(.75+.5*s.z);
                 float re=max(r,px*.8);
