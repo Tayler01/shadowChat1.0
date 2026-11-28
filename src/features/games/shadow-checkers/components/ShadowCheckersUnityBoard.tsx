@@ -33,11 +33,38 @@ export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, 
   // the tapped square and the routes offered then, never a move of its own.
   const [routeChoice, setRouteChoice] = useState<{ square: CheckersPosition; key: string; rejected: boolean } | null>(null)
   const routeSubmitted = useRef(false)
+  // True only when the player left a loading or failed 3D table through the
+  // inline action. That board then carries its own visible way back to 3D.
+  const [inlineFallback, setInlineFallback] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  const returnTo3d = useRef<HTMLButtonElement>(null)
+  const focusFallbackBoard = useRef(false)
+  // One switch for the menu toggle and both inline actions. Leaving 3D unmounts
+  // its iframe (ending any pending download); returning mounts one fresh iframe.
+  const showBoard = (next: boolean | 'toggle', inline = false) => {
+    setAccessible(current => next === 'toggle' ? !current : next)
+    setInlineFallback(inline)
+    setCameraHelp(false)
+    setRouteChoice(null)
+    restart()
+  }
+  const playWithout3d = () => { focusFallbackBoard.current = true; showBoard(true, true) }
   useImperativeHandle(controlsRef, () => ({
     openCameraHelp: () => { setRouteChoice(null); setCameraHelp(true) },
-    toggleAccessibleBoard: () => { setAccessible(current => !current); setCameraHelp(false); setRouteChoice(null); restart() },
+    toggleAccessibleBoard: () => showBoard('toggle'),
     resetCamera: () => camera('reset'),
   }))
+  useEffect(() => {
+    // The pressed button is gone once the board swaps in. Hand focus to a
+    // visible control: the selected piece, else one of the player's pieces,
+    // else the way back to 3D.
+    if (!accessible || !focusFallbackBoard.current) return
+    focusFallbackBoard.current = false
+    const target = root.current?.querySelector<HTMLElement>('[data-checkers-square][aria-pressed="true"]:not(:disabled)')
+      ?? root.current?.querySelector<HTMLElement>('[data-checkers-square][aria-pressed]:not(:disabled)')
+      ?? returnTo3d.current
+    target?.focus({ preventScroll: true })
+  }, [accessible])
   const sequence = useRef(0)
   const submitted = useRef<string | null>(null)
   const latest = useRef(props)
@@ -188,9 +215,16 @@ export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, 
     }
   }
   const buttonClass = 'min-h-11 min-w-11 rounded-lg border border-[#b9934c]/25 bg-black/35 px-2.5 text-xs text-[#e6d2a8] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#f0d381] disabled:opacity-40'
+  const outlineActionClass = 'min-h-11 min-w-11 rounded-lg border border-[#b9934c]/60 bg-black/60 px-3 text-sm text-[#f0d381] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f0d381]'
+  const primaryActionClass = 'min-h-11 min-w-11 rounded-lg border border-[#f0d381]/60 bg-[#d7aa46] px-3 text-sm font-bold text-[#120d08] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#fff5d6]'
+  const playWithout3dLabel = 'Play now on accessible board (no 3D)'
   return (
-    <div className={`${immersive ? 'fixed inset-0 z-[100] flex h-[100dvh] w-screen flex-col bg-black p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]' : props.fill ? 'relative flex h-full min-h-0 w-full flex-col' : 'relative mx-auto w-full max-w-[42rem]'}${!ready ? ' z-30' : ''}`} data-checkers-renderer={accessible ? 'accessible' : 'unity'} role={immersive ? 'dialog' : undefined} aria-modal={immersive || undefined} aria-label={immersive ? 'Shadow Checkers study' : undefined} onKeyDown={handleStudyKeys}>
-      {accessible ? <div className="mx-auto min-h-0 w-full flex-1 pt-12" style={props.fill ? { maxWidth: 'calc(100dvh - var(--checkers-fallback-reserve, 112px))' } : undefined}><ShadowCheckersBoard {...props} onChooseRoute={openRouteChoice} boardSkin="classic" /></div> : (
+    <div ref={root} className={`${immersive ? 'fixed inset-0 z-[100] flex h-[100dvh] w-screen flex-col bg-black p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]' : props.fill ? 'relative flex h-full min-h-0 w-full flex-col' : 'relative mx-auto w-full max-w-[42rem]'}${!ready ? ' z-30' : ''}`} data-checkers-renderer={accessible ? 'accessible' : 'unity'} role={immersive ? 'dialog' : undefined} aria-modal={immersive || undefined} aria-label={immersive ? 'Shadow Checkers study' : undefined} onKeyDown={handleStudyKeys}>
+      {accessible ? <>
+        <div className="mx-auto min-h-0 w-full flex-1 pt-12" style={props.fill ? { maxWidth: 'calc(100dvh - var(--checkers-fallback-reserve, 112px))' } : undefined}><ShadowCheckersBoard {...props} onChooseRoute={openRouteChoice} boardSkin="classic" /></div>
+        {/* After the board in tab order, in the top-left corner the status pill and menu leave free. */}
+        {inlineFallback && <button ref={returnTo3d} type="button" data-checkers-return-3d className="absolute left-[max(.4rem,env(safe-area-inset-left))] top-[max(.3rem,env(safe-area-inset-top))] z-10 min-h-11 min-w-11 rounded-lg border border-[#b9934c]/60 bg-black/60 px-2.5 text-xs text-[#f0d381] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f0d381]" onClick={() => showBoard(false)}>Back to 3D table</button>}
+      </> : (
         <div className={immersive || props.fill ? 'relative min-h-0 flex-1 overflow-hidden bg-black' : 'relative aspect-square overflow-hidden rounded-xl bg-black'}>
           <ShadowCheckersCameraSurface disabled={!ready || Boolean(cinematic) || Boolean(props.paused) || cameraHelp || Boolean(choiceRoutes)} onChange={moveCamera} onReset={() => camera('reset')} />
           <div className="checkers-player-viewport">
@@ -199,11 +233,28 @@ export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, 
           {ready && cinematic === 'intro' && <button type="button" onClick={() => camera('reset')} className={`${buttonClass} absolute bottom-3 right-3 bg-black/80`}>Skip room reveal</button>}
           {ready && cinematic === 'kinging' && <p role="status" className="pointer-events-none absolute inset-x-0 top-3 text-center font-serif text-lg tracking-widest text-[#f0d381]">Crowned</p>}
           {(!ready || failure) && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-black p-6 pb-20 text-center" role="status" aria-live="polite">
-              <img src={SHADOW_CHECKERS_ASSETS.logo} alt="Shadow Checkers" className="h-[clamp(2.5rem,16vh,5rem)] max-w-[min(55vw,18rem)] object-contain" />
-              <p className="font-serif text-xl text-[#f6e0a2]">{failure ? 'The 3D table could not load' : 'Preparing your table'}</p>
-              {!failure && <><progress max={100} value={progress} aria-label="Loading 3D table" className="h-1.5 w-40 accent-[#d7aa46]" /><span className="text-xs text-[#b9a16f]">{progress}% · first visit may take a moment</span></>}
-              {failure && <><p className="text-sm text-[#b9a16f]">Retry the table or use accessible controls to keep playing.</p><button type="button" className={buttonClass} onClick={restart}>Retry 3D table</button></>}
+            // Top padding clears the status pill and menu; the bottom keeps the
+            // shared HUD reserve. Gaps and type scale with height so every row,
+            // 44px actions included, fits a 320px-tall landscape phone, and the
+            // surface scrolls from the top if larger text ever overflows it.
+            <div data-checkers-table-state={failure ? 'failed' : 'loading'} className="absolute inset-0 z-[3] flex flex-col overflow-y-auto bg-black px-6 pb-20 pt-12 text-center">
+              {/* Auto margins centre the stack yet keep its top reachable when it overflows. */}
+              <div className="my-auto flex flex-col items-center gap-[clamp(0.5rem,3vh,1rem)]">
+              <img src={SHADOW_CHECKERS_ASSETS.logo} alt="Shadow Checkers" className="h-[clamp(2rem,10vh,5rem)] max-w-[min(55vw,18rem)] shrink-0 object-contain" />
+              <div role="status" aria-live="polite" className="shrink-0">
+                <p className="font-serif text-[clamp(1.1rem,6vh,1.25rem)] leading-tight text-[#f6e0a2]">{failure ? 'The 3D table could not load' : 'Preparing your table'}</p>
+              </div>
+              {!failure && <div className="flex shrink-0 flex-col items-center gap-1"><progress max={100} value={progress} aria-label="Loading 3D table" className="h-1.5 w-40 accent-[#d7aa46]" /><span className="text-xs text-[#b9a16f]">{progress}% · first visit may take a moment</span></div>}
+              <div className="flex shrink-0 flex-col items-center gap-2">
+                <p id="checkers-no-3d-tradeoff" className="max-w-[34rem] text-xs leading-snug text-[#d9c79f]">{failure
+                  ? 'Your game is still here. Keep playing on a simpler board without the 3D room, or try the 3D table again.'
+                  : 'No need to wait: same game on a simpler board, no 3D room. Go back to 3D anytime.'}</p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button type="button" data-checkers-play-without-3d aria-describedby="checkers-no-3d-tradeoff" className={failure ? primaryActionClass : outlineActionClass} onClick={playWithout3d}>{playWithout3dLabel}</button>
+                  {failure && <button type="button" className={outlineActionClass} onClick={restart}>Retry 3D table</button>}
+                </div>
+              </div>
+              </div>
             </div>
           )}
           </div>
