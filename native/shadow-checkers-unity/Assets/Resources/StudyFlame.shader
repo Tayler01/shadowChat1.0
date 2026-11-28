@@ -45,8 +45,24 @@ Shader "ShadowChat/StudyFlame"
                 if(_Mirror>.5) uv.x=1-uv.x;
                 uv.x+=sin(uv.y*15-t*3.2)*.009*uv.y;
                 float position=fmod(t*_Rate,8);float index=min(7,floor(position));
-                float blend=smoothstep(0,1,position-index);
-                float3 fire=lerp(frame(uv,index),frame(uv,fmod(index+1,8)),blend)*inside;
+                float age=position-index,blend=smoothstep(0,1,age);
+                // The photographed interior rises through each dissolve. A
+                // still is shown for two frame intervals: it fades in sitting
+                // low, passes its photographed pose at full weight, and fades
+                // out carried higher, so both atlas reads move upward all the
+                // time and a still's lift is continuous where it changes from
+                // incoming to outgoing (zero there, and zero weight at the far
+                // ends). Lift is nothing on the fuel (atlas fire starts near
+                // .08), stretches the body and carries the tips whole, a tenth
+                // of the plane per interval. Each read is scaled by its
+                // warp's row density (1 + lift x slope), so stretched fire
+                // thins, gathered fire brightens and the summed luminance the
+                // hearth light is matched to does not change.
+                float rise=saturate(uv.y*1.25-.125),carry=rise*rise*(3-2*rise),slope=7.5*rise*(1-rise);
+                float2 lift=float2(-age,1-age)*.1;
+                float3 leaving=frame(float2(uv.x,uv.y+lift.x*carry),index)*(1+lift.x*slope);
+                float3 arriving=frame(float2(uv.x,uv.y+lift.y*carry),fmod(index+1,8))*(1+lift.y*slope);
+                float3 fire=lerp(leaving,arriving,blend)*inside;
                 float3 weights=float3(.2126,.7152,.0722);
                 float luminance=dot(fire,weights);
                 // Temperature follows height: pale straw where the gas leaves
