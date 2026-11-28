@@ -40,6 +40,64 @@ html[data-comfort-contrast='high'] .shadow-checkers-status-pill {
   color: #fff5d6;
 }
 
+/* Solo menu. The trigger carries the pill's plate so it reads over the bright
+   bookshelf. The panel hangs below it and is sized from what is left of the
+   screen: trigger inset + 44px trigger + gap above, safe area below. */
+html[data-comfort-transparency='solid'] .shadow-checkers-menu-trigger,
+html[data-comfort-transparency='solid'] .shadow-checkers-solo-menu {
+  background: #000;
+  backdrop-filter: none;
+}
+
+html[data-comfort-contrast='high'] .shadow-checkers-menu-trigger,
+html[data-comfort-contrast='high'] .shadow-checkers-solo-menu {
+  border-color: #f0d381;
+  background: #000;
+  color: #fff5d6;
+}
+
+.shadow-checkers-solo-menu {
+  --solo-menu-room: calc(100vw - max(0.4rem, env(safe-area-inset-left)) - max(0.4rem, env(safe-area-inset-right)));
+  width: min(37rem, var(--solo-menu-room));
+  max-height: calc(100vh - max(0.3rem, env(safe-area-inset-top)) - 3.1rem - max(0.5rem, env(safe-area-inset-bottom)));
+  max-height: calc(100dvh - max(0.3rem, env(safe-area-inset-top)) - 3.1rem - max(0.5rem, env(safe-area-inset-bottom)));
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(185, 147, 76, 0.6) transparent;
+}
+
+.shadow-checkers-solo-menu[data-confirming] {
+  width: min(22rem, var(--solo-menu-room));
+}
+
+/* Game | Table | Sound. Four 44px rows at most, so every control is on screen
+   at 667x320 without scrolling; DOM order runs down each column in turn. */
+.shadow-checkers-solo-menu-groups {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr);
+}
+
+.shadow-checkers-solo-menu-groups > * + * {
+  border-left: 1px solid rgba(185, 147, 76, 0.22);
+}
+
+/* Too narrow for three columns: one scrolling list in the same order. */
+@media (max-width: 559px) {
+  .shadow-checkers-solo-menu {
+    width: min(16rem, var(--solo-menu-room));
+  }
+
+  .shadow-checkers-solo-menu-groups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .shadow-checkers-solo-menu-groups > * + * {
+    border-left: 0;
+    border-top: 1px solid rgba(185, 147, 76, 0.22);
+  }
+}
+
 .shadow-checkers-chat-feed {
   text-shadow: 0 1px 2px #000, 0 0 8px #000;
 }

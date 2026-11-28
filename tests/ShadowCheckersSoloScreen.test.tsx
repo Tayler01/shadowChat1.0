@@ -411,6 +411,9 @@ describe('Shadow Checkers solo game', () => {
       tap('unity', 7, 0)
       fireEvent.click(screen.getByRole('button', { name: /open solo game menu/i }))
       fireEvent.click(screen.getByRole('button', { name: /concede game/i }))
+      // Asking first leaves the position, and so its hint, alone.
+      expect(pill()).toHaveTextContent('That piece has no move')
+      fireEvent.click(screen.getByRole('button', { name: /concede now/i }))
       expect(pill()).toHaveTextContent('Game complete')
       expect(pill()).not.toHaveAttribute('data-table-hint')
     })
@@ -495,6 +498,10 @@ describe('Shadow Checkers solo game', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /open solo game menu/i }))
     fireEvent.click(screen.getByRole('button', { name: /restart game/i }))
+    // The first tap only asks: the search keeps running on the same position.
+    expect(signal?.aborted).toBe(false)
+    expect(screen.getByTestId('solo-board')).toHaveAttribute('data-move-number', '1')
+    fireEvent.click(screen.getByRole('button', { name: /restart now/i }))
     expect(signal?.aborted).toBe(true)
     expect(screen.getByTestId('solo-board')).toHaveAttribute('data-move-number', '0')
     expect(screen.getByTestId('solo-board')).toHaveAttribute('data-turn', 'player_one')
@@ -510,10 +517,177 @@ describe('Shadow Checkers solo game', () => {
     expect(toggle).toHaveFocus()
   })
 
+  describe('solo menu', () => {
+    const toggle = () => screen.getByRole('button', { name: /open solo game menu/i })
+    const menu = () => screen.queryByRole('region', { name: /solo game menu/i })
+    const button = (name: RegExp) => screen.getByRole('button', { name })
+    const queryButton = (name: RegExp) => screen.queryByRole('button', { name })
+
+    // One Silver move, so there is a game in progress to protect.
+    function startGame() {
+      renderSolo()
+      tap('unity', 4, 7)
+      const state: CheckersBoardState = mockBoard.props.state
+      expect(state.moveNumber).toBe(1)
+      return state
+    }
+
+    test('keeps every control, grouped in reading order', () => {
+      renderSolo({ musicEnabled: true, musicPlaying: true })
+      fireEvent.click(toggle())
+      expect(toggle()).toHaveAttribute('aria-expanded', 'true')
+      const groups = Array.from(menu()!.querySelectorAll('[role="group"]'))
+      expect(groups.map(group => document.getElementById(group.getAttribute('aria-labelledby')!)?.textContent)).toEqual(['Game', 'Table', 'Sound'])
+      expect(Array.from(menu()!.querySelectorAll('button')).map(control => control.textContent)).toEqual([
+        'Choose game mode', 'Restart game', 'Concede game',
+        'Camera help', 'Toggle accessible board', 'Last Move: Shown', 'Move Hints: On',
+        'Master Sound: On', expect.stringMatching(/^Piece Sounds: (On|Off)$/), 'Music: On · Playing',
+      ])
+      expect(button(/master sound/i)).toHaveAttribute('aria-pressed', 'true')
+      expect(button(/music/i)).toHaveAttribute('aria-pressed', 'true')
+    })
+
+    test('toggles stay in the menu and keep their meaning', () => {
+      const onToggleMusic = jest.fn()
+      const onToggleMasterSound = jest.fn()
+      renderSolo({ onToggleMusic, onToggleMasterSound, masterSoundEnabled: false })
+      fireEvent.click(toggle())
+      expect(button(/master sound: off/i)).toHaveAttribute('aria-pressed', 'false')
+      fireEvent.click(button(/master sound/i))
+      fireEvent.click(button(/music: off/i))
+      expect(onToggleMasterSound).toHaveBeenCalledTimes(1)
+      expect(onToggleMusic).toHaveBeenCalledTimes(1)
+      fireEvent.click(button(/move hints: on/i))
+      expect(button(/move hints: off/i)).toHaveAttribute('aria-pressed', 'false')
+      expect(mockBoard.props.showHints).toBe(false)
+      fireEvent.click(button(/last move: shown/i))
+      expect(button(/last move: hidden/i)).toHaveAttribute('aria-pressed', 'false')
+      expect(menu()).toBeInTheDocument()
+    })
+
+    test('restart asks first, and Keep playing returns to the untouched game', () => {
+      const before = startGame()
+      fireEvent.click(toggle())
+      fireEvent.click(button(/restart game/i))
+
+      expect(mockBoard.props.state).toBe(before)
+      const keep = button(/keep playing/i)
+      expect(keep).toHaveFocus()
+      const described = keep.getAttribute('aria-describedby')!.split(' ').map(id => document.getElementById(id)?.textContent).join(' ')
+      expect(described).toMatch(/restart this game\?.*progress is lost/i)
+      // Only the question is offered while it is open.
+      expect(queryButton(/restart game/i)).not.toBeInTheDocument()
+      expect(queryButton(/choose game mode/i)).not.toBeInTheDocument()
+
+      fireEvent.click(keep)
+      expect(menu()).not.toBeInTheDocument()
+      expect(toggle()).toHaveFocus()
+      expect(toggle()).toHaveAttribute('aria-expanded', 'false')
+      expect(mockBoard.props.state).toBe(before)
+      expect(screen.getByTestId('solo-board')).toHaveAttribute('data-move-number', '1')
+
+      // A cancelled question is not remembered the next time the menu opens.
+      fireEvent.click(toggle())
+      expect(button(/restart game/i)).toBeInTheDocument()
+      expect(queryButton(/restart now/i)).not.toBeInTheDocument()
+    })
+
+    test('the second tap restarts and hands focus back to the menu trigger', () => {
+      startGame()
+      fireEvent.click(toggle())
+      fireEvent.click(button(/restart game/i))
+      fireEvent.click(button(/restart now/i))
+      expect(screen.getByTestId('solo-board')).toHaveAttribute('data-move-number', '0')
+      expect(screen.getByTestId('solo-board')).toHaveAttribute('data-turn', 'player_one')
+      expect(menu()).not.toBeInTheDocument()
+      expect(toggle()).toHaveFocus()
+    })
+
+    test('Escape steps back from the question to the menu, then closes it', () => {
+      const before = startGame()
+      fireEvent.click(toggle())
+      fireEvent.click(button(/restart game/i))
+      fireEvent.keyDown(button(/keep playing/i), { key: 'Escape' })
+      expect(menu()).toBeInTheDocument()
+      expect(queryButton(/restart now/i)).not.toBeInTheDocument()
+      expect(button(/restart game/i)).toHaveFocus()
+      expect(mockBoard.props.state).toBe(before)
+
+      fireEvent.click(button(/concede game/i))
+      fireEvent.keyDown(button(/keep playing/i), { key: 'Escape' })
+      expect(button(/concede game/i)).toHaveFocus()
+      expect(mockBoard.props.state).toBe(before)
+
+      fireEvent.keyDown(menu()!, { key: 'Escape' })
+      expect(menu()).not.toBeInTheDocument()
+      expect(toggle()).toHaveFocus()
+      expect(mockBoard.props.state).toBe(before)
+    })
+
+    test('concede asks first and only the second tap ends the game', () => {
+      const before = startGame()
+      fireEvent.click(toggle())
+      fireEvent.click(button(/concede game/i))
+      expect(button(/keep playing/i)).toHaveFocus()
+      expect(mockBoard.props.state).toBe(before)
+      expect(mockBoard.props.state.winner).toBeFalsy()
+      expect(screen.getByRole('status')).toHaveTextContent('Computer move · Black')
+
+      fireEvent.click(button(/concede now/i))
+      expect(mockBoard.props.state.winner).toBe('player_two')
+      expect(mockBoard.props.state.winReason).toBe('resignation')
+      expect(screen.getByRole('status')).toHaveTextContent('Game complete')
+      expect(menu()).not.toBeInTheDocument()
+      expect(toggle()).toHaveFocus()
+    })
+
+    test('concede asks even before the first move', () => {
+      renderSolo()
+      const before: CheckersBoardState = mockBoard.props.state
+      fireEvent.click(toggle())
+      fireEvent.click(button(/concede game/i))
+      expectUntouched(before)
+      fireEvent.click(button(/keep playing/i))
+      expectUntouched(before)
+    })
+
+    test('tapping outside or the trigger cancels a pending question', () => {
+      const before = startGame()
+      fireEvent.click(toggle())
+      fireEvent.click(button(/concede game/i))
+      fireEvent.click(button(/close solo game menu/i))
+      expect(menu()).not.toBeInTheDocument()
+      expect(toggle()).toHaveFocus()
+      expect(mockBoard.props.state).toBe(before)
+
+      fireEvent.click(toggle())
+      fireEvent.click(button(/restart game/i))
+      fireEvent.click(toggle())
+      expect(menu()).not.toBeInTheDocument()
+      expect(mockBoard.props.state).toBe(before)
+      fireEvent.click(toggle())
+      expect(queryButton(/restart now/i)).not.toBeInTheDocument()
+    })
+
+    test('a finished game restarts at once and no longer offers concede', () => {
+      startGame()
+      fireEvent.click(toggle())
+      fireEvent.click(button(/concede game/i))
+      fireEvent.click(button(/concede now/i))
+      fireEvent.click(toggle())
+      expect(queryButton(/concede game/i)).not.toBeInTheDocument()
+      fireEvent.click(button(/restart game/i))
+      expect(queryButton(/restart now/i)).not.toBeInTheDocument()
+      expect(screen.getByTestId('solo-board')).toHaveAttribute('data-move-number', '0')
+      expect(mockBoard.props.state.winner).toBeFalsy()
+    })
+  })
+
   test('traps result focus and dismisses the modal with Escape', async () => {
     renderSolo()
     fireEvent.click(screen.getByRole('button', { name: /open solo game menu/i }))
     fireEvent.click(screen.getByRole('button', { name: /concede game/i }))
+    fireEvent.click(screen.getByRole('button', { name: /concede now/i }))
     fireEvent.click(screen.getByRole('button', { name: /present board/i }))
     const dialog = await screen.findByRole('dialog', { name: /solo game result/i })
     const dismiss = screen.getByRole('button', { name: /dismiss result/i })
