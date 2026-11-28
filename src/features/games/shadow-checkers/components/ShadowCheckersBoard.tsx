@@ -30,6 +30,27 @@ const CINEMATIC_BOARD_GRID_FRAME = {
   height: '73.3%',
 } satisfies CSSProperties
 
+// Selected piece: four gold corner brackets drawn on one element. A broken
+// frame stays distinct from the solid helper/last-move frames and from the
+// round pieces, with or without colour.
+const SELECTED_BRACKET_BAR = 'linear-gradient(#f0d381, #f0d381)'
+const SELECTED_BRACKETS = {
+  background: ['left top', 'right top', 'left bottom', 'right bottom']
+    .flatMap(corner => [
+      `${SELECTED_BRACKET_BAR} ${corner} / 34% max(2px, 7%) no-repeat`,
+      `${SELECTED_BRACKET_BAR} ${corner} / max(2px, 7%) 34% no-repeat`,
+    ])
+    .join(', '),
+  filter: 'drop-shadow(0 0 1px rgba(0, 0, 0, 0.9))',
+} satisfies CSSProperties
+
+// Legal landing: a small gold diamond, sized to the square so it can never be
+// read as another disc. On an occupied landing (a king returning to its own
+// square) it sits on the upper rim so the crown stays visible.
+const LANDING_MARKER = 'after:pointer-events-none after:absolute after:left-1/2 after:-translate-x-1/2 after:-translate-y-1/2 after:rotate-45 after:rounded-[12%] after:border after:border-black/70 after:bg-[#f0d381] after:shadow-[0_0_10px_rgba(215,170,70,0.55)]'
+const LANDING_MARKER_EMPTY = 'after:top-1/2 after:h-[34%] after:w-[34%]'
+const LANDING_MARKER_OCCUPIED = 'after:top-[15%] after:h-[26%] after:w-[26%]'
+
 export function ShadowCheckersBoard({
   state,
   viewerSlot = 'spectator',
@@ -70,6 +91,8 @@ export function ShadowCheckersBoard({
 
   const boardGrid = (
     <div
+      role="group"
+      aria-label="Checkers board"
       className={cn(
         'grid h-full w-full grid-cols-8 grid-rows-8 overflow-visible',
         isCinematic ? 'rounded-[0.15rem]' : 'overflow-hidden rounded-[0.9rem] border border-black/70'
@@ -78,7 +101,8 @@ export function ShadowCheckersBoard({
       {squares.map(square => {
         const piece = state.pieces.find(candidate => candidate.row === square.row && candidate.col === square.col)
         const legalMove = legalByDestination.get(squareKey(square))
-        const selected = piece?.id === selectedPieceId
+        const selected = Boolean(piece) && piece?.id === selectedPieceId
+        const ownPiece = Boolean(piece) && piece?.owner === viewerSlot
         const helper = helperSquares.has(squareKey(square))
         const lastPath = lastPathSquares.has(squareKey(square))
         const lastCapture = lastCaptureSquares.has(squareKey(square))
@@ -107,17 +131,25 @@ export function ShadowCheckersBoard({
               else if (canClickInvalidDestination) onInvalidDestination?.({ row: square.row, col: square.col })
             }}
             className={cn(
-              'relative min-h-0 touch-manipulation overflow-visible focus:outline-none focus:ring-2 focus:ring-[#f0d381]/70',
+              'relative min-h-0 touch-manipulation overflow-visible focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white',
               square.playable
-                ? isCinematic ? 'bg-black/[0.01]' : 'bg-[radial-gradient(circle_at_50%_35%,rgba(80,65,38,0.92),rgba(24,18,12,0.98))]'
+                ? isCinematic ? 'bg-black/[0.01]' : 'bg-[radial-gradient(circle_at_50%_35%,rgba(98,80,48,0.95),rgba(34,26,16,0.98))]'
                 : isCinematic ? 'bg-black/[0.01]' : 'bg-[linear-gradient(135deg,#06080b,#12151a)]',
-              legalMove && showHints && 'after:absolute after:left-1/2 after:top-1/2 after:h-5 after:w-5 after:-translate-x-1/2 after:-translate-y-1/2 after:rounded-full after:border after:border-[#f6e0a2]/70 after:bg-[#d7aa46]/40 after:shadow-[0_0_24px_rgba(215,170,70,0.75)]',
+              legalMove && showHints && LANDING_MARKER,
+              legalMove && showHints && (piece ? LANDING_MARKER_OCCUPIED : LANDING_MARKER_EMPTY),
               lastPath && 'shadow-[inset_0_0_0_3px_rgba(111,183,255,0.72),0_0_22px_rgba(111,183,255,0.28)]',
               lastCapture && 'shadow-[inset_0_0_0_3px_rgba(229,83,83,0.72),0_0_22px_rgba(229,83,83,0.28)]',
               helper && 'shadow-[inset_0_0_0_3px_rgba(240,211,129,0.85),0_0_24px_rgba(240,211,129,0.32)]'
             )}
-            aria-label={piece ? `${piece.owner} piece` : legalMove ? 'Move here' : 'Board square'}
+            // Unplayable squares never hold a piece or accept input, so they are
+            // left out of the accessibility tree instead of adding 32 dead stops.
+            aria-hidden={square.playable ? undefined : true}
+            aria-label={square.playable ? getSquareLabel(square, piece, legalMove, selectedPieceId) : undefined}
+            aria-pressed={selected || ownPiece ? selected : undefined}
           >
+            {selected && (
+              <span aria-hidden="true" className="pointer-events-none absolute inset-[3%]" style={SELECTED_BRACKETS} />
+            )}
             {piece && isCinematic && (
               <img
                 src={getPieceAsset(piece)}
@@ -135,19 +167,23 @@ export function ShadowCheckersBoard({
             {piece && !isCinematic && (
               <span
                 className={cn(
-                  'absolute left-1/2 top-1/2 flex h-[78%] w-[78%] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border text-xs font-bold transition-transform duration-200',
-                  'shadow-[0_14px_22px_rgba(0,0,0,0.62),inset_0_5px_10px_rgba(255,255,255,0.18),inset_0_-8px_14px_rgba(0,0,0,0.55)]',
+                  'absolute left-1/2 top-1/2 flex h-[78%] w-[78%] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-[1.5px] transition-transform duration-200',
+                  'shadow-[0_3px_6px_rgba(0,0,0,0.7),inset_0_2px_3px_rgba(255,255,255,0.22),inset_0_-3px_5px_rgba(0,0,0,0.42)]',
                   piece.owner === 'player_one'
-                    ? 'border-[#fff0b7]/80 bg-[radial-gradient(circle_at_35%_24%,#fff0b7,#d2a042_42%,#6e4212_100%)] text-[#120c05]'
-                    : 'border-[#9fb1c6]/65 bg-[radial-gradient(circle_at_35%_24%,#44505e,#11151b_55%,#030405_100%)] text-[#f2f5f9]',
-                  selected && 'scale-110 ring-4 ring-[#f0d381]/55'
+                    ? 'border-white/90 bg-[radial-gradient(circle_at_35%_24%,#ffffff,#c9d1da_45%,#6b7480_100%)] text-[#14171c]'
+                    : 'border-[#b4bdc8]/85 bg-[radial-gradient(circle_at_35%_24%,#3b414a,#0d0f13_55%,#000000_100%)] text-[#eef1f5]',
+                  selected && 'scale-110 ring-2 ring-[#f0d381]'
                 )}
               >
-                <span className="absolute inset-[16%] rounded-full border border-black/35" />
-                {piece.king && (
-                  <span className="relative z-10 flex h-[54%] w-[54%] items-center justify-center rounded-full border border-[#fff2bd]/70 bg-black/28">
-                    <Crown className="h-[58%] w-[58%]" />
-                  </span>
+                {piece.king ? (
+                  <Crown aria-hidden="true" className="h-[64%] w-[64%]" fill="currentColor" strokeWidth={2} />
+                ) : (
+                  <span
+                    className={cn(
+                      'absolute inset-[18%] rounded-full border',
+                      piece.owner === 'player_one' ? 'border-black/30' : 'border-white/30'
+                    )}
+                  />
                 )}
               </span>
             )}
@@ -181,6 +217,41 @@ export function ShadowCheckersBoard({
 
 function squareKey(position: CheckersPosition) {
   return `${position.row}:${position.col}`
+}
+
+// Canonical coordinate, matching the engine's move notation (A1 is Silver's
+// near-left corner). It never changes with the viewer's rotation.
+function squareName(position: CheckersPosition) {
+  return `${String.fromCharCode(65 + position.col)}${8 - position.row}`
+}
+
+function captureCount(move: CheckersMove) {
+  return `${move.captures.length} ${move.captures.length === 1 ? 'piece' : 'pieces'}`
+}
+
+// The name says what activating the square does, in the same priority order
+// as the click handler: legal move, then piece, then empty square.
+function getSquareLabel(
+  position: CheckersPosition,
+  piece: CheckersPiece | undefined,
+  legalMove: CheckersMove | undefined,
+  selectedPieceId: string | null | undefined
+) {
+  const here = squareName(position)
+  if (piece) {
+    const name = `${piece.owner === 'player_one' ? 'Silver' : 'Black'} ${piece.king ? 'king' : 'piece'}, ${here}`
+    if (!legalMove) return name
+    return legalMove.captures.length > 0 ? `${name}, capture ${captureCount(legalMove)} and return here` : `${name}, move here`
+  }
+  if (legalMove) {
+    // A quick-tap landing with no piece selected names the piece that will move.
+    const origin = legalMove.pieceId === selectedPieceId ? null : squareName(legalMove.path[0])
+    if (legalMove.captures.length > 0) {
+      return `Capture ${captureCount(legalMove)}${origin ? ` from ${origin}` : ''}, land on ${here}`
+    }
+    return origin ? `Move ${origin} to ${here}` : `Move to ${here}`
+  }
+  return `Empty, ${here}`
 }
 
 function getPieceAsset(piece: CheckersPiece) {
