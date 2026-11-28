@@ -490,6 +490,32 @@ test('rotating a live match keeps the chat draft and moves keyboard focus throug
   }
 })
 
+test('rotation returns to the safe action in an open resignation dialog when focus was still behind it', async () => {
+  const orientation = jest.spyOn(landscape, 'useLandscapeGate').mockReturnValue(false)
+  const game = () => <ComfortProvider><ShadowCheckersScreen /></ComfortProvider>
+  const view = renderBase(game())
+  try {
+    const menu = screen.getByRole('button', { name: 'Open Shadow Checkers menu' })
+    fireEvent.click(menu)
+    fireEvent.click(screen.getByRole('button', { name: 'Resign' }))
+    const keepPlaying = within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Keep playing' })
+    await waitFor(() => expect(keepPlaying).toHaveFocus())
+    menu.focus()
+    orientation.mockReturnValue(true)
+    view.rerender(game())
+    const gate = screen.getByRole('dialog', { name: 'Rotate phone to play' })
+    fireEvent.keyDown(within(gate).getAllByRole('button')[0], { key: 'Escape' })
+    orientation.mockReturnValue(false)
+    view.rerender(game())
+    expect(keepPlaying).toHaveFocus()
+    expect(screen.getByRole('alertdialog')).toContainElement(keepPlaying)
+  } finally {
+    view.unmount()
+    orientation.mockRestore()
+  }
+})
+
+
 test('chat send closes the composer only on success and preserves a failed draft', async () => {
   const fixture = mockUseShadowCheckers()
   fixture.actions.postChat.mockRejectedValueOnce(new Error('Connection lost'))
