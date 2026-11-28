@@ -1,6 +1,7 @@
 import React from 'react'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ComfortProvider } from '../src/hooks/useComfortPreferences'
+import { ShadowCheckersExperience } from '../src/features/games/shadow-checkers/ShadowCheckersExperience'
 import { getLegalMoves } from '../src/features/games/shadow-checkers/engine/checkers'
 import * as checkers from '../src/features/games/shadow-checkers/engine/checkers'
 import type { ShadowCheckersAiChoice } from '../src/features/games/shadow-checkers/engine/checkersAi'
@@ -14,7 +15,16 @@ const mockDispose = jest.fn()
 // both the Unity bridge and the accessible board consume.
 const mockBoard: { props: any } = { props: null }
 
-jest.mock('../src/features/games/shared/useLandscapeGate', () => ({ useLandscapeGate: () => false }))
+// A turnable phone: tests flip `portrait` through rotate() and every mounted
+// gate re-renders, the way the real hook reacts to a viewport change.
+const mockGate = { portrait: false, listeners: new Set<() => void>() }
+
+jest.mock('../src/features/games/shared/useLandscapeGate', () => ({
+  useLandscapeGate: () => React.useSyncExternalStore(
+    (listener: () => void) => { mockGate.listeners.add(listener); return () => { mockGate.listeners.delete(listener) } },
+    () => mockGate.portrait,
+  ),
+}))
 jest.mock('../src/features/games/shadow-checkers/engine/checkersAiClient', () => ({
   chooseShadowCheckersAiMoveAsync: (state: CheckersBoardState, options: { signal?: AbortSignal }) => mockChooseMove(state, options),
   disposeSharedShadowCheckersAiClient: () => mockDispose(),
@@ -76,6 +86,13 @@ function expectUntouched(before: CheckersBoardState) {
   expect(board).toHaveAttribute('data-selected', '')
 }
 
+function rotate(portrait: boolean) {
+  act(() => {
+    mockGate.portrait = portrait
+    mockGate.listeners.forEach(listener => listener())
+  })
+}
+
 function withPosition(pieces: CheckersBoardState['pieces'], run: () => void) {
   const initial = jest.spyOn(checkers, 'createInitialBoard').mockReturnValue({ ...checkers.createInitialBoard(), pieces })
   try { run() } finally { initial.mockRestore() }
@@ -86,6 +103,7 @@ describe('Shadow Checkers solo game', () => {
     mockChooseMove.mockReset()
     mockDispose.mockReset()
     mockBoard.props = null
+    mockGate.portrait = false
   })
 
   describe('destinations shared by several pieces', () => {
@@ -680,6 +698,274 @@ describe('Shadow Checkers solo game', () => {
       expect(queryButton(/restart now/i)).not.toBeInTheDocument()
       expect(screen.getByTestId('solo-board')).toHaveAttribute('data-move-number', '0')
       expect(mockBoard.props.state.winner).toBeFalsy()
+    })
+  })
+
+  describe('portrait pause', () => {
+    const gate = () => screen.getByRole('dialog', { name: /rotate phone to play/i })
+    const queryGate = () => screen.queryByRole('dialog', { name: /rotate phone to play/i })
+    const gateButton = (name: RegExp) => within(gate()).getByRole('button', { name })
+    const gateButtons = () => within(gate()).getAllByRole('button').map(control => control.textContent)
+    const covered = () => document.querySelector('main')!
+
+    // One Silver move, shown, with the computer's reply still being searched.
+    async function startGameWithSearch(overrides: Parameters<typeof renderSolo>[0] = {}) {
+      const signals: AbortSignal[] = []
+      mockChooseMove.mockImplementation((_state, options) => {
+        if (options.signal) signals.push(options.signal)
+        return new Promise(() => {})
+      })
+      const view = renderSolo({ onRequestLandscape: jest.fn(), ...overrides })
+      tap('unity', 4, 7)
+      fireEvent.click(screen.getByRole('button', { name: /present board/i }))
+      await waitFor(() => expect(mockChooseMove).toHaveBeenCalledTimes(1))
+      return { view, signals, state: mockBoard.props.state as CheckersBoardState }
+    }
+
+    test('offers real actions and takes the covered game out of reach', async () => {
+      renderSolo({ onRequestLandscape: jest.fn() })
+      expect(queryGate()).not.toBeInTheDocument()
+      expect(covered()).not.toHaveAttribute('inert')
+
+      rotate(true)
+      expect(gateButtons()).toEqual(['Enter landscape', 'Choose game mode'])
+      expect(gate()).toHaveAttribute('aria-modal', 'true')
+      expect(gate()).toHaveAccessibleDescription(/paused with every piece in place/i)
+      await waitFor(() => expect(gateButton(/enter landscape/i)).toHaveFocus())
+
+      // Nothing behind the pause is offered to pointer, keyboard or assistive tech.
+      expect(covered()).toHaveAttribute('inert')
+      expect(covered()).toHaveAttribute('aria-hidden', 'true')
+      expect(covered()).toContainElement(screen.getByTestId('solo-board'))
+      expect(screen.queryByRole('button', { name: /open solo game menu/i })).not.toBeInTheDocument()
+      expect(mockBoard.props.paused).toBe(true)
+      expect(mockBoard.props.disabled).toBe(true)
+    })
+
+    test('Tab never reaches the covered solo menu', async () => {
+      renderSolo({ onRequestLandscape: jest.fn() })
+      rotate(true)
+      const first = gateButton(/enter landscape/i)
+      const last = gateButton(/choose game mode/i)
+      await waitFor(() => expect(first).toHaveFocus())
+
+      // The reproduced defect: focus outside the pause, then Tab.
+      act(() => { first.blur() })
+      expect(document.body).toHaveFocus()
+      fireEvent.keyDown(document, { key: 'Tab' })
+      expect(first).toHaveFocus()
+
+      last.focus()
+      fireEvent.keyDown(document, { key: 'Tab' })
+      expect(first).toHaveFocus()
+      fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })
+      expect(last).toHaveFocus()
+    })
+
+    test('rotating back resumes the same game and restarts the computer search', async () => {
+      const { signals, state } = await startGameWithSearch()
+      expect(signals[0].aborted).toBe(false)
+
+      rotate(true)
+      expect(signals[0].aborted).toBe(true)
+      expect(mockBoard.props.state).toBe(state)
+
+      rotate(false)
+      expect(queryGate()).not.toBeInTheDocument()
+      expect(covered()).not.toHaveAttribute('inert')
+      expect(covered()).not.toHaveAttribute('aria-hidden')
+      expect(mockBoard.props.state).toBe(state)
+      expect(mockBoard.props.paused).toBe(false)
+      expect(screen.getByTestId('solo-board')).toHaveAttribute('data-move-number', '1')
+      await waitFor(() => expect(mockChooseMove).toHaveBeenCalledTimes(2))
+      expect(mockChooseMove.mock.calls[1][0]).toBe(state)
+      expect(signals[1].aborted).toBe(false)
+      expect(screen.getByRole('button', { name: /open solo game menu/i })).toBeInTheDocument()
+    })
+
+    test('keeps the selection, table settings and comfort choices across a pause', async () => {
+      renderSolo({ onRequestLandscape: jest.fn() })
+      const toggle = screen.getByRole('button', { name: /open solo game menu/i })
+      fireEvent.click(toggle)
+      fireEvent.click(screen.getByRole('button', { name: /move hints: on/i }))
+      const pieceSounds = screen.getByRole('button', { name: /piece sounds/i }).textContent
+      fireEvent.click(screen.getByRole('button', { name: /close solo game menu/i }))
+      tap('unity', 5, 0)
+      const before: CheckersBoardState = mockBoard.props.state
+
+      rotate(true)
+      await waitFor(() => expect(gateButton(/enter landscape/i)).toHaveFocus())
+      rotate(false)
+
+      expect(mockBoard.props.state).toBe(before)
+      expect(screen.getByTestId('solo-board')).toHaveAttribute('data-selected', 'p1-5-0')
+      expect(mockBoard.props.showHints).toBe(false)
+      expect(mockBoard.props.disabled).toBe(false)
+      expect(toggle).toHaveFocus()
+      fireEvent.click(toggle)
+      expect(screen.getByRole('button', { name: /piece sounds/i })).toHaveTextContent(pieceSounds!)
+    })
+
+    test('an open restart question survives the pause untouched, focus included', async () => {
+      const { state } = await startGameWithSearch()
+      fireEvent.click(screen.getByRole('button', { name: /open solo game menu/i }))
+      fireEvent.click(screen.getByRole('button', { name: /restart game/i }))
+      expect(screen.getByRole('button', { name: /keep playing/i })).toHaveFocus()
+
+      rotate(true)
+      expect(screen.queryByRole('button', { name: /restart now/i })).not.toBeInTheDocument()
+      await waitFor(() => expect(gateButton(/enter landscape/i)).toHaveFocus())
+      rotate(false)
+
+      expect(screen.getByRole('button', { name: /restart now/i })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /keep playing/i })).toHaveFocus()
+      expect(mockBoard.props.state).toBe(state)
+    })
+
+    test('a refused landscape request keeps the pause and rotation still resumes', async () => {
+      const onRequestLandscape = jest.fn(() => Promise.reject(new Error('Fullscreen refused')))
+      renderSolo({ onRequestLandscape })
+      rotate(true)
+      expect(within(gate()).getByRole('status')).toBeEmptyDOMElement()
+
+      await act(async () => { fireEvent.click(gateButton(/enter landscape/i)) })
+      expect(onRequestLandscape).toHaveBeenCalledTimes(1)
+      expect(gateButtons()).toEqual(['Enter landscape', 'Choose game mode'])
+      expect(within(gate()).getByRole('status')).toHaveTextContent(/turn your phone sideways/i)
+
+      rotate(false)
+      expect(queryGate()).not.toBeInTheDocument()
+      expect(covered()).not.toHaveAttribute('inert')
+      // The note belongs to that pause, not the next one.
+      rotate(true)
+      expect(within(gate()).getByRole('status')).toBeEmptyDOMElement()
+    })
+
+    test('an untouched board leaves for the mode chooser at once', () => {
+      const onLeaveMode = jest.fn()
+      renderSolo({ onLeaveMode, onRequestLandscape: jest.fn() })
+      rotate(true)
+      fireEvent.click(gateButton(/choose game mode/i))
+      expect(onLeaveMode).toHaveBeenCalledTimes(1)
+      expect(mockDispose).toHaveBeenCalled()
+    })
+
+    test('a game in progress asks first, and a repeated press lands on the safe choice', async () => {
+      const onLeaveMode = jest.fn()
+      const { state } = await startGameWithSearch({ onLeaveMode })
+      rotate(true)
+      fireEvent.click(gateButton(/choose game mode/i))
+
+      expect(onLeaveMode).not.toHaveBeenCalled()
+      // Stay takes the slot the pressed button held; leaving needs a different target.
+      expect(gateButtons()).toEqual(['Leave game', 'Stay in game'])
+      expect(gateButton(/stay in game/i)).toHaveFocus()
+      expect(gate()).toHaveAccessibleDescription(/leave this game\?.*progress is lost/i)
+
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(gateButtons()).toEqual(['Enter landscape', 'Choose game mode'])
+      expect(gateButton(/choose game mode/i)).toHaveFocus()
+
+      fireEvent.click(gateButton(/choose game mode/i))
+      fireEvent.click(gateButton(/stay in game/i))
+      expect(gateButton(/choose game mode/i)).toHaveFocus()
+      expect(onLeaveMode).not.toHaveBeenCalled()
+      expect(mockBoard.props.state).toBe(state)
+
+      fireEvent.click(gateButton(/choose game mode/i))
+      fireEvent.click(gateButton(/leave game/i))
+      expect(onLeaveMode).toHaveBeenCalledTimes(1)
+    })
+
+    test('rotating back with the leave question open resumes and forgets the question', async () => {
+      const onLeaveMode = jest.fn()
+      const { state } = await startGameWithSearch({ onLeaveMode })
+      rotate(true)
+      fireEvent.click(gateButton(/choose game mode/i))
+      rotate(false)
+      expect(queryGate()).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /leave game/i })).not.toBeInTheDocument()
+      expect(mockBoard.props.state).toBe(state)
+      expect(onLeaveMode).not.toHaveBeenCalled()
+
+      rotate(true)
+      expect(gateButtons()).toEqual(['Enter landscape', 'Choose game mode'])
+    })
+
+    test('a directly embedded screen still pauses with a way out and resumes', async () => {
+      const onLeaveMode = jest.fn()
+      const { state } = await startGameWithSearch({ onLeaveMode, onRequestLandscape: undefined })
+      rotate(true)
+      expect(gateButtons()).toEqual(['Choose game mode'])
+      await waitFor(() => expect(gateButton(/choose game mode/i)).toHaveFocus())
+      fireEvent.click(gateButton(/choose game mode/i))
+      expect(gateButtons()).toEqual(['Stay in game', 'Leave game'])
+      expect(onLeaveMode).not.toHaveBeenCalled()
+
+      rotate(false)
+      expect(queryGate()).not.toBeInTheDocument()
+      expect(mockBoard.props.state).toBe(state)
+    })
+
+    test('a showing result waits behind the pause and takes focus back afterwards', async () => {
+      renderSolo({ onRequestLandscape: jest.fn() })
+      fireEvent.click(screen.getByRole('button', { name: /open solo game menu/i }))
+      fireEvent.click(screen.getByRole('button', { name: /concede game/i }))
+      fireEvent.click(screen.getByRole('button', { name: /concede now/i }))
+      fireEvent.click(screen.getByRole('button', { name: /present board/i }))
+      await screen.findByRole('dialog', { name: /solo game result/i })
+      await waitFor(() => expect(screen.getByRole('button', { name: /dismiss result/i })).toHaveFocus())
+
+      rotate(true)
+      expect(screen.queryByRole('dialog', { name: /solo game result/i })).not.toBeInTheDocument()
+      await waitFor(() => expect(gateButton(/enter landscape/i)).toHaveFocus())
+      gateButton(/choose game mode/i).focus()
+      fireEvent.keyDown(document, { key: 'Tab' })
+      expect(gateButton(/enter landscape/i)).toHaveFocus()
+
+      rotate(false)
+      expect(screen.getByRole('dialog', { name: /solo game result/i })).toBeInTheDocument()
+      await waitFor(() => expect(screen.getByRole('button', { name: /dismiss result/i })).toHaveFocus())
+      expect(mockBoard.props.state.winner).toBe('player_two')
+    })
+
+    test('the app flow reaches the pause with a working landscape request and exit', async () => {
+      const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'requestFullscreen')
+      // iOS-style refusal: the request is made and turned down.
+      const requestFullscreen = jest.fn(() => Promise.reject(new Error('Fullscreen refused')))
+      Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', { configurable: true, value: requestFullscreen })
+      const view = render(<ComfortProvider><ShadowCheckersExperience /></ComfortProvider>)
+      try {
+        await waitFor(() => expect(requestFullscreen).toHaveBeenCalledTimes(1))
+        fireEvent.click(screen.getByRole('button', { name: /play computer/i }))
+        fireEvent.click(screen.getByRole('button', { name: /enter the study/i }))
+        expect(screen.getByTestId('solo-board')).toBeInTheDocument()
+        expect(queryGate()).not.toBeInTheDocument()
+
+        rotate(true)
+        expect(gateButtons()).toEqual(['Enter landscape', 'Choose game mode'])
+        await act(async () => { fireEvent.click(gateButton(/enter landscape/i)) })
+        expect(requestFullscreen).toHaveBeenCalledTimes(2)
+        // Refused, so still paused, and still resumable by turning the phone.
+        expect(screen.getByTestId('solo-board')).toBeInTheDocument()
+        rotate(false)
+        expect(queryGate()).not.toBeInTheDocument()
+        expect(screen.getByTestId('solo-board')).toHaveAttribute('data-move-number', '0')
+
+        rotate(true)
+        fireEvent.click(gateButton(/choose game mode/i))
+        expect(screen.queryByTestId('solo-board')).not.toBeInTheDocument()
+        // The chooser's own rotate screen takes over, with focus and a way out.
+        expect(gateButtons()).toEqual(['Enter landscape', 'Back to entertainment'])
+        expect(gateButton(/enter landscape/i)).toHaveFocus()
+        rotate(false)
+        expect(queryGate()).not.toBeInTheDocument()
+        expect(screen.getByRole('button', { name: /play computer/i })).toBeInTheDocument()
+      } finally {
+        view.unmount()
+        if (original) Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', original)
+        else Reflect.deleteProperty(HTMLElement.prototype, 'requestFullscreen')
+      }
     })
   })
 

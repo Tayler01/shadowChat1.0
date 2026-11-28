@@ -63,6 +63,14 @@ export function ShadowCheckersExperience(props: ShadowCheckersExperienceProps) {
     }
   }, [requestLandscape])
 
+  // The chooser is hidden behind its rotate screen, so that screen takes
+  // focus when it appears, including on arrival from a paused solo game.
+  const chooserGateRef = React.useRef<HTMLButtonElement>(null)
+  const chooserGated = rotateGate && (mode === 'choose' || mode === 'solo-setup')
+  React.useEffect(() => {
+    if (chooserGated) chooserGateRef.current?.focus({ preventScroll: true })
+  }, [chooserGated])
+
   let content: React.ReactNode
   if (mode === 'multiplayer') {
     content = <React.Suspense fallback={<div role="status" className="flex h-full items-center justify-center bg-black text-sm text-[#d9c79f]">Opening multiplayer tables…</div>}><LazyShadowCheckersScreen {...props} onExit={() => props.initialMatchId ? props.onExit?.() : setMode('choose')} /></React.Suspense>
@@ -71,6 +79,7 @@ export function ShadowCheckersExperience(props: ShadowCheckersExperienceProps) {
       <ShadowCheckersSoloScreen
         difficulty={difficulty}
         onLeaveMode={() => setMode('choose')}
+        onRequestLandscape={requestLandscape}
         musicPlaying={props.musicPlaying}
         musicEnabled={props.musicEnabled}
         masterSoundEnabled={props.masterSoundEnabled}
@@ -86,8 +95,8 @@ export function ShadowCheckersExperience(props: ShadowCheckersExperienceProps) {
           <img src={SHADOW_CHECKERS_ASSETS.logo} alt="Shadow Checkers" className="h-16 max-w-[min(60vw,22rem)] object-contain" />
           <p className="font-serif text-2xl text-[#f0d381]">Rotate your phone</p>
           <p className="max-w-sm text-sm text-[#d9c79f]">Turn sideways to enter the study and choose your contest.</p>
-          <button type="button" onClick={() => void requestLandscape()} className="min-h-11 rounded-lg border border-[#f0d381]/60 bg-[linear-gradient(180deg,#e7c873,#8d5c19)] px-5 font-semibold text-[#120d08]">Enter landscape</button>
-          <button type="button" onClick={props.onExit} className="min-h-11 px-4 text-sm text-[#d9c79f]">Back to entertainment</button>
+          <button ref={chooserGateRef} type="button" onClick={() => void requestLandscape()} className="min-h-11 rounded-lg border border-[#f0d381]/60 bg-[linear-gradient(180deg,#e7c873,#8d5c19)] px-5 font-semibold text-[#120d08] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#fff5d6]">Enter landscape</button>
+          <button type="button" onClick={props.onExit} className="min-h-11 px-4 text-sm text-[#d9c79f] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#f0d381]">Back to entertainment</button>
         </div>
       )}
 

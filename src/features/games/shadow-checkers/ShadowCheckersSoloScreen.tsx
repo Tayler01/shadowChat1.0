@@ -34,10 +34,17 @@ const MENU_CONFIRM_COPY: Record<SoloMenuConfirm, { title: string; detail: string
 const MENU_ROW = 'flex min-h-11 w-full items-center gap-2 px-3 py-1 text-left leading-tight hover:bg-white/[.08] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#f0d381]'
 const MENU_ICON = 'h-4 w-4 shrink-0 text-[#f0d381]'
 const MENU_GROUP_TITLE = 'px-3 pb-0.5 pt-1 text-[10px] font-semibold uppercase leading-[15px] tracking-[.18em] text-[#b9a16f]'
+const GATE_FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#fff5d6]'
+const GATE_PRIMARY = `min-h-11 w-full rounded-lg border border-[#f0d381]/60 bg-[linear-gradient(180deg,#e7c873,#8d5c19)] px-5 py-2 font-semibold text-[#120d08] ${GATE_FOCUS}`
+const GATE_SECONDARY = `min-h-11 w-full rounded-lg border border-[#b9934c]/45 bg-black px-5 py-2 text-sm font-semibold text-[#f0d381] ${GATE_FOCUS}`
+const GATE_DANGER = `min-h-11 w-full rounded-lg border border-red-300/35 bg-red-950/60 px-5 py-2 text-sm font-semibold text-red-100 ${GATE_FOCUS}`
 
 interface ShadowCheckersSoloScreenProps {
   difficulty: ShadowCheckersAiDifficulty
   onLeaveMode: () => void
+  // Asks the host for fullscreen landscape. Optional so a directly embedded
+  // screen still pauses and resumes on rotation alone. The device may refuse.
+  onRequestLandscape?: () => void | Promise<void>
   musicPlaying?: boolean
   musicEnabled?: boolean
   masterSoundEnabled?: boolean
@@ -84,6 +91,7 @@ function formatReason(reason: CheckersBoardState['winReason']) {
 export function ShadowCheckersSoloScreen({
   difficulty,
   onLeaveMode,
+  onRequestLandscape,
   musicPlaying = false,
   musicEnabled = false,
   masterSoundEnabled = true,
@@ -122,6 +130,18 @@ export function ShadowCheckersSoloScreen({
   const requestRef = React.useRef<{ controller: AbortController; generation: number } | null>(null)
   const generationRef = React.useRef(0)
   const startedForMove = React.useRef<number | null>(null)
+  // Portrait pause: the question before leaving a game in progress, and the
+  // note shown once a landscape request has returned without turning the page.
+  const [leaveAsked, setLeaveAsked] = React.useState(false)
+  const [landscapeNote, setLandscapeNote] = React.useState(false)
+  const mainRef = React.useRef<HTMLElement>(null)
+  const pausedFocusRef = React.useRef<HTMLElement | null>(null)
+  const gateLandscapeRef = React.useRef<HTMLButtonElement>(null)
+  const gateLeaveRef = React.useRef<HTMLButtonElement>(null)
+  const gateStayRef = React.useRef<HTMLButtonElement>(null)
+  const lastLeaveAskedRef = React.useRef(false)
+  const landscapePending = React.useRef(false)
+  const mountedRef = React.useRef(true)
   stateRef.current = state
 
   const level = SHADOW_CHECKERS_AI_LEVELS.find(candidate => candidate.id === difficulty) ?? SHADOW_CHECKERS_AI_LEVELS[1]
@@ -155,8 +175,10 @@ export function ShadowCheckersSoloScreen({
   }, [])
 
   const showResult = Boolean(state.winner && presentedBoard === state && !resultDismissed)
+  // The portrait pause owns focus while it is up, so the result steps aside
+  // and takes focus again when play resumes.
   const resultDialogRef = useDialogAccessibility<HTMLElement>({
-    open: showResult,
+    open: showResult && !rotateGate,
     onClose: () => setResultDismissed(true),
     initialFocusRef: resultDismissRef,
   })
@@ -231,6 +253,73 @@ export function ShadowCheckersSoloScreen({
   React.useEffect(() => {
     if (rotateGate) cancelSearch()
   }, [cancelSearch, rotateGate])
+
+  // Only a game in progress has something to lose, so only that asks first.
+  const confirmingLeave = rotateGate && leaveAsked && gameInProgress
+  const gateRef = useDialogAccessibility<HTMLDivElement>({
+    open: rotateGate,
+    onClose: () => setLeaveAsked(false),
+    dismissible: confirmingLeave,
+    initialFocusRef: onRequestLandscape ? gateLandscapeRef : gateLeaveRef,
+    lockScroll: false,
+    restoreFocus: false,
+  })
+
+  // While paused the covered game takes no pointer, focus or assistive
+  // input. On resume, focus goes back to where the player left it.
+  React.useLayoutEffect(() => {
+    const main = mainRef.current
+    if (!main || !rotateGate) return
+    const active = document.activeElement
+    pausedFocusRef.current = active instanceof HTMLElement && main.contains(active) ? active : null
+    main.setAttribute('inert', '')
+    const gate = gateRef.current
+    return () => {
+      main.removeAttribute('inert')
+      const remembered = pausedFocusRef.current
+      pausedFocusRef.current = null
+      const current = document.activeElement
+      // Focus that has moved somewhere else entirely is left alone.
+      if (current && current !== document.body && !gate?.contains(current) && !main.contains(current)) return
+      // An open result reclaims focus itself once its own trap is back.
+      const target = remembered?.isConnected ? remembered : resultDialogRef.current ? null : menuToggleRef.current
+      target?.focus({ preventScroll: true })
+    }
+  }, [gateRef, resultDialogRef, rotateGate])
+
+  // Rotating back always resumes, and never leaves a question behind.
+  React.useEffect(() => {
+    if (rotateGate) return
+    setLeaveAsked(false)
+    setLandscapeNote(false)
+  }, [rotateGate])
+
+  React.useEffect(() => {
+    const previous = lastLeaveAskedRef.current
+    lastLeaveAskedRef.current = confirmingLeave
+    if (confirmingLeave) gateStayRef.current?.focus()
+    else if (previous) gateLeaveRef.current?.focus()
+  }, [confirmingLeave])
+
+  React.useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+
+  // Fullscreen and orientation lock can be refused (iOS Safari has neither),
+  // so the request never decides the pause: only the viewport turning does.
+  const requestLandscapeFromGate = async () => {
+    if (!onRequestLandscape || landscapePending.current) return
+    landscapePending.current = true
+    try { await onRequestLandscape() } catch { /* refused: the note below explains */ }
+    landscapePending.current = false
+    if (mountedRef.current) setLandscapeNote(true)
+  }
+
+  const leaveFromGate = () => {
+    if (gameInProgress) setLeaveAsked(true)
+    else leaveMode()
+  }
 
   React.useEffect(() => {
     if (rotateGate || state.winner || state.turn !== 'player_two' || presentedBoard !== state || startedForMove.current === state.moveNumber) return
@@ -309,7 +398,7 @@ export function ShadowCheckersSoloScreen({
 
   return (
     <div className="shadow-checkers-solo relative flex h-full min-h-0 flex-col overflow-hidden bg-black pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-[#f6e0a2]">
-      <main className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]">
+      <main ref={mainRef} aria-hidden={rotateGate || undefined} className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]">
         <section className="relative min-h-0 flex-1 overflow-hidden">
           <ShadowCheckersUnityBoard
             key={round}
@@ -398,7 +487,27 @@ export function ShadowCheckersSoloScreen({
         </section>
       </main>
 
-      {rotateGate && <div className="absolute inset-0 z-[150] flex flex-col items-center justify-center gap-3 bg-black p-8 text-center" role="dialog" aria-modal="true" aria-label="Rotate phone to play"><img src={SHADOW_CHECKERS_ASSETS.logo} alt="Shadow Checkers" className="h-16 max-w-[min(60vw,22rem)] object-contain" /><p className="font-serif text-2xl text-[#f0d381]">Rotate your phone</p><p className="text-sm text-[#d9c79f]">Your solo game is paused until the study is sideways.</p></div>}
+      {rotateGate && <div ref={gateRef} role="dialog" aria-modal="true" aria-label="Rotate phone to play" aria-describedby="shadow-checkers-solo-gate-title shadow-checkers-solo-gate-detail" data-confirming={confirmingLeave ? 'leave' : undefined} className="absolute inset-0 z-[150] flex flex-col overflow-y-auto bg-black px-[max(1.5rem,env(safe-area-inset-left))] pb-[max(1.5rem,env(safe-area-inset-bottom))] pr-[max(1.5rem,env(safe-area-inset-right))] pt-[max(1.5rem,env(safe-area-inset-top))] text-center">
+        <div className="m-auto flex w-full max-w-xs flex-col items-center gap-3">
+          <img src={SHADOW_CHECKERS_ASSETS.logo} alt="Shadow Checkers" className="h-16 max-w-[min(60vw,22rem)] object-contain" />
+          {/* A fixed-height copy block keeps the buttons below it in the same
+              place for both views, so a double tap cannot fall through. */}
+          <div className="flex min-h-[6.75rem] w-full flex-col items-center justify-center gap-2">
+            <h2 id="shadow-checkers-solo-gate-title" className="font-serif text-2xl text-[#f0d381]">{confirmingLeave ? 'Leave this game?' : 'Rotate your phone'}</h2>
+            <p id="shadow-checkers-solo-gate-detail" className="text-sm leading-snug text-[#d9c79f]">{confirmingLeave ? 'This game’s progress is lost if you leave. Turn your phone sideways to keep playing instead.' : `Your game against ${level.label} is paused with every piece in place. Turn sideways to keep playing.`}</p>
+          </div>
+          {confirmingLeave ? <>
+            {/* The safe choice sits where “Choose game mode” was pressed. */}
+            {onRequestLandscape && <button type="button" onClick={leaveMode} className={GATE_DANGER}>Leave game</button>}
+            <button ref={gateStayRef} type="button" onClick={() => setLeaveAsked(false)} className={GATE_PRIMARY}>Stay in game</button>
+            {!onRequestLandscape && <button type="button" onClick={leaveMode} className={GATE_DANGER}>Leave game</button>}
+          </> : <>
+            {onRequestLandscape && <button ref={gateLandscapeRef} type="button" onClick={() => void requestLandscapeFromGate()} className={GATE_PRIMARY}>Enter landscape</button>}
+            <button ref={gateLeaveRef} type="button" onClick={leaveFromGate} className={GATE_SECONDARY}>Choose game mode</button>
+          </>}
+          <p role="status" aria-live="polite" className="min-h-[2.5rem] text-xs leading-snug text-[#b9a16f]">{landscapeNote && !confirmingLeave ? 'Still upright? Turn your phone sideways and check that rotation lock is off.' : ''}</p>
+        </div>
+      </div>}
       {audioBlocked && <div className="shadow-checkers-solo-audio-note pointer-events-none absolute bottom-3 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#b9934c]/35 bg-black/85 px-3 py-2 text-xs text-[#d9c79f]">Open the menu and tap Music to start the soundtrack.</div>}
     </div>
   )
