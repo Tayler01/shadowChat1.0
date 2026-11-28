@@ -17,6 +17,13 @@ export interface ShadowCheckersBoardControls {
   resetCamera: () => void
 }
 
+// Focus counts as lost when it fell to the page because its control unmounted.
+// Anything else is somewhere the player chose, and is left alone.
+function focusLost() {
+  const active = document.activeElement
+  return !active || active === document.body || !active.isConnected
+}
+
 export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, ShadowCheckersBoardProps & { fill?: boolean; paused?: boolean; masterSoundEnabled?: boolean; onPresentationComplete?: (state: ShadowCheckersBoardProps['state']) => void }>(function ShadowCheckersUnityBoard(props, controlsRef) {
   const { isReducedMotion, effectivePreferences } = useComfortPreferences()
   const frame = useRef<HTMLIFrameElement>(null)
@@ -39,9 +46,19 @@ export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, 
   const root = useRef<HTMLDivElement>(null)
   const returnTo3d = useRef<HTMLButtonElement>(null)
   const focusFallbackBoard = useRef(false)
+  const tableState = useRef<HTMLDivElement>(null)
+  const playNow = useRef<HTMLButtonElement>(null)
+  // Focus continuity for a deliberate inline "Back to 3D table" or "Retry 3D
+  // table" only; first entry and the menu toggle never arm it. 'place' hands
+  // focus to the recovery action once the pressed button is gone; 'follow'
+  // then carries it onto the table if 3D becomes ready while it still rests there.
+  const recoveryFocus = useRef<'place' | 'follow' | null>(null)
+  const focusReadyTable = useRef(false)
   // One switch for the menu toggle and both inline actions. Leaving 3D unmounts
   // its iframe (ending any pending download); returning mounts one fresh iframe.
   const showBoard = (next: boolean | 'toggle', inline = false) => {
+    recoveryFocus.current = null
+    focusReadyTable.current = false
     setAccessible(current => next === 'toggle' ? !current : next)
     setInlineFallback(inline)
     setCameraHelp(false)
@@ -49,6 +66,8 @@ export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, 
     restart()
   }
   const playWithout3d = () => { focusFallbackBoard.current = true; showBoard(true, true) }
+  const backTo3d = () => { showBoard(false); recoveryFocus.current = 'place' }
+  const retry3d = () => { restart(); recoveryFocus.current = 'place' }
   useImperativeHandle(controlsRef, () => ({
     openCameraHelp: () => { setRouteChoice(null); setCameraHelp(true) },
     toggleAccessibleBoard: () => showBoard('toggle'),
@@ -65,6 +84,21 @@ export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, 
       ?? returnTo3d.current
     target?.focus({ preventScroll: true })
   }, [accessible])
+  useEffect(() => {
+    // The pressed Back or Retry button unmounts with its screen. Land on the
+    // action that keeps the game playable; it is described by the table status,
+    // stays mounted if this load fails, and Retry follows it in tab order.
+    if (accessible || recoveryFocus.current !== 'place') return
+    recoveryFocus.current = 'follow'
+    if (focusLost()) playNow.current?.focus()
+  }, [accessible, attempt])
+  useEffect(() => {
+    // 3D arrived while focus still rested on the recovery screen, which is now
+    // gone. Continue on the table's first keyboard control rather than the page.
+    if (!ready || !focusReadyTable.current) return
+    focusReadyTable.current = false
+    if (focusLost()) root.current?.querySelector<HTMLElement>('.checkers-camera-surface')?.focus({ preventScroll: true })
+  }, [ready])
   const sequence = useRef(0)
   const submitted = useRef<string | null>(null)
   const latest = useRef(props)
@@ -137,6 +171,9 @@ export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, 
       if (!event.data || event.data.version !== UNITY_BRIDGE_VERSION) return
       if (event.data.type === 'ready') {
         loaded = true
+        // Read before the recovery screen unmounts: afterwards focus is already on the page.
+        focusReadyTable.current = recoveryFocus.current === 'follow' && Boolean(tableState.current?.contains(document.activeElement))
+        recoveryFocus.current = null
         setReady(true)
         post('paused', document.hidden || Boolean(latest.current.paused))
         post('snapshot', latestSnapshot.current)
@@ -223,7 +260,7 @@ export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, 
       {accessible ? <>
         <div className="mx-auto min-h-0 w-full flex-1 pt-12" style={props.fill ? { maxWidth: 'calc(100dvh - var(--checkers-fallback-reserve, 112px))' } : undefined}><ShadowCheckersBoard {...props} onChooseRoute={openRouteChoice} boardSkin="classic" /></div>
         {/* After the board in tab order, in the top-left corner the status pill and menu leave free. */}
-        {inlineFallback && <button ref={returnTo3d} type="button" data-checkers-return-3d className="absolute left-[max(.4rem,env(safe-area-inset-left))] top-[max(.3rem,env(safe-area-inset-top))] z-10 min-h-11 min-w-11 rounded-lg border border-[#b9934c]/60 bg-black/60 px-2.5 text-xs text-[#f0d381] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f0d381]" onClick={() => showBoard(false)}>Back to 3D table</button>}
+        {inlineFallback && <button ref={returnTo3d} type="button" data-checkers-return-3d className="absolute left-[max(.4rem,env(safe-area-inset-left))] top-[max(.3rem,env(safe-area-inset-top))] z-10 min-h-11 min-w-11 rounded-lg border border-[#b9934c]/60 bg-black/60 px-2.5 text-xs text-[#f0d381] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f0d381]" onClick={backTo3d}>Back to 3D table</button>}
       </> : (
         <div className={immersive || props.fill ? 'relative min-h-0 flex-1 overflow-hidden bg-black' : 'relative aspect-square overflow-hidden rounded-xl bg-black'}>
           <ShadowCheckersCameraSurface disabled={!ready || Boolean(cinematic) || Boolean(props.paused) || cameraHelp || Boolean(choiceRoutes)} onChange={moveCamera} onReset={() => camera('reset')} />
@@ -237,21 +274,22 @@ export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, 
             // shared HUD reserve. Gaps and type scale with height so every row,
             // 44px actions included, fits a 320px-tall landscape phone, and the
             // surface scrolls from the top if larger text ever overflows it.
-            <div data-checkers-table-state={failure ? 'failed' : 'loading'} className="absolute inset-0 z-[3] flex flex-col overflow-y-auto bg-black px-6 pb-20 pt-12 text-center">
+            <div ref={tableState} data-checkers-table-state={failure ? 'failed' : 'loading'} className="absolute inset-0 z-[3] flex flex-col overflow-y-auto bg-black px-6 pb-20 pt-12 text-center">
               {/* Auto margins centre the stack yet keep its top reachable when it overflows. */}
               <div className="my-auto flex flex-col items-center gap-[clamp(0.5rem,3vh,1rem)]">
               <img src={SHADOW_CHECKERS_ASSETS.logo} alt="Shadow Checkers" className="h-[clamp(2rem,10vh,5rem)] max-w-[min(55vw,18rem)] shrink-0 object-contain" />
               <div role="status" aria-live="polite" className="shrink-0">
-                <p className="font-serif text-[clamp(1.1rem,6vh,1.25rem)] leading-tight text-[#f6e0a2]">{failure ? 'The 3D table could not load' : 'Preparing your table'}</p>
+                <p id="checkers-table-status" className="font-serif text-[clamp(1.1rem,6vh,1.25rem)] leading-tight text-[#f6e0a2]">{failure ? 'The 3D table could not load' : 'Preparing your table'}</p>
               </div>
               {!failure && <div className="flex shrink-0 flex-col items-center gap-1"><progress max={100} value={progress} aria-label="Loading 3D table" className="h-1.5 w-40 accent-[#d7aa46]" /><span className="text-xs text-[#b9a16f]">{progress}% · first visit may take a moment</span></div>}
               <div className="flex shrink-0 flex-col items-center gap-2">
                 <p id="checkers-no-3d-tradeoff" className="max-w-[34rem] text-xs leading-snug text-[#d9c79f]">{failure
-                  ? 'Your game is still here. Keep playing on a simpler board without the 3D room, or try the 3D table again.'
-                  : 'No need to wait: same game on a simpler board, no 3D room. Go back to 3D anytime.'}</p>
+                  ? 'Your game is safe: keep playing on a simpler board or retry 3D.'
+                  : 'No need to wait: play the same game on a simpler board.'}</p>
                 <div className="flex flex-wrap items-center justify-center gap-2">
-                  <button type="button" data-checkers-play-without-3d aria-describedby="checkers-no-3d-tradeoff" className={failure ? primaryActionClass : outlineActionClass} onClick={playWithout3d}>{playWithout3dLabel}</button>
-                  {failure && <button type="button" className={outlineActionClass} onClick={restart}>Retry 3D table</button>}
+                  {/* Described by the status too, so focus placed here says which state the table is in. */}
+                  <button ref={playNow} type="button" data-checkers-play-without-3d aria-describedby="checkers-table-status checkers-no-3d-tradeoff" className={failure ? primaryActionClass : outlineActionClass} onClick={playWithout3d}>{playWithout3dLabel}</button>
+                  {failure && <button type="button" className={outlineActionClass} onClick={retry3d}>Retry 3D table</button>}
                 </div>
               </div>
               </div>
