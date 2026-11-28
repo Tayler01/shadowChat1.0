@@ -227,13 +227,21 @@ public partial class ShadowBoard : MonoBehaviour
         // hole inside its gold ring). The squares below stay far deeper.
         blackMarble=Stone("Black marble",new Color(.185f,.205f,.245f),new Color(.45f,.50f,.58f),.84f,new Color(.085f,.10f,.125f),.45f);
         ApplyPieceContrast(false);
+        // Each piece draws its inlay with its stone: the stone material carries
+        // the faction metal's own colour, streaks and finish (alpha 1 enables).
+        void Inlay(Material stone,Material metal)
+        {
+            stone.SetColor("_Inlay",metal.color);stone.SetColor("_InlayVein",metal.GetColor("_Vein"));
+            stone.SetVector("_InlayFinish",new Vector4(metal.GetFloat("_Metallic"),metal.GetFloat("_Glossiness"),0,0));
+        }
+        Inlay(whiteMarble,silver);Inlay(blackMarble,oldGold);
         // Frame and plinth: deep Nero Marquina with bright calcite veins.
         frameMarble=Stone("Nero Marquina frame",new Color(.006f,.009f,.014f),new Color(.40f,.46f,.51f),.86f,Color.black,0);
         boardWhite=new Material(whiteMarble); boardWhite.name="Pale marble squares";boardWhite.color=new Color(.74f,.73f,.70f);
         boardWhite.SetColor("_Vein",new Color(.30f,.32f,.36f));boardWhite.SetFloat("_PlanarStrength",.6f); boardWhite.SetFloat("_Glossiness",.88f);
         boardWhite.SetColor("_RimLight",Color.black);boardWhite.SetFloat("_ContactShade",0);
         // Piece-only treatments must not follow the copy onto the squares.
-        boardWhite.SetColor("_FaceLight",Color.clear);boardWhite.SetFloat("_FaceVein",0);boardWhite.SetColor("_Keyline",Color.clear);
+        boardWhite.SetColor("_FaceLight",Color.clear);boardWhite.SetFloat("_FaceVein",0);boardWhite.SetColor("_Keyline",Color.clear);boardWhite.SetColor("_Inlay",Color.clear);
         boardBlack=new Material(frameMarble); boardBlack.name="Obsidian marble squares";boardBlack.color=new Color(.008f,.010f,.014f);
         boardBlack.SetColor("_Vein",new Color(.34f,.39f,.44f));boardBlack.SetFloat("_PlanarStrength",.74f); boardBlack.SetFloat("_Glossiness",.92f);
         boardWhite.SetVector("_VeinRange",new Vector4(.015f,.20f,0,0));
@@ -492,28 +500,43 @@ public partial class ShadowBoard : MonoBehaviour
                 for(int sub=0;sub<filter.sharedMesh.subMeshCount;sub++)
                     parts.Add(new CombineInstance {mesh=filter.sharedMesh,subMeshIndex=sub,transform=model.transform.worldToLocalMatrix*filter.transform.localToWorldMatrix});
             }
-            meshes=new Mesh[4];
-            for(int i=0;i<4;i++) {meshes[i]=new Mesh {name=key+" layer "+i};if(groups[i].Count>0) meshes[i].CombineMeshes(groups[i].ToArray());}
+            // One mesh per tier: stone and its metal inlay share every lighting,
+            // shadow and reflection draw. The solid stone cut never reads UVs,
+            // so they mark the metal triangles (x=1) for the marble shader.
+            // Vertices, normals and triangles are carried over untouched.
+            meshes=new Mesh[2];
+            for(int tier=0;tier<2;tier++) {
+                var pair=new List<CombineInstance>();
+                for(int metal=0;metal<2;metal++) {
+                    var parts=groups[tier*2+metal];
+                    if(parts.Count==0) continue;
+                    var part=new Mesh();part.CombineMeshes(parts.ToArray());
+                    var marks=new Vector2[part.vertexCount];
+                    if(metal==1) for(int v=0;v<marks.Length;v++) marks[v]=Vector2.right;
+                    part.uv=marks;
+                    pair.Add(new CombineInstance {mesh=part,transform=Matrix4x4.identity});
+                }
+                meshes[tier]=new Mesh {name=key+" tier "+tier};
+                if(pair.Count>0) meshes[tier].CombineMeshes(pair.ToArray());
+                foreach(var part in pair) Destroy(part.mesh);
+            }
             tokenMeshes.Add(key,meshes);model.SetActive(false);Destroy(model);
         }
         bool firstBounds=true;
-        for(int i=0;i<4;i++) {
+        for(int i=0;i<2;i++) {
             if(meshes[i].vertexCount==0) continue;
             if(firstBounds) {token.pickBounds=meshes[i].bounds;firstBounds=false;}
             else token.pickBounds.Encapsulate(meshes[i].bounds);
-            var child=new GameObject((i>=2?"Crown ":"")+(i%2==0?"Carved marble":"Silver inlay"));child.transform.SetParent(token.root.transform,false);
+            var child=new GameObject((i==1?"Crown ":"")+"Carved marble");child.transform.SetParent(token.root.transform,false);
             child.layer=MovingPieceLayer;
             child.AddComponent<MeshFilter>().sharedMesh=meshes[i];
-            bool silverSide=piece.owner=="player_one";
-            child.AddComponent<MeshRenderer>().sharedMaterial=i%2==1?(silverSide?silver:oldGold):silverSide?whiteMarble:blackMarble;
-            if(i%2==0) {
-                // Stable mineral cuts survive movement and promotion without extra materials.
-                uint cut=2166136261;
-                foreach(char letter in piece.id) cut=unchecked((cut^letter)*16777619);
-                var detail=new MaterialPropertyBlock();
-                detail.SetVector("_SurfaceUV",new Vector4(.9f,.9f,(cut&1023)/1024f,((cut>>10)&1023)/1024f));
-                child.GetComponent<MeshRenderer>().SetPropertyBlock(detail);
-            }
+            var renderer=child.AddComponent<MeshRenderer>();renderer.sharedMaterial=piece.owner=="player_one"?whiteMarble:blackMarble;
+            // Stable mineral cuts survive movement and promotion without extra materials.
+            uint cut=2166136261;
+            foreach(char letter in piece.id) cut=unchecked((cut^letter)*16777619);
+            var detail=new MaterialPropertyBlock();
+            detail.SetVector("_SurfaceUV",new Vector4(.9f,.9f,(cut&1023)/1024f,((cut>>10)&1023)/1024f));
+            renderer.SetPropertyBlock(detail);
         }
         token.pickBounds.Encapsulate(PieceCarvings.Attach(token.root.transform, piece.king, piece.owner=="player_one"));
     }
