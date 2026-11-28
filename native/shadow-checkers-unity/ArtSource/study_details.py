@@ -32,6 +32,47 @@ def paper_edge_multiplier(normal, world):
     return (1-.53*char, 1-.76*char, 1-.95*char)
 
 
+# Each writing-table plank is sawn from its own place in the oak photograph:
+# (u, v) of the plank's centre. Eleven lie on the plain quarter-sawn boards;
+# planks 4 and -1 alone carry the cathedral figure, which spans u .41-.59.
+PLANK_CUT = {-6: (1.12, .11), -5: (.90, .47), -4: (1.18, .83), -3: (1.02, .29), -2: (.82, .62),
+             -1: (.505, .05), 0: (.88, .74), 1: (1.10, .90), 2: (.86, .38), 3: (1.18, .56),
+             4: (.505, .19), 5: (.92, .68), 6: (1.08, .33)}
+PLANK_PITCH, PLANK_HALF_WIDTH, PLANK_HALF_LENGTH = 1.7, .845, 7.5
+PLANK_TOP, PLANK_THICKNESS, PLANK_EASE = -.955, .33, .025
+
+
+def plank_grain_uv(index, world, axis):
+    """UV0 of one writing-table plank corner, in Blender world space.
+
+    index: plank number -6..6; the plank is centred on x = index * 1.7.
+    world: the corner's world position (x across, y along the grain, z up).
+    axis:  dominant axis of the face normal (0 side, 1 end, 2 top/underside).
+
+    The grain keeps the shared .24 x .16 texel scale and runs along y. The
+    board is unfolded about its top face: sides fold down across the grain,
+    ends fold down along it, and the eased edge is measured along its
+    quarter-round, so no face is stretched. The underside repeats the top.
+    Pure arithmetic on the eased (bevel-applied) faces: the bake and the saved
+    blend give equal UVs for equal corners.
+    """
+    cu, cv = PLANK_CUT[index]
+    x, y = world[0] - index * PLANK_PITCH, world[1]
+    drop = min(max(PLANK_TOP - world[2], 0), PLANK_THICKNESS)
+    over_x = abs(x) - (PLANK_HALF_WIDTH - PLANK_EASE)
+    over_y = abs(y) - (PLANK_HALF_LENGTH - PLANK_EASE)
+    if axis == 2 and drop > PLANK_THICKNESS / 2:
+        drop = 0
+    down_end = axis == 1 or (axis == 2 and over_y > over_x)
+
+    def unfold(value, over, fall):
+        eased = (min(max(over, 0), PLANK_EASE) + min(fall, PLANK_EASE)) * math.pi / 4
+        return math.copysign(abs(value) - max(over, 0) + eased + max(fall - PLANK_EASE, 0), value)
+
+    return (unfold(x, over_x, 0 if down_end else drop) * .24 + cu,
+            unfold(y, over_y, drop if down_end else 0) * .16 + cv)
+
+
 def enrich_study(g):
     rng = random.Random(92426)
     groups = g['groups']
@@ -297,7 +338,19 @@ def enrich_study(g):
                 tint.data[index].color = (shade, shade * .98, shade * .94, 1)
 
     # Spatial UVs keep grain at a physical scale across joined wood objects.
+    # Desk planks are the exception: each takes its own cut of the photograph.
+    planks = set()
     for obj in groups['StudyWood']:
+        plank = None
+        if obj.name.startswith('Writing table plank'):
+            plank = round(obj.matrix_world.translation.x / PLANK_PITCH)
+            planks.add(plank)
+            # Map the eased faces that ship, not the plain box under the bevel.
+            # This is the conversion create_study.py runs on every group before
+            # joining, brought forward for the planks alone; nothing is left
+            # for that later pass to change on them.
+            bpy.ops.object.select_all(action='DESELECT'); obj.select_set(True); bpy.context.view_layer.objects.active = obj
+            bpy.ops.object.convert(target='MESH'); obj.select_set(False)
         if not obj.data.uv_layers:
             obj.data.uv_layers.new(name='UVMap')
         uv = obj.data.uv_layers.active
@@ -306,9 +359,14 @@ def enrich_study(g):
             axis = max(range(3), key=lambda i: abs(normal[i]))
             for index in face.loop_indices:
                 co = obj.matrix_world @ obj.data.vertices[obj.data.loops[index].vertex_index].co
+                if plank is not None:
+                    uv.data[index].uv = plank_grain_uv(plank, co, axis)
+                    continue
                 uv.data[index].uv = ((co.x * .24, co.y * .16) if axis == 2 else (co.x * .24, co.z * .18) if axis == 1 else (co.y * .16, co.z * .18))
         shade = rng.uniform(.82, 1)
         paint(obj, (shade, shade * .97, shade * .91))
+    if planks != set(PLANK_CUT):
+        raise RuntimeError('Writing table planks do not match PLANK_CUT: %s' % sorted(planks))
     for obj in groups['StudyPaper']:
         shade = rng.uniform(.88, 1)
         paint(obj, (shade, shade, shade * .96))
