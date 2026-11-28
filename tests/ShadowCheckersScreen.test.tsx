@@ -1,5 +1,6 @@
 import { act, fireEvent, render as renderBase, screen, waitFor, within } from '@testing-library/react'
 import type { ReactElement } from 'react'
+import * as landscape from '../src/features/games/shared/useLandscapeGate'
 import { ComfortProvider } from '../src/hooks/useComfortPreferences'
 import { ShadowCheckersScreen } from '../src/features/games/shadow-checkers/ShadowCheckersScreen'
 import { applyMove, createInitialBoard, serializeBoard } from '../src/features/games/shadow-checkers/engine/checkers'
@@ -454,6 +455,39 @@ test('an empty feed is marked so phones can drop the placeholder, and the compos
   fireEvent.click(screen.getByRole('button', { name: 'Open match chat' }))
   expect(screen.queryByRole('log', { name: 'Match chat history' })).not.toBeInTheDocument()
   expect(screen.getByRole('textbox', { name: 'Match message' })).toBeInTheDocument()
+})
+
+test('rotating a live match keeps the chat draft and moves keyboard focus through the rotate dialog', () => {
+  const orientation = jest.spyOn(landscape, 'useLandscapeGate').mockReturnValue(false)
+  const game = () => <ComfortProvider><ShadowCheckersScreen /></ComfortProvider>
+  const view = renderBase(game())
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Open match chat' }))
+    const input = screen.getByRole('textbox', { name: 'Match message' })
+    fireEvent.change(input, { target: { value: 'Your turn' } })
+    input.focus()
+    orientation.mockReturnValue(true)
+    view.rerender(game())
+
+    const gate = screen.getByRole('dialog', { name: 'Rotate phone to play' })
+    const buttons = within(gate).getAllByRole('button')
+    expect(gate).toHaveTextContent(/opponent may move/i)
+    expect(buttons[0]).toHaveFocus()
+    fireEvent.keyDown(buttons[0], { key: 'Tab', shiftKey: true })
+    expect(buttons[buttons.length - 1]).toHaveFocus()
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab' })
+    expect(buttons[0]).toHaveFocus()
+    expect(input.closest('[inert]')).toBeTruthy()
+
+    orientation.mockReturnValue(false)
+    view.rerender(game())
+    expect(screen.queryByRole('dialog', { name: 'Rotate phone to play' })).toBeNull()
+    expect(input).toHaveValue('Your turn')
+    expect(screen.getByRole('region', { name: 'Match chat composer' })).toHaveFocus()
+  } finally {
+    view.unmount()
+    orientation.mockRestore()
+  }
 })
 
 test('chat send closes the composer only on success and preserves a failed draft', async () => {
