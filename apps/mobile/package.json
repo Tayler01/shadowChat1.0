@@ -41,7 +41,8 @@
     "expo-doctor": "^1.20.0",
     "globals": "15.15.0",
     "typescript": "~6.0.3",
-    "typescript-eslint": "8.63.0"
+    "typescript-eslint": "8.63.0",
+    "zod": "4.6.7"
   },
   "scripts": {
     "test:dependencies": "node --test tests/runtime-dependency-compatibility.test.cjs",
