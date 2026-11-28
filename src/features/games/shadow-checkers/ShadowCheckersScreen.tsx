@@ -186,7 +186,6 @@ export function ShadowCheckersScreen({
   const [selectedPieceId, setSelectedPieceId] = React.useState<string | null>(null)
   const [showHints, setShowHints] = React.useState(true)
   const [showLastMove, setShowLastMove] = React.useState(true)
-  const [helperMoves, setHelperMoves] = React.useState<CheckersMove[]>([])
   const [rulesOpen, setRulesOpen] = React.useState(false)
   const [menuOpen, setMenuOpen] = React.useState(false)
   const [chatDraft, setChatDraft] = React.useState('')
@@ -256,6 +255,9 @@ export function ShadowCheckersScreen({
     if (!state || !myTurn || viewerSlot === 'spectator' || !hasMandatoryCapture(state, viewerSlot)) return []
     return getLegalMoves(state, viewerSlot).filter(move => move.captures.length > 0)
   }, [myTurn, state, viewerSlot])
+  // Helper cues are exactly the current mandatory jumps. They are derived in the same render
+  // that re-enables the board, so a restored snapshot never needs a follow-up helper revision.
+  const helperMoves = mandatoryMoves
   const highlightedLastMove = React.useMemo(() => {
     if (!showLastMove) return null
     const visibleMoves = viewerSlot === 'spectator'
@@ -304,16 +306,11 @@ export function ShadowCheckersScreen({
 
   React.useEffect(() => {
     setSelectedPieceId(null)
-    setHelperMoves([])
   }, [activeMatch?.id, activeMatch?.move_count])
 
   React.useEffect(() => {
     setDismissedResultMatchId(null)
   }, [activeMatch?.id])
-
-  React.useEffect(() => {
-    setHelperMoves(mandatoryMoves)
-  }, [mandatoryMoves])
 
   React.useEffect(() => {
     if (!myTurn || state?.winner) {
@@ -393,8 +390,6 @@ export function ShadowCheckersScreen({
     if (pieceMoves.length === 0) {
       setSelectedPieceId(null)
       if (hasMandatoryCapture(state, viewerSlot)) {
-        const captureMoves = getLegalMoves(state, viewerSlot).filter(move => move.captures.length > 0)
-        setHelperMoves(captureMoves)
         notify('error', 'Mandatory jump available')
       } else {
         notify('error', 'That piece has no legal moves')
@@ -403,14 +398,11 @@ export function ShadowCheckersScreen({
     }
 
     setSelectedPieceId(current => current === piece.id ? null : piece.id)
-    setHelperMoves(mandatoryMoves)
   }
 
   const handleInvalidDestination = () => {
     if (!state || !myTurn || viewerSlot === 'spectator') return
-    const captureMoves = getLegalMoves(state, viewerSlot).filter(move => move.captures.length > 0)
-    if (captureMoves.length > 0) {
-      setHelperMoves(captureMoves)
+    if (mandatoryMoves.length > 0) {
       notify('error', 'Mandatory jump available. You have to take the jump.')
       return
     }
@@ -435,7 +427,6 @@ export function ShadowCheckersScreen({
     setPendingMovePreview(preview)
     setMoveLocked(true)
     setSelectedPieceId(null)
-    setHelperMoves([])
     moveTimeout.current = window.setTimeout(() => {
       if (pendingMoveRef.current?.id !== id || currentIdentity.current.matchId !== matchId || currentIdentity.current.userId !== userId) return
       pendingMoveRef.current = null
@@ -454,10 +445,6 @@ export function ShadowCheckersScreen({
         setMoveLocked(false)
         if (moveTimeout.current !== null) window.clearTimeout(moveTimeout.current)
         moveTimeout.current = null
-        if (isMandatoryJumpError(err)) {
-          const captureMoves = getLegalMoves(state, viewerSlot).filter(candidate => candidate.captures.length > 0)
-          setHelperMoves(captureMoves)
-        }
         notify('error', formatCheckersActionError(err, 'That move is not legal.'))
       } finally {
         if (moveInFlight.current?.id === id) moveInFlight.current = null

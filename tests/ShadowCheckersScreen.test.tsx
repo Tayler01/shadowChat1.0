@@ -250,6 +250,55 @@ test('rejected move restores the authoritative pieces and reports the failure', 
   board.post.mockRestore()
 })
 
+test('a refused move restores one enabled snapshot that already carries the mandatory helpers and takes the first tap', async () => {
+  const fixture = mockUseShadowCheckers()
+  const state = {
+    ...createInitialBoard(),
+    pieces: [
+      { id: 'jump', owner: 'player_one' as const, row: 5, col: 0, king: false },
+      { id: 'other-jump', owner: 'player_one' as const, row: 5, col: 4, king: false },
+      { id: 'victim', owner: 'player_two' as const, row: 4, col: 1, king: false },
+      { id: 'other-victim', owner: 'player_two' as const, row: 4, col: 5, king: false },
+    ],
+  }
+  mockUseShadowCheckers.mockReturnValue({ ...fixture, activeMatch: { ...activeMatch, board_state: serializeBoard(state) } })
+  let rejectMove!: (error: Error) => void
+  fixture.actions.submitMove.mockImplementation(() => new Promise((_, reject) => { rejectMove = reject }))
+  const board = openMoveFrame()
+  const mandatoryHelpers = [
+    { row: 5, col: 0 }, { row: 4, col: 1 }, { row: 3, col: 2 },
+    { row: 5, col: 4 }, { row: 4, col: 5 }, { row: 3, col: 6 },
+  ]
+  const initial = board.latest()
+  expect(initial.helpers).toHaveLength(mandatoryHelpers.length)
+  expect(initial.helpers).toEqual(expect.arrayContaining(mandatoryHelpers))
+
+  board.move({ row: 5, col: 4 }, { row: 3, col: 6 })
+  expect(fixture.actions.submitMove).toHaveBeenCalledTimes(1)
+  expect(board.latest().disabled).toBe(true)
+  expect(board.latest().helpers).toEqual([])
+  const sentBeforeRefusal = board.snapshots().length
+
+  await act(async () => rejectMove(new Error('Capture required')))
+  const restored = board.snapshots().slice(sentBeforeRefusal)
+  // The host must not follow the restored board with a helper-only revision a frame later.
+  expect([...new Set(restored.map(snapshot => snapshot.revision))]).toHaveLength(1)
+  const firstEnabled = restored.find(snapshot => !snapshot.disabled)
+  expect(firstEnabled).toBeDefined()
+  expect(firstEnabled.pieces).toEqual(initial.pieces)
+  expect(firstEnabled.selectedPieceId).toBe('')
+  expect(firstEnabled.helpers).toEqual(initial.helpers)
+  expect(board.latest().revision).toBe(firstEnabled.revision)
+
+  // A native tap answered against that first restored revision is still current.
+  board.emit({ type: 'square', revision: firstEnabled.revision, row: 5, col: 4 })
+  expect(board.latest().selectedPieceId).toBe('other-jump')
+  expect(board.latest().destinations).toEqual([{ row: 3, col: 6 }])
+  expect(board.latest().helpers).toEqual(initial.helpers)
+  expect(fixture.actions.submitMove).toHaveBeenCalledTimes(1)
+  board.post.mockRestore()
+})
+
 test('a confirmed RPC keeps the preview until the authoritative board revision arrives', async () => {
   const fixture = mockUseShadowCheckers()
   fixture.actions.submitMove.mockResolvedValue({ matchId: 'match-1', completed: false })
