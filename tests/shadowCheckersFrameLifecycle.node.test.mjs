@@ -37,6 +37,21 @@ test('a refreshed host recovers ready state without replaying an old snapshot', 
   assert.equal(p.sent.length, sent, 'A disposed player must not claim readiness')
 })
 
+test('a rollback reaches the player at once, in order, with its game ply intact', async () => {
+  const p = await player()
+  const forwarded = () => p.calls.filter(call => call[1] === 'ReceiveSnapshot').map(call => JSON.parse(call[2]))
+  p.host('snapshot', { revision: '3', ply: 4, plyKnown: true, disabled: false })
+  p.host('snapshot', { revision: '4', ply: 5, plyKnown: true, disabled: true })
+  p.host('snapshot', { revision: '5', ply: 4, plyKnown: true, disabled: false })
+  assert.deepEqual(forwarded().map(s => [s.revision, s.ply, s.plyKnown, s.disabled]), [['3', 4, true, false], ['4', 5, true, true], ['5', 4, true, false]])
+  // The frame holds no tap back for later: the next press goes straight to the player.
+  p.pointer('pointerdown'); p.pointer('pointerup')
+  assert.equal(p.calls.at(-1)[1], 'ReceivePointer')
+  // An older host that sends no ply is forwarded unchanged, not given one.
+  p.host('snapshot', { revision: '6' })
+  assert.equal('plyKnown' in forwarded().at(-1), false)
+})
+
 test('frame forwards piece and ambience settings independently', async () => {
   const p = await player()
   p.host('snapshot', { revision: 'quiet-pieces', soundEnabled: false, ambienceEnabled: true })

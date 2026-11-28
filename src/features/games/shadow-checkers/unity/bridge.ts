@@ -5,9 +5,23 @@ import { moveEnd, resolveSquare, uniqueSquares } from '../routeChoices'
 export const UNITY_BRIDGE_VERSION = 1
 export const UNITY_FRAME_URL = '/games/shadow-checkers/unity/frame.html'
 
+// Where a position sits in the game's own history: the number of moves played.
+// The player compares it between snapshots to tell a played move (ply rises)
+// from an authoritative correction such as a refused optimistic move (ply does
+// not rise, pieces differ). `revision` is a rendering counter and never says
+// this. A board whose counter disagrees with its last recorded move (an older
+// stored board without one) claims nothing and is presented as before.
+export function positionPly(state: ShadowCheckersBoardProps['state']): { ply: number; plyKnown: boolean } {
+  const ply = state.moveNumber
+  const last = state.moveHistory[state.moveHistory.length - 1]
+  const plyKnown = Number.isInteger(ply) && ply >= 0 && (last ? last.moveNumber === ply : ply === 0)
+  return { ply: plyKnown ? ply : 0, plyKnown }
+}
+
 export function makeUnitySnapshot(props: ShadowCheckersBoardProps, revision: string, reducedMotion: boolean, highContrast: boolean, soundEnabled = false, ambienceEnabled = false) {
   return {
     version: UNITY_BRIDGE_VERSION, revision, pieces: props.state.pieces, soundEnabled, ambienceEnabled,
+    ...positionPly(props.state),
     viewerSlot: props.viewerSlot ?? 'spectator', selectedPieceId: props.selectedPieceId ?? '',
     // One marker per landing square, however many routes end on it.
     destinations: uniqueSquares(props.legalMoves.map(moveEnd)),

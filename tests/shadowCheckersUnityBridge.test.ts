@@ -1,5 +1,5 @@
-import { chooseSquare, makeUnitySnapshot, parseSquareEvent } from '../src/features/games/shadow-checkers/unity/bridge'
-import { createInitialBoard, getLegalMoves } from '../src/features/games/shadow-checkers/engine/checkers'
+import { chooseSquare, makeUnitySnapshot, parseSquareEvent, positionPly } from '../src/features/games/shadow-checkers/unity/bridge'
+import { applyMove, createInitialBoard, getLegalMoves } from '../src/features/games/shadow-checkers/engine/checkers'
 import type { ShadowCheckersBoardProps } from '../src/features/games/shadow-checkers/components/ShadowCheckersBoard'
 
 const props = (): ShadowCheckersBoardProps => ({
@@ -44,6 +44,41 @@ test.each([{ disabled: true }, { viewerSlot: 'spectator' as const }, { state: { 
   const p = { ...props(), ...patch }
   expect(chooseSquare(p, { row: 4, col: 1 })).toBe('ignored')
   expect(p.onSelectMove).not.toHaveBeenCalled()
+})
+
+test('a refused optimistic move returns to the earlier ply while the render revision keeps rising', () => {
+  const accepted = createInitialBoard()
+  const move = getLegalMoves(accepted, 'player_one', 'p1-5-0')[0]
+  const predicted = applyMove(accepted, 'player_one', move.pieceId, move.path).state
+  const snapshots = [accepted, predicted, accepted].map((state, index) => makeUnitySnapshot({ ...props(), state }, String(index + 1), false, false))
+  expect(snapshots.map(snapshot => [snapshot.revision, snapshot.ply, snapshot.plyKnown])).toEqual([['1', 0, true], ['2', 1, true], ['3', 0, true]])
+  // Selection, hints and comfort changes re-render the same position at the same ply.
+  expect(makeUnitySnapshot({ ...props(), state: predicted, selectedPieceId: undefined }, '4', true, true)).toMatchObject({ ply: 1, plyKnown: true })
+  // The reply is one ply later, including when the previous side has already moved.
+  const reply = getLegalMoves(predicted, 'player_two')[0]
+  expect(positionPly(applyMove(predicted, 'player_two', reply.pieceId, reply.path).state)).toEqual({ ply: 2, plyKnown: true })
+})
+
+test('a king capture that ends on its own square still advances the ply', () => {
+  const state = {
+    ...createInitialBoard(),
+    pieces: [
+      { id: 'king', owner: 'player_one' as const, row: 5, col: 2, king: true },
+      ...[[4, 3], [2, 3], [2, 1], [4, 1]].map(([row, col], index) => ({ id: `enemy-${index}`, owner: 'player_two' as const, row, col, king: false })),
+    ],
+  }
+  const move = getLegalMoves(state, 'player_one', 'king')[0]
+  const next = applyMove(state, 'player_one', 'king', move.path).state
+  expect(next.pieces.find(piece => piece.id === 'king')).toMatchObject({ row: 5, col: 2 })
+  expect([positionPly(state).ply, positionPly(next).ply]).toEqual([0, 1])
+})
+
+test('a stored board without a trustworthy move counter claims no history', () => {
+  const played = applyMove(createInitialBoard(), 'player_one', 'p1-5-0', getLegalMoves(createInitialBoard(), 'player_one', 'p1-5-0')[0].path).state
+  // deserializeBoard defaults a missing counter to 0 although moves were recorded.
+  expect(positionPly({ ...played, moveNumber: 0 })).toEqual({ ply: 0, plyKnown: false })
+  expect(positionPly({ ...played, moveNumber: Number.NaN })).toEqual({ ply: 0, plyKnown: false })
+  expect(positionPly({ ...createInitialBoard(), moveNumber: 3 })).toEqual({ ply: 0, plyKnown: false })
 })
 
 test('sends presentation-only state and the shared comfort policy', () => {

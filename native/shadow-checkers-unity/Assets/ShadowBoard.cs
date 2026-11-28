@@ -18,12 +18,16 @@ public partial class ShadowBoard : MonoBehaviour
         public Position[] lastPath; public Position[] lastCaptures; public Move lastMove;
         public bool disabled; public bool showHints; public bool reducedMotion; public bool highContrast;
         public string boardSkin; public string winner;
+        // Moves played in the game itself. Absent on older hosts (plyKnown
+        // false), which are presented exactly as before. `revision` only
+        // counts renders and must never be read as game history.
+        public int ply; public bool plyKnown;
     }
     [Serializable] class BoardEvent { public int version = 1; public string type; public string revision; public int row; public int col; }
     [Serializable] class Projection { public int row; public int col; public float x; public float y; }
     [Serializable] class Pointer {public float x;public float y;}
     [Serializable] class ProjectionEvent { public int version = 1; public string type = "projection"; public string revision; public Projection[] squares; }
-    class Token { public GameObject root; public Piece piece; public Coroutine motion; public bool moving; public Bounds pickBounds; }
+    class Token { public GameObject root; public Piece piece; public Coroutine motion; public bool moving; public bool revealing; public Bounds pickBounds; }
 
     [DllImport("__Internal")] static extern void ShadowChatEvent(string payload);
     readonly Dictionary<string, Token> tokens = new Dictionary<string, Token>();
@@ -422,11 +426,17 @@ public partial class ShadowBoard : MonoBehaviour
         view.GetComponent<StudyColorGrade>().SetHighContrast(next.highContrast);
         if(pieceContrast!=next.highContrast) ApplyPieceContrast(next.highContrast);
         bool flip=current==null || current.viewerSlot!=next.viewerSlot;
+        // A played move always raises the ply. Different pieces at the same or
+        // an earlier ply are therefore a correction of the table (a refused
+        // optimistic move, a reset), never something to perform. The same
+        // pieces at any ply change nothing, so an accepted prediction keeps
+        // its running cinematic and routine snapshots only pay this compare.
+        bool correction=current!=null && current.plyKnown && next.plyKnown && next.ply<=current.ply && PositionDiffers(next);
         // A multi-jump king can finish on its starting square. Detect a new
         // capture through removed victims, not just final coordinates or the
         // revision (selection/preferences also create revisions).
         bool newCapture=false;
-        if(next.lastMove!=null && next.lastMove.captures!=null)
+        if(!correction && next.lastMove!=null && next.lastMove.captures!=null)
             foreach(var victim in tokens.Values) {
                 bool retained=Array.Exists(next.pieces,p=>p.id==victim.piece.id);
                 if(!retained) {newCapture=true;break;}
@@ -439,7 +449,8 @@ public partial class ShadowBoard : MonoBehaviour
         foreach(var t in lightTiles) t.sharedMaterial=next.highContrast?contrastLight:next.boardSkin=="cinematic"?boardWhite:slateStone;
         foreach(var t in darkTiles) t.sharedMaterial=next.highContrast?contrastDark:next.boardSkin=="cinematic"?boardBlack:blackStone;
         var ids=new HashSet<string>();
-        foreach(var piece in next.pieces)
+        if(correction) RestoreTable(next,ids);
+        else foreach(var piece in next.pieces)
         {
             ids.Add(piece.id);
             if(!tokens.TryGetValue(piece.id,out var token))
@@ -456,13 +467,13 @@ public partial class ShadowBoard : MonoBehaviour
                 // Reorient its existing meshes together with picking/highlights.
                 if(flip)
                 {
-                    StopTokenMotion(token);
+                    StopTokenMotion(token);SettleCrown(token,piece);
                     token.root.transform.position=Square(piece.row,piece.col);
                     token.root.transform.localRotation=Quaternion.identity;
                 }
                 else if(changed)
                 {
-                    StopTokenMotion(token);
+                    StopTokenMotion(token);SettleCrown(token,piece);
                     if(next.reducedMotion) {token.root.transform.position=Square(piece.row,piece.col);Sound(crowned?"crown":"place");}
                     else token.motion=StartCoroutine(MoveToken(token,next.lastMove,piece,crowned));
                 }
@@ -470,10 +481,11 @@ public partial class ShadowBoard : MonoBehaviour
                 token.piece=piece;
             }
         }
-        foreach(var id in new List<string>(tokens.Keys)) if(!ids.Contains(id))
+        // Only a played move removes pieces; a correction has already cleared its own.
+        if(tokens.Count>ids.Count) foreach(var id in new List<string>(tokens.Keys)) if(!ids.Contains(id))
         {
             var token=tokens[id]; tokens.Remove(id); StopTokenMotion(token);
-            if(next.reducedMotion) Destroy(token.root); else StartCoroutine(CaptureToken(token.root,CaptureDelay(next.lastMove,token.piece)));
+            if(next.reducedMotion) Destroy(token.root); else BeginCapture(token.root,CaptureDelay(next.lastMove,token.piece));
         }
         RefreshHighlights();
         if(newRevision) Emit(new BoardEvent {type="rendered",revision=next.revision});
@@ -482,6 +494,56 @@ public partial class ShadowBoard : MonoBehaviour
         boardMirror.Invalidate();
         if(!reflectionCaptured) { reflectionCaptured=true; roomReflection.RenderProbe(); }
         if(!introPlayed) {introPlayed=true;if(!next.reducedMotion) cameraMotion=StartCoroutine(SeatedReveal());else CinematicState(false,"ready");}
+    }
+    // Compares against what each token was last told to be, not where an
+    // animation currently has it. No allocation: this runs on every snapshot
+    // whose ply did not rise, including selection and preference updates.
+    bool PositionDiffers(Snapshot next)
+    {
+        if(next.pieces.Length!=tokens.Count) return true;
+        foreach(var piece in next.pieces) {
+            if(!tokens.TryGetValue(piece.id,out var token)) return true;
+            var held=token.piece;
+            if(held.row!=piece.row || held.col!=piece.col || held.king!=piece.king || held.owner!=piece.owner) return true;
+        }
+        return false;
+    }
+    // The authoritative table, placed. Every running move, capture, crowning
+    // and ripple belonged to a position that no longer exists: they end here
+    // without a sound, so the next frame shows each piece and crown once and
+    // input is open again. Taps refused before this are not replayed.
+    void RestoreTable(Snapshot next,HashSet<string> ids)
+    {
+        CancelEffects(captureGhosts);CancelEffects(ripples);
+        foreach(var piece in next.pieces)
+        {
+            ids.Add(piece.id);
+            if(!tokens.TryGetValue(piece.id,out var token))
+            {
+                token=new Token {root=new GameObject(piece.id),piece=piece}; token.root.transform.SetParent(transform);
+                CreateTokenModel(token,piece); tokens.Add(piece.id,token);
+            }
+            else
+            {
+                // A crowning caught mid-descent leaves its tier in the air.
+                bool rebuild=token.revealing || token.piece.king!=piece.king || token.piece.owner!=piece.owner;
+                StopTokenMotion(token);token.revealing=false;
+                if(rebuild) CreateTokenModel(token,piece);
+                token.piece=piece;
+            }
+            var root=token.root.transform;
+            root.position=Square(piece.row,piece.col);root.localRotation=Quaternion.identity;root.localScale=Vector3.one;
+        }
+        if(tokens.Count>ids.Count) foreach(var id in new List<string>(tokens.Keys)) if(!ids.Contains(id))
+        {
+            var token=tokens[id]; tokens.Remove(id); StopTokenMotion(token); Destroy(token.root);
+        }
+    }
+    // An interrupted crowning never reaches its own tidy-up.
+    void SettleCrown(Token token,Piece piece)
+    {
+        if(!token.revealing) return;
+        token.revealing=false;CreateTokenModel(token,piece);
     }
     void CreateTokenModel(Token token, Piece piece)
     {
@@ -577,9 +639,16 @@ public partial class ShadowBoard : MonoBehaviour
                 }
                 token.root.transform.position=to;token.root.transform.localRotation=Quaternion.identity;
                 Sound("place");
-                if(capture && !current.reducedMotion) StartCoroutine(ImpactRing(to,.65f,MarkerGold));
+                if(capture && !current.reducedMotion) BeginRipple(to,.65f,MarkerGold);
             }
-            if(crowned) {if(current.reducedMotion) CreateTokenModel(token,piece);else yield return CrownReveal(token,piece);}
+            if(crowned) {
+                if(current.reducedMotion) CreateTokenModel(token,piece);
+                else {
+                    // Stepped by this coroutine so stopping the move also stops the crowning.
+                    var reveal=CrownReveal(token,piece);
+                    while(reveal.MoveNext()) yield return reveal.Current;
+                }
+            }
             // The final victim's flight can outlast the mover's landing.
             while(capturingCount>0) yield return null;
         } finally {
