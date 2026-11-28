@@ -96,8 +96,12 @@ public static class MedievalStudy
         leather.SetFloat("_EdgeSheen",.30f);leather.SetColor("_SheenColor",new Color(.95f,.66f,.42f));
         Detail(parent,"StudyLeather",leather);
         var wax=new Material(Resources.Load<Shader>("StudyWax"));wax.name="Hand dipped beeswax";
-        wax.color=new Color(.78f,.66f,.44f);wax.SetFloat("_Glossiness",.40f);
-        wax.SetFloat("_Micrograin",.08f);wax.SetFloat("_WaxGlow",.085f);
+        // Aged beeswax, a little less saturated than fresh; the shader cools
+        // the opaque sides and warms only the wax its own flame reaches.
+        // Dull bloomed sheen (.30), resolvable pale patches (.5), flame light
+        // carried through the upper wax (.30) and a soft terminator (.8).
+        wax.color=new Color(.76f,.65f,.47f);wax.SetFloat("_Glossiness",.30f);
+        wax.SetFloat("_Micrograin",.5f);wax.SetFloat("_WaxGlow",.30f);wax.SetFloat("_WaxScatter",.8f);
         Detail(parent,"StudyWax",wax);
         // Parchment is skin: a finer, shallower lay of the shared hide grain
         // gives the sheet tooth and a faint cockle under the candle. The
