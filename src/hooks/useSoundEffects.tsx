@@ -1,655 +1,221 @@
 /* eslint-disable react-refresh/only-export-components */
-import React, {
-  createContext,
-  useContext,
-  useEffect,
-  useCallback,
-  useRef,
-} from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useRef } from 'react'
 import { useComfortPreferences } from './useComfortPreferences'
-import type { NotificationSoundId } from '../features/notifications/notificationEnvelopeV2'
+import { NOTIFICATION_SOUND_IDS, type NotificationSoundId } from '../features/notifications/notificationSoundIds'
 import { HALO_CUE_SPACING_MS } from '../lib/hypePresentation'
+import { BundledSoundPlayer, interfaceSoundPath } from '../lib/bundledSoundPlayer'
+import { getNativeForegroundLifecycle, isNativeForegroundPresentationManaged } from '../lib/nativeAppBridge'
 
-type HypeStrikeCueOptions = { author?: boolean; stampOnly?: boolean }
-type HypeWaveCueOptions = { startedAt?: number }
+type InterfaceStyle = 'glass' | 'soft'
+type CelebrationStyle = 'halo' | 'spark'
+type TimelineCue = 'message' | 'reaction'
+type AudioGroup = 'ui' | 'hype' | 'wave' | 'charge' | 'notification' | 'preview' | 'game'
+type Strike = { author?: boolean; stampOnly?: boolean }
+type Wave = { startedAt?: number; intensity?: number }
+const wavePath = '/hype/drum-roll-hype.mp3'
+type CueOptions = { startedAt?: number; level?: number; rate?: number; seconds?: number; maxDelay?: number; allowed?: () => boolean }
 
-interface SoundEffectsContextValue {
-  enabled: boolean
-  setEnabled: (v: boolean) => void
-  hypeEnabled: boolean
-  setHypeEnabled: (v: boolean) => void
-  playMessage: () => void
-  playReaction: () => void
-  playHypeBell: () => void
-  playHypeMessage: () => void
-  playHypeStrike: (options?: HypeStrikeCueOptions) => void
-  playHypeWave: (options?: HypeWaveCueOptions) => void
-  startHypeCharge: () => () => void
-  stopHypeCues: () => void
-  playNotificationCue: (soundId: NotificationSoundId) => void
-  previewNotificationCue: (soundId: NotificationSoundId) => Promise<boolean>
-  stopNotificationCuePreview: () => void
-}
-
-const SoundEffectsContext = createContext<SoundEffectsContextValue | undefined>(undefined)
-
-type ToneVariant =
-  | 'message'
-  | 'reaction'
-  | Exclude<NotificationSoundId, 'system_default' | 'silent'>
-
-type ToneDefinition = {
-  frequencies: readonly number[]
-  interval: number
-  duration: number
-  oscillator: OscillatorType
-  peakGain: number
-}
-
-// Halo cues are scored against the visual storyboard, so each voice carries
-// its own offset, length and level instead of one evenly spaced arpeggio.
-type HypeVoice = {
-  frequency: number
-  at: number
-  duration: number
-  gain: number
-  oscillator?: OscillatorType
-  glideTo?: number
-}
-
-type ActiveHypeCue = {
-  master: GainNode
-  oscillators: OscillatorNode[]
-  timer: number | null
-}
-
-const HYPE_CHARGE_MAX_SECONDS = 1.2
-const HYPE_RESUME_GRACE_MS = 350
-const HYPE_WAVE_AUDIO_URL = '/hype/drum-roll-hype.mp3'
 const noop = () => {}
+const inForeground = () => document.visibilityState === 'visible' &&
+  (!isNativeForegroundPresentationManaged() || getNativeForegroundLifecycle()?.active === true)
 
-// Strike: a low thump as the ring lands, a bright two-note bell, then a
-// sparkle as the seal stamps. The author hears the bell a fourth higher.
-const buildStrikeVoices = ({ author = false, stampOnly = false }: HypeStrikeCueOptions): HypeVoice[] => {
-  const bell = author ? [1760, 2637.02] : [1318.51, 1975.53]
-  const tail = author ? 0.48 : 0.35
-  const sparkle: HypeVoice[] = [2637.02, 3135.96, 3951.07].map((frequency, index) => ({
-    frequency,
-    at: 0.32 + index * 0.04,
-    duration: 0.09,
-    gain: 0.03,
-  }))
-  if (stampOnly) {
-    return [{ frequency: bell[0], at: 0, duration: 0.2, gain: 0.06, oscillator: 'triangle' }]
-  }
-  return [
-    { frequency: 98, at: 0.18, duration: 0.07, gain: 0.12 },
-    { frequency: bell[0], at: 0.18, duration: tail, gain: 0.07, oscillator: 'triangle' },
-    { frequency: bell[1], at: 0.18, duration: tail, gain: 0.05 },
-    ...sparkle,
-  ]
+// A realtime subscription can stay mounted while another tab or conversation is open.
+function sourceIsOpen(conversationId?: string, board = false) {
+  const query = new URLSearchParams(window.location.search)
+  const view = query.get('view') || 'chat'
+  if (board) return view === 'boards'
+  if (conversationId) return view === 'dms' && query.get('conversation') === conversationId
+  return view === 'chat' && !query.get('thread')
 }
 
-const toneDefinitions: Record<ToneVariant, ToneDefinition> = {
-  message: {
-    frequencies: [523.25, 783.99],
-    interval: 0.075,
-    duration: 0.3,
-    oscillator: 'sine',
-    peakGain: 0.08,
-  },
-  reaction: {
-    frequencies: [659.25, 1046.5],
-    interval: 0.055,
-    duration: 0.22,
-    oscillator: 'triangle',
-    peakGain: 0.065,
-  },
-  shadow_whisper: {
-    frequencies: [392, 523.25],
-    interval: 0.105,
-    duration: 0.28,
-    oscillator: 'sine',
-    peakGain: 0.055,
-  },
-  low_glass: {
-    frequencies: [440, 659.25],
-    interval: 0.085,
-    duration: 0.3,
-    oscillator: 'sine',
-    peakGain: 0.06,
-  },
-  gold_signal: {
-    frequencies: [659.25, 987.77],
-    interval: 0.09,
-    duration: 0.34,
-    oscillator: 'triangle',
-    peakGain: 0.07,
-  },
-  hype_burst: {
-    frequencies: [523.25, 783.99, 1046.5],
-    interval: 0.06,
-    duration: 0.3,
-    oscillator: 'triangle',
-    peakGain: 0.075,
-  },
-  pin_shutter: {
-    frequencies: [880, 587.33, 783.99],
-    interval: 0.045,
-    duration: 0.18,
-    oscillator: 'square',
-    peakGain: 0.035,
-  },
-  connection_chime: {
-    frequencies: [493.88, 659.25, 880],
-    interval: 0.09,
-    duration: 0.38,
-    oscillator: 'sine',
-    peakGain: 0.06,
-  },
-  presence_pulse: {
-    frequencies: [349.23, 440],
-    interval: 0.13,
-    duration: 0.32,
-    oscillator: 'sine',
-    peakGain: 0.045,
-  },
-  live_beacon: {
-    frequencies: [196, 392, 783.99],
-    interval: 0.11,
-    duration: 0.42,
-    oscillator: 'sine',
-    peakGain: 0.07,
-  },
-  checkers_move: {
-    frequencies: [293.66, 440],
-    interval: 0.055,
-    duration: 0.2,
-    oscillator: 'triangle',
-    peakGain: 0.065,
-  },
-  war_drum: {
-    frequencies: [110, 146.83, 220],
-    interval: 0.09,
-    duration: 0.38,
-    oscillator: 'sine',
-    peakGain: 0.09,
-  },
-  weather_glass: {
-    frequencies: [587.33, 739.99, 880],
-    interval: 0.12,
-    duration: 0.48,
-    oscillator: 'sine',
-    peakGain: 0.055,
-  },
-  security_signal: {
-    frequencies: [440, 369.99, 440],
-    interval: 0.12,
-    duration: 0.42,
-    oscillator: 'triangle',
-    peakGain: 0.075,
-  },
-}
+const uiMix = (style: InterfaceStyle) => style === 'soft'
+  ? { level: 0.56, rate: 0.85 } : { level: 0.82, rate: 1 }
+const celebrationRate = (style: CelebrationStyle) => style === 'spark' ? 1.18 : 1
+const notificationPath = (id: NotificationSoundId) =>
+  id !== 'silent' && id !== 'system_default' && NOTIFICATION_SOUND_IDS.includes(id)
+    ? `/notification-sounds/${id}.wav` : null
 
-function useProvideSoundEffects(): SoundEffectsContextValue {
+function useProvideSoundEffects() {
   const { preferences, updatePreferences } = useComfortPreferences()
+  const prefs = useRef(preferences)
+  prefs.current = preferences
+  const context = useRef<AudioContext | null>(null)
+  const samples = useRef<BundledSoundPlayer | null>(null)
+  const lastHype = useRef(-Infinity)
+  const lastNotification = useRef(-Infinity)
+  const charge = useRef(0)
   const enabled = preferences.uiSounds
   const hypeEnabled = preferences.celebrationSounds
-  const audioContextRef = useRef<AudioContext | null>(null)
-  const notificationPreviewRef = useRef<HTMLAudioElement | null>(null)
-  const soundPolicyRef = useRef({ enabled, hypeEnabled })
-  const lastNotificationCueAtRef = useRef(0)
-  const lastHypeCueAtRef = useRef(0)
-  const audioUnlockedRef = useRef(false)
-  const activeHypeCuesRef = useRef<Set<ActiveHypeCue>>(new Set())
-  const waveLoadRef = useRef<{ context: AudioContext; buffer: Promise<AudioBuffer> } | null>(null)
-  const waveSourceRef = useRef<AudioBufferSourceNode | null>(null)
-  const hypeCueGenerationRef = useRef(0)
-  const stopHypeChargeRef = useRef<() => void>(noop)
-  soundPolicyRef.current = { enabled, hypeEnabled }
 
-  const ensureAudioContext = useCallback(() => {
-    if (typeof window === 'undefined') return null
-
-    const existing = audioContextRef.current
-    if (existing && existing.state !== 'closed') return existing
-
-    const audioWindow = window as typeof window & {
-      webkitAudioContext?: typeof AudioContext
-    }
-    const AudioContextCtor = window.AudioContext ?? audioWindow.webkitAudioContext
-    if (!AudioContextCtor) return null
-
-    const context = new AudioContextCtor()
-    audioContextRef.current = context
-    return context
-  }, [])
-
-  const loadHypeWave = useCallback((context: AudioContext) => {
-    const cached = waveLoadRef.current
-    if (cached?.context === context) return cached.buffer
-
-    const buffer = (async () => {
-      const response = await fetch(HYPE_WAVE_AUDIO_URL)
-      if (!response.ok) throw new Error('Could not load the Hype recording.')
-      return context.decodeAudioData(await response.arrayBuffer())
-    })()
-    const load = { context, buffer }
-    waveLoadRef.current = load
-    void buffer.catch(() => {
-      if (waveLoadRef.current === load) waveLoadRef.current = null
-    })
-    return buffer
-  }, [])
-
-  // Only called from user gestures and settings toggles.
-  const unlockAudioContext = useCallback(() => {
+  const unlock = useCallback(() => {
+    if (!inForeground()) return null
     try {
-      const context = ensureAudioContext()
-      if (context) audioUnlockedRef.current = true
-      if (context && soundPolicyRef.current.hypeEnabled) void loadHypeWave(context)
-      if (context?.state === 'suspended') {
-        context.resume().catch(() => {})
+      const Constructor = window.AudioContext ??
+        (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+      if (!Constructor) return null
+      if (!context.current || context.current.state === 'closed') {
+        context.current = new Constructor()
+        samples.current = new BundledSoundPlayer(context.current)
+        samples.current.setVolume(prefs.current.soundVolume)
       }
-    } catch {
-      // Visual feedback still runs if browser audio is unavailable.
-    }
-  }, [ensureAudioContext, loadHypeWave])
+      samples.current?.unlockFromGesture()
+      return samples.current
+    } catch { return null }
+  }, [])
 
-  const setEnabled = useCallback((value: boolean) => {
-    if (value) unlockAudioContext()
-    updatePreferences({ uiSounds: value })
-  }, [unlockAudioContext, updatePreferences])
-  const setHypeEnabled = useCallback((value: boolean) => {
-    if (value) unlockAudioContext()
-    updatePreferences({ celebrationSounds: value })
-  }, [unlockAudioContext, updatePreferences])
+  const allowed = useCallback((group: AudioGroup) => {
+    const p = prefs.current
+    if (!inForeground() || p.soundVolume === 0) return false
+    if (group === 'hype' || group === 'wave' || group === 'charge') return p.celebrationSounds
+    if (group === 'ui') return p.uiSounds
+    if (group === 'game') return p.gameSfx
+    if (group === 'notification') return p.inAppAlertSounds
+    return true
+  }, [])
 
-  useEffect(() => {
-    try {
-      localStorage.setItem('soundEffectsEnabled', String(enabled))
-    } catch {
-      // ignore storage errors
-    }
-  }, [enabled])
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('hypeSoundEffectsEnabled', String(hypeEnabled))
-    } catch {
-      // ignore storage errors
-    }
-  }, [hypeEnabled])
+  const play = useCallback((path: string, group: AudioGroup, options: CueOptions = {}) => {
+    if (!allowed(group)) return Promise.resolve(false)
+    return samples.current?.play(path, {
+      ...options, group, allowed: () => allowed(group) && (options.allowed?.() ?? true),
+    }) ?? Promise.resolve(false)
+  }, [allowed])
 
   const stopHypeCues = useCallback(() => {
-    // Also cancels cues waiting for resume or a decoded recording.
-    hypeCueGenerationRef.current += 1
-    stopHypeChargeRef.current()
-    const wave = waveSourceRef.current
-    if (wave) {
-      waveSourceRef.current = null
-      wave.onended = null
-      wave.stop()
-      wave.disconnect()
-    }
-    const cues = [...activeHypeCuesRef.current]
-    activeHypeCuesRef.current.clear()
-    cues.forEach(cue => {
-      if (cue.timer !== null) window.clearTimeout(cue.timer)
-      cue.oscillators.forEach(oscillator => {
-        try {
-          oscillator.stop()
-        } catch {
-          // Already stopped.
-        }
-      })
-      try {
-        cue.master.disconnect()
-      } catch {
-        // Already disconnected.
-      }
-    })
+    charge.current++
+    samples.current?.stop('hype')
+    samples.current?.stop('wave')
+    samples.current?.stop('charge')
   }, [])
+  const stopSoundPreview = useCallback(() => samples.current?.stop('preview'), [])
 
   useEffect(() => {
-    if (!hypeEnabled) {
-      stopHypeCues()
-    } else if (audioUnlockedRef.current && audioContextRef.current) {
-      void loadHypeWave(audioContextRef.current)
+    const onGesture = () => {
+      const bank = unlock()
+      if (!bank) return
+      if (prefs.current.uiSounds) {
+        bank.warm(interfaceSoundPath('message'))
+        bank.warm(interfaceSoundPath('reaction'))
+      }
+      if (prefs.current.celebrationSounds) {
+        bank.warm(wavePath)
+        for (const key of ['hype-strike', 'hype-charge']) bank.warm(interfaceSoundPath(key))
+      }
     }
-  }, [hypeEnabled, loadHypeWave, stopHypeCues])
-
-  useEffect(() => {
-    const handleVisibility = () => {
-      if (document.visibilityState === 'hidden') stopHypeCues()
-    }
-    document.addEventListener('visibilitychange', handleVisibility)
+    const stop = () => samples.current?.stop()
+    const visibility = () => { if (!inForeground()) stop() }
+    document.addEventListener('pointerdown', onGesture, true)
+    document.addEventListener('keydown', onGesture, true)
+    document.addEventListener('visibilitychange', visibility)
+    window.addEventListener('pagehide', stop)
+    window.addEventListener('shadowchat:native-notification-lifecycle', visibility)
+    try { localStorage.removeItem('notificationSoundUrls') } catch { /* Storage disabled. */ }
     return () => {
-      document.removeEventListener('visibilitychange', handleVisibility)
-      stopHypeCues()
+      document.removeEventListener('pointerdown', onGesture, true)
+      document.removeEventListener('keydown', onGesture, true)
+      document.removeEventListener('visibilitychange', visibility)
+      window.removeEventListener('pagehide', stop)
+      window.removeEventListener('shadowchat:native-notification-lifecycle', visibility)
+      samples.current?.dispose()
+      samples.current = null
+      void context.current?.close().catch(noop)
+      context.current = null
     }
-  }, [stopHypeCues])
+  }, [unlock])
 
   useEffect(() => {
+    samples.current?.setVolume(preferences.soundVolume)
+    if (!enabled) samples.current?.stop('ui')
+    if (!hypeEnabled) stopHypeCues()
+    if (!preferences.gameSfx) samples.current?.stop('game')
+    if (!preferences.inAppAlertSounds) samples.current?.stop('notification')
     try {
-      localStorage.removeItem('notificationSoundUrls')
-    } catch {
-      // Ignore storage errors while retiring the old remote-sound cache.
+      localStorage.setItem('soundEffectsEnabled', String(enabled))
+      localStorage.setItem('hypeSoundEffectsEnabled', String(hypeEnabled))
+    } catch { /* Storage disabled. */ }
+  }, [enabled, hypeEnabled, preferences.gameSfx, preferences.inAppAlertSounds, preferences.soundVolume, stopHypeCues])
+
+  const setEnabled = useCallback((value: boolean) => {
+    if (value) unlock()
+    updatePreferences({ uiSounds: value })
+  }, [unlock, updatePreferences])
+  const setHypeEnabled = useCallback((value: boolean) => {
+    if (value) unlock()
+    updatePreferences({ celebrationSounds: value })
+  }, [unlock, updatePreferences])
+
+  const playTimelineCue = useCallback((kind: TimelineCue, stillVisible?: () => boolean) => {
+    void play(interfaceSoundPath(kind), 'ui', { ...uiMix(prefs.current.uiSoundStyle), allowed: stillVisible })
+  }, [play])
+  const directTimelineCue = useCallback((kind: TimelineCue, conversationId?: string, board = false) => {
+    // Capable native installations arbitrate a timeline cue against the same
+    // event's system push. A bare realtime message has no such reservation.
+    if (!isNativeForegroundPresentationManaged() && sourceIsOpen(conversationId, board)) {
+      playTimelineCue(kind, () => sourceIsOpen(conversationId, board))
     }
+  }, [playTimelineCue])
+  const playMessage = useCallback((conversationId?: string, board = false) =>
+    directTimelineCue('message', conversationId, board), [directTimelineCue])
+  const playReaction = useCallback((conversationId?: string, board = false) =>
+    directTimelineCue('reaction', conversationId, board), [directTimelineCue])
 
-    // Create and resume the shared context from a user gesture for mobile browsers.
-    const unlock = () => {
-      const policy = soundPolicyRef.current
-      if (!policy.enabled && !policy.hypeEnabled) return
-      unlockAudioContext()
-    }
-    document.addEventListener('pointerdown', unlock, { once: true })
-    // A touch gesture can grant audio activation on release.
-    document.addEventListener('pointerup', unlock, { once: true })
-    document.addEventListener('keydown', unlock, { once: true })
-
-    return () => {
-      document.removeEventListener('pointerdown', unlock)
-      document.removeEventListener('pointerup', unlock)
-      document.removeEventListener('keydown', unlock)
-
-      const context = audioContextRef.current
-      audioContextRef.current = null
-      waveLoadRef.current = null
-      audioUnlockedRef.current = false
-      if (context && context.state !== 'closed') {
-        context.close().catch(() => {})
-      }
-      const preview = notificationPreviewRef.current
-      notificationPreviewRef.current = null
-      if (preview) {
-        preview.pause()
-        preview.currentTime = 0
-      }
-    }
-  }, [unlockAudioContext])
-
-  const playTone = useCallback((variant: ToneVariant) => {
-    try {
-      const context = ensureAudioContext()
-      if (!context) return
-      if (context.state === 'suspended') {
-        context.resume().catch(() => {})
-      }
-
-      const definition = toneDefinitions[variant]
-      const startTime = context.currentTime
-      const master = context.createGain()
-      const finishTime = startTime
-        + definition.interval * (definition.frequencies.length - 1)
-        + definition.duration
-      master.gain.setValueAtTime(0.0001, startTime)
-      master.gain.exponentialRampToValueAtTime(definition.peakGain, startTime + 0.015)
-      master.gain.exponentialRampToValueAtTime(0.0001, finishTime)
-      master.connect(context.destination)
-
-      definition.frequencies.forEach((frequency, index) => {
-        const start = startTime + index * definition.interval
-        const oscillator = context.createOscillator()
-        const gain = context.createGain()
-        oscillator.type = definition.oscillator
-        oscillator.frequency.setValueAtTime(frequency, start)
-        gain.gain.setValueAtTime(0.0001, start)
-        gain.gain.exponentialRampToValueAtTime(index === 0 ? 0.2 : 0.12, start + 0.012)
-        gain.gain.exponentialRampToValueAtTime(0.0001, start + definition.duration)
-        oscillator.connect(gain)
-        gain.connect(master)
-        oscillator.start(start)
-        oscillator.stop(start + definition.duration)
-      })
-    } catch {
-      // Visual feedback still runs if browser audio is blocked.
-    }
-  }, [ensureAudioContext])
-
-  const playMessage = useCallback(() => {
-    if (enabled) playTone('message')
-  }, [enabled, playTone])
-
-  const playReaction = useCallback(() => {
-    if (enabled) playTone('reaction')
-  }, [enabled, playTone])
-
-  const scheduleHypeCue = useCallback((context: AudioContext, voices: readonly HypeVoice[]) => {
-    const startTime = context.currentTime + 0.02
-    const master = context.createGain()
-    master.gain.setValueAtTime(1, startTime)
-    master.connect(context.destination)
-
-    let cueLength = 0
-    const oscillators = voices.map(voice => {
-      const start = startTime + voice.at
-      const oscillator = context.createOscillator()
-      const gain = context.createGain()
-      oscillator.type = voice.oscillator ?? 'sine'
-      oscillator.frequency.setValueAtTime(voice.frequency, start)
-      if (voice.glideTo) {
-        oscillator.frequency.exponentialRampToValueAtTime(voice.glideTo, start + voice.duration)
-      }
-      gain.gain.setValueAtTime(0.0001, start)
-      gain.gain.exponentialRampToValueAtTime(voice.gain, start + 0.012)
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + voice.duration)
-      oscillator.connect(gain)
-      gain.connect(master)
-      oscillator.start(start)
-      oscillator.stop(start + voice.duration + 0.02)
-      cueLength = Math.max(cueLength, voice.at + voice.duration)
-      return oscillator
+  const playCelebration = useCallback((key: string, options: CueOptions) => {
+    if (!allowed('hype') || !samples.current || Date.now() - lastHype.current < HALO_CUE_SPACING_MS) return
+    lastHype.current = Date.now()
+    void play(interfaceSoundPath(key), 'hype', { ...options, maxDelay: 350 })
+  }, [allowed, play])
+  const playHypeStrike = useCallback(({ author, stampOnly }: Strike = {}) => {
+    playCelebration('hype-strike', {
+      rate: celebrationRate(prefs.current.celebrationSoundStyle) * (author ? 1.1 : 1),
+      level: stampOnly ? 0.48 : 0.87, seconds: stampOnly ? 0.28 : undefined,
     })
-
-    const cue: ActiveHypeCue = { master, oscillators, timer: null }
-    activeHypeCuesRef.current.add(cue)
-    cue.timer = window.setTimeout(() => {
-      activeHypeCuesRef.current.delete(cue)
-      try {
-        master.disconnect()
-      } catch {
-        // Already disconnected.
-      }
-    }, Math.ceil((cueLength + 0.2) * 1_000))
-  }, [])
-
-  // Hype cues never unlock audio themselves and never queue on a suspended
-  // context, so a missed cue cannot fire late on the next tap.
-  const playHypeCue = useCallback((voices: readonly HypeVoice[]) => {
-    if (!soundPolicyRef.current.hypeEnabled) return
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-
-    const requestedAt = Date.now()
-    if (requestedAt - lastHypeCueAtRef.current < HALO_CUE_SPACING_MS) return
-
-    const context = audioContextRef.current
-    if (!context || context.state === 'closed' || !audioUnlockedRef.current) return
-    lastHypeCueAtRef.current = requestedAt
-
-    try {
-      if (context.state === 'running') {
-        scheduleHypeCue(context, voices)
-        return
-      }
-
-      const cueGeneration = hypeCueGenerationRef.current
-      context.resume().then(() => {
-        if (cueGeneration !== hypeCueGenerationRef.current) return
-        if (context.state !== 'running') return
-        if (Date.now() - requestedAt > HYPE_RESUME_GRACE_MS) return
-        if (!soundPolicyRef.current.hypeEnabled || document.visibilityState === 'hidden') return
-        scheduleHypeCue(context, voices)
-      }).catch(() => {})
-    } catch {
-      // The visuals still play if browser audio is blocked.
-    }
-  }, [scheduleHypeCue])
-
-  const playHypeStrike = useCallback((options: HypeStrikeCueOptions = {}) => {
-    playHypeCue(buildStrikeVoices(options))
-  }, [playHypeCue])
-  const playHypeWave = useCallback(({ startedAt = Date.now() }: HypeWaveCueOptions = {}) => {
-    const context = audioContextRef.current
-    if (!context || context.state === 'closed' || !audioUnlockedRef.current ||
-        !soundPolicyRef.current.hypeEnabled || document.visibilityState === 'hidden' ||
-        waveSourceRef.current) return
-
-    const generation = hypeCueGenerationRef.current
-    const play = async () => {
-      const resume = context.state === 'running' ? undefined : context.resume()
-      const [buffer] = await Promise.all([loadHypeWave(context), resume])
-      const elapsed = Math.max(0, Date.now() - startedAt)
-      if (generation !== hypeCueGenerationRef.current || audioContextRef.current !== context ||
-          context.state !== 'running' || waveSourceRef.current ||
-          !soundPolicyRef.current.hypeEnabled || document.visibilityState === 'hidden' ||
-          elapsed > HYPE_RESUME_GRACE_MS || elapsed / 1_000 >= buffer.duration) return
-
-      // Offset a short decode or resume delay against the visual timeline
-      // so the cymbal and the confetti still land together.
-      const source = context.createBufferSource()
-      source.buffer = buffer
-      source.connect(context.destination)
-      source.onended = () => {
-        if (waveSourceRef.current === source) waveSourceRef.current = null
-        source.disconnect()
-      }
-      try {
-        source.start(0, elapsed / 1_000)
-        waveSourceRef.current = source
-      } catch {
-        source.disconnect()
-      }
-    }
-    void play().catch(() => {})
-  }, [loadHypeWave])
-  const playHypeBell = useCallback(() => playHypeWave(), [playHypeWave])
-  const playHypeMessage = useCallback(() => playHypeStrike(), [playHypeStrike])
-
-  // Sender-only charge under the send-button hold. Started from the press
-  // itself, so it may unlock audio; it stays silent until the context runs.
+  }, [playCelebration])
+  const playHypeWave = useCallback(({ startedAt = Date.now() }: Wave = {}) => {
+    void play(wavePath, 'wave', { startedAt, maxDelay: 350 })
+  }, [play])
   const startHypeCharge = useCallback(() => {
-    stopHypeChargeRef.current()
-    if (!soundPolicyRef.current.hypeEnabled) return noop
-
-    try {
-      const context = ensureAudioContext()
-      if (!context) return noop
-      audioUnlockedRef.current = true
-      if (context.state !== 'running') {
-        context.resume().catch(() => {})
-        return noop
-      }
-
-      const start = context.currentTime
-      const oscillator = context.createOscillator()
-      const gain = context.createGain()
-      oscillator.type = 'sine'
-      oscillator.frequency.setValueAtTime(220, start)
-      oscillator.frequency.exponentialRampToValueAtTime(440, start + 0.65)
-      gain.gain.setValueAtTime(0.0001, start)
-      gain.gain.exponentialRampToValueAtTime(0.03, start + 0.08)
-      oscillator.connect(gain)
-      gain.connect(context.destination)
-      oscillator.start(start)
-      oscillator.stop(start + HYPE_CHARGE_MAX_SECONDS)
-
-      let stopped = false
-      const stop = () => {
-        if (stopped) return
-        stopped = true
-        if (stopHypeChargeRef.current === stop) stopHypeChargeRef.current = noop
-        try {
-          const now = context.currentTime
-          gain.gain.cancelScheduledValues(now)
-          gain.gain.setValueAtTime(0.03, now)
-          gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.06)
-          oscillator.stop(now + 0.08)
-        } catch {
-          // Already stopped.
-        }
-      }
-      stopHypeChargeRef.current = stop
-      return stop
-    } catch {
-      return noop
-    }
-  }, [ensureAudioContext])
+    samples.current?.stop('charge')
+    if (!allowed('charge') || !unlock()) return noop
+    const id = ++charge.current
+    void play(interfaceSoundPath('hype-charge'), 'charge', {
+      level: 0.55, rate: celebrationRate(prefs.current.celebrationSoundStyle), seconds: 1.2, maxDelay: 350,
+    })
+    return () => { if (charge.current === id) samples.current?.stop('charge') }
+  }, [allowed, play, unlock])
 
   const playNotificationCue = useCallback((soundId: NotificationSoundId) => {
-    if (!enabled || soundId === 'silent') return
-    const now = Date.now()
-    if (now - lastNotificationCueAtRef.current < 700) return
-    lastNotificationCueAtRef.current = now
-    playTone(soundId === 'system_default' ? 'message' : soundId)
-  }, [enabled, playTone])
-
-  const stopNotificationCuePreview = useCallback(() => {
-    const preview = notificationPreviewRef.current
-    notificationPreviewRef.current = null
-    if (!preview) return
-    preview.pause()
-    preview.currentTime = 0
-  }, [])
-
-  const previewNotificationCue = useCallback(async (
-    soundId: NotificationSoundId,
-  ) => {
-    stopNotificationCuePreview()
-    if (
-      typeof Audio === 'undefined' ||
-      soundId === 'silent' ||
-      soundId === 'system_default'
-    ) return false
-
-    const preview = new Audio(`/notification-sounds/${soundId}.wav`)
-    preview.preload = 'auto'
-    preview.volume = 0.82
-    notificationPreviewRef.current = preview
-    preview.onended = () => {
-      if (notificationPreviewRef.current === preview) {
-        notificationPreviewRef.current = null
-      }
+    if (soundId === 'silent' || !allowed('notification') || Date.now() - lastNotification.current < 700) return
+    const path = soundId === 'system_default' ? interfaceSoundPath('message') : notificationPath(soundId)
+    if (path) {
+      lastNotification.current = Date.now()
+      void play(path, 'notification')
     }
-    try {
-      await preview.play()
-      return true
-    } catch {
-      if (notificationPreviewRef.current === preview) {
-        notificationPreviewRef.current = null
-      }
-      return false
-    }
-  }, [stopNotificationCuePreview])
-
+  }, [allowed, play])
+  const preview = useCallback((path: string | null, options: CueOptions = {}) => {
+    stopSoundPreview()
+    if (!path || !allowed('preview') || !unlock()) return Promise.resolve(false)
+    return play(path, 'preview', { ...options, maxDelay: 4_000 })
+  }, [allowed, play, stopSoundPreview, unlock])
+  const previewNotificationCue = useCallback((id: NotificationSoundId) =>
+    preview(notificationPath(id)), [preview])
+  const previewInterfaceCue = useCallback((style: InterfaceStyle = prefs.current.uiSoundStyle) =>
+    preview(interfaceSoundPath('message'), uiMix(style)), [preview])
+  const previewCelebrationCue = useCallback((style: CelebrationStyle = prefs.current.celebrationSoundStyle) =>
+    preview(interfaceSoundPath('hype-strike'), { level: 0.87, rate: celebrationRate(style) }), [preview])
+  const playGameClash = useCallback(() => { void play(interfaceSoundPath('war-clash'), 'game') }, [play])
   return {
-    enabled,
-    setEnabled,
-    hypeEnabled,
-    setHypeEnabled,
-    playMessage,
-    playReaction,
-    playHypeBell,
-    playHypeMessage,
-    playHypeStrike,
-    playHypeWave,
-    startHypeCharge,
-    stopHypeCues,
-    playNotificationCue,
-    previewNotificationCue,
-    stopNotificationCuePreview,
+    enabled, hypeEnabled, setEnabled, setHypeEnabled, playMessage, playReaction, playTimelineCue,
+    playHypeBell: playHypeWave, playHypeMessage: playHypeStrike, playHypeStrike, playHypeWave, startHypeCharge,
+    stopHypeCues, playNotificationCue, previewNotificationCue, stopNotificationCuePreview: stopSoundPreview,
+    previewInterfaceCue, previewCelebrationCue, stopSoundPreview, playGameClash,
   }
 }
 
+const SoundEffectsContext = createContext<ReturnType<typeof useProvideSoundEffects> | undefined>(undefined)
 export function SoundEffectsProvider({ children }: { children: React.ReactNode }) {
-  const value = useProvideSoundEffects()
-  return <SoundEffectsContext.Provider value={value}>{children}</SoundEffectsContext.Provider>
+  return <SoundEffectsContext.Provider value={useProvideSoundEffects()}>{children}</SoundEffectsContext.Provider>
 }
-
 export function useSoundEffects() {
   const ctx = useContext(SoundEffectsContext)
-  if (!ctx) {
-    throw new Error('useSoundEffects must be used within a SoundEffectsProvider')
-  }
+  if (!ctx) throw new Error('useSoundEffects must be used within a SoundEffectsProvider')
   return ctx
 }

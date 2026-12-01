@@ -271,6 +271,7 @@ test('the streamlined APNs host is the sole willPresent completion owner for bot
   assert.ok(configSource.includes('managesForegroundPresentation() ? null'));
   for (const managed of [true, false]) {
     const config = load('src/lib/notifications/config.ts', {
+      expo: { requireOptionalNativeModule: () => null },
       './foregroundArbitration': { managesForegroundPresentation: () => managed },
       'expo-notifications': {
         AndroidImportance: {},

@@ -24,7 +24,8 @@ test('teleports snap and blocked readyAt changes do not replay movement',()=>{
   assert.equal(sampleMotion(motion,10,220).z,9)
 })
 test('music is gesture gated, independent of SFX, and releases every voice on pause/dispose',async()=>{
-  const original=globalThis.AudioContext
+  const original=globalThis.AudioContext,originalFetch=globalThis.fetch
+  globalThis.fetch=async path=>({ok:true,arrayBuffer:async()=>({path})})
   let context
   class FakeContext {
     currentTime=0;state='suspended';destination={};nodes=[]
@@ -33,6 +34,8 @@ test('music is gesture gated, independent of SFX, and releases every voice on pa
     suspend(){this.state='suspended';return Promise.resolve()}
     close(){this.state='closed';return Promise.resolve()}
     createGain(){return {gain:{setValueAtTime(){},linearRampToValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){},disconnect(){}}}
+    async decodeAudioData(bytes){return {path:bytes.path}}
+    createBufferSource(){const node={buffer:null,playbackRate:{value:1},connect(){},disconnect(){this.disconnected=true},start(){this.started=true},stop(){}};this.nodes.push(node);return node}
     createOscillator(){const node={frequency:{setValueAtTime(){}},connect(){},disconnect(){this.disconnected=true},start(){this.started=true},stop(){},disconnected:false};this.nodes.push(node);return node}
   }
   globalThis.AudioContext=FakeContext
@@ -42,12 +45,13 @@ test('music is gesture gated, independent of SFX, and releases every voice on pa
     await audio.unlock({music:true,sfx:false});assert.ok(context.nodes.length>=2)
     const count=context.nodes.length;audio.play([{type:'chip',cell:0}]);assert.equal(context.nodes.length,count)
     audio.configure({music:false,sfx:true});assert.ok(context.nodes.every(n=>n.disconnected))
-    audio.play([{type:'chip',cell:0}]);assert.equal(context.nodes.length,count+1)
+    audio.play([{type:'chip',cell:0}]);await new Promise(resolve=>setImmediate(resolve));assert.equal(context.nodes.length,count+1)
+    assert.equal(context.nodes.at(-1).buffer.path,'/interface-sounds/circuit-pickup.wav')
     audio.pause();assert.equal(context.state,'suspended');assert.ok(context.nodes.every(n=>n.disconnected))
     await audio.unlock({music:true,sfx:true});context.currentTime=.3
     await new Promise(resolve=>setTimeout(resolve,35));assert.ok(context.nodes.length>count+1)
     audio.dispose();assert.equal(context.state,'closed');assert.ok(context.nodes.every(n=>n.disconnected))
-  }finally{audio.dispose();globalThis.AudioContext=original}
+  }finally{audio.dispose();globalThis.AudioContext=original;globalThis.fetch=originalFetch}
 })
 test('original recordings remain stopped if decoding completes after pause, then resume without synthesis',async()=>{
   const originalContext=globalThis.AudioContext,originalFetch=globalThis.fetch

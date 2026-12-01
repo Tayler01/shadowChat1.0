@@ -1,3 +1,4 @@
+import { BundledSoundPlayer, interfaceSoundPath } from '../../../../lib/bundledSoundPlayer.ts'
 import type { CircuitEvent } from '../core/types.ts'
 import { parseMidi, type MidiSong } from './midi.ts'
 import { fetchAsset } from '../content/fetchAsset.ts'
@@ -5,8 +6,15 @@ import { fetchAsset } from '../content/fetchAsset.ts'
 // Original 16-bar Circuit Steps score, authored for this game.
 const MELODY=[76,0,79,83,81,79,76,74,72,0,76,79,78,76,74,71,69,0,72,76,74,72,71,67,71,74,78,81,79,78,74,0,76,79,83,86,83,81,79,76,72,76,79,84,83,79,76,74,69,72,76,79,78,76,72,71,71,74,78,81,79,74,71,0]
 const ROOTS=[52,48,45,47,52,48,45,47]
-type AudioOptions={sfx:boolean;music:boolean}
+type AudioOptions={sfx:boolean;music:boolean;volume?:number}
+const EFFECTS: Record<CircuitEvent['type'], [string, number, number]> = {
+  move: ['circuit-step', 1, .3], bump: ['circuit-mechanism', .72, .36],
+  chip: ['circuit-pickup', 1.12, .66], key: ['circuit-pickup', 1, .64], boot: ['circuit-pickup', .86, .59],
+  door: ['circuit-mechanism', 1, .63], push: ['circuit-mechanism', .84, .52], button: ['circuit-mechanism', 1.2, .46],
+  teleport: ['circuit-portal', 1, .76], death: ['circuit-fail', .95, .72], win: ['circuit-win', 1, .83],
+}
 export class CircuitAudio {
+  private effects:BundledSoundPlayer|null=null
   private context:AudioContext|null=null
   private voices=new Map<OscillatorNode,{gain:GainNode;music:boolean}>()
   private options:AudioOptions={sfx:false,music:false}
@@ -42,10 +50,17 @@ export class CircuitAudio {
     this.configure(options);this.active=true
     if(!options.sfx&&!options.music)return
     const generation=this.generation
-    try {const Constructor=globalThis.AudioContext??(globalThis as unknown as {webkitAudioContext:typeof AudioContext}).webkitAudioContext;this.context??=new Constructor();await this.context.resume();if(generation!==this.generation){await this.context?.suspend();return}this.startMusic()}catch{/* Audio never gates simulation. */}
+    try {const Constructor=globalThis.AudioContext??(globalThis as unknown as {webkitAudioContext:typeof AudioContext}).webkitAudioContext;this.context??=new Constructor();await this.context.resume();if(generation!==this.generation){await this.context?.suspend();return}this.prepareEffects();this.startMusic()}catch{/* Audio never gates simulation. */}
+  }
+  private prepareEffects(){
+    if (!this.options.sfx || !this.context || !this.active) return
+    this.effects ??= new BundledSoundPlayer(this.context)
+    this.effects.setVolume(this.options.volume ?? .8)
+    for (const name of new Set(Object.values(EFFECTS).map(([key]) => key))) this.effects.warm(interfaceSoundPath(name))
   }
   configure(options:AudioOptions){
     this.options=options
+    if(options.sfx)this.prepareEffects();else this.effects?.stop()
     for(const [voice,info] of this.voices)if(info.music?!options.music:!options.sfx)this.stopVoice(voice)
     if(!options.music)this.stopMusic()
     else if(this.active)this.startMusic()
@@ -109,8 +124,10 @@ export class CircuitAudio {
   play(events:CircuitEvent[]) {
     const context=this.context
     if(!context||context.state!=='running'||!this.options.sfx||!this.active)return
-    const frequencies:Record<CircuitEvent['type'],number>={move:115,bump:75,chip:880,key:660,boot:520,door:330,push:95,button:440,teleport:1100,death:145,win:1046}
-    for(const event of events)this.tone(frequencies[event.type],context.currentTime,.18,event.type==='move'?.012:.04,event.type==='move'?'sine':'triangle',false)
+    for (const event of events) {
+      const [key, rate, level] = EFFECTS[event.type]
+      void this.effects?.play(interfaceSoundPath(key), { group: 'circuit', rate, level, maxDelay: 250 })
+    }
   }
   private stopVoice(voice:OscillatorNode){const info=this.voices.get(voice);try{voice.stop()}catch{/* Already ended. */}voice.disconnect();info?.gain.disconnect();this.voices.delete(voice)}
   private stopMusic(){
@@ -120,6 +137,6 @@ export class CircuitAudio {
     }
     if(this.timer!==null){clearInterval(this.timer);if(this.song&&this.context)this.songPosition=Math.max(0,this.context.currentTime-this.songStart)%this.song.duration}this.timer=null;for(const [voice,info] of this.voices)if(info.music)this.stopVoice(voice)
   }
-  pause(){this.generation++;this.active=false;this.stopMusic();for(const voice of this.voices.keys())this.stopVoice(voice);void this.context?.suspend().catch(()=>undefined)}
-  dispose(){this.pause();this.download?.abort();this.recordingGeneration++;this.recording=null;this.recordingBytes=null;void this.context?.close().catch(()=>undefined);this.context=null}
+  pause(){this.effects?.stop();this.generation++;this.active=false;this.stopMusic();for(const voice of this.voices.keys())this.stopVoice(voice);void this.context?.suspend().catch(()=>undefined)}
+  dispose(){this.pause();this.effects?.dispose();this.effects=null;this.download?.abort();this.recordingGeneration++;this.recording=null;this.recordingBytes=null;void this.context?.close().catch(()=>undefined);this.context=null}
 }

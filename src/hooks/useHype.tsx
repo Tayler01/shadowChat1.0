@@ -1,3 +1,4 @@
+import { captureHapticGesture } from '../lib/nativeHaptics'
 /* eslint-disable react-refresh/only-export-components */
 import React, {
   createContext,
@@ -1023,11 +1024,13 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
     const owner = captureOwner()
     if (!owner.userId || ringingRef.current) return null
 
+    const celebrate = captureHapticGesture('celebration')
     ringingRef.current = true
     setRinging(true)
     try {
       const event = await ringHypeBellRpc()
       if (!owner.isCurrent()) return null
+      celebrate()
 
       ingestLiveRef.current(event, { immediate: true, origin: 'self' })
       void triggerHypePushNotification(event.id).catch(() => undefined)
@@ -1046,11 +1049,13 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
     const owner = captureOwner()
     if (!owner.userId || hypingIdsRef.current.has(messageId)) return null
 
+    const celebrate = captureHapticGesture('celebration')
     hypingIdsRef.current.add(messageId)
     setHypingMessageIds(prev => new Set(prev).add(messageId))
     try {
       const event = await hypeMessageRpc(messageId)
       if (!owner.isCurrent()) return null
+      celebrate()
 
       ingestLiveRef.current(event, { immediate: true, origin: 'self' })
       void triggerHypePushNotification(event.id).catch(() => undefined)

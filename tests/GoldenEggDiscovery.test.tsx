@@ -1,22 +1,17 @@
 import { act, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { GoldenEggDiscoveryController } from '../src/components/easter-egg/GoldenEggDiscovery'
 import { GoldenEggDiscoveryLogo } from '../src/components/easter-egg/GoldenEggDiscoveryLogo'
+import { setNativeHapticPreferences } from '../src/lib/nativeHaptics'
 import { claimGoldEasterEgg } from '../src/lib/supabase'
 
 const mockRefreshProfile = jest.fn()
 let mockProfile: any
-let mockHapticsEnabled = true
+
 
 jest.mock('../src/hooks/useAuth', () => ({
   useAuth: () => ({
     profile: mockProfile,
     refreshProfile: mockRefreshProfile,
-  }),
-}))
-
-jest.mock('../src/hooks/useComfortPreferences', () => ({
-  useComfortPreferences: () => ({
-    preferences: { haptics: mockHapticsEnabled },
   }),
 }))
 
@@ -42,7 +37,7 @@ describe('GoldenEggDiscoveryLogo', () => {
   const originalVibrate = navigator.vibrate
 
   beforeEach(() => {
-    mockHapticsEnabled = true
+    setNativeHapticPreferences({ enabled: true, style: 'standard' })
     jest.useFakeTimers()
     mockProfile = {
       id: 'user-1',
@@ -76,6 +71,7 @@ describe('GoldenEggDiscoveryLogo', () => {
   })
 
   afterEach(() => {
+    setNativeHapticPreferences({ enabled: false, style: 'standard' })
     jest.clearAllTimers()
     jest.useRealTimers()
     jest.clearAllMocks()
@@ -113,11 +109,11 @@ describe('GoldenEggDiscoveryLogo', () => {
     expect(screen.getByText('Golden Egg Found')).toBeInTheDocument()
     expect(screen.getByText('Alice')).toBeInTheDocument()
     expect(screen.getByLabelText('Golden egg found')).toBeInTheDocument()
-    expect(navigator.vibrate).toHaveBeenCalledWith([18, 32, 28])
+    expect(navigator.vibrate).toHaveBeenCalledWith([14, 32, 22])
   })
 
   test('does not vibrate when the device comfort policy disables haptics', async () => {
-    mockHapticsEnabled = false
+    setNativeHapticPreferences({ enabled: false, style: 'standard' })
     render(
       <>
         <GoldenEggDiscoveryController />

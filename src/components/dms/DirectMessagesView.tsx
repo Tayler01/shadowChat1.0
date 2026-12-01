@@ -1,3 +1,4 @@
+import { captureHapticGesture } from '../../lib/nativeHaptics'
 import { VoiceNotePlayer } from '../chat/VoiceNotePlayer'
 import '../chat/everyday-chat.css'
 import { isContentPolicyRejection } from '../../lib/contentPolicy'
@@ -243,8 +244,10 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
   }
 
   const reactToMessage = async (emoji: string) => {
+    const confirmFeedback = captureHapticGesture('confirmation')
     try {
       await onReact(message.id, emoji)
+      confirmFeedback()
     } catch {
       toast.error('Failed to update reaction')
     }

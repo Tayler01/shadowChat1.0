@@ -1,5 +1,6 @@
 import notifee, {
   AndroidCategory,
+  AndroidDefaults,
   AndroidGroupAlertBehavior,
   AndroidStyle,
   AndroidVisibility,
@@ -8,7 +9,7 @@ import notifee, {
 } from '@notifee/react-native';
 
 import { permittedRichActions, readRichBinding, restrictPolicy, sameBinding } from './richPolicy';
-import { getAndroidSoundChannelId } from './config';
+import { ensurePushSoundChannel, getAndroidSoundChannelId, pushVibrationEnabled } from './config';
 import { readNativeNotificationData, readNativeNotificationEnvelope } from './transportData';
 import { appRuntime } from '../appRuntime';
 import {currentTransportScope,readTransportScope} from '../../community/communityBindings';
@@ -166,12 +167,12 @@ export const reconcileAndroidNotificationGroups = async (
       );
 
   await Promise.all(Array.from(requested).map(async groupKey => {
-    const children = displayed
+    const childNotifications = displayed
       .filter(item =>
         item.notification.data?.groupKey === groupKey &&
         item.notification.id !== notificationId(`${SUMMARY_PREFIX}${groupKey}`,transportScope)
-      )
-      .map(item => parseNotifeeEnvelope(item.notification))
+      );
+    const children = childNotifications.map(item => parseNotifeeEnvelope(item.notification))
       .filter((envelope): envelope is NotificationEnvelopeV2 => Boolean(envelope));
     const summaryId = notificationId(`${SUMMARY_PREFIX}${groupKey}`,transportScope);
     if (children.length < 2) {
@@ -186,7 +187,8 @@ export const reconcileAndroidNotificationGroups = async (
       body: `${children.length} updates`,
       data: stringData(envelope,transportScope),
       android: {
-        channelId: getAndroidSoundChannelId(envelope.soundId),
+        channelId: childNotifications.find(item => item.notification.data?.eventId === envelope.eventId)?.notification.android?.channelId ?? getAndroidSoundChannelId(envelope.soundId),
+        defaults: [AndroidDefaults.LIGHTS],
         groupAlertBehavior: AndroidGroupAlertBehavior.CHILDREN,
         groupId: notificationId(groupKey,transportScope),
         groupSummary: true,
@@ -235,13 +237,22 @@ export const displayAndroidNotificationEnvelope = async (
   }
   const actor = envelope.privacy === 'private' ? null : envelope.actor;
   if (appRuntime.streamlined && !scopedIdentity(transportScope)) return;
+  const vibrate = pushVibrationEnabled(envelope.soundId, transport?.vibrationEnabled);
+  const channelId = await ensurePushSoundChannel(envelope.soundId, vibrate);
   const notification: Notification = {
     id: notificationId(envelope.eventId, transportScope),
     title: envelope.content.title,
     body: appRuntime.streamlined ? (envelope.content.body ?? '') : notificationBody(envelope),
     data: stringData(envelope, transportScope, rich ? actions : undefined),
     android: {
-      channelId: getAndroidSoundChannelId(envelope.soundId),
+      channelId,
+      // On API 24–25 sound and vibration are per-notification instead of per-channel.
+      defaults: [
+        AndroidDefaults.LIGHTS,
+        ...(vibrate ? [AndroidDefaults.VIBRATE] : []),
+        ...(envelope.soundId === 'system_default' ? [AndroidDefaults.SOUND] : []),
+      ],
+      ...(envelope.soundId !== 'silent' && envelope.soundId !== 'system_default' ? { sound: envelope.soundId } : {}),
       category: androidCategory(envelope),
       color: '#E9C766',
       groupAlertBehavior: AndroidGroupAlertBehavior.CHILDREN,

@@ -1,3 +1,4 @@
+import { setNativeHapticPreferences } from '../src/lib/nativeHaptics'
 import React from 'react'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { HypeProvider, useHype } from '../src/hooks/useHype'
@@ -198,6 +199,9 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  delete window.ReactNativeWebView
+  delete window.__SHADOWCHAT_NATIVE_HAPTICS__
+  setNativeHapticPreferences({ enabled: false, style: 'standard' })
   jest.useRealTimers()
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
 })
@@ -821,6 +825,10 @@ test('events beyond the quiet queue are left unacknowledged for a later read', a
 
 test('only a returned event celebrates a sent Hype, and the charge follows the server', async () => {
   jest.useFakeTimers()
+  const postMessage = jest.fn()
+  window.ReactNativeWebView = { postMessage }
+  window.__SHADOWCHAT_NATIVE_HAPTICS__ = true
+  setNativeHapticPreferences({ enabled: true, style: 'standard' })
   const { result } = await renderSettled()
   mockedFetchHypeStatus.mockClear()
 
@@ -841,10 +849,12 @@ test('only a returned event celebrates a sent Hype, and the charge follows the s
   expect(mockSound.playHypeWave).toHaveBeenCalledTimes(1)
   expect(mockedFetchHypeStatus).toHaveBeenCalledTimes(2)
 
+  expect(postMessage.mock.calls.filter(([command]) => JSON.parse(command).type === 'play_haptic')).toHaveLength(1)
   // The realtime echo of the sender's own event is not a second Wave.
   await deliver(makeEvent('hype-event-25', { actor_id: 'user-1' }))
   expect(result.current.activeCelebration?.pulse).toBe(0)
   expect(mockSound.playHypeWave).toHaveBeenCalledTimes(1)
+  expect(postMessage.mock.calls.filter(([command]) => JSON.parse(command).type === 'play_haptic')).toHaveLength(1)
 })
 
 test('an account change clears Hype state and drops the previous account’s late mutation', async () => {

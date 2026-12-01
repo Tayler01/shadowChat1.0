@@ -5,7 +5,12 @@ export type NativeWebSession = {
   userId: string;
 };
 
+type HapticStyle = 'light' | 'standard';
+type HapticCue = 'selection' | 'confirmation' | 'warning' | 'celebration';
+
 export type NativeWebMessage =
+  | { version: 1; type: 'haptic_preferences'; enabled: boolean; style: HapticStyle }
+  | { version: 1; type: 'play_haptic'; cue: HapticCue; style: HapticStyle }
   | { version:1; type:'notifications_foreground_authorize'; userId:string; eventId:string; requestId:string; generation:number }
   | { version: 1; type: 'community_choose' }
   | { version: 1; type: 'notifications_badge_refresh' }
@@ -99,6 +104,15 @@ export const parseNativeWebMessage = (raw: string): NativeWebMessage | null => {
     return null;
   }
 
+  if (value.type === 'haptic_preferences' || value.type === 'play_haptic') {
+    const { style, cue } = value;
+    if (style !== 'light' && style !== 'standard') return null;
+    if (value.type === 'haptic_preferences') {
+      return typeof value.enabled === 'boolean' ? { version: 1, type: value.type, enabled: value.enabled, style } : null;
+    }
+    if (cue !== 'selection' && cue !== 'confirmation' && cue !== 'warning' && cue !== 'celebration') return null;
+    return { version: 1, type: value.type, cue, style };
+  }
   if(value.type==='notifications_foreground_authorize') {
     const {userId,eventId,generation}=value;
     const requestId=parseRequestId(value.requestId);

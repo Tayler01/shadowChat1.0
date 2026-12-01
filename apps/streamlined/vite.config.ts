@@ -8,7 +8,9 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 const appRoot = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(appRoot, '../..')
 const publicRoot = resolve(repoRoot, 'public')
-const assetRoots = ['icons', 'medals', 'notification-sounds', 'hype', 'apple-touch-icon.png', 'comfort-bootstrap.js', 'sw.js']
+const assetRoots = ['icons', 'medals', 'notification-sounds', 'interface-sounds/message.wav', 'interface-sounds/reaction.wav',
+  'interface-sounds/hype-strike.wav', 'interface-sounds/hype-wave.wav', 'interface-sounds/hype-charge.wav',
+  'hype', 'apple-touch-icon.png', 'comfort-bootstrap.js', 'sw.js']
 
 // This resolver is installed ONLY by this edition's config. The full app's
 // imports, entry point, build, and deployment remain untouched.

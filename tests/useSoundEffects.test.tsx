@@ -1,121 +1,88 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import {
-  SoundEffectsProvider,
-  useSoundEffects,
-} from '../src/hooks/useSoundEffects'
-import { ComfortPreferencesProvider } from '../src/hooks/useComfortPreferences'
+import { installSampleAudio, renderSampleAudio, drainSound, visibility } from './helpers/soundEffectsHarness'
 
-const resume = jest.fn().mockResolvedValue(undefined)
-const close = jest.fn().mockResolvedValue(undefined)
-const createOscillator = jest.fn()
-const createGain = jest.fn()
+let audio: ReturnType<typeof installSampleAudio>
+beforeEach(() => {
+  localStorage.clear()
+  window.history.replaceState({}, '', '/')
+  audio = installSampleAudio()
+})
+afterEach(() => { audio.restore(); visibility('visible') })
 
-const audioParam = () => ({
-  setValueAtTime: jest.fn(),
-  exponentialRampToValueAtTime: jest.fn(),
+test('uses one gesture-unlocked context and cached local recordings for the open conversation', async () => {
+  localStorage.setItem('notificationSoundUrls', 'obsolete')
+  const app = renderSampleAudio()
+  app.sound.playMessage()
+  expect(audio.context).not.toHaveBeenCalled()
+  expect(localStorage.getItem('notificationSoundUrls')).toBeNull()
+  app.unlock()
+  app.sound.playMessage()
+  app.sound.playReaction()
+  await drainSound()
+  expect(audio.sources.map(s => s.buffer.path)).toEqual(['/interface-sounds/message.wav', '/interface-sounds/reaction.wav'])
+  expect(audio.fetch.mock.calls.filter(([path]) => path === '/interface-sounds/message.wav')).toHaveLength(1)
+  window.history.replaceState({}, '', '/?view=dms&conversation=a')
+  app.sound.playMessage()
+  app.sound.playMessage('b')
+  app.sound.playMessage('a')
+  await drainSound()
+  expect(audio.sources).toHaveLength(3)
+  app.unmount()
+  expect(audio.sources.every(s => s.stop.mock.calls.length === 1)).toBe(true)
+  expect(audio.close).toHaveBeenCalledTimes(1)
 })
 
-const makeOscillator = () => ({
-  type: 'sine' as OscillatorType,
-  frequency: audioParam(),
-  connect: jest.fn(),
-  start: jest.fn(),
-  stop: jest.fn(),
+test('the foreground alert and picker play the same WAV, separately from UI effects', async () => {
+  const app = renderSampleAudio()
+  app.set({ uiSounds: false, inAppAlertSounds: true, soundVolume: .35 })
+  app.unlock()
+  app.sound.playMessage()
+  app.sound.playNotificationCue('gold_signal')
+  await drainSound()
+  expect(audio.sources.map(s => s.buffer.path)).toEqual(['/notification-sounds/gold_signal.wav'])
+  expect(audio.gains[0].value).toBe(.35)
+  app.set({ inAppAlertSounds: false })
+  expect(audio.sources[0].stop).toHaveBeenCalled()
+  expect(await app.sound.previewNotificationCue('gold_signal')).toBe(true)
+  expect(audio.sources[1].buffer.path).toBe(audio.sources[0].buffer.path)
+  expect(await app.sound.previewNotificationCue('silent')).toBe(false)
+  expect(audio.sources[1].stop).toHaveBeenCalled()
+  expect(await app.sound.previewNotificationCue('system_default')).toBe(false)
+  expect(await app.sound.previewNotificationCue('unknown_tone' as never)).toBe(false)
 })
 
-const makeGain = () => ({
-  gain: audioParam(),
-  connect: jest.fn(),
+test('honors selected styles, zero volume, and deliberate recurring preview cancellation', async () => {
+  const app = renderSampleAudio()
+  app.set({ soundVolume: .5, uiSoundStyle: 'soft', uiSounds: false })
+  expect(await app.sound.previewInterfaceCue()).toBe(true)
+  const first = audio.sources[0]
+  expect(first.playbackRate.value).toBeLessThan(1)
+  expect(audio.gains[0].value).toBeLessThan(.5)
+  expect(await app.sound.previewInterfaceCue('glass')).toBe(true)
+  expect(first.stop).toHaveBeenCalled()
+  expect(audio.sources[1].playbackRate.value).toBe(1)
+  const release = audio.hold('/notification-sounds/live_beacon.wav')
+  const old = app.sound.previewNotificationCue('live_beacon')
+  expect(await app.sound.previewCelebrationCue('spark')).toBe(true)
+  release()
+  expect(await old).toBe(false)
+  expect(audio.sources.at(-1)?.buffer.path).toBe('/interface-sounds/hype-strike.wav')
+  app.set({ soundVolume: 0 })
+  expect(audio.sources.at(-1)?.stop).toHaveBeenCalled()
+  expect(await app.sound.previewNotificationCue('gold_signal')).toBe(false)
 })
 
-class MockAudioContext {
-  currentTime = 1
-  destination = {}
-  state: AudioContextState = 'suspended'
-  createOscillator = createOscillator
-  createGain = createGain
-  resume = resume
-  close = close
-}
-
-function Harness() {
-  const {
-    enabled,
-    setEnabled,
-    playMessage,
-    playReaction,
-  } = useSoundEffects()
-
-  return (
-    <>
-      <button onClick={playMessage}>Message tone</button>
-      <button onClick={playReaction}>Reaction tone</button>
-      <button onClick={() => setEnabled(!enabled)}>Toggle tones</button>
-    </>
-  )
-}
-
-describe('SoundEffectsProvider', () => {
-  beforeEach(() => {
-    localStorage.clear()
-    localStorage.setItem('notificationSoundUrls', '{"message":"https://example.com/a.mp3"}')
-    createOscillator.mockImplementation(makeOscillator)
-    createGain.mockImplementation(makeGain)
-    resume.mockClear()
-    close.mockClear()
-    createOscillator.mockClear()
-    createGain.mockClear()
-
-    Object.defineProperty(window, 'AudioContext', {
-      configurable: true,
-      value: MockAudioContext,
-    })
-  })
-
-  it('retires the remote sound cache and synthesizes distinct local tones', async () => {
-    render(
-      <ComfortPreferencesProvider>
-        <SoundEffectsProvider>
-          <Harness />
-        </SoundEffectsProvider>
-      </ComfortPreferencesProvider>
-    )
-
-    await waitFor(() => {
-      expect(localStorage.getItem('notificationSoundUrls')).toBeNull()
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Message tone' }))
-    expect(createOscillator).toHaveBeenCalledTimes(2)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Reaction tone' }))
-    expect(createOscillator).toHaveBeenCalledTimes(4)
-    expect(resume).toHaveBeenCalled()
-  })
-
-  it('honors the sound-effects preference and closes its shared context', () => {
-    const { unmount } = render(
-      <ComfortPreferencesProvider>
-        <SoundEffectsProvider>
-          <Harness />
-        </SoundEffectsProvider>
-      </ComfortPreferencesProvider>
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: 'Message tone' }))
-    expect(createOscillator).toHaveBeenCalledTimes(2)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Toggle tones' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Message tone' }))
-    expect(createOscillator).toHaveBeenCalledTimes(2)
-    expect(close).not.toHaveBeenCalled()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Toggle tones' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Message tone' }))
-    expect(createOscillator).toHaveBeenCalledTimes(4)
-    expect(close).not.toHaveBeenCalled()
-
-    unmount()
-    expect(close).toHaveBeenCalledTimes(1)
-  })
+test('a local alert mute and hidden page suppress arrivals independently', async () => {
+  const app = renderSampleAudio()
+  app.set({ uiSounds: true, inAppAlertSounds: false })
+  app.unlock()
+  app.sound.playNotificationCue('shadow_whisper')
+  app.sound.playMessage()
+  await drainSound()
+  expect(audio.sources.map(s => s.buffer.path)).toEqual(['/interface-sounds/message.wav'])
+  visibility('hidden')
+  expect(audio.sources[0].stop).toHaveBeenCalled()
+  app.sound.playMessage()
+  expect(await app.sound.previewInterfaceCue()).toBe(false)
+  await drainSound()
+  expect(audio.sources).toHaveLength(1)
 })

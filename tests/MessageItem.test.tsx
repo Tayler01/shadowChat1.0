@@ -1,3 +1,4 @@
+import { setNativeHapticPreferences } from '../src/lib/nativeHaptics'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import React from 'react'
@@ -241,6 +242,10 @@ test('opens uploaded images in a top-level mobile-safe viewer', async () => {
 test('hides quick reactions for image messages and exposes full radial image controls', async () => {
   jest.useFakeTimers()
   const onToggleReaction = jest.fn().mockResolvedValue(undefined)
+  const postMessage = jest.fn()
+  window.ReactNativeWebView = { postMessage }
+  window.__SHADOWCHAT_NATIVE_HAPTICS__ = true
+  setNativeHapticPreferences({ enabled: true, style: 'standard' })
 
   try {
     render(
@@ -301,12 +306,16 @@ test('hides quick reactions for image messages and exposes full radial image con
     })
 
     expect(onToggleReaction).toHaveBeenCalledWith(baseMessage.id, '\u2764\uFE0F')
+    expect(postMessage.mock.calls.filter(([command]) => JSON.parse(command).type === 'play_haptic')).toHaveLength(1)
     expect(screen.getByTestId('chat-image-heart-feedback')).toHaveClass('chat-image-action-feedback')
     expect(screen.getByTestId('chat-image-heart-feedback')).toHaveAttribute('data-action', 'heart')
     expect(screen.getByTestId('chat-image-heart-wash')).toBeInTheDocument()
     expect(document.documentElement.style.userSelect).toBe('')
     expect(document.body.style.userSelect).toBe('')
   } finally {
+    delete window.ReactNativeWebView
+    delete window.__SHADOWCHAT_NATIVE_HAPTICS__
+    setNativeHapticPreferences({ enabled: false, style: 'standard' })
     act(() => {
       jest.runOnlyPendingTimers()
     })

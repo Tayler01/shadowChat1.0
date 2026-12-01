@@ -434,7 +434,7 @@ function useProvideDirectMessages(): DirectMessagesContextValue {
 
             void activeMessageHandlersRef.current.insert(incoming);
             if (incomingSenderId !== user.id) {
-              playMessage();
+              if (incoming.conversation_id) playMessage(incoming.conversation_id);
             }
           }
         )

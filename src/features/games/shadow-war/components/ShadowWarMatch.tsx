@@ -82,6 +82,7 @@ function playerName(session: GameSession, slot: 'player_one' | 'player_two') {
 }
 
 export function ShadowWarMatch({
+  playRoundClash,
   session,
   match,
   playerStateRow,
@@ -95,6 +96,7 @@ export function ShadowWarMatch({
   onNextChallenger,
   playerIdentity,
 }: {
+  playRoundClash?: () => void
   session: GameSession
   match: ShadowWarMatchRow
   playerStateRow: ShadowWarPlayerStateRow | null
@@ -205,37 +207,8 @@ export function ShadowWarMatch({
     if (clashSoundRef.current === soundKey) return
     clashSoundRef.current = soundKey
 
-    try {
-      const AudioContextConstructor = window.AudioContext || (window as any).webkitAudioContext
-      if (!AudioContextConstructor) return
-      const context = new AudioContextConstructor()
-      const gain = context.createGain()
-      gain.gain.setValueAtTime(0.0001, context.currentTime)
-      gain.gain.exponentialRampToValueAtTime(0.12, context.currentTime + 0.02)
-      gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.34)
-      gain.connect(context.destination)
-
-      const first = context.createOscillator()
-      first.type = 'triangle'
-      first.frequency.setValueAtTime(132, context.currentTime)
-      first.frequency.exponentialRampToValueAtTime(72, context.currentTime + 0.28)
-      first.connect(gain)
-      first.start()
-      first.stop(context.currentTime + 0.36)
-
-      const second = context.createOscillator()
-      second.type = 'square'
-      second.frequency.setValueAtTime(220, context.currentTime + 0.06)
-      second.frequency.exponentialRampToValueAtTime(98, context.currentTime + 0.22)
-      second.connect(gain)
-      second.start(context.currentTime + 0.06)
-      second.stop(context.currentTime + 0.28)
-
-      window.setTimeout(() => void context.close().catch(() => {}), 520)
-    } catch {
-      // Browser audio policies can still block synthesized feedback; gameplay should continue.
-    }
-  }, [displayedRound, match.id, match.round_number])
+    playRoundClash?.()
+  }, [displayedRound, match.id, match.round_number, playRoundClash])
 
   useEffect(() => {
     if (!latestRound || !latestRoundKey) return
