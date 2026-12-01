@@ -82,6 +82,7 @@ jest.mock('../src/components/chat/WeatherWidget', () => ({
 }))
 
 jest.mock('../src/hooks/useComfortPreferences', () => ({
+  useOptionalComfortPreferences: () => ({ effectivePreferences: { motion: mockMotionPreference } }),
   useComfortPreferences: () => ({
     shouldAutoplayMedia: mockShouldAutoplayMedia,
     isReducedMotion: mockMotionPreference !== 'full',
