@@ -1,3 +1,4 @@
+import { HISTORY_EDGE_PX, isApproachingHistory, type HistoryScrollSample } from '../../../../../src/lib/historyPrefetch'
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useCallback, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { ArrowDown, Undo2 } from 'lucide-react'
@@ -71,7 +72,6 @@ const DEFAULT_RENDER_WINDOW_SIZE = 90
 const RENDER_WINDOW_INCREMENT = 60
 const RENDER_WINDOW_FORWARD_OVERSCAN = 0
 const HISTORY_LOAD_ROOT_MARGIN = '180px 0px 0px 0px'
-const HISTORY_LOAD_SCROLL_THRESHOLD = 180
 const HISTORY_LOAD_COOLDOWN_MS = 1800
 const TARGET_SCROLL_SETTLE_MS = 260
 const TARGET_HIGHLIGHT_MS = 1600
@@ -94,7 +94,9 @@ type WindowModeOverride = Extract<UnreadScrollFeedState, 'historyPrepend' | 'new
 type VisibleMessageAnchor = {
   id: string
   top: number
+  awaitingOlderThan?: string
   scrollHeight: number
+  scrollTop: number
 }
 
 const findMessageRowById = (container: HTMLElement, id: string) => {
@@ -212,6 +214,9 @@ export const MessageList: React.FC<MessageListProps> = ({
   const [historyLoadError, setHistoryLoadError] = useState(false)
   const olderLoadInFlightRef = useRef(false)
   const lastHistoryRequestAtRef = useRef(0)
+  const lastHistoryBoundaryRef = useRef<string | null>(null)
+  const scrollSampleRef = useRef<HistoryScrollSample | null>(null)
+  const retryOlderRef = useRef<() => void>(() => {})
   const historyRetryTimerRef = useRef<number | null>(null)
   const scrollFrameRef = useRef<number | null>(null)
   const initialTargetJumpDoneRef = useRef<string | null>(null)
@@ -500,6 +505,7 @@ export const MessageList: React.FC<MessageListProps> = ({
       id,
       top: visibleRow.getBoundingClientRect().top - containerRect.top,
       scrollHeight: container.scrollHeight,
+      scrollTop: container.scrollTop,
     }
   }, [])
 
@@ -551,23 +557,26 @@ export const MessageList: React.FC<MessageListProps> = ({
     const canRevealLoadedHistory = renderWindowStart > 0
     if (!canRevealLoadedHistory && !hasMore) return
 
+    const boundary = JSON.stringify([surfaceKey, combinedMessages[renderWindowStart]?.id, renderWindowStart])
     const now = Date.now()
     if (
+      lastHistoryBoundaryRef.current === boundary &&
       lastHistoryRequestAtRef.current > 0 &&
       now - lastHistoryRequestAtRef.current < HISTORY_LOAD_COOLDOWN_MS
     ) {
       const retryDelay = Math.max(80, HISTORY_LOAD_COOLDOWN_MS - (now - lastHistoryRequestAtRef.current) + 24)
       if (historyRetryTimerRef.current === null) {
-          historyRetryTimerRef.current = window.setTimeout(() => {
+        historyRetryTimerRef.current = window.setTimeout(() => {
           historyRetryTimerRef.current = null
           const el = containerRef.current
-          if (!el || el.scrollTop > HISTORY_LOAD_SCROLL_THRESHOLD) return
-          requestOlderMessages(true)
+          if (!el || el.scrollTop > HISTORY_EDGE_PX) return
+          retryOlderRef.current()
         }, retryDelay)
       }
       return
     }
     clearHistoryRetry()
+    lastHistoryBoundaryRef.current = boundary
     lastHistoryRequestAtRef.current = now
 
     setHistoryLoadError(false)
@@ -576,18 +585,23 @@ export const MessageList: React.FC<MessageListProps> = ({
     setTemporaryWindowMode('historyPrepend', 600)
 
     if (canRevealLoadedHistory) {
-      setRenderWindowStart(current => Math.max(0, current - RENDER_WINDOW_INCREMENT))
+      setRenderWindowStart(Math.max(0, renderWindowStart - RENDER_WINDOW_INCREMENT))
       return
     }
 
     olderLoadInFlightRef.current = true
+    const anchor = pendingAnchorRef.current
+    if (anchor) anchor.awaitingOlderThan = combinedMessages[0]?.id
     void loadOlderMessages().catch(() => {
+      if (pendingAnchorRef.current === anchor) pendingAnchorRef.current = null
       setHistoryLoadError(true)
     }).finally(() => {
       olderLoadInFlightRef.current = false
     })
   }, [
     capturePendingAnchor,
+    combinedMessages,
+    surfaceKey,
     hasMore,
     historyLoadError,
     historyLoadArmed,
@@ -600,6 +614,15 @@ export const MessageList: React.FC<MessageListProps> = ({
     setAutoScroll,
     setTemporaryWindowMode,
   ])
+
+  useLayoutEffect(() => {
+    retryOlderRef.current = () => requestOlderMessages(true)
+  }, [requestOlderMessages])
+
+  useLayoutEffect(() => {
+    scrollSampleRef.current = null
+    return clearHistoryRetry
+  }, [clearHistoryRetry, surfaceKey])
 
   const revealNewerLoadedMessages = useCallback(() => {
     if (hiddenAfterCountRef.current <= 0) return false
@@ -623,14 +646,24 @@ export const MessageList: React.FC<MessageListProps> = ({
       if (!el) return
 
       const atBottom = handleUnreadScroll()
+      const anchor = pendingAnchorRef.current
+      if (atBottom) pendingAnchorRef.current = null
+      else if (anchor && olderLoadInFlightRef.current) {
+        // Preserve movement the reader made while the network request was pending.
+        anchor.top -= el.scrollTop - anchor.scrollTop
+        anchor.scrollTop = el.scrollTop
+      }
+      const now = performance.now()
+      const approachingHistory = isApproachingHistory(el.scrollTop, el.clientHeight, now, scrollSampleRef.current)
+      scrollSampleRef.current = { top: el.scrollTop, time: now }
 
-      if (!hasActiveScrollTarget && el.scrollTop <= HISTORY_LOAD_SCROLL_THRESHOLD) {
+      if (!atBottom && !hasActiveScrollTarget && approachingHistory) {
         historyIntentRef.current = true
         requestOlderMessages(true)
         return
       }
 
-      if (atBottom && el.scrollHeight - el.scrollTop - el.clientHeight <= HISTORY_LOAD_SCROLL_THRESHOLD) {
+      if (atBottom && el.scrollHeight - el.scrollTop - el.clientHeight <= HISTORY_EDGE_PX) {
         revealNewerLoadedMessages()
       }
     })
@@ -727,7 +760,7 @@ export const MessageList: React.FC<MessageListProps> = ({
 
   useLayoutEffect(() => {
     const anchor = pendingAnchorRef.current
-    if (!anchor) return
+    if (!anchor || (anchor.awaitingOlderThan && combinedMessages[0]?.id === anchor.awaitingOlderThan)) return
 
     const container = containerRef.current
     const anchorEl = container ? findMessageRowById(container, anchor.id) : null
@@ -742,7 +775,7 @@ export const MessageList: React.FC<MessageListProps> = ({
     const measuredDelta = nextTop - anchor.top
     const delta = Math.abs(measuredDelta) > 0.5
       ? measuredDelta
-      : container.scrollTop <= HISTORY_LOAD_SCROLL_THRESHOLD
+      : (anchor.awaitingOlderThan || container.scrollTop <= HISTORY_EDGE_PX) && Math.abs(container.scrollTop - anchor.scrollTop) <= 0.5
       ? heightDelta
       : 0
     if (Math.abs(delta) > 0.5) {
