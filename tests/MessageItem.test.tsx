@@ -215,7 +215,7 @@ test('shrink-wraps hyped image media frames to the rendered image', () => {
   expect(within(mediaFrame as HTMLElement).getByText('3')).toBeInTheDocument()
 })
 
-test('opens uploaded images in a top-level mobile-safe viewer', async () => {
+test.each(['image', 'frame'])('opens the mobile-safe viewer from a normal tap on the %s', async target => {
   render(
     <MessageItem
       message={baseMessage}
@@ -229,7 +229,8 @@ test('opens uploaded images in a top-level mobile-safe viewer', async () => {
   )
 
   await act(async () => {
-    await userEvent.click(screen.getByAltText(/uploaded image/i))
+    const image = screen.getByAltText(/uploaded image/i)
+    await userEvent.click(target === 'frame' ? image.closest('.chat-image-radial-heart-shell')! : image)
   })
 
   const dialog = screen.getByRole('dialog', { name: /uploaded image/i })
@@ -291,6 +292,8 @@ test('hides quick reactions for image messages and exposes full radial image con
     })
     expect(screen.getByTestId('chat-image-radial-menu')).toHaveAttribute('data-selected-action', 'heart')
 
+    // A sustained hold outlasts the click-suppression timer started on activation.
+    act(() => { jest.advanceTimersByTime(1500) })
     await act(async () => {
       fireChatImagePointer(radialShell!, 'pointerup', {
         pointerId: 7,
@@ -300,6 +303,8 @@ test('hides quick reactions for image messages and exposes full radial image con
       await Promise.resolve()
     })
 
+    expect(fireEvent.click(radialShell!)).toBe(false)
+    expect(screen.queryByRole('dialog', {name: /uploaded image/i})).not.toBeInTheDocument()
     expect(onToggleReaction).toHaveBeenCalledWith(baseMessage.id, '\u2764\uFE0F')
     expect(screen.getByTestId('chat-image-heart-feedback')).toHaveClass('chat-image-action-feedback')
     expect(screen.getByTestId('chat-image-heart-feedback')).toHaveAttribute('data-action', 'heart')
