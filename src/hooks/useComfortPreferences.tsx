@@ -182,6 +182,10 @@ export function ComfortPreferencesProvider({ children }: ComfortPreferencesProvi
 
 export const ComfortProvider = ComfortPreferencesProvider
 
+export function useOptionalComfortPreferences() {
+  return useContext(ComfortPreferencesContext)
+}
+
 export function useComfortPreferences() {
   const context = useContext(ComfortPreferencesContext)
   if (!context) {

@@ -1,0 +1,183 @@
+/* Shared message trigger, reactions, quote and Comfort controls. */
+.message-focus-trigger {
+  display: inline-flex;
+  width: max(2.75rem, var(--comfort-control-min-size, 0px));
+  height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  color: var(--text-muted);
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: color var(--dur-fast, 140ms) ease, opacity var(--dur-fast, 140ms) ease;
+}
+
+.message-focus-trigger__dot {
+  display: inline-flex;
+  width: 2rem;
+  height: 2rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  transition: background-color var(--dur-fast, 140ms) ease;
+}
+
+.message-focus-trigger[aria-expanded='true'] {
+  color: var(--text-gold, var(--theme-accent-readable));
+  opacity: 1;
+}
+
+.message-focus-trigger[aria-expanded='true'] .message-focus-trigger__dot {
+  background: var(--theme-surface-hover, rgba(255, 255, 255, 0.06));
+}
+
+/* Touch Safari can retain :hover after dismissal; only actual hover devices
+   use that treatment. Keyboard focus remains provided by :focus-visible. */
+@media (hover: hover) and (pointer: fine) {
+  .message-focus-trigger:hover {
+    color: var(--text-gold, var(--theme-accent-readable));
+    opacity: 1;
+  }
+  .message-focus-trigger:hover .message-focus-trigger__dot {
+    background: var(--theme-surface-hover, rgba(255, 255, 255, 0.06));
+  }
+}
+
+.message-focus-trigger:focus-visible {
+  opacity: 1;
+}
+
+/* Long-hold opens Message Focus on touch; the system text callout would race it. */
+@media (any-pointer: coarse), (hover: none) {
+  .message-focus-holdable,
+  .message-focus-holdable *,
+  .message-focus-preview,
+  .message-focus-preview * {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .message-focus-holdable :is(input, textarea, [contenteditable="true"], [contenteditable="true"] *) {
+    -webkit-touch-callout: default;
+    -webkit-user-select: text;
+    user-select: text;
+  }
+}
+
+/* Reaction chips: 28px faces inside 44px hit areas that do not add row height. */
+.message-reactions {
+  display: flex;
+  max-width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  margin-top: 0.25rem;
+}
+
+.message-reactions--end {
+  justify-content: flex-end;
+}
+
+.message-reaction-chip {
+  display: inline-flex;
+  min-width: 2.75rem;
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  align-items: center;
+  justify-content: center;
+  margin-block: calc((1.75rem - max(2.75rem, var(--comfort-control-min-size, 0px))) / 2);
+  border-radius: 9999px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.message-reaction-chip__face {
+  display: inline-flex;
+  min-width: 2.75rem;
+  height: 1.75rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9999px;
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+  transition:
+    transform var(--dur-fast, 140ms) var(--ease-press, ease),
+    background-color var(--dur-fast, 140ms) ease,
+    border-color var(--dur-fast, 140ms) ease;
+}
+
+.message-reaction-chip__emoji {
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.message-reaction-chip__count {
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.message-reaction-chip:hover .message-reaction-chip__face {
+  border-color: var(--border-strong);
+}
+
+.message-reaction-chip:active .message-reaction-chip__face {
+  transform: scale(0.92);
+}
+
+.message-reaction-chip[aria-pressed='true'] .message-reaction-chip__face {
+  border-color: var(--theme-accent-border, var(--theme-accent-border-soft));
+  background: var(--theme-accent-soft);
+  color: var(--theme-accent-readable);
+}
+
+.message-reaction-chip[aria-busy='true'] .message-reaction-chip__face {
+  opacity: 0.7;
+}
+
+:root[data-theme-mode='light'] {
+  --message-reply-connector-color: rgba(96, 102, 112, 0.42);
+}
+
+html[data-comfort-contrast='high'] {
+  --message-reply-connector-color: var(--text-muted);
+}
+
+@keyframes message-focus-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes message-focus-rise {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+html[data-comfort-transparency='solid'] .message-focus-scrim {
+  background: rgba(4, 5, 6, 0.88);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html[data-comfort-contrast='high'] .message-focus-copy,
+html[data-comfort-contrast='high'] .message-reaction-chip__face {
+  border-color: var(--border-strong);
+}
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .message-focus-scrim,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .message-focus-rail,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .message-focus-preview,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .message-focus-menu {
+  animation: none;
+}
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .message-reaction-chip__face,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .message-focus-rail__button {
+  transition: none;
+  transform: none;
+}
