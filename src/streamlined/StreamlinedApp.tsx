@@ -1,6 +1,6 @@
 import { StartupViewReady } from './loading/StartupLoadingScreen'
 import { startupWork } from './loading/startupWork'
-import { lazy, Suspense, useCallback, useEffect, useState, useTransition } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { NotificationFeedbackToaster } from '../components/notifications/NotificationFeedbackToaster'
 import { AuthGuard } from '../../apps/streamlined/src-overrides/components/auth/AuthGuard'
 import { SoundEffectsProvider } from '../hooks/useSoundEffects'
@@ -17,6 +17,8 @@ import { useIsDesktop } from '../hooks/useIsDesktop'
 import { useStreamlinedViewport } from './useStreamlinedViewport'
 import { MobileNav } from './components/StreamlinedMobileNav'
 import { StreamlinedLoadingView } from './components/StreamlinedLoadingView'
+import { StreamlinedTabPending } from './components/StreamlinedTabPending'
+import { tabFeedback, useTabNavigation } from './tabFeedback'
 import { normalizeStreamlinedUrl, readStreamlinedLocation, streamlinedSearchUrl, streamlinedViewUrl } from './routing'
 import {
   resolveDMRouteMutation, resolvePinRouteMutation,
@@ -48,7 +50,6 @@ function LoadingView({ fullscreen = false }: { fullscreen?: boolean }) {
 
 function StreamlinedShell() {
   const [route, setRoute] = useState(readLocation)
-  const [, startTabTransition] = useTransition()
   const isDesktop = useIsDesktop()
   useStreamlinedViewport(isDesktop)
   useSessionResumeRecovery()
@@ -70,6 +71,8 @@ function StreamlinedShell() {
 
   useEffect(() => {
     const sync = () => {
+      // Back, Forward and a restored page decide the view themselves.
+      tabFeedback.settle()
       const url = normalizeStreamlinedUrl(new URL(window.location.href))
       if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url)
       setRoute(readStreamlinedLocation(url))
@@ -111,11 +114,13 @@ function StreamlinedShell() {
     }
   }, [applyMutation])
 
-  const navigate = useCallback((view: AppView) => {
-    // Only ordinary tab navigation retains the current surface while a lazy
-    // module loads. Auth, sign-out and community boundaries remain immediate.
-    startTabTransition(() => applyMutation({ method: 'push', url: streamlinedViewUrl(new URL(window.location.href), view) }))
-  }, [applyMutation, startTabTransition])
+  // Only ordinary tab navigation retains the current surface while a lazy
+  // module loads. Auth, sign-out and community boundaries remain immediate.
+  const openTab = useCallback((view: AppView) => {
+    applyMutation({ method: 'push', url: streamlinedViewUrl(new URL(window.location.href), view) })
+  }, [applyMutation])
+  // A tab whose view has not arrived yet gets the destination outline.
+  const { navigate, arriving } = useTabNavigation(route.view, openTab)
   const search = useCallback((query: string, scope: 'messages' | 'all') => {
     applyMutation({ method: 'push', url: streamlinedSearchUrl(new URL(window.location.href), query, scope) })
   }, [applyMutation])
@@ -143,7 +148,7 @@ function StreamlinedShell() {
         <div className="px-3"><p className="font-semibold text-[var(--text-primary)]">ShadowChat</p><p className="text-xs text-[var(--text-muted)]">Streamlined</p></div>
         <nav>{desktopTabs.map(tab => <button key={tab.view} type="button" aria-current={route.view === tab.view ? 'page' : undefined} onClick={() => navigate(tab.view)}>{tab.label}</button>)}</nav>
       </aside>
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <Suspense fallback={null}>
           <StartupViewReady view={route.view} />
           {route.view === 'chat' && <ChatView currentView="chat" onViewChange={navigate} onSearch={search} initialMessageId={route.message ?? undefined} />}
@@ -153,8 +158,10 @@ function StreamlinedShell() {
           {route.view === 'active-users' && <ActiveUsersView currentView="active-users" onViewChange={navigate} />}
           {route.view === 'discover' && <Search currentView="discover" onViewChange={navigate} />}
         </Suspense>
+        {arriving && <StreamlinedTabPending view={arriving} />}
       </main>
-      {route.view !== 'chat' && route.view !== 'dms' && <MobileNav currentView={route.view} onViewChange={navigate} />}
+      {/* Group chat and DMs carry the tabs in their footer; the outline covers it. */}
+      {(arriving || (route.view !== 'chat' && route.view !== 'dms')) && <MobileNav currentView={route.view} onViewChange={navigate} />}
     </div>
   </>
 }

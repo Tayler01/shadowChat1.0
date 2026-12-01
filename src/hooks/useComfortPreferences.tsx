@@ -182,6 +182,11 @@ export function ComfortPreferencesProvider({ children }: ComfortPreferencesProvi
 
 export const ComfortProvider = ComfortPreferencesProvider
 
+/** For chrome that also renders outside the provider; absent means no optional feedback. */
+export function useOptionalComfortPreferences() {
+  return useContext(ComfortPreferencesContext)
+}
+
 export function useComfortPreferences() {
   const context = useContext(ComfortPreferencesContext)
   if (!context) {
