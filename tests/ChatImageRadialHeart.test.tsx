@@ -14,6 +14,21 @@ const setup = (tiltSide: 'left' | 'right' = 'right') => {
 beforeEach(() => { jest.useFakeTimers(); Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' }) })
 afterEach(() => { jest.runOnlyPendingTimers(); jest.useRealTimers() })
 
+it('lets a heart tap react once while a request is pending without opening the image', () => {
+  const heart = jest.fn(() => new Promise<void>(() => {}))
+  const open = jest.fn()
+  render(<ChatImageRadialHeart heartCount={2} onHeart={heart} onOpen={open}><img alt="Photo" /></ChatImageRadialHeart>)
+  const button = screen.getByRole('button', { name: 'Heart image, 2 hearts' })
+  pointer(button, 'pointerdown')
+  act(() => jest.advanceTimersByTime(500))
+  pointer(button, 'pointerup')
+  fireEvent.click(button)
+  fireEvent.click(button)
+  expect(heart).toHaveBeenCalledTimes(1)
+  expect(open).not.toHaveBeenCalled()
+  expect(screen.queryByTestId('chat-image-radial-layer')).toBeNull()
+})
+
 it('opens on the first and subsequent settled holds', () => {
   const { shell } = setup()
   for (let i = 0; i < 2; i++) {

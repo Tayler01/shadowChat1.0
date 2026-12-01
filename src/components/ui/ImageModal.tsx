@@ -44,7 +44,7 @@ export const ImageModal: React.FC<ImageModalProps> = ({ open, src, alt, onClose 
         >
           <X className="w-5 h-5" />
         </button>
-        <ZoomableImageFrame resetKey={src} className="h-full max-h-full w-full max-w-full">
+        <ZoomableImageFrame resetKey={src} onSwipeDown={onClose} className="h-full max-h-full w-full max-w-full">
           <PrivateMediaImage
             src={src}
             alt={alt}
