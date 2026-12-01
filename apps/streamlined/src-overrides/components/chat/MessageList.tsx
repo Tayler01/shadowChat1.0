@@ -1,7 +1,7 @@
 import { HISTORY_EDGE_PX, isApproachingHistory, type HistoryScrollSample } from '../../../../../src/lib/historyPrefetch'
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useCallback, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { ArrowDown, Undo2 } from 'lucide-react'
+import { ArrowDown, MessageSquare, Undo2, WifiOff } from 'lucide-react'
 import { useOptionalMessages, type MessagesContextValue } from '../../hooks/MessagesContext'
 import { useTyping } from '../../hooks/useTyping'
 import { groupMessagesByDate, shouldGroupMessage } from '../../../../../src/lib/utils'
@@ -10,6 +10,13 @@ import { MessageItem } from './MessageItem'
 import toast from 'react-hot-toast'
 import { fetchGeneralChatReplyMappings, markGeneralNotificationEventsReadThrough, type Message } from '../../lib/supabase'
 import { LoadingSpinner } from '../../../../../src/components/ui/LoadingSpinner'
+import {
+  ConversationEmpty,
+  ConversationNotice,
+  ConversationRecoveryStatus,
+  ConversationSkeleton,
+  ConversationStatusRail,
+} from '../../../../../src/streamlined/components/ConversationStatus'
 import { useAuth } from '../../hooks/useAuth'
 import { UserRoleBadge } from '../../../../../src/components/ui/UserRoleBadge'
 import { UserPresenceBadge } from '../../../../../src/components/ui/UserPresenceBadge'
@@ -189,6 +196,8 @@ export const MessageList: React.FC<MessageListProps> = ({
     anchorStatus: dataAnchorStatus = 'not_requested',
     hasNewer = false,
     setFollowingLatest,
+    recoveryState,
+    retryRecovery,
   } = messagesApi
   const hasMore = dataHasOlder || legacyHasMore
   const { typingUsers } = useTyping(typingChannel)
@@ -1245,8 +1254,13 @@ export const MessageList: React.FC<MessageListProps> = ({
       })
   }, [ensureMessageWindow, handleJumpToLatest, returnAnchor])
 
-  const showInitialLoading = loading && combinedMessages.length === 0
-  const refreshingCachedMessages = loading && combinedMessages.length > 0
+  // Loaded messages stay put through a refresh or reconnect. With nothing
+  // loaded, the hook's recovery state separates "still arriving" from "cannot
+  // be reached" from "really empty".
+  const listEmpty = combinedMessages.length === 0
+  const showUnavailable = listEmpty && !loading && recoveryState === 'offline'
+  const showInitialLoading = listEmpty && (loading || recoveryState === 'recovering')
+  const historyState = historyLoadError ? 'error' : loadingMore ? 'loading' : 'idle'
 
   return (
     <div
@@ -1275,15 +1289,22 @@ export const MessageList: React.FC<MessageListProps> = ({
       data-read-cursor-id={serverCursor?.last_read_message_id ?? ''}
       className="mobile-chat-message-viewport relative flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden overscroll-y-contain px-4 pb-[calc(env(safe-area-inset-bottom)_+_var(--shadowchat-mobile-chat-footer-height,9.5rem)_+_var(--shadowchat-mobile-scroll-keyboard-inset,0px)_+_0.75rem)] pt-4 md:px-3 md:pb-[calc(env(safe-area-inset-bottom)_+_6rem)]"
     >
-      {deepLinkStatus === 'targetUnavailable' && <div role="status" className="glass-panel p-4 text-center">
-        <p>That message is no longer available.</p>
-        <button type="button" className="min-h-11 px-4" onClick={() => void handleJumpToLatest()}>Jump to latest</button>
-      </div>}
-      {cursorWindowError && <div role="status" className="glass-panel p-4 text-center">
-        <p>Could not restore your reading position.</p>
-        <button type="button" className="min-h-11 px-4" onClick={() => { cursorWindowFetchRef.current = null; setCursorWindowError(false) }}>Retry</button>
-        <button type="button" className="min-h-11 px-4" onClick={() => { setCursorWindowError(false); void loadLatestMessages().then(() => scrollToBottom('auto')) }}>Jump to latest</button>
-      </div>}
+      <ConversationStatusRail surface="chat">
+        <ConversationRecoveryStatus state={recoveryState} onRetry={retryRecovery} />
+        {deepLinkStatus === 'targetUnavailable' && <ConversationNotice
+          floating
+          message="That message is no longer available."
+          actions={[{ label: 'Jump to latest', onClick: () => void handleJumpToLatest() }]}
+        />}
+        {cursorWindowError && <ConversationNotice
+          floating
+          message="Could not restore your reading position."
+          actions={[
+            { label: 'Retry', onClick: () => { cursorWindowFetchRef.current = null; setCursorWindowError(false) } },
+            { label: 'Jump to latest', onClick: () => { setCursorWindowError(false); void loadLatestMessages().then(() => scrollToBottom('auto')) } },
+          ]}
+        />}
+      </ConversationStatusRail>
       <div
         data-testid="message-stack"
         data-initial-position-pending={hideMessageStackForInitialPosition ? 'true' : 'false'}
@@ -1291,38 +1312,39 @@ export const MessageList: React.FC<MessageListProps> = ({
       >
       <div ref={topSentinelRef} aria-hidden="true" className="h-px w-full shrink-0" />
       {hasOlderMessages && !showInitialLoading && (
-        <div className="py-2 text-center text-xs text-[var(--text-muted)]">
+        <div className="conversation-history-slot" data-history-state={historyState} data-testid="conversation-history-slot">
           {historyLoadError && <p role="status">Couldn’t load earlier messages.</p>}
-          <button type="button" className="min-h-11 rounded-full px-4 underline underline-offset-4"
+          <button type="button"
+            aria-label={historyLoadError ? 'Retry loading earlier messages' : undefined}
             disabled={loading || loadingMore || hasActiveScrollTarget}
             onClick={() => { historyIntentRef.current = true; requestOlderMessages(true) }}>
-            {historyLoadError ? 'Retry loading earlier messages' : 'Load earlier messages'}
+            {historyLoadError
+              ? 'Retry'
+              : loadingMore ? 'Loading earlier messages…' : 'Load earlier messages'}
           </button>
         </div>
       )}
 
       {showInitialLoading ? (
-        <div className="flex min-h-full items-center justify-center">
-          <div className="glass-panel rounded-[var(--radius-xl)] px-8 py-6 text-center">
-            <div className="text-[var(--text-secondary)]">Loading the conversation...</div>
-            <div className="mt-2 text-xs text-[var(--text-muted)]">Pulling in the latest messages and replies.</div>
-          </div>
-        </div>
+        <ConversationSkeleton shape="bubbles" label="Loading messages" />
       ) : (
         <>
-      {!refreshingCachedMessages && combinedMessages.length === 0 && emptyState}
-
-      {refreshingCachedMessages && (
-        <div className="flex justify-center py-2 text-sm text-[var(--text-muted)]" data-testid="message-refreshing">
-          <LoadingSpinner size="sm" /> Refreshing...
-        </div>
-      )}
-
-      {loadingMore && (
-        <div className="flex justify-center py-2 text-sm text-[var(--text-muted)]">
-          <LoadingSpinner size="sm" /> Loading more...
-        </div>
-      )}
+      {showUnavailable ? (
+        <ConversationEmpty
+          testId="conversation-unavailable"
+          role="status"
+          icon={<WifiOff className="h-8 w-8" />}
+          title="Messages aren’t available right now"
+          body="They’ll appear here when the connection is back."
+          action={retryRecovery && { label: 'Retry', onClick: retryRecovery }}
+        />
+      ) : listEmpty && (emptyState ?? (
+        <ConversationEmpty
+          icon={<MessageSquare className="h-8 w-8" />}
+          title="No messages yet"
+          body="Say something to start the conversation."
+        />
+      ))}
 
 
       {groupedMessages.map(group => (

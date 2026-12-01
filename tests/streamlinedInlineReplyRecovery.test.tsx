@@ -567,7 +567,7 @@ describe('InlineReplyQuote error state', () => {
     const onJump = jest.fn()
     render(<InlineReplyQuote quote={{ status: 'error' }} onJump={onJump} onRetry={onRetry} />)
     const quote = screen.getByRole('button', { name: 'Retry loading the original message' })
-    expect(quote).toHaveTextContent('Couldn’t load original message. Tap to retry')
+    expect(quote).toHaveTextContent('Couldn’t load original message. Retry')
     expect(quote).not.toHaveAttribute('aria-busy')
     fireEvent.click(quote)
     expect(onRetry).toHaveBeenCalledTimes(1)

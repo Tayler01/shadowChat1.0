@@ -37,8 +37,9 @@ export function InlineReplyQuote({ quote, onJump, onRetry, align = 'start', clas
         aria-label="Retry loading the original message"
       >
         {connector}
-        <span className="streamlined-reply-quote__text italic" data-testid="reply-parent-preview">
-          {FAILED_REPLY_PARENT_LABEL}. Tap to retry
+        <span className="streamlined-reply-quote__text" data-testid="reply-parent-preview">
+          {FAILED_REPLY_PARENT_LABEL}.{' '}
+          <span className="streamlined-reply-quote__retry">Retry</span>
         </span>
       </button>
     )
@@ -53,7 +54,7 @@ export function InlineReplyQuote({ quote, onJump, onRetry, align = 'start', clas
         aria-busy={quote.status === 'pending' ? 'true' : undefined}
       >
         {connector}
-        <span className="streamlined-reply-quote__text italic" data-testid="reply-parent-preview">
+        <span className="streamlined-reply-quote__text" data-testid="reply-parent-preview">
           {quote.status === 'pending'
             ? PENDING_REPLY_PARENT_LABEL
             : quote.status === 'error'

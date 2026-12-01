@@ -107,3 +107,18 @@ button.streamlined-reply-quote:focus-visible {
   color: var(--text-secondary);
 }
 
+/* A parent that is gone or did not load is said in upright, readable text.
+   The row keeps the same height as a loaded quote, so a late answer never
+   moves the reply under it. */
+.streamlined-reply-quote[data-reply-quote-status='unavailable'],
+.streamlined-reply-quote[data-reply-quote-status='error'] {
+  color: var(--text-secondary);
+}
+
+.streamlined-reply-quote__retry {
+  color: var(--theme-accent-readable);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
