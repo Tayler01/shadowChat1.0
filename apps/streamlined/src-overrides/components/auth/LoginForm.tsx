@@ -11,6 +11,16 @@ type AuthView = 'login' | 'signup' | 'verify-pending' | 'forgot-password' | 'res
 type AuthFlow = 'login' | 'signup' | 'verification' | 'forgot-password' | 'reset-password';
 
 const RESEND_COOLDOWN_SECONDS = 60;
+
+// Touch comfort: every auth control is at least 44px and grows with the Comfort
+// control-size preference. The reveal sits inside the field's trailing edge and
+// the field reserves room so typed text and selection handles never run under it.
+const AUTH_TARGET_CLASS = 'min-h-[max(2.75rem,var(--comfort-control-min-size,0px))]';
+const AUTH_FOCUS_CLASS =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-focus-ring)]';
+const PASSWORD_FIELD_CLASS = 'pr-[3.5rem]';
+const PASSWORD_REVEAL_CLASS = `absolute right-0.5 top-1/2 inline-flex ${AUTH_TARGET_CLASS} min-w-[max(2.75rem,var(--comfort-control-min-size,0px))] -translate-y-1/2 items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] ${AUTH_FOCUS_CLASS}`;
+const AUTH_TEXT_ACTION_CLASS = `inline-flex ${AUTH_TARGET_CLASS} items-center justify-center gap-2 rounded-[var(--radius-sm)] px-4 text-sm font-medium transition-colors ${AUTH_FOCUS_CLASS}`;
 const GENERIC_INVITE_FAILURE_MESSAGE = 'Invalid or expired invite code.';
 
 const getRawErrorMessage = (error: unknown) => {
@@ -343,8 +353,19 @@ export function LoginForm({ settingsAction }: { settingsAction?: React.ReactNode
 
   const renderModeSwitch = view === 'login' || view === 'signup';
 
+  const passwordReveal = (
+    <button
+      type="button"
+      onClick={() => setShowPassword(current => !current)}
+      className={PASSWORD_REVEAL_CLASS}
+      aria-label={showPassword ? 'Hide password' : 'Show password'}
+    >
+      {showPassword ? <EyeOff className="h-5 w-5" aria-hidden="true" /> : <Eye className="h-5 w-5" aria-hidden="true" />}
+    </button>
+  );
+
   return (
-    <div className="theme-page-surface relative flex min-h-[100dvh] items-center justify-center overflow-hidden px-4 py-3 sm:py-8">
+    <div className="theme-page-surface relative flex min-h-[100dvh] items-center justify-center overflow-x-hidden px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] sm:py-8">
       <div className="relative w-full max-w-[26rem]">
         <div className="glass-panel-strong space-y-4 rounded-[var(--radius-xl)] p-4 shadow-[var(--shadow-panel)] sm:space-y-5 sm:p-7">
           <div className="space-y-2 text-center sm:space-y-3">
@@ -370,7 +391,8 @@ export function LoginForm({ settingsAction }: { settingsAction?: React.ReactNode
               <button
                 type="button"
                 onClick={() => switchView('login')}
-                className={`rounded-[calc(var(--radius-sm)-2px)] px-3 py-2 text-sm font-medium transition-colors ${
+                aria-pressed={view === 'login'}
+                className={`${AUTH_TARGET_CLASS} ${AUTH_FOCUS_CLASS} rounded-[calc(var(--radius-sm)-2px)] px-3 py-2 text-sm font-medium transition-colors ${
                   view === 'login'
                     ? 'bg-[var(--theme-accent-soft)] text-[var(--theme-accent-readable)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -381,7 +403,8 @@ export function LoginForm({ settingsAction }: { settingsAction?: React.ReactNode
               <button
                 type="button"
                 onClick={() => switchView('signup')}
-                className={`rounded-[calc(var(--radius-sm)-2px)] px-3 py-2 text-sm font-medium transition-colors ${
+                aria-pressed={view === 'signup'}
+                className={`${AUTH_TARGET_CLASS} ${AUTH_FOCUS_CLASS} rounded-[calc(var(--radius-sm)-2px)] px-3 py-2 text-sm font-medium transition-colors ${
                   view === 'signup'
                     ? 'bg-[var(--theme-accent-soft)] text-[var(--theme-accent-readable)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -393,7 +416,7 @@ export function LoginForm({ settingsAction }: { settingsAction?: React.ReactNode
           )}
 
           {visibleError && (
-            <div className="rounded-[var(--radius-md)] border border-[rgba(180,90,99,0.34)] bg-[rgba(180,90,99,0.12)] px-4 py-3 text-sm leading-6 text-[var(--text-primary)]">
+            <div role="alert" className="rounded-[var(--radius-md)] border border-[var(--state-danger)] bg-[var(--state-danger-soft)] px-4 py-3 text-sm leading-6 text-[var(--text-primary)]">
               {visibleError}
             </div>
           )}
@@ -479,52 +502,36 @@ export function LoginForm({ settingsAction }: { settingsAction?: React.ReactNode
               )}
 
               {(view === 'login' || view === 'signup') && (
-                <div className="relative">
-                  <Input
-                    label="Password"
-                    type={showPassword ? 'text' : 'password'}
-                    name="password"
-                    autoComplete={view === 'login' ? 'current-password' : 'new-password'}
-                    value={formData.password}
-                    onChange={handleInputChange}
-                    error={errors.password}
-                    placeholder={view === 'login' ? 'Enter your password' : 'At least 12 characters'}
-                    required
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(current => !current)}
-                    className="absolute right-3 top-8 text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  >
-                    {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
-                  </button>
-                </div>
+                <Input
+                  label="Password"
+                  type={showPassword ? 'text' : 'password'}
+                  name="password"
+                  autoComplete={view === 'login' ? 'current-password' : 'new-password'}
+                  value={formData.password}
+                  onChange={handleInputChange}
+                  error={errors.password}
+                  placeholder={view === 'login' ? 'Enter your password' : 'At least 12 characters'}
+                  className={PASSWORD_FIELD_CLASS}
+                  trailing={passwordReveal}
+                  required
+                />
               )}
 
               {view === 'reset-password' && (
                 <>
-                  <div className="relative">
-                    <Input
-                      label="New password"
-                      type={showPassword ? 'text' : 'password'}
-                      name="resetPassword"
-                      autoComplete="new-password"
-                      value={formData.resetPassword}
-                      onChange={handleInputChange}
-                      error={errors.resetPassword}
-                      placeholder="At least 12 characters"
-                      required
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(current => !current)}
-                      className="absolute right-3 top-8 text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    >
-                      {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
-                    </button>
-                  </div>
+                  <Input
+                    label="New password"
+                    type={showPassword ? 'text' : 'password'}
+                    name="resetPassword"
+                    autoComplete="new-password"
+                    value={formData.resetPassword}
+                    onChange={handleInputChange}
+                    error={errors.resetPassword}
+                    placeholder="At least 12 characters"
+                    className={PASSWORD_FIELD_CLASS}
+                    trailing={passwordReveal}
+                    required
+                  />
 
                   <Input
                     label="Confirm password"
@@ -561,7 +568,7 @@ export function LoginForm({ settingsAction }: { settingsAction?: React.ReactNode
                   <button
                     type="button"
                     onClick={() => switchView('forgot-password')}
-                    className="text-sm font-medium text-[var(--theme-accent-readable)] transition-colors hover:text-[var(--theme-accent-strong)]"
+                    className={`${AUTH_TEXT_ACTION_CLASS} text-[var(--theme-accent-readable)] hover:text-[var(--theme-accent-strong)]`}
                   >
                     Forgot password?
                   </button>
@@ -577,7 +584,7 @@ export function LoginForm({ settingsAction }: { settingsAction?: React.ReactNode
                     }
                     switchView('login');
                   }}
-                  className="inline-flex w-full items-center justify-center gap-2 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+                  className={`${AUTH_TEXT_ACTION_CLASS} w-full text-[var(--text-secondary)] hover:text-[var(--text-primary)]`}
                 >
                   <ArrowLeft className="h-4 w-4" aria-hidden="true" />
                   Back to sign in
@@ -588,11 +595,11 @@ export function LoginForm({ settingsAction }: { settingsAction?: React.ReactNode
           {settingsAction}
         </div>
         {STREAMLINED_EDITION && (
-          <nav aria-label="Public policies and support" className="mt-3 flex flex-wrap justify-center gap-x-5 gap-y-1 text-xs text-[var(--text-secondary)]">
-            <a href="/?legal=privacy" className="inline-flex min-h-11 items-center hover:text-[var(--text-primary)]">Privacy</a>
-            <a href="/?legal=terms" className="inline-flex min-h-11 items-center hover:text-[var(--text-primary)]">Terms</a>
-            <a href="/?legal=safety" className="inline-flex min-h-11 items-center hover:text-[var(--text-primary)]">Safety</a>
-            <a href="/?legal=delete-account" className="inline-flex min-h-11 items-center hover:text-[var(--text-primary)]">Delete account</a>
+          <nav aria-label="Public policies and support" className="mt-2 flex flex-wrap justify-center gap-x-1 text-xs text-[var(--text-secondary)]">
+            <a href="/?legal=privacy" className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--radius-sm)] px-2 hover:text-[var(--text-primary)] ${AUTH_FOCUS_CLASS}`}>Privacy</a>
+            <a href="/?legal=terms" className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--radius-sm)] px-2 hover:text-[var(--text-primary)] ${AUTH_FOCUS_CLASS}`}>Terms</a>
+            <a href="/?legal=safety" className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--radius-sm)] px-2 hover:text-[var(--text-primary)] ${AUTH_FOCUS_CLASS}`}>Safety</a>
+            <a href="/?legal=delete-account" className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--radius-sm)] px-2 hover:text-[var(--text-primary)] ${AUTH_FOCUS_CLASS}`}>Delete account</a>
           </nav>
         )}
       </div>
