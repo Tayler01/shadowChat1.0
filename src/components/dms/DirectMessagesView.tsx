@@ -1,3 +1,4 @@
+import { HISTORY_EDGE_PX, isApproachingHistory, type HistoryScrollSample } from '../../lib/historyPrefetch'
 import { VoiceNotePlayer } from '../chat/VoiceNotePlayer'
 import '../chat/everyday-chat.css'
 import { isContentPolicyRejection } from '../../lib/contentPolicy'
@@ -50,7 +51,7 @@ import { useIsDesktop } from '../../hooks/useIsDesktop'
 import { LoadingSpinner } from '../ui/LoadingSpinner'
 import { useTyping } from '../../hooks/useTyping'
 import { useReadCursor } from '../../hooks/useReadCursor'
-import { getSavedMessageScrollAnchor, scrollMessageWithinContainer } from '../../lib/messageScrollAnchor'
+import { getSavedMessageScrollAnchor, restoreMessageScrollAnchor, scrollMessageWithinContainer } from '../../lib/messageScrollAnchor'
 import { useUnreadScroll } from '../../hooks/useUnreadScroll'
 import { useAllUsers } from '../../hooks/useAllUsers'
 import toast from 'react-hot-toast'
@@ -102,7 +103,6 @@ interface DirectMessagesViewProps {
   onConnectionsRoute?: (action: InnerCircleRouteAction, circleId?: string) => void
 }
 
-const HISTORY_LOAD_SCROLL_THRESHOLD = 180
 const HISTORY_LOAD_COOLDOWN_MS = 1800
 const HEART_REACTION = '\u2764\uFE0F'
 
@@ -837,10 +837,17 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
   const savedDMAnchor = useMemo(() => getSavedMessageScrollAnchor(profile?.id, `dm:${currentConversation || 'none'}`), [currentConversation, profile?.id])
   const readRestoreScopeRef = useRef<string | null>(null)
   const readRestoreMountedRef = useRef(true)
-  const prevHeightRef = useRef(0)
-  const prevScrollTopRef = useRef(0)
+  const pendingHistoryAnchorRef = useRef<{
+    id: string
+    offset: number
+    scrollTop: number
+    oldestId: string
+  } | null>(null)
   const olderLoadInFlightRef = useRef(false)
   const lastHistoryRequestAtRef = useRef(0)
+  const lastHistoryBoundaryRef = useRef<string | null>(null)
+  const scrollSampleRef = useRef<HistoryScrollSample | null>(null)
+  const retryOlderRef = useRef<() => void>(() => {})
   const historyRetryTimerRef = useRef<number | null>(null)
   const scrollFrameRef = useRef<number | null>(null)
   const initialConversationAppliedRef = useRef<string | null>(null)
@@ -1166,6 +1173,10 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
   )
   const getDMMessageId = useCallback((message: DMMessage) => message.id, [])
   const getDMMessageCreatedAt = useCallback((message: DMMessage) => message.created_at, [])
+  const readableMessages = useMemo(
+    () => messages.filter(message => !message.optimistic && message.delivery_status !== 'failed'),
+    [messages]
+  )
   const getDMMessageElementId = useCallback((id: string) => `dm-message-${id}`, [])
 
   const {
@@ -1178,10 +1189,9 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
     feedState,
     initialPositionReady,
     captureScrollAnchor,
-    restoreScrollAnchor,
   } = useUnreadScroll<DMMessage>({
     containerRef: messagesRef,
-    messages: messages.filter(message => !message.optimistic && message.delivery_status !== 'failed'),
+    messages: readableMessages,
     loading: messagesLoading,
     cursor,
     cursorLoading,
@@ -1261,8 +1271,10 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
     const el = messagesRef.current
     if (!el || loadingMore || !hasMore || olderLoadInFlightRef.current) return
 
+    const boundary = JSON.stringify([currentConversation, messages[0]?.id])
     const now = Date.now()
     if (
+      lastHistoryBoundaryRef.current === boundary &&
       lastHistoryRequestAtRef.current > 0 &&
       now - lastHistoryRequestAtRef.current < HISTORY_LOAD_COOLDOWN_MS
     ) {
@@ -1271,24 +1283,36 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
         historyRetryTimerRef.current = window.setTimeout(() => {
           historyRetryTimerRef.current = null
           const retryEl = messagesRef.current
-          if (!retryEl || retryEl.scrollTop > HISTORY_LOAD_SCROLL_THRESHOLD) return
-          requestOlderMessages()
+          if (!retryEl || retryEl.scrollTop > HISTORY_EDGE_PX) return
+          retryOlderRef.current()
         }, retryDelay)
       }
       return
     }
 
     clearHistoryRetry()
+    lastHistoryBoundaryRef.current = boundary
     lastHistoryRequestAtRef.current = now
-    prevHeightRef.current = el.scrollHeight
-    prevScrollTopRef.current = el.scrollTop
-    captureScrollAnchor()
+    const anchor = captureScrollAnchor()
+    pendingHistoryAnchorRef.current = anchor && messages[0]
+      ? { ...anchor, oldestId: messages[0].id, scrollTop: el.scrollTop }
+      : null
     setAutoScroll(false)
     olderLoadInFlightRef.current = true
     void loadOlderMessages().finally(() => {
       olderLoadInFlightRef.current = false
     })
-  }, [captureScrollAnchor, clearHistoryRetry, hasMore, loadingMore, loadOlderMessages, setAutoScroll])
+  }, [captureScrollAnchor, clearHistoryRetry, currentConversation, hasMore, loadingMore, loadOlderMessages, messages, setAutoScroll])
+
+  useLayoutEffect(() => {
+    retryOlderRef.current = requestOlderMessages
+  }, [requestOlderMessages])
+
+  useLayoutEffect(() => {
+    scrollSampleRef.current = null
+    pendingHistoryAnchorRef.current = null
+    return clearHistoryRetry
+  }, [clearHistoryRetry, currentConversation])
 
   const handleScroll = useCallback(() => {
     if (scrollFrameRef.current !== null) return
@@ -1299,26 +1323,33 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
       if (!el) return
 
       const atBottom = handleUnreadScroll()
+      const anchor = pendingHistoryAnchorRef.current
+      if (atBottom) pendingHistoryAnchorRef.current = null
+      else if (anchor && olderLoadInFlightRef.current) {
+        anchor.offset -= el.scrollTop - anchor.scrollTop
+        anchor.scrollTop = el.scrollTop
+      }
+      const now = performance.now()
+      const approachingHistory = isApproachingHistory(el.scrollTop, el.clientHeight, now, scrollSampleRef.current)
+      scrollSampleRef.current = { top: el.scrollTop, time: now }
 
-      if (el.scrollTop <= HISTORY_LOAD_SCROLL_THRESHOLD) {
+      if (!atBottom && initialPositionReady && selectedThreadLoaded && approachingHistory) {
         requestOlderMessages()
-      } else if (atBottom && hasNewer && !loadingMore && el.scrollHeight - el.scrollTop - el.clientHeight <= HISTORY_LOAD_SCROLL_THRESHOLD) {
+      } else if (atBottom && hasNewer && !loadingMore && el.scrollHeight - el.scrollTop - el.clientHeight <= HISTORY_EDGE_PX) {
         captureScrollAnchor()
         setAutoScroll(false)
         void loadNewerMessages?.().catch(() => undefined)
       }
     })
-  }, [captureScrollAnchor, handleUnreadScroll, hasNewer, loadNewerMessages, loadingMore, requestOlderMessages, setAutoScroll])
+  }, [captureScrollAnchor, handleUnreadScroll, hasNewer, initialPositionReady, selectedThreadLoaded, loadNewerMessages, loadingMore, requestOlderMessages, setAutoScroll])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const anchor = pendingHistoryAnchorRef.current
     const el = messagesRef.current
-    if (!el) return
-    if (!loadingMore && prevHeightRef.current) {
-      restoreScrollAnchor()
-      prevHeightRef.current = 0
-      prevScrollTopRef.current = 0
-    }
-  }, [loadingMore, messages.length, restoreScrollAnchor])
+    if (!el || !anchor || !messages.length || messages[0].id === anchor.oldestId) return
+    pendingHistoryAnchorRef.current = null
+    if (!autoScroll) restoreMessageScrollAnchor(el, anchor)
+  }, [autoScroll, messages])
 
   useEffect(() => {
     return () => {

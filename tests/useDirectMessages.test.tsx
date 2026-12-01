@@ -1221,6 +1221,50 @@ describe('DirectMessagesView user search', () => {
     }
   })
 
+  test('keeps a DM swipe in place when an older page arrives during contact', async () => {
+    const row = { id: 'swipe-row', conversation_id: 'swipe-test', sender_id: 'u1', content: 'Visible row',
+      attachments: [], reactions: [], read_by: ['u1'], created_at: '2026-10-01T12:00:00Z' }
+    let resolveOlder!: () => void
+    const loadOlderMessages = jest.fn(() => new Promise<void>(resolve => { resolveOlder = resolve }))
+    const model = {
+      conversations: [{id: 'swipe-test', other_user: user, last_message: null, unread_count: 0}],
+      currentConversation: 'swipe-test', messages: [row], messagesConversationId: 'swipe-test',
+      loading: false, messagesLoading: false, loadingMore: false, hasMore: true, hasNewer: false, sending: false,
+      setCurrentConversation: setCurrentConversationMock, startConversation: startConversationMock,
+      sendMessage: jest.fn(), editMessage: jest.fn(), deleteMessage: jest.fn(), toggleReaction: jest.fn(),
+      markAsRead: jest.fn(), loadOlderMessages, loadLatestMessages: jest.fn(), loadReadWindow: jest.fn().mockResolvedValue(true),
+    }
+    dmSpy.mockImplementation(() => model as any)
+    const view = () => <DirectMessagesView onToggleSidebar={() => {}} currentView="dms" onViewChange={() => {}} initialConversation="swipe-test" />
+    const { rerender } = render(view())
+    const container = screen.getByTestId('dm-message-scroll')
+    await waitFor(() => expect(screen.getByTestId('dm-message-stack')).toHaveStyle({visibility: 'visible'}))
+    Object.defineProperties(container, { scrollHeight: { value: 1500 }, clientHeight: { value: 400 } })
+    let prependedHeight = 0
+    const geometry = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function(this: HTMLElement) {
+      const height = this === container ? 400 : 110
+      const top = this === container ? 0 : this.dataset.messageId === row.id ? 175 + prependedHeight - container.scrollTop : 1000
+      return { top, bottom: top + height, height, left: 0, right: 390, width: 390 } as DOMRect
+    })
+    try {
+      fireEvent.touchStart(container, {touches: [{clientY: 210}]})
+      container.scrollTop = 165
+      fireEvent.scroll(container)
+      await waitFor(() => expect(loadOlderMessages).toHaveBeenCalledTimes(1))
+      container.scrollTop = 105
+      fireEvent.scroll(container)
+      await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+      prependedHeight = 200
+      model.messages = [{ ...row, id: 'older-row', content: 'Older row' }, row]
+      rerender(view())
+      expect(container.scrollTop).toBe(305)
+    } finally {
+      resolveOlder?.()
+      fireEvent.touchEnd(container)
+      geometry.mockRestore()
+    }
+  })
+
   test('a restored empty DM presents its greeting instead of remaining hidden while resolving', async () => {
     const loadReadWindow = jest.fn().mockResolvedValue(true)
     dmSpy.mockReturnValue({
