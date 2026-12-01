@@ -1,5 +1,5 @@
-import { lazy, Suspense, useRef, useState } from 'react'
-import { Loader2, RefreshCw, UserRound, Users } from 'lucide-react'
+import { lazy, Suspense, useRef, useState, useSyncExternalStore } from 'react'
+import { AlertTriangle, Loader2, RefreshCw, WifiOff } from 'lucide-react'
 import { MobileAppHeader } from '../layout/MobileAppHeader'
 import { Avatar } from '../ui/Avatar'
 import { useAuth } from '../../hooks/useAuth'
@@ -14,6 +14,16 @@ const PublicProfileDialog = lazy(() =>
     default: module.PublicProfileDialog,
   }))
 )
+
+const subscribeOnline = (listener: () => void) => {
+  window.addEventListener('online', listener)
+  window.addEventListener('offline', listener)
+  return () => {
+    window.removeEventListener('online', listener)
+    window.removeEventListener('offline', listener)
+  }
+}
+const getOnline = () => typeof navigator === 'undefined' || navigator.onLine !== false
 
 interface ActiveUsersViewProps {
   currentView: AppView
@@ -31,9 +41,15 @@ export function ActiveUsersView({ currentView, onViewChange }: ActiveUsersViewPr
   const [profileError, setProfileError] = useState<string | null>(null)
   const profileCacheRef = useRef(new Map<string, User>())
   const profileRequestRef = useRef(0)
+  const online = useSyncExternalStore(subscribeOnline, getOnline, () => true)
 
   const handleRefresh = async () => {
     if (refreshing) return
+    if (!online) {
+      // Never claim a fresh list that could not have been fetched.
+      setAnnouncement("You're offline. Reconnect to refresh active users.")
+      return
+    }
     setRefreshing(true)
     setAnnouncement('Refreshing active users.')
     await refresh()
@@ -68,134 +84,117 @@ export function ActiveUsersView({ currentView, onViewChange }: ActiveUsersViewPr
     }
   }
 
+  const count = activeUsers.length
+
   return (
-    <div className="theme-app-surface flex h-full min-h-0 flex-col pb-[calc(env(safe-area-inset-bottom)+4.2rem)] text-sm md:pb-0" data-testid="active-users-view">
+    <div className="theme-app-surface flex h-full min-h-0 flex-col text-sm" data-testid="active-users-view">
       <MobileAppHeader
         currentView={currentView}
         onViewChange={onViewChange}
         title="Active Users"
-        eyebrow={`${activeUsers.length} active now`}
+        eyebrow={`${count} active now`}
         showSearch={false}
         className="hidden md:flex"
       />
 
-      <main className="min-h-0 flex-1 overflow-y-auto px-4 pb-6 pt-[calc(env(safe-area-inset-top)+1rem)] sm:px-6 md:pt-6">
+      {/* Bottom padding clears the tab bar with the same nav tokens Settings uses. */}
+      <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[calc(var(--shadowchat-mobile-nav-row-height,4.15rem)+var(--shadowchat-mobile-nav-home-spacer-height,1.1rem)+1rem)] pt-[env(safe-area-inset-top,0px)] md:pb-6 md:pt-0">
         <div className="mx-auto w-full max-w-3xl">
-          <header className="border-b border-[var(--border-subtle)] px-1 pb-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <span className="inline-flex items-center gap-2 text-[0.64rem] font-semibold uppercase tracking-[0.16em] text-[#9aefb5]">
-                  <span className="h-2 w-2 rounded-full bg-[#22c55e] shadow-[0_0_10px_rgba(34,197,94,0.8)]" aria-hidden="true" />
-                  Live presence
-                </span>
-                <h1 className="mt-0.5 text-xl font-bold text-[var(--text-primary)] sm:text-2xl">
-                  Active now
-                </h1>
-                <p className="mt-1 max-w-xl text-sm leading-5 text-[var(--text-muted)]">
-                  <span className="font-semibold text-[var(--text-secondary)]">{activeUsers.length}</span> {activeUsers.length === 1 ? 'person is' : 'people are'} active. Open a profile or connect from the list.
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => void handleRefresh()}
-                disabled={refreshing}
-                aria-label="Refresh active users"
-                aria-busy={refreshing}
-                className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-panel-soft)] text-[var(--theme-accent-readable)] transition-colors hover:border-[var(--border-glow)] hover:bg-[var(--theme-accent-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-focus-ring)] disabled:opacity-55"
-              >
-                <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
-              </button>
+          {/* One label, one count. On desktop the app header already carries both. */}
+          <header className="flex min-h-[3.5rem] items-center gap-3 py-1 pl-4 pr-2">
+            <div className="flex min-w-0 flex-1 items-baseline gap-2 md:sr-only">
+              <h1 className="min-w-0 text-[1.0625rem] font-semibold leading-snug text-[var(--text-primary)]">Active now</h1>
+              <span className="text-[0.9375rem] font-medium tabular-nums text-[var(--theme-accent-readable)]">{count}</span>
             </div>
+            <button
+              type="button"
+              onClick={() => void handleRefresh()}
+              disabled={refreshing}
+              aria-label="Refresh active users"
+              aria-busy={refreshing || undefined}
+              className="ml-auto inline-flex h-12 min-h-[var(--comfort-control-min-size)] w-12 min-w-[var(--comfort-control-min-size)] shrink-0 items-center justify-center rounded-full text-[var(--theme-accent-readable)] transition-colors duration-[var(--dur-fast)] hover:bg-[var(--theme-accent-softer)] active:bg-[var(--theme-accent-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-focus-ring)] disabled:opacity-55"
+            >
+              <RefreshCw className={`h-5 w-5 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+            </button>
           </header>
 
           <p className="sr-only" aria-live="polite" aria-atomic="true">{announcement}</p>
 
-          {profileError && (
-            <div role="alert" className="mt-4 rounded-[var(--radius-lg)] border border-red-300/20 bg-red-950/15 px-4 py-3 text-sm text-red-100">
-              {profileError}
-            </div>
+          {!online && (
+            <p role="status" className="flex items-center gap-3 border-t border-[var(--border-subtle)] px-4 py-3 text-[0.8125rem] leading-5 text-[var(--text-secondary)]">
+              <WifiOff className="h-4 w-4 shrink-0 text-[var(--state-warning)]" aria-hidden="true" />
+              You're offline. This list may be out of date.
+            </p>
           )}
 
-          <section className="mt-4" aria-labelledby="active-users-list-title">
-            <div className="mb-3 flex items-center justify-between gap-3 px-1">
-              <h2 id="active-users-list-title" className="text-lg font-bold text-[var(--text-primary)]">People online</h2>
-              <span className="text-xs text-[var(--text-muted)]">Updates live</span>
+          {profileError && (
+            <p role="alert" className="flex items-center gap-3 border-t border-[var(--border-subtle)] px-4 py-3 text-[0.8125rem] leading-5 text-[var(--text-primary)]">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--state-danger)]" aria-hidden="true" />
+              {profileError}
+            </p>
+          )}
+
+          {count === 0 ? (
+            <div className="border-y border-[var(--border-subtle)] px-4 py-10 text-center">
+              <h2 className="text-[0.9375rem] font-medium text-[var(--text-primary)]">It is quiet right now</h2>
+              <p className="mx-auto mt-1 max-w-xs text-[0.8125rem] leading-5 text-[var(--text-muted)]">
+                People who share their presence appear here while they're active.
+              </p>
             </div>
+          ) : (
+            <ul className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]" aria-label="Active users">
+              {activeUsers.map(activeUser => {
+                const label = activeUser.display_name || activeUser.username || 'ShadowChat member'
+                const isCurrentUser = activeUser.user_id === currentUserId
+                const loadingProfile = loadingProfileId === activeUser.user_id
+                const handle = activeUser.username ? `@${activeUser.username}` : null
+                const detail = [handle, isCurrentUser ? 'You' : null].filter(Boolean).join(' · ')
+                const connectionUser = {
+                  id: activeUser.user_id,
+                  username: activeUser.username || '',
+                  display_name: label,
+                }
 
-            {activeUsers.length === 0 ? (
-              <div className="rounded-[var(--radius-xl)] border border-dashed border-[var(--border-subtle)] bg-[rgba(255,255,255,0.02)] p-8 text-center">
-                <span className="mx-auto grid h-14 w-14 place-items-center rounded-full border border-[var(--theme-accent-border-soft)] bg-[var(--theme-accent-soft)] text-[var(--theme-accent-readable)]">
-                  <Users className="h-6 w-6" aria-hidden="true" />
-                </span>
-                <h3 className="mt-4 text-lg font-semibold text-[var(--text-primary)]">It is quiet right now</h3>
-                <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-[var(--text-muted)]">
-                  Tracked users will appear here as soon as they become active.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-2" role="list" aria-label="Active users">
-                {activeUsers.map(activeUser => {
-                  const label = activeUser.display_name || activeUser.username || 'ShadowChat member'
-                  const isCurrentUser = activeUser.user_id === currentUserId
-                  const loadingProfile = loadingProfileId === activeUser.user_id
-                  const connectionUser = {
-                    id: activeUser.user_id,
-                    username: activeUser.username || '',
-                    display_name: label,
-                  }
-
-                  return (
-                    <article
-                      key={activeUser.user_id}
-                      role="listitem"
-                      className="flex min-w-0 flex-wrap items-center gap-3 rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.026)] p-3 shadow-[0_14px_40px_rgba(0,0,0,0.14)] transition-[border-color,background-color] hover:border-[var(--border-glow)] hover:bg-[rgba(255,255,255,0.04)]"
+                return (
+                  <li key={activeUser.user_id} className="flex min-w-0 flex-wrap items-center">
+                    <button
+                      type="button"
+                      onClick={() => void openProfile(activeUser.user_id)}
+                      disabled={loadingProfile}
+                      aria-busy={loadingProfile || undefined}
+                      className="flex min-h-[max(3.5rem,var(--comfort-control-min-size))] min-w-[9rem] flex-1 items-center gap-3 px-4 py-2.5 text-left transition-colors duration-[var(--dur-fast)] hover:bg-[var(--theme-accent-softer)] active:bg-[var(--theme-accent-soft)] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--theme-accent-readable)] disabled:opacity-70"
+                      aria-label={`Open ${label}'s profile`}
                     >
-                      <button
-                        type="button"
-                        onClick={() => void openProfile(activeUser.user_id)}
-                        disabled={loadingProfile}
-                        className="flex min-h-12 min-w-[11rem] flex-1 items-center gap-3 rounded-[var(--radius-md)] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-focus-ring)] disabled:opacity-70"
-                        aria-label={`Open ${label}'s profile`}
-                      >
-                        <Avatar
-                          src={activeUser.avatar_url || undefined}
-                          alt={label}
-                          size="md"
-                          color={activeUser.color || undefined}
-                          userId={activeUser.user_id}
-                          presenceState="online"
-                          showStatus
-                        />
-                        <span className="min-w-0 flex-1">
-                          <span className="flex items-center gap-2">
-                            <span className="truncate font-semibold text-[var(--text-primary)]">{label}</span>
-                            {isCurrentUser && (
-                              <span className="shrink-0 rounded-full border border-[var(--border-subtle)] px-2 py-0.5 text-[0.62rem] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">You</span>
-                            )}
-                          </span>
-                          <span className="mt-0.5 block truncate text-xs text-[var(--text-muted)]">
-                            {activeUser.username ? `@${activeUser.username} / Active now` : 'Active now'}
-                          </span>
-                        </span>
-                        {loadingProfile ? (
-                          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--theme-accent-readable)]" aria-hidden="true" />
-                        ) : (
-                          <UserRound className="h-4 w-4 shrink-0 text-[var(--theme-accent-readable)]" aria-hidden="true" />
+                      <Avatar
+                        src={activeUser.avatar_url || undefined}
+                        alt={label}
+                        size="md"
+                        color={activeUser.color || undefined}
+                        userId={activeUser.user_id}
+                        presenceState="online"
+                        showStatus
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[0.9375rem] font-medium leading-snug text-[var(--text-primary)]">{label}</span>
+                        {detail && (
+                          <span className="mt-0.5 block truncate text-xs leading-5 text-[var(--text-muted)]">{detail}</span>
                         )}
-                      </button>
-
-                      {!isCurrentUser && (
-                        <div className="ml-auto max-w-full">
-                          <ConnectionControl user={connectionUser} compact />
-                        </div>
+                      </span>
+                      {loadingProfile && (
+                        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--theme-accent-readable)]" aria-hidden="true" />
                       )}
-                    </article>
-                  )
-                })}
-              </div>
-            )}
-          </section>
+                    </button>
+
+                    {!isCurrentUser && (
+                      <div className="ml-auto max-w-full py-1.5 pl-4 pr-3">
+                        <ConnectionControl user={connectionUser} compact />
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
         </div>
       </main>
 
