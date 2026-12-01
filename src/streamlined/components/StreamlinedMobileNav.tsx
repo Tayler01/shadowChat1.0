@@ -1,10 +1,13 @@
+import { useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react'
 import { Images, Mail, MessageSquare, Settings, Users } from 'lucide-react'
 import { useAppBadgeState } from '../../hooks/useAppBadgeState'
 import { useDirectMessages } from '../../../apps/streamlined/src-overrides/hooks/useDirectMessages'
 import { ActiveUsersButton } from '../../../apps/streamlined/src-overrides/components/chat/ActiveUsersButton'
 import { useOptionalClientReset } from '../../hooks/ClientResetContext'
+import { useOptionalComfortPreferences } from '../../hooks/useComfortPreferences'
 import { cn } from '../../lib/utils'
 import { openSettingsMain } from '../../lib/settingsNavigation'
+import { usePendingTab } from '../tabFeedback'
 import type { AppView } from '../../types/navigation'
 import '../../components/chat/everyday-chat.css'
 
@@ -18,6 +21,10 @@ interface MobileNavProps {
 }
 
 const formatBadge = (count: number) => count > 99 ? '99+' : String(count)
+const TAB_HAPTIC_MS = 8
+// Focus this long after the last press came from the keyboard, not from that press.
+const POINTER_FOCUS_WINDOW_MS = 1000
+const tabOf = (target: EventTarget) => (target as Element).closest?.('[data-tab]')?.getAttribute('data-tab') ?? null
 
 /** The streamlined build substitutes this chrome while retaining the shared footer. */
 export function MobileNav({
@@ -29,6 +36,11 @@ export function MobileNav({
   const { conversations } = useDirectMessages()
   const badgeState = useAppBadgeState()
   const { status: resetStatus } = useOptionalClientReset()
+  const comfort = useOptionalComfortPreferences()
+  const pendingView = usePendingTab()
+  const [pressed, setPressed] = useState<string | null>(null)
+  // Touch never draws a focus outline here; the keyboard always does.
+  const [input, setInput] = useState<'pointer' | 'keyboard' | null>(null)
   const dmUnread = conversations.reduce((sum, conversation) => sum + (conversation.unread_count || 0), 0)
   const items = [
     { id: 'chat' as const, icon: MessageSquare, label: 'Chat', badge: badgeState.group },
@@ -37,6 +49,8 @@ export function MobileNav({
     { id: 'pins' as const, icon: Images, label: 'ShadowPin', badge: badgeState.shadow_pin },
     { id: 'settings' as const, icon: Settings, label: 'Settings', badge: 0 },
   ]
+  // The tapped tab reads as selected at once, before its view has arrived.
+  const shownView = pendingView ?? currentView
 
   const changeView = (view: AppView) => {
     if (view === 'settings') {
@@ -44,6 +58,28 @@ export function MobileNav({
       return
     }
     onViewChange(view)
+  }
+
+  const lastPointerAt = useRef(-Infinity)
+  const handlePointerDown = (event: PointerEvent<HTMLUListElement>) => {
+    lastPointerAt.current = event.timeStamp
+    setInput('pointer')
+    if (event.button === 0) setPressed(tabOf(event.target))
+  }
+  const release = () => setPressed(null)
+  const handleKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
+    if (!event.metaKey && !event.ctrlKey && !event.altKey) setInput('keyboard')
+  }
+  // iPhone taps do not focus a tab, so no blur ever clears the pointer mark;
+  // a later Tab into the row must still get its focus ring.
+  const handleFocus = (event: FocusEvent<HTMLElement>) => {
+    if (event.timeStamp - lastPointerAt.current > POINTER_FOCUS_WINDOW_MS) setInput(current => current === 'pointer' ? null : current)
+  }
+  const handleClick = (event: MouseEvent<HTMLUListElement>) => {
+    if (!event.currentTarget.contains(document.activeElement)) setInput(null)
+    // A keyboard activation reports no pointer detail and needs no haptic.
+    if (event.detail === 0 || !tabOf(event.target) || !comfort?.effectivePreferences.haptics) return
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') navigator.vibrate(TAB_HAPTIC_MS)
   }
 
   return (
@@ -56,10 +92,29 @@ export function MobileNav({
       )}
       aria-label="Primary navigation"
       data-streamlined-navigation="true"
+      data-tab-input={input ?? undefined}
+      onFocus={handleFocus}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setInput(null) }}
     >
-      <ul className="grid h-[var(--shadowchat-mobile-nav-row-height)] grid-cols-5 px-1" aria-label="Main navigation">
+      <ul
+        className="grid h-[var(--shadowchat-mobile-nav-row-height)] grid-cols-5 px-1"
+        aria-label="Main navigation"
+        onPointerDown={handlePointerDown}
+        onPointerUp={release}
+        onPointerCancel={release}
+        onPointerLeave={release}
+        onKeyDown={handleKeyDown}
+        onClick={handleClick}
+      >
         {items.map(item => (
-          <li key={item.id} className="relative min-w-0">
+          <li
+            key={item.id}
+            className="streamlined-tab relative min-w-0"
+            data-tab={item.id}
+            data-tab-selected={shownView === item.id ? 'true' : undefined}
+            data-tab-pending={pendingView === item.id && currentView !== item.id ? 'true' : undefined}
+            data-tab-pressed={pressed === item.id ? 'true' : undefined}
+          >
             {item.id === 'active-users' ? <ActiveUsersButton
               variant="nav"
               active={currentView === 'active-users'}
@@ -72,12 +127,9 @@ export function MobileNav({
               onClick={() => changeView(item.id)}
               aria-label={`${item.label}${item.badge ? `, ${item.badge} unread` : ''}`}
               aria-current={currentView === item.id ? 'page' : undefined}
-              className={cn(
-                'shadowchat-mobile-nav-button flex h-full min-h-11 w-full flex-col items-center justify-center rounded-[var(--radius-md)] px-0.5 py-1.5 text-[0.625rem] text-[var(--text-muted)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--theme-accent)]',
-                currentView === item.id && 'bg-[var(--nav-active-bg)] text-[var(--theme-accent-readable)] shadow-[var(--shadow-accent-soft)]'
-              )}
+              className="shadowchat-mobile-nav-button streamlined-tab-button"
             >
-              <span className="relative mb-1 flex h-8 w-8 items-center justify-center rounded-full bg-[var(--nav-icon-bg)]">
+              <span className="streamlined-tab-icon">
                 <item.icon className="h-[1.15rem] w-[1.15rem]" aria-hidden="true" />
                 {item.badge > 0 && (
                   <span aria-hidden="true" className="theme-unread-badge absolute -right-1 -top-1 rounded-full px-1 text-[0.625rem] leading-none">
@@ -85,7 +137,7 @@ export function MobileNav({
                   </span>
                 )}
               </span>
-              <span>{item.label}</span>
+              <span className="streamlined-tab-label">{item.label}</span>
             </button>
             )}
           </li>

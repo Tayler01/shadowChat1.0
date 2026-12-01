@@ -244,3 +244,133 @@ html[data-shadowchat-native-app='true'] .streamlined-restricted-account { paddin
   .streamlined-desktop-nav button { min-height: 48px; padding: .75rem; border-radius: 12px; text-align: left; color: var(--text-secondary); }
   .streamlined-desktop-nav button[aria-current="page"] { background: var(--bg-panel-strong); color: var(--text-gold); }
 }
+
+/* ---- Bottom tabs: immediate, restrained feedback ---- */
+[data-streamlined-navigation='true'] {
+  /* Built from the space-separated accent channels so the tints paint in every scheme. */
+  --streamlined-tab-press-bg: rgb(var(--theme-accent-rgb) / .13);
+  --streamlined-tab-selected-bg: rgb(var(--theme-accent-rgb) / .1);
+}
+[data-streamlined-navigation='true'] .streamlined-tab-button {
+  position: relative; display: flex; width: 100%; height: 100%;
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  flex-direction: column; align-items: center; justify-content: center; gap: .25rem;
+  padding: .375rem .125rem; border-radius: var(--radius-md);
+  color: var(--text-muted); font-size: .625rem; font-weight: 500; line-height: 1.15;
+  /* The press state below is the only touch feedback: no tap flash, no outline. */
+  -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none;
+  -webkit-user-select: none; user-select: none; touch-action: manipulation;
+  transition: background-color 80ms linear, color 80ms linear;
+}
+[data-streamlined-navigation='true'] .streamlined-tab-icon {
+  position: relative; display: flex; width: 2rem; height: 2rem; flex: none;
+  align-items: center; justify-content: center;
+  border: 1px solid transparent; border-radius: 999px; background: var(--nav-icon-bg);
+  transition: transform 80ms var(--ease-premium), background-color 80ms linear, border-color 80ms linear;
+}
+[data-streamlined-navigation='true'] .streamlined-tab-icon > svg { stroke-width: 1.75; }
+/* Unread counts sit on an opaque pill so they stay legible over the selected ring. */
+[data-streamlined-navigation='true'] .streamlined-tab-icon > .theme-unread-badge {
+  z-index: 1; top: -.3rem; right: -.45rem; min-width: 1rem; padding: .125rem .25rem;
+  border-color: rgb(var(--theme-accent-rgb) / .45); background: var(--theme-elevated);
+  font-weight: 600; text-align: center;
+}
+[data-streamlined-navigation='true'] .streamlined-tab-label {
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* Pressed: answers the finger before any view work starts. */
+[data-streamlined-navigation='true'] .streamlined-tab[data-tab-pressed='true'] > .streamlined-tab-button,
+[data-streamlined-navigation='true'] .streamlined-tab-button:active {
+  background: var(--streamlined-tab-press-bg); color: var(--text-primary);
+}
+[data-streamlined-navigation='true'] .streamlined-tab[data-tab-pressed='true'] .streamlined-tab-icon,
+[data-streamlined-navigation='true'] .streamlined-tab-button:active .streamlined-tab-icon { transform: scale(.94); }
+
+/* Selected: a top marker, a ringed icon, a heavier stroke and a bolder label,
+   so the current tab reads without relying on the accent hue. */
+[data-streamlined-navigation='true'] .streamlined-tab::before {
+  content: ''; position: absolute; z-index: 1; top: 0; left: 50%;
+  width: 1.5rem; margin-left: -.75rem; border-top: 3px solid var(--theme-accent-readable);
+  border-radius: 0 0 3px 3px; opacity: 0; transform: scaleX(.35); pointer-events: none;
+  transition: opacity 80ms linear, transform var(--dur-fast) var(--ease-premium);
+}
+[data-streamlined-navigation='true'] .streamlined-tab[data-tab-selected='true']::before { opacity: 1; transform: none; }
+[data-streamlined-navigation='true'] .streamlined-tab[data-tab-selected='true'] > .streamlined-tab-button {
+  background: var(--streamlined-tab-selected-bg); color: var(--theme-accent-readable); font-weight: 700;
+  box-shadow: var(--shadow-accent-soft);
+}
+[data-streamlined-navigation='true'] .streamlined-tab[data-tab-selected='true'] .streamlined-tab-icon {
+  border-color: currentColor; background: var(--streamlined-tab-press-bg);
+}
+[data-streamlined-navigation='true'] .streamlined-tab[data-tab-selected='true'] .streamlined-tab-icon > svg { stroke-width: 2.5; }
+[data-streamlined-navigation='true'] .streamlined-tab[data-tab-pending='true']::before {
+  animation: streamlined-tab-arriving 900ms ease-in-out infinite alternate;
+}
+@keyframes streamlined-tab-arriving { from { transform: none; } to { transform: scaleX(.45); } }
+
+/* Keyboard focus stays visible; a touch or mouse press never draws it. */
+[data-streamlined-navigation='true'] .streamlined-tab-button:focus { outline: none; }
+[data-streamlined-navigation='true'] .streamlined-tab-button:focus-visible {
+  outline: max(2px, var(--comfort-focus-width, 2px)) solid var(--theme-accent-readable) !important;
+  outline-offset: -3px !important;
+}
+[data-streamlined-navigation='true'][data-tab-input='pointer'] .streamlined-tab-button:focus-visible { outline: none !important; }
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) [data-streamlined-navigation='true'] .streamlined-tab-icon,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) [data-streamlined-navigation='true'] .streamlined-tab::before {
+  transform: none !important; animation: none !important;
+}
+@media (max-width: 21.5rem) {
+  [data-streamlined-navigation='true'] > ul { padding-inline: .125rem; }
+  [data-streamlined-navigation='true'] .streamlined-tab-button { padding-inline: 0; border-radius: .75rem; letter-spacing: -.01em; }
+}
+/* Large text grows the labels only as far as five columns allow. */
+html[data-comfort-text-scale='115'] [data-streamlined-navigation='true'] .streamlined-tab-button { font-size: .59rem; }
+html[data-comfort-text-scale='130'] [data-streamlined-navigation='true'] .streamlined-tab-button { font-size: .55rem; }
+@media (forced-colors: active) {
+  [data-streamlined-navigation='true'] .streamlined-tab-icon { border-color: transparent; forced-color-adjust: none; background: Canvas; color: ButtonText; }
+  [data-streamlined-navigation='true'] .streamlined-tab::before { border-top-color: Highlight; }
+  [data-streamlined-navigation='true'] .streamlined-tab[data-tab-selected='true'] .streamlined-tab-icon { border: 2px solid Highlight; color: Highlight; }
+  [data-streamlined-navigation='true'] .streamlined-tab[data-tab-pressed='true'] > .streamlined-tab-button,
+  [data-streamlined-navigation='true'] .streamlined-tab-button:active { outline: 1px solid ButtonText; outline-offset: -2px; }
+  [data-streamlined-navigation='true'] .streamlined-tab-button:focus-visible { outline-color: Highlight !important; }
+}
+
+/* ---- Destination outline while a tab's view is still arriving ---- */
+.streamlined-tab-pending {
+  position: absolute; inset: 0; z-index: 40; display: flex; flex-direction: column; gap: 1rem; overflow: hidden;
+  padding: calc(var(--streamlined-top-safe-area, 0px) + 1rem) 1rem 1rem;
+  background: var(--bg-app); color: var(--text-primary);
+  /* Held back so a tab that is already loaded never flashes an outline. */
+  animation: streamlined-tab-pending-in 120ms linear 140ms both;
+}
+@keyframes streamlined-tab-pending-in { from { opacity: 0; } to { opacity: 1; } }
+.streamlined-tab-pending-title { font-size: 1.125rem; font-weight: 600; }
+.streamlined-tab-pending-shape { min-height: 0; flex: 1; overflow: hidden; }
+.streamlined-tab-pending-shape span, .streamlined-tab-pending-shape b, .streamlined-tab-pending-shape i {
+  display: block; border: 1px solid var(--border-subtle); background: var(--theme-elevated);
+}
+.streamlined-tab-pending-chat { display: flex; height: 100%; flex-direction: column; justify-content: flex-end; gap: .625rem; }
+.streamlined-tab-pending-chat > span { width: 68%; height: 2.75rem; border-radius: 1.1rem 1.1rem 1.1rem .35rem; }
+.streamlined-tab-pending-chat > span[data-size='short'] { width: 44%; height: 2.25rem; }
+.streamlined-tab-pending-chat > span[data-own='true'] { align-self: flex-end; border-radius: 1.1rem 1.1rem .35rem 1.1rem; background: var(--theme-accent-softer); }
+.streamlined-tab-pending-chat > i { height: 2.75rem; margin-top: .375rem; border-radius: 999px; }
+.streamlined-tab-pending-people { display: grid; gap: .875rem; }
+.streamlined-tab-pending-people > div { display: flex; align-items: center; gap: .75rem; }
+.streamlined-tab-pending-people b { width: 2.75rem; height: 2.75rem; flex: none; border-radius: 999px; }
+.streamlined-tab-pending-people span { display: grid; flex: 1; gap: .4rem; border: 0; background: none; }
+.streamlined-tab-pending-people i { width: 46%; height: .8rem; border-radius: 999px; }
+.streamlined-tab-pending-people i + i { width: 78%; height: .65rem; }
+.streamlined-tab-pending-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .625rem; align-items: start; }
+.streamlined-tab-pending-grid > span { height: 9rem; border-radius: 1rem; }
+.streamlined-tab-pending-grid > span[data-size='long'] { height: 12rem; }
+.streamlined-tab-pending-settings { display: grid; gap: 1rem; }
+.streamlined-tab-pending-settings > div { display: grid; gap: 1px; overflow: hidden; border: 1px solid var(--border-subtle); border-radius: 1rem; }
+.streamlined-tab-pending-settings span { height: 3.25rem; border: 0; }
+@media (max-width: 767px) {
+  .streamlined-tab-pending { padding-bottom: calc(var(--shadowchat-mobile-nav-row-height, 4.15rem) + var(--shadowchat-mobile-nav-home-spacer-height, 1.1rem) + 1rem); }
+}
+@media (forced-colors: active) {
+  .streamlined-tab-pending-shape span, .streamlined-tab-pending-shape b, .streamlined-tab-pending-shape i { border-color: GrayText; }
+}
