@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { RotateCcw, ZoomIn, ZoomOut } from 'lucide-react'
+import { useOptionalComfortPreferences } from '../../hooks/useComfortPreferences'
 import { cn } from '../../lib/utils'
 
 const MIN_SCALE = 1
@@ -44,6 +45,7 @@ interface ZoomableImageFrameProps {
   resetLabel?: string
   controlsPosition?: 'top' | 'bottom'
   controlsVariant?: 'outlined' | 'minimal'
+  animateSwipeDismiss?: boolean
   onSwipeDown?: () => void
   onZoomChange?: (zoomed: boolean) => void
 }
@@ -71,8 +73,17 @@ export const ZoomableImageFrame: React.FC<ZoomableImageFrameProps> = ({
   controlsVariant = 'outlined',
   onZoomChange,
   onSwipeDown,
+  animateSwipeDismiss = false,
 }) => {
   const frameRef = useRef<HTMLDivElement | null>(null)
+  const comfort = useOptionalComfortPreferences()
+  const releaseTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const swipeCallback = useRef(onSwipeDown)
+  swipeCallback.current = onSwipeDown
+  const clearRelease = useCallback(() => {
+    if (releaseTimer.current !== null) clearTimeout(releaseTimer.current)
+    releaseTimer.current = null
+  }, [])
   const pointersRef = useRef<Map<number, StoredPointer>>(new Map())
   const gestureRef = useRef<GestureState | null>(null)
   const dismissStart = useRef<StoredPointer | null>(null)
@@ -114,16 +125,18 @@ export const ZoomableImageFrame: React.FC<ZoomableImageFrameProps> = ({
   }, [])
 
   const reset = useCallback(() => {
+    clearRelease()
     publishDismiss('idle')
     dismissStart.current = null
     pointersRef.current.clear()
     gestureRef.current = null
     setClampedTransform(initialTransform)
-  }, [publishDismiss, setClampedTransform])
+  }, [clearRelease, publishDismiss, setClampedTransform])
 
   useEffect(() => {
     reset()
-  }, [reset, resetKey])
+    return clearRelease
+  }, [clearRelease, reset, resetKey])
 
   useEffect(() => () => {
     if (zoomedRef.current) onZoomChangeRef.current?.(false)
@@ -169,6 +182,7 @@ export const ZoomableImageFrame: React.FC<ZoomableImageFrameProps> = ({
   }, [])
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (releaseTimer.current !== null) return
     if (event.pointerType === 'mouse' && event.button !== 0) return
     const target = event.target instanceof Element ? event.target : null
     if (target?.closest('button,a,input,textarea,select,[data-viewer-no-swipe]')) return
@@ -241,7 +255,16 @@ export const ZoomableImageFrame: React.FC<ZoomableImageFrameProps> = ({
       if (dy >= 72 && dy > Math.abs(point.x - start.x) * 1.5) {
         publishDismiss('released', dy)
         event.stopPropagation()
-        onSwipeDown?.()
+        if (animateSwipeDismiss && comfort?.effectivePreferences.motion === 'full') {
+          releaseTimer.current = setTimeout(() => {
+            releaseTimer.current = null
+            swipeCallback.current?.()
+            publishDismiss('idle')
+          }, 220)
+        } else {
+          onSwipeDown?.()
+          publishDismiss('idle')
+        }
       }
     }
     pointersRef.current.delete(event.pointerId)

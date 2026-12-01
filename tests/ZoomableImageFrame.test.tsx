@@ -167,6 +167,6 @@ test('exposes live downward displacement, resets on interruption, and publishes 
   }
   pull()
   firePointer(frame, 'pointerup', { ...finger, clientY: 110 })
-  expect(frame.dataset.dismissPhase).toBe('released')
+  expect(frame.dataset.dismissPhase).toBe('idle')
   expect(dismiss).toHaveBeenCalledTimes(1)
 })

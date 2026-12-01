@@ -3308,7 +3308,7 @@ function ImageViewerMedia({
               <button type="button" onClick={() => { setImageSourceIndex(0); setImageFailed(false); setMediaLoading(true) }} className="min-h-11 rounded-full border border-white/15 bg-white/5 px-4 text-sm font-semibold text-white">Retry</button>
             </div>
           ) : (
-            <ZoomableImageFrame resetKey={image.id} className="h-full w-full" controlsPosition="top" controlsVariant="minimal" onSwipeDown={onSwipeDown} onZoomChange={onZoomChange}>
+            <ZoomableImageFrame animateSwipeDismiss resetKey={image.id} className="h-full w-full" controlsPosition="top" controlsVariant="minimal" onSwipeDown={onSwipeDown} onZoomChange={onZoomChange}>
               <PrivateMediaImage
                 src={imageSources[imageSourceIndex] || getPinImageUrl(image, 'medium')}
                 alt={image.title}
