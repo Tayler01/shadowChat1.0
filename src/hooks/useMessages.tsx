@@ -1,3 +1,4 @@
+import { createGroupRecovery, type GroupRecoveryState } from '../lib/groupRecovery';
 import { PRIVATE_REALTIME_ENABLED } from '../lib/privateRealtimeChannels';
 import { prepareMessageMedia } from '../lib/privateMediaCopies';
 import { PRIVATE_MEDIA_ENABLED } from '../lib/privateMediaUrls';
@@ -700,8 +701,11 @@ function useProvideMessages(): MessagesContextValue {
   if (!subscriptionRef.current) {
     subscriptionRef.current = createRealtimeSubscriptionManager({ getFallbackClient: getRealtimeClient });
   }
-  const clientResetRef = useRef<() => Promise<void>>();
-  const resetInFlightRef = useRef<Promise<void> | null>(null);
+  const recoveryRef = useRef<ReturnType<typeof createGroupRecovery> | null>(null);
+  const [recoveryState, setRecoveryState] = useState<GroupRecoveryState>('connecting');
+  const recoveryCursor = useRef<GeneralChatMessageKey | null>(null);
+  const retryRecovery = useCallback(() => { void recoveryRef.current?.retry() }, []);
+  useRealtimeRecovery(retryRecovery);
   const fetchRequestIdRef = useRef(0);
   const loadedOlderRef = useRef(false);
   const followingLatestRef = useRef(true);
@@ -891,6 +895,7 @@ function useProvideMessages(): MessagesContextValue {
         return;
       }
 
+      recoveryCursor.current = getNewestServerWindowMessage(window.messages);
       applyWindowMetadata({
         ...window,
         windowMode: 'latest',
@@ -1127,72 +1132,65 @@ function useProvideMessages(): MessagesContextValue {
     });
   }, [loadLatestMessages, setHasNewerValue, setWindowModeValue]);
 
-  const refreshVisibleMessages = useCallback(async () => {
+  const refreshVisibleMessages = useCallback(async (active: () => boolean) => {
     const container = document.querySelector<HTMLElement>('[data-testid="message-scroll"]')
-    const browsing = !followingLatestRef.current || hasNewerRef.current || loadedOlderRef.current || Boolean(container && container.scrollHeight - container.scrollTop - container.clientHeight > 80)
-    if (!browsing) { await fetchMessages(); return }
-    const finishReconnectTiming = beginChatTiming('reconnect', 'general')
+    const browsing = () => !followingLatestRef.current || hasNewerRef.current || loadedOlderRef.current || Boolean(container && container.scrollHeight - container.scrollTop - container.clientHeight > 80)
+    const requestId = fetchRequestIdRef.current
+    const valid = () => active() && requestId === fetchRequestIdRef.current
     const snapshotRevision = messageRevisionRef.current
-    const ids = latestMessagesRef.current.filter(message => !isLocalPendingMessage(message)).map(message => message.id)
-    if (ids.length === 0) return
-    const client = await getWorkingClient()
-    const { data, error } = await client.from('messages').select(MESSAGE_WITH_USER_SELECT).in('id', ids)
-    if (error) throw error
-    const rows = (data ?? []) as unknown as Message[]
-    setMessages(current => sortMessagesByStableKey([
-      ...rows.filter(message => (messageChangesRef.current.get(message.id)?.revision ?? 0) <= snapshotRevision),
-      ...current.filter(message => !ids.includes(message.id) || (messageChangesRef.current.get(message.id)?.revision ?? 0) > snapshotRevision),
-    ]))
-    finishReconnectTiming()
-  }, [fetchMessages]);
-
-  // Reset function to reinitialize everything with fresh client
-  const resetWithFreshClient = useCallback(async () => {
-    if (resetInFlightRef.current) {
-      return resetInFlightRef.current;
-    }
-
-    resetInFlightRef.current = (async () => {
-      try {
-        await refreshVisibleMessages().catch(() => undefined);
-        const newChannel = await subscriptionRef.current?.resubscribe().catch(() => null);
-        channelRef.current = newChannel ?? null;
-      } catch {
-        await refreshVisibleMessages().catch(() => undefined);
-      } finally {
-        resetInFlightRef.current = null;
+    const visible = latestMessagesRef.current.filter(message => !isLocalPendingMessage(message))
+    const historical = browsing()
+    let cursor = historical ? getNewestServerWindowMessage(visible) : recoveryCursor.current
+    if (!cursor && !historical) { await fetchMessages(); return }
+    const finish = beginChatTiming('reconnect', 'general')
+    try {
+      const client = await getWorkingClient()
+      // Re-read displayed rows under the current session, including edits and deletes.
+      for (let offset = 0; valid() && offset < visible.length; offset += MESSAGE_FETCH_LIMIT) {
+        const ids = visible.slice(offset, offset + MESSAGE_FETCH_LIMIT).map(message => message.id)
+        const { data, error } = await client.from('messages').select(MESSAGE_WITH_USER_SELECT).in('id', ids)
+        if (error) throw error
+        if (!valid()) return
+        const rows = (data ?? []) as unknown as Message[]
+        const unchanged = (id: string) => (messageChangesRef.current.get(id)?.revision ?? 0) <= snapshotRevision
+        setMessages(current => sortMessagesByStableKey([
+          ...rows.filter(message => unchanged(message.id)),
+          ...current.filter(message => !ids.includes(message.id) || !unchanged(message.id)),
+        ]))
       }
-    })();
+      const retainedIds = new Set(visible.filter(isServerWindowMessage).map(message => message.id))
+      while (cursor && valid()) {
+        const page = await fetchMessageWindow({ mode: 'newer', anchor: cursor, limit: MESSAGE_FETCH_LIMIT })
+        if (!valid()) return
+        const next = getNewestServerWindowMessage(page.messages)
+        if (historical || browsing()) {
+          if (next) setHasNewerValue(true)
+          return
+        }
+        const rows = combineWindowMessages(page)
+        // Keep recovered pages accessible until the normal window cap. A
+        // latest-page replacement here would discard the beginning of the gap.
+        setMessages(current => {
+          const merged = rows.reduce((messages, row) =>
+            (messageChangesRef.current.get(row.id)?.revision ?? 0) > snapshotRevision
+              ? messages : upsertMessageIntoState(messages, row), current)
+          const regular = sortMessagesByStableKey(merged.filter(isServerWindowMessage))
+          return sortMessagesByStableKey([...merged.filter(message => !isServerWindowMessage(message)), ...regular.slice(-300)])
+        })
+        for (const row of page.messages) retainedIds.add(row.id)
+        if (retainedIds.size > 300) { setHasOlder(true); retainedIds.clear() }
+        if (!next || compareMessageKeys(next, cursor) <= 0) break
+        recoveryCursor.current = cursor = next
+        if (!page.hasNewer) break
+      }
+    } finally { finish() }
+  }, [fetchMessages, fetchMessageWindow, setHasNewerValue]);
 
-    return resetInFlightRef.current;
-  }, [refreshVisibleMessages]);
-
-  const handleVisible = useCallback(() => {
-    const channel = channelRef.current;
-    if (channel && channel.state === 'joined') {
-      void refreshVisibleMessages().catch(() => undefined);
-      return;
-    }
-
-    if (clientResetRef.current) {
-      void clientResetRef.current().catch(() => {
-        void refreshVisibleMessages().catch(() => undefined);
-      });
-    } else {
-      void refreshVisibleMessages().catch(() => undefined);
-    }
-  }, [refreshVisibleMessages]);
-
-  useRealtimeRecovery(handleVisible);
-
-  // Fetch initial messages
   useEffect(() => {
-    void fetchMessages().catch(() => undefined);
-
-    // Store the reset function for visibility refresh
-    clientResetRef.current = resetWithFreshClient;
-
-  }, [fetchMessages, resetWithFreshClient]);
+    recoveryCursor.current = null;
+    void fetchMessages().catch(() => recoveryRef.current?.gap());
+    return () => { fetchRequestIdRef.current++ };
+  }, [fetchMessages, user?.id]);
 
   // Persist messages to localStorage whenever they change
   useEffect(() => {
@@ -1261,7 +1259,20 @@ function useProvideMessages(): MessagesContextValue {
       await refreshThreadSummaries([canonicalThreadId])
     }
 
+    let generation = 0;
+    const recovery = createGroupRecovery({
+      join: async () => {
+        const channel = await subscriptionManager?.resubscribe();
+        if (!disposed) channelRef.current = channel ?? null;
+      },
+      disconnected: () => ['closed', 'errored', 'leaving'].includes(channelRef.current?.state ?? 'closed'),
+      refresh: () => refreshVisibleMessages(() => !disposed),
+      state: setRecoveryState,
+    });
+    recoveryRef.current = recovery;
+
     const subscribeToChannel = async () => {
+      const attempt = ++generation;
       let currentClient = await getWorkingClient().catch(() => getRealtimeClient());
       currentClient = currentClient || getRealtimeClient();
 
@@ -1293,15 +1304,15 @@ function useProvideMessages(): MessagesContextValue {
             }
 
             const newMessage = await hydrateMessage(payload.new.id);
-            if (disposed) return;
+            if (disposed || attempt !== generation) return;
 
             if (newMessage) {
               const normalizedMessage = newMessage as unknown as Message
               addNewMessage(normalizedMessage)
               void refreshSummaryForReply(normalizedMessage).catch(() => undefined)
-            }
+            } else { recovery.gap() }
           } catch {
-            // ignore realtime fetch errors and wait for the next refresh
+            if (!disposed && attempt === generation) recovery.gap()
           }
         })
         .on('broadcast', { event: 'new_message' }, (payload: any) => {
@@ -1320,7 +1331,7 @@ function useProvideMessages(): MessagesContextValue {
           },
           (payload: any) => {
             const incoming = payload.new as Partial<Message>
-            if (!incoming?.id || disposed) return
+            if (!incoming?.id || disposed || attempt !== generation) return
             messageChangesRef.current.set(incoming.id, { revision: ++messageRevisionRef.current, deleted: false });
 
             setMessages(prev => {
@@ -1362,6 +1373,7 @@ function useProvideMessages(): MessagesContextValue {
             table: 'messages'
           },
           (payload: any) => {
+            if (disposed || attempt !== generation) return
             messageChangesRef.current.set(payload.old.id, { revision: ++messageRevisionRef.current, deleted: true });
             setMessages(prev =>
               prev.filter(msg => msg.id !== payload.old.id)
@@ -1393,67 +1405,10 @@ function useProvideMessages(): MessagesContextValue {
             void refreshThreadSummaries().catch(() => undefined)
           }
         )
-        .subscribe(async (status: string, err: any) => {
-          if (disposed) {
-            return;
-          }
-
-          if (status === 'SUBSCRIBED') {
-            // The initial snapshot can precede the socket join. Reconcile once
-            // joined so inserts in that gap do not wait for a visibility change.
-            // Existing recovery preserves a historical/thread window in place.
-            await refreshVisibleMessages().catch(() => undefined);
-            return;
-          }
-
-          if (err) {
-            // Handle specific binding mismatch error
-            if (err.message && err.message.includes('mismatch between server and client bindings for postgres changes')) {
-              try {
-                await runRealtimeRecovery('channel-error');
-
-                // Use the comprehensive reset function
-                if (clientResetRef.current) {
-                  await clientResetRef.current();
-                }
-              } catch {
-                setTimeout(() => {
-                  void subscriptionManager?.resubscribe()
-                    .then(newCh => {
-                      channelRef.current = newCh;
-                    })
-                    .catch(() => undefined);
-                }, 2000);
-              }
-              return;
-            }
-          }
-          if (isRecoverableRealtimeStatus(status)) {
-            try {
-              await runRealtimeRecovery('channel-error');
-
-              // Use the comprehensive reset function
-              if (clientResetRef.current) {
-                await clientResetRef.current();
-              }
-            } catch {
-              setTimeout(() => {
-                void subscriptionManager?.resubscribe()
-                  .then(newCh => {
-                    channelRef.current = newCh;
-                  })
-                  .catch(() => undefined);
-              }, 2000);
-            }
-          } else if (status === 'CLOSED') {
-            setTimeout(() => {
-              void subscriptionManager?.resubscribe()
-                .then(newCh => {
-                  channelRef.current = newCh;
-                })
-                .catch(() => undefined);
-            }, 1000);
-          }
+        .subscribe(async (status: string) => {
+          if (disposed || attempt !== generation) return;
+          if (status === 'SUBSCRIBED') await recovery.subscribed();
+          else if (isRecoverableRealtimeStatus(status) || status === 'CLOSED') recovery.failed();
         });
 
       return { channel: newChannel, client: currentClient };
@@ -1462,12 +1417,14 @@ function useProvideMessages(): MessagesContextValue {
     subscriptionManager?.setSubscribe(subscribeToChannel);
     subscriptionManager?.start(subscribeToChannel)
       .then(newChannel => {
-        channelRef.current = newChannel;
+        if (!disposed) channelRef.current = newChannel;
       })
-      .catch(() => {});
+      .catch(() => { if (!disposed) recovery.failed() });
 
     return () => {
       disposed = true;
+      recovery.stop();
+      recoveryRef.current = null;
       subscriptionManager?.clearSubscribe(subscribeToChannel);
       void subscriptionManager?.stop();
       channelRef.current = null;
@@ -1855,6 +1812,8 @@ function useProvideMessages(): MessagesContextValue {
     loading,
     sending,
     loadingMore,
+    recoveryState,
+    retryRecovery,
     hasOlder,
     hasNewer,
     hasMore: hasOlder,
