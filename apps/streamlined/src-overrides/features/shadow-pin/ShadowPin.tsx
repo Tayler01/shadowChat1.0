@@ -89,7 +89,7 @@ import { MEMBER_REPORTING_FEATURE_ENABLED } from '../../config/featureFlags'
 import { markNotificationDestinationRead } from '../../../../../src/features/notifications/notificationApi'
 import { rankShadowPinCategories } from '../../../../../src/features/shadow-pin/categorySearch'
 import { ShadowPinFeedModeTabs } from '../../../../../src/features/shadow-pin/components/ShadowPinFeedModeTabs'
-import { ShadowPinHeartButton, ShadowPinHeartStat } from '../../../../../src/features/shadow-pin/components/ShadowPinHeartButton'
+import { ShadowPinHeartButton } from '../../../../../src/features/shadow-pin/components/ShadowPinHeartButton'
 import { ShadowPinMediaControls } from '../../../../../src/features/shadow-pin/components/ShadowPinMediaControls'
 import { formatShadowPinMediaTime } from '../../../../../src/features/shadow-pin/mediaTime'
 import { useShadowPinConnectionFeed } from '../../../../../src/features/shadow-pin/hooks/useShadowPinConnectionFeed'
@@ -2745,7 +2745,7 @@ function ImageCard({
           </span>
         )}
         {!overlayOpen && !isProcessingMedia(image.processing_status) && image.processing_status !== 'failed' && (
-          <ShadowPinHeartStat placement="tile" count={image.heart_count} active={image.viewer_has_hearted} />
+          image.heart_count > 0 && <ShadowPinHeartButton placement="tile" count={image.heart_count} active={image.viewer_has_hearted} itemLabel={image.title} onToggle={onHeart} />
         )}
         <button
           type="button"
@@ -2803,7 +2803,7 @@ function ImageCard({
                     {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
                   </button>
                 )}
-                <ShadowPinHeartStat count={image.heart_count} active={image.viewer_has_hearted} />
+                {image.heart_count > 0 && <ShadowPinHeartButton placement="inline" count={image.heart_count} active={image.viewer_has_hearted} itemLabel={image.title} onToggle={onHeart} />}
               </div>
             </div>
             {image.description && <p className="line-clamp-4 whitespace-pre-line text-xs leading-snug text-white/80">{image.description}</p>}
@@ -3125,6 +3125,7 @@ function ImageViewerMedia({
   autoplayMedia,
   onMutedChange,
   onZoomChange,
+  onSwipeDown,
   onAudioControlOwnedChange,
 }: {
   image: ShadowPinImage
@@ -3132,6 +3133,7 @@ function ImageViewerMedia({
   reducedMotion: boolean
   autoplayMedia: boolean
   onMutedChange: (muted: boolean) => void
+  onSwipeDown: () => void
   onZoomChange: (zoomed: boolean) => void
   onAudioControlOwnedChange?: (owned: boolean) => void
 }) {
@@ -3306,7 +3308,7 @@ function ImageViewerMedia({
               <button type="button" onClick={() => { setImageSourceIndex(0); setImageFailed(false); setMediaLoading(true) }} className="min-h-11 rounded-full border border-white/15 bg-white/5 px-4 text-sm font-semibold text-white">Retry</button>
             </div>
           ) : (
-            <ZoomableImageFrame resetKey={image.id} className="h-full w-full" controlsPosition="top" controlsVariant="minimal" onZoomChange={onZoomChange}>
+            <ZoomableImageFrame resetKey={image.id} className="h-full w-full" controlsPosition="top" controlsVariant="minimal" onSwipeDown={onSwipeDown} onZoomChange={onZoomChange}>
               <PrivateMediaImage
                 src={imageSources[imageSourceIndex] || getPinImageUrl(image, 'medium')}
                 alt={image.title}
@@ -3466,7 +3468,10 @@ function ShadowPinHome({
     [activeConnectionsState.images, connectionsViewerImage, initialImage, initialNeighbors, viewerSessionImages]
   )
 
+  const pendingImageHearts = useRef(new Set<string>())
   const toggleConnectionImageHeart = (image: ShadowPinImage) => {
+    if (pendingImageHearts.current.has(image.id)) return
+    pendingImageHearts.current.add(image.id)
     const added = !image.viewer_has_hearted
     const optimisticImage = {
       ...image,
@@ -3495,6 +3500,7 @@ function ShadowPinHome({
         setViewerSessionImages(current => current.map(item => item.id === image.id ? image : item))
         toast.error(error instanceof Error ? error.message : 'Heart failed')
       })
+      .finally(() => pendingImageHearts.current.delete(image.id))
   }
 
   const removeConnectionImage = async (image: ShadowPinImage) => {
@@ -4422,6 +4428,7 @@ function ShadowPinHome({
               reducedMotion={controls.reducedMotion}
               autoplayMedia={controls.autoplayMedia}
               onMutedChange={controls.onMutedChange}
+              onSwipeDown={closeConnectionImageViewer}
               onZoomChange={controls.onZoomChange}
               onAudioControlOwnedChange={controls.onAudioControlOwnedChange}
             />
@@ -4540,7 +4547,10 @@ function ShadowPinCategoryScreen({
     showShadowPinDeletionNotice(removedImage)
   }
 
+  const pendingImageHearts = useRef(new Set<string>())
   const toggleImageHeart = (image: ShadowPinImage) => {
+    if (pendingImageHearts.current.has(image.id)) return
+    pendingImageHearts.current.add(image.id)
     const added = !image.viewer_has_hearted
     const optimisticImage = {
       ...image,
@@ -4569,6 +4579,7 @@ function ShadowPinCategoryScreen({
         setViewerSessionImages(current => current.map(item => item.id === image.id ? image : item))
         toast.error(err instanceof Error ? err.message : 'Heart failed')
       })
+      .finally(() => pendingImageHearts.current.delete(image.id))
   }
 
   const openImageViewer = (image: ShadowPinImage, pushRoute = true) => {
@@ -4821,6 +4832,7 @@ function ShadowPinCategoryScreen({
               reducedMotion={controls.reducedMotion}
               autoplayMedia={controls.autoplayMedia}
               onMutedChange={controls.onMutedChange}
+              onSwipeDown={closeImageViewer}
               onZoomChange={controls.onZoomChange}
               onAudioControlOwnedChange={controls.onAudioControlOwnedChange}
             />

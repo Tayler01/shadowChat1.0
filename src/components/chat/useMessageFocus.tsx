@@ -461,9 +461,12 @@ export function useMessageFocusGestures(key: string, options: { disabled?: boole
 
   const onContextMenu = useCallback((event: ReactMouseEvent<HTMLElement>) => {
     if (disabled || (!isTrigger && !canStartMessageFocusGesture(event.target, event.currentTarget))) return
-    // Keep the browser menu for a deliberate text selection.
+    // A mouse selection may use the system menu. Touch holds belong to Message Focus.
     const selection = window.getSelection?.()
-    if (!isTrigger && selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) return
+    if (!isTrigger && selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) {
+      if (!touchPressRef.current) return
+      selection.removeAllRanges()
+    }
     event.preventDefault()
     cancelHold()
     if (isTrigger && touchPressRef.current) consumedClickRef.current = true

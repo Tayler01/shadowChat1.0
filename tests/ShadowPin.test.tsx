@@ -2697,7 +2697,7 @@ test('category list scroll cancels pending category edit', () => {
   }
 })
 
-test('ShadowPin image single tap opens Theater with accessible engagement controls', () => {
+test('ShadowPin image single tap opens Theater with accessible engagement controls', async () => {
   jest.useFakeTimers()
   mockUseShadowPinImages.mockReturnValue({
     category,
@@ -2722,13 +2722,15 @@ test('ShadowPin image single tap opens Theater with accessible engagement contro
 
     fireEvent.click(screen.getByText('Fam & Friends'))
 
-    // Tiles show the heart total beside a passive heart; only Pins with hearts have one.
+    // The count is a separate tap target from the image opener.
     const tileHeartCounts = screen.getAllByTestId('shadow-pin-image-like-count')
     expect(tileHeartCounts).toHaveLength(1)
     expect(tileHeartCounts[0]).toHaveTextContent('4')
-    expect(tileHeartCounts[0]).toHaveAttribute('aria-label', '4 hearts')
+    expect(tileHeartCounts[0]).toHaveAttribute('aria-label', 'Heart Pin one, 4 hearts')
     expect(tileHeartCounts[0]).toHaveAttribute('data-hearted', 'false')
-    expect(screen.queryByRole('button', { name: /^(heart|remove heart from) /i })).not.toBeInTheDocument()
+    await act(async () => { fireEvent.click(tileHeartCounts[0]) })
+    expect(mockToggleImageHeart).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('shadow-pin-theater')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /edit image/i })).not.toBeInTheDocument()
 
     const likedImageCard = screen.getByAltText('Pin one').closest('article')
@@ -2879,7 +2881,7 @@ test('ShadowPin image opener launches the fullscreen Theater immediately', () =>
   }
 })
 
-test('ShadowPin tiles show a passive heart with its count, marked as yours only when hearted', () => {
+test('ShadowPin tiles show an actionable heart with its count, marked as yours only when hearted', () => {
   mockUseShadowPinImages.mockReturnValue({
     category,
     images: [
@@ -2911,8 +2913,8 @@ test('ShadowPin tiles show a passive heart with its count, marked as yours only 
   expect(likedStat.querySelector('svg')).toBeInTheDocument()
   expect(likedStat).toHaveTextContent('4')
   expect(likedStat).toHaveAttribute('data-hearted', 'true')
-  expect(likedStat).toHaveAttribute('aria-label', '4 hearts, including yours')
-  expect(within(likedImageCard!).queryByRole('button', { name: /^(heart|remove heart from) /i })).not.toBeInTheDocument()
+  expect(likedStat).toHaveAttribute('aria-label', 'Remove heart from Pin one, 4 hearts')
+  expect(likedStat).toHaveAttribute('aria-pressed', 'true')
   // Nothing true to show yet: no heart and no zero.
   expect(within(unlikedImageCard!).queryByTestId('shadow-pin-image-like-count')).not.toBeInTheDocument()
 })

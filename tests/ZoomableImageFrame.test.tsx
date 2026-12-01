@@ -17,9 +17,9 @@ const setFrameGeometry = (frame: HTMLElement) => {
   }))
 }
 
-const renderZoomableImage = (onZoomChange?: (zoomed: boolean) => void) => {
+const renderZoomableImage = (onZoomChange?: (zoomed: boolean) => void, onSwipeDown?: () => void) => {
   const { container } = render(
-    <ZoomableImageFrame onZoomChange={onZoomChange}>
+    <ZoomableImageFrame onZoomChange={onZoomChange} onSwipeDown={onSwipeDown}>
       <img src="https://example.com/photo.jpg" alt="Zoom target" />
     </ZoomableImageFrame>
   )
@@ -50,6 +50,26 @@ const firePointer = (
   Object.defineProperty(event, 'button', { configurable: true, value: 0 })
   fireEvent(element, event)
 }
+
+test('dismisses on a single downward swipe at base scale only', () => {
+  const dismiss = jest.fn()
+  const { frame } = renderZoomableImage(undefined, dismiss)
+  const finger = { pointerId: 1, pointerType: 'touch', clientX: 60, clientY: 50 }
+  const drag = (x: number, y: number) => {
+    firePointer(frame, 'pointerdown', finger)
+    firePointer(frame, 'pointerup', { ...finger, clientX: x, clientY: y })
+  }
+  drag(64, 150)
+  drag(200, 150)
+  drag(64, 65)
+  firePointer(frame, 'pointerdown', finger)
+  firePointer(frame, 'pointerdown', { ...finger, pointerId: 2, clientX: 120 })
+  firePointer(frame, 'pointerup', { ...finger, pointerId: 2 })
+  firePointer(frame, 'pointerup', { ...finger, clientY: 180 })
+  fireEvent.click(screen.getByRole('button', { name: /zoom in/i }))
+  drag(64, 200)
+  expect(dismiss).toHaveBeenCalledTimes(1)
+})
 
 test('double click zooms an opened image and exposes reset', () => {
   const { frame, content } = renderZoomableImage()

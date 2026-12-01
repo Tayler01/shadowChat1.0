@@ -22,6 +22,7 @@ export function ShadowPinHeartButton({
   variant = 'chip',
   tone = 'media',
   className,
+  placement,
 }: {
   active?: boolean
   count: number
@@ -30,6 +31,7 @@ export function ShadowPinHeartButton({
   variant?: 'chip' | 'action'
   // 'media' reads over photos and the dark Theater; 'page' follows the theme's text.
   tone?: 'media' | 'page'
+  placement?: 'tile' | 'inline'
   className?: string
 }) {
   const hearted = Boolean(active)
@@ -64,7 +66,8 @@ export function ShadowPinHeartButton({
         }
         void onToggle()
       }}
-      className={cn('sp-heart', variant === 'chip' ? 'sp-heart--chip' : 'sp-heart--action', tone === 'page' && 'sp-heart--page', className)}
+      data-testid={placement ? 'shadow-pin-image-like-count' : undefined}
+      className={cn(placement && 'sp-heart-stat', placement === 'tile' && 'sp-heart-stat--tile', 'sp-heart', variant === 'chip' ? 'sp-heart--chip' : 'sp-heart--action', tone === 'page' && 'sp-heart--page', className)}
       data-hearted={hearted ? 'true' : 'false'}
       aria-pressed={hearted}
       aria-label={getShadowPinHeartLabel(hearted, count, itemLabel)}
