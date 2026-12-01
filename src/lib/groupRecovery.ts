@@ -23,6 +23,7 @@ export function createGroupRecovery(options: {
     delay = Math.min(delay * 2, 15000)
   }
   const reconcile = () => {
+    if (stopped || !available()) return Promise.resolve()
     dirty = true
     if (refreshing) return refreshing
     refreshing = (async () => {
@@ -50,6 +51,8 @@ export function createGroupRecovery(options: {
     if (!available()) { schedule(); return }
     if (joined && !options.disconnected()) { await reconcile(); return }
     joined = false
+    // Fetch missed rows while a suspended socket is still negotiating its join.
+    void reconcile()
     try { await options.join() } catch { schedule() }
   }
   const foreground = () => { if (available()) void retry() }
@@ -60,6 +63,7 @@ export function createGroupRecovery(options: {
   options.state(navigator.onLine === false ? 'offline' : 'connecting')
   return {
     retry,
+    reconcile,
     failed: () => { joined = false; schedule() },
     gap: () => { dirty = true; schedule() },
     subscribed: () => { joined = true; return available() ? reconcile() : Promise.resolve() },

@@ -1,3 +1,4 @@
+import { listenForTimelineReceipt } from '../lib/timelineReceipt';
 import { createGroupRecovery, type GroupRecoveryState } from '../lib/groupRecovery';
 import { PRIVATE_REALTIME_ENABLED } from '../lib/privateRealtimeChannels';
 import { prepareMessageMedia } from '../lib/privateMediaCopies';
@@ -695,6 +696,7 @@ function useProvideMessages(): MessagesContextValue {
   const [targetStatus, setTargetStatus] = useState<GeneralChatMessageWindowStatus>('not_requested');
   const [anchorStatus, setAnchorStatus] = useState<GeneralChatMessageWindowStatus>('not_requested');
   const { user, profile } = useAuth();
+  const userId = user?.id;
   const { playMessage, playReaction } = useSoundEffects();
   const channelRef = useRef<RealtimeChannel | null>(null);
   const subscriptionRef = useRef<ReturnType<typeof createRealtimeSubscriptionManager> | null>(null);
@@ -814,7 +816,7 @@ function useProvideMessages(): MessagesContextValue {
             detail: normalizedMessage,
           }))
         }
-        if (user && normalizedMessage.user_id !== user.id) playMessage()
+        if (userId && normalizedMessage.user_id !== userId) playMessage()
         return
       }
       messageChangesRef.current.set(normalizedMessage.id, { revision: ++messageRevisionRef.current, deleted: false });
@@ -843,11 +845,11 @@ function useProvideMessages(): MessagesContextValue {
         added = !exists;
         return loadedOlderRef.current ? sortMessagesByStableKey(nextMessages) : trimMessageWindow(nextMessages);
       });
-      if (added && user && msg.user_id !== user.id) {
+      if (added && userId && msg.user_id !== userId) {
         playMessage();
       }
     },
-    [playMessage, setHasNewerValue, user]
+    [playMessage, setHasNewerValue, userId]
   );
 
   const refreshThreadSummaries = useCallback(async (rootMessageIds?: string[]) => {
@@ -1240,7 +1242,7 @@ function useProvideMessages(): MessagesContextValue {
 
   // Subscribe to real-time updates
   useEffect(() => {
-    if (!user) {
+    if (!userId) {
       return;
     }
 
@@ -1270,6 +1272,7 @@ function useProvideMessages(): MessagesContextValue {
       state: setRecoveryState,
     });
     recoveryRef.current = recovery;
+    const stopReceipts = listenForTimelineReceipt('chat', recovery.reconcile);
 
     const subscribeToChannel = async () => {
       const attempt = ++generation;
@@ -1281,10 +1284,10 @@ function useProvideMessages(): MessagesContextValue {
       }
 
       // Supabase reuses channels by topic, so each resubscribe gets a fresh topic.
-      const newChannel = currentClient.channel(createRealtimeChannelName(`public:messages:${user.id}`), PRIVATE_REALTIME_ENABLED ? undefined : {
+      const newChannel = currentClient.channel(createRealtimeChannelName(`public:messages:${userId}`), PRIVATE_REALTIME_ENABLED ? undefined : {
           config: {
             broadcast: { self: true },
-            presence: { key: user.id }
+            presence: { key: userId }
           }
         })
         .on(
@@ -1353,8 +1356,8 @@ function useProvideMessages(): MessagesContextValue {
                 const changedByCurrent = Object.keys({ ...prevUsers, ...currUsers }).some(e => {
                   const before = prevUsers[e]?.users || []
                   const after = currUsers[e]?.users || []
-                  const beforeHas = before.includes(user.id)
-                  const afterHas = after.includes(user.id)
+                  const beforeHas = before.includes(userId)
+                  const afterHas = after.includes(userId)
                   return beforeHas !== afterHas
                 })
                 if (!changedByCurrent) {
@@ -1423,13 +1426,14 @@ function useProvideMessages(): MessagesContextValue {
 
     return () => {
       disposed = true;
+      stopReceipts();
       recovery.stop();
       recoveryRef.current = null;
       subscriptionManager?.clearSubscribe(subscribeToChannel);
       void subscriptionManager?.stop();
       channelRef.current = null;
     };
-  }, [addNewMessage, hydrateMessage, playReaction, refreshThreadSummaries, refreshVisibleMessages, user]);
+  }, [addNewMessage, hydrateMessage, playReaction, refreshThreadSummaries, refreshVisibleMessages, userId]);
 
   const sendMessage = useCallback(async (
     content: string,

@@ -2106,6 +2106,21 @@ describe.each([['standard', dmModule], ['streamlined', streamlinedDM]] as const)
     }
   });
 
+  test('an outgoing partial read never clears the entire conversation notification tray', async () => {
+    const cleared = jest.spyOn(await import('../src/lib/appBadge'), 'clearDMNotifications').mockResolvedValue(undefined)
+    try {
+      const mine = { id: 'my-row', conversation_id: 'conv1', sender_id: 'u1', created_at: '2026-12-01T10:00:00Z' }
+      workingClient.from.mockImplementation(() => createQuery({limit: jest.fn().mockResolvedValue({data:[mine],error:null})}))
+      const hook = renderHook(() => edition.useDirectMessages(), {wrapper: edition.DirectMessagesProvider})
+      await act(async () => { hook.result.current.setCurrentConversation('conv1') })
+      await waitFor(() => expect(hook.result.current.messages.map(message => message.id)).toContain(mine.id))
+      await act(async () => { await hook.result.current.markAsRead('conv1', mine.id) })
+      expect(markDMMessagesReadThrough).toHaveBeenCalledWith('conv1', mine.id)
+      expect(cleared).not.toHaveBeenCalled()
+      hook.unmount()
+    } finally { cleared.mockRestore() }
+  })
+
   test('a delayed initial client cannot take ownership back from a foreground rejoin', async () => {
     const delayed = createDeferred<WorkingClient>();
     (getWorkingClient as jest.Mock).mockReturnValueOnce(delayed.promise);
