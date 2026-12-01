@@ -259,11 +259,12 @@ test('foundation and activation preserve the complete pre-split SQL catalog', as
   // Separate from the immutable October release. The November snapshots are
   // covered by the local media deletion, native audience, account deletion,
   // membership, foreground receipt, delivery and authenticated action SQL suites.
-  const reviewedNovemberMigrations = {
+  const reviewedLaterMigrations = {
     '20261101232759_creator_published_video_deletion.sql': '5c40f6496e2ad6714e0d592c027d8fcde07df9345cdd9a076fb623e872dfd027',
     '20261102010152_bounded_native_production_audience.sql': '90dce0e17fa43b6c273e0eb75b760250199a0d747d70a2fbe3a4a6a9b53b19c4',
     '20261102011356_account_deletion_notification_cleanup.sql': '5bc6b8df2c426fabe9d1b67d1fa0284e304a65bb0031e1903906cf3a96c3628a',
     '20261102020000_streamlined_final_policy_acknowledgement.sql': '5bced30e7d1b1d409f29485ec7ef1171c91efed321f35b931bc87ba5e8b0f66c',
+    '20261201120232_shadow_pin_live_revisions.sql': '70c8831d2d67a95a89d33c19eb828a92ff02ba99799462c8e874013444396f75',
     '20261125010000_authenticated_notification_reply.sql': '299ade088ae88208b8b42c13f76f1f493cdac3a5ad26b5d8f25d932d66547caf',
     '20261125144500_scoped_rich_notification_transport.sql': '7277b043bbf3e19befa025a4b9647d6267dd373b32f9cf95a11528d6c055b1cd',
     '20261125144600_notification_foreground_delivery_arbitration.sql': '146b2c8bc5f47742df0b38a44470f802cf61dc97a2765e9439903a886f753351',
@@ -272,13 +273,13 @@ test('foundation and activation preserve the complete pre-split SQL catalog', as
     '20261125161000_atomic_ios_notification_presentation.sql': '4915dd6b2d11460474a82c8bf62e7b89d11c4d215e6a2f793966b9e7b2a1f5f4',
     '20261125203000_notification_push_audio_preferences.sql': '6e409c184caeca90d2b0faceb05caabdbef06c0bc585536169ee7c7c804ec48a',
   }
-  for (const [name, digest] of Object.entries(reviewedNovemberMigrations)) {
+  for (const [name, digest] of Object.entries(reviewedLaterMigrations)) {
     assert.equal(canonicalSha(await readSql(name)), digest, `Reviewed SQL changed: ${name}`)
   }
   const reviewedAfterActivation = [
     ...followupNames, scopedNativeCapability, nativeRevocationProof, pendingEnrollmentSettlement,
     pendingEnrollmentLintAlignment, immediateNativeWake, transientCreatorCleanup,
-    ...Object.keys(reviewedNovemberMigrations),
+    ...Object.keys(reviewedLaterMigrations),
   ].sort()
   assert.deepEqual(securityEraFiles.filter(name => name > securityActivationName),
     reviewedAfterActivation, 'Every migration after activation needs explicit follow-up review')

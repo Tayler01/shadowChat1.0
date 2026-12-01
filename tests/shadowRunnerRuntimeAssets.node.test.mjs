@@ -217,7 +217,17 @@ async function assertCropBounds(assetUrl, crops) {
 }
 
 test('Shadow Runner public assets exactly match its runtime manifest', () => {
-  const runtimeUrls = flattenAssetUrls(SHADOW_RUNNER_ASSETS).sort()
+  const { sfx, ...gameAssets } = SHADOW_RUNNER_ASSETS
+  const runtimeUrls = flattenAssetUrls(gameAssets).sort()
+  // Shared interface sounds intentionally service multiple actions.
+  for (const url of Object.values(sfx)) {
+    assert.match(url, /^\/interface-sounds\/[a-z0-9-]+\.wav$/)
+    assert.ok(statSync(fromPublicUrl(url)).isFile(), url)
+  }
+  // Preserve the original public sound URLs for previously cached game clients.
+  const originalSoundUrls = Object.keys(sfx).map(action =>
+    '/games/shadow-runner/audio/sfx/' + action.replace(/[A-Z]/g, c => '-' + c.toLowerCase()) + '.wav',
+  )
   const uniqueRuntimeUrls = [...new Set(runtimeUrls)]
 
   assert.equal(uniqueRuntimeUrls.length, runtimeUrls.length, 'runtime asset URLs must be unique')
@@ -235,7 +245,7 @@ test('Shadow Runner public assets exactly match its runtime manifest', () => {
   const servedUrls = walkFiles(runnerPublicRoot).map(toPublicUrl).sort()
   assert.deepEqual(
     servedUrls,
-    runtimeUrls,
+    [...runtimeUrls, ...originalSoundUrls].sort(),
     'public/games/shadow-runner must contain runtime assets only; preserve source material under source-assets/shadow-runner',
   )
 })
