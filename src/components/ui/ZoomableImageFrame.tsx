@@ -44,6 +44,7 @@ interface ZoomableImageFrameProps {
   resetLabel?: string
   controlsPosition?: 'top' | 'bottom'
   controlsVariant?: 'outlined' | 'minimal'
+  onSwipeDown?: () => void
   onZoomChange?: (zoomed: boolean) => void
 }
 
@@ -69,10 +70,12 @@ export const ZoomableImageFrame: React.FC<ZoomableImageFrameProps> = ({
   controlsPosition = 'bottom',
   controlsVariant = 'outlined',
   onZoomChange,
+  onSwipeDown,
 }) => {
   const frameRef = useRef<HTMLDivElement | null>(null)
   const pointersRef = useRef<Map<number, StoredPointer>>(new Map())
   const gestureRef = useRef<GestureState | null>(null)
+  const dismissStart = useRef<StoredPointer | null>(null)
   const transformRef = useRef<Transform>(initialTransform)
   const [transform, setTransform] = useState<Transform>(initialTransform)
   const zoomedRef = useRef(false)
@@ -102,6 +105,7 @@ export const ZoomableImageFrame: React.FC<ZoomableImageFrameProps> = ({
   }, [])
 
   const reset = useCallback(() => {
+    dismissStart.current = null
     pointersRef.current.clear()
     gestureRef.current = null
     setClampedTransform(initialTransform)
@@ -161,6 +165,7 @@ export const ZoomableImageFrame: React.FC<ZoomableImageFrameProps> = ({
 
     const point = getLocalPoint(event.clientX, event.clientY)
     const pointer = { pointerId: event.pointerId, ...point }
+    dismissStart.current = onSwipeDown && pointersRef.current.size === 0 && transformRef.current.scale === MIN_SCALE && event.pointerType !== 'mouse' ? pointer : null
     pointersRef.current.set(event.pointerId, pointer)
     event.currentTarget.setPointerCapture?.(event.pointerId)
 
@@ -207,6 +212,16 @@ export const ZoomableImageFrame: React.FC<ZoomableImageFrameProps> = ({
   }
 
   const endPointer = (event: React.PointerEvent<HTMLDivElement>) => {
+    const start = dismissStart.current
+    dismissStart.current = null
+    if (event.type === 'pointerup' && start?.pointerId === event.pointerId && transformRef.current.scale === MIN_SCALE) {
+      const point = getLocalPoint(event.clientX, event.clientY)
+      const dy = point.y - start.y
+      if (dy >= 72 && dy > Math.abs(point.x - start.x) * 1.5) {
+        event.stopPropagation()
+        onSwipeDown?.()
+      }
+    }
     pointersRef.current.delete(event.pointerId)
     event.currentTarget.releasePointerCapture?.(event.pointerId)
 

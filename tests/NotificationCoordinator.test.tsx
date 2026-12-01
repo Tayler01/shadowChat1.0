@@ -20,6 +20,8 @@ import {
 } from '../src/lib/appBadge'
 
 const mockPlayCue = jest.fn()
+const mockPlayTimelineCue = jest.fn()
+let mockUiSounds = false
 
 jest.mock('../src/lib/nativeAppBridge', () => ({
   ...jest.requireActual('../src/lib/nativeAppBridge'),
@@ -33,7 +35,7 @@ jest.mock('../apps/streamlined/src-overrides/lib/supabase', () => jest.requireMo
 jest.mock('../apps/streamlined/src-overrides/lib/notificationInstallation', () => jest.requireMock('../src/lib/notificationInstallation'))
 jest.mock('../src/hooks/useIsDesktop', () => ({ useIsDesktop: jest.fn() }))
 jest.mock('../src/hooks/useSoundEffects', () => ({
-  useSoundEffects: () => ({ playNotificationCue: mockPlayCue }),
+  useSoundEffects: () => ({ playNotificationCue: mockPlayCue, playTimelineCue: mockPlayTimelineCue, enabled: mockUiSounds }),
 }))
 jest.mock('../src/hooks/useComfortPreferences', () => ({
   useComfortPreferences: () => ({
@@ -409,6 +411,7 @@ describe('NotificationCoordinatorProvider', () => {
 
   describe('scoped iPhone presentation', () => {
     const permit = requestNativeForegroundPresentation as jest.Mock
+    afterEach(() => { mockUiSounds = false })
     const lifecycle = getNativeForegroundLifecycle as jest.Mock
     const start = async () => {
       const view = render(<StreamlinedNotificationCoordinatorProvider><main>App</main></StreamlinedNotificationCoordinatorProvider>)
@@ -633,6 +636,27 @@ describe('NotificationCoordinatorProvider', () => {
         await waitFor(() => expect(confirmForegroundNotificationDisplay).toHaveBeenCalledWith(['natural-timeline']))
         expect(mockPlayCue).not.toHaveBeenCalled()
         expect(permit).not.toHaveBeenCalled()
+        expect(screen.queryByTestId('notification-banner-v2')).toBeNull()
+        expect(screen.getByText('Already readable')).toBeInTheDocument()
+      } finally { message.remove() }
+    })
+    it.each(['granted', 'system', 'wait'])('only sounds a live visible timeline after iPhone grants it (%s)', async outcome => {
+      mockUiSounds = true
+      permit.mockResolvedValue(outcome)
+      window.history.replaceState({}, '', '/?view=dms&conversation=c')
+      const message = document.createElement('div')
+      message.dataset.messageId = 'm'
+      message.textContent = 'Already readable'
+      message.getBoundingClientRect = () => ({ width: 40, height: 40, top: 10, bottom: 50, left: 10, right: 50 }) as DOMRect
+      document.body.append(message)
+      try {
+        await start()
+        await receive('natural-timeline')
+        await waitFor(() => expect(confirmForegroundNotificationDisplay).toHaveBeenCalledWith(['natural-timeline']))
+        expect(mockPlayCue).not.toHaveBeenCalled()
+        expect(permit).toHaveBeenCalledWith('user-1', 'natural-timeline')
+        if (outcome === 'granted') expect(mockPlayTimelineCue).toHaveBeenCalledWith('message', expect.any(Function))
+        else expect(mockPlayTimelineCue).not.toHaveBeenCalled()
         expect(screen.queryByTestId('notification-banner-v2')).toBeNull()
         expect(screen.getByText('Already readable')).toBeInTheDocument()
       } finally { message.remove() }

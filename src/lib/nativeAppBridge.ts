@@ -1,3 +1,5 @@
+import type { HapticCue, HapticStyle } from './nativeHaptics'
+
 export const NATIVE_APP_MESSAGE_EVENT = 'shadowchat:native-message'
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -32,6 +34,8 @@ export type NativeNotificationState = {
 }
 
 type NativeAppOutboundMessage =
+  | { version: 1; type: 'haptic_preferences'; enabled: boolean; style: HapticStyle }
+  | { version: 1; type: 'play_haptic'; cue: HapticCue; style: HapticStyle }
   | {version:1;type:'notifications_foreground_authorize';userId:string;eventId:string;requestId:string;generation:number}
   | { version: 1; type: 'community_choose' }
   | { version: 1; type: 'notifications_badge_refresh' }
@@ -78,6 +82,7 @@ declare global {
     ReactNativeWebView?: {
       postMessage: (message: string) => void
     }
+    __SHADOWCHAT_NATIVE_HAPTICS__?: boolean
     __SHADOWCHAT_NATIVE_FOREGROUND_ARBITRATION__?:boolean
     __SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__?: {active:boolean;generation:number;activeSince:number}
     __SHADOWCHAT_NATIVE_APP__?: boolean

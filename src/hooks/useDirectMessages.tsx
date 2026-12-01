@@ -63,7 +63,11 @@ import {
   type LocalMessageOutboxEntry,
 } from '../lib/localMessageOutbox';
 
+type DMRecoveryState = 'connecting' | 'live' | 'recovering' | 'offline';
+
 interface DirectMessagesContextValue {
+  recoveryState?: DMRecoveryState;
+  retryRecovery?: () => void;
   conversations: DMConversation[];
   loading: boolean;
   currentConversation: string | null;
@@ -216,6 +220,7 @@ type SendDMMessageOptions = {
 }
 
 type FetchConversationMessagesOptions = {
+  reportFailure?: boolean;
   silent?: boolean;
 }
 
@@ -238,8 +243,15 @@ function useProvideDirectMessages(): DirectMessagesContextValue {
   const [loading, setLoading] = useState(true);
   const [currentConversation, setCurrentConversation] = useState<string | null>(null);
   const { user } = useAuth();
+  const userId = user?.id ?? null;
+  const identityRef = useRef(userId);
+  identityRef.current = userId;
+  const conversationsRequestRef = useRef(0);
+  const previousInboxOwnerRef = useRef(userId);
   const { playMessage } = useSoundEffects();
-  const dmMessagesSubscriptionRef = useRef<ReturnType<typeof createRealtimeSubscriptionManager> | null>(null);
+  const [recoveryState, setRecoveryState] = useState<DMRecoveryState>('connecting');
+  const restartRef = useRef<(source: 'manual' | 'external') => void>();
+  const retryRecovery = useCallback(() => restartRef.current?.('manual'), []);
   const refreshConversationsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeMessageHandlersRef = useRef<{
     insert: (incoming: Partial<DMMessage>) => void | Promise<void>;
@@ -285,14 +297,19 @@ function useProvideDirectMessages(): DirectMessagesContextValue {
     delete: handleRealtimeDelete,
   };
 
-  const refreshConversations = useCallback(async () => {
+  const refreshConversations = useCallback(async (reportFailure = false) => {
+    const owner = identityRef.current;
+    if (!owner) return;
+    const request = ++conversationsRequestRef.current;
     try {
       const convs = await fetchDMConversations();
+      if (request !== conversationsRequestRef.current || owner !== identityRef.current) return;
       setConversations(convs);
-    } catch {
+    } catch (error) {
       // Keep the last known inbox during transient resume/network failures.
+      if (reportFailure && request === conversationsRequestRef.current && owner === identityRef.current) throw error;
     } finally {
-      setLoading(false);
+      if (request === conversationsRequestRef.current && owner === identityRef.current) setLoading(false);
     }
   }, []);
 
@@ -315,24 +332,19 @@ function useProvideDirectMessages(): DirectMessagesContextValue {
     };
   }, []);
 
-  const resetWithFreshClient = useCallback(async () => {
-    await refreshConversations();
-    await Promise.allSettled([
-      refreshVisibleMessages(),
-      dmMessagesSubscriptionRef.current?.resubscribe() ?? Promise.resolve(null),
-    ]);
-  }, [refreshConversations, refreshVisibleMessages]);
-
-  useRealtimeRecovery(() => {
-    void resetWithFreshClient();
-  });
+  useRealtimeRecovery(() => restartRef.current?.('external'));
 
   // Fetch conversations
   useEffect(() => {
-    if (!user) return;
-
-    void refreshConversations();
-  }, [refreshConversations, user]);
+    conversationsRequestRef.current += 1;
+    if (previousInboxOwnerRef.current !== userId) {
+      previousInboxOwnerRef.current = userId;
+      setConversations([]);
+      setCurrentConversation(null);
+      setLoading(Boolean(userId));
+    }
+    if (userId) void refreshConversations();
+  }, [refreshConversations, userId]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !user) return;
@@ -352,14 +364,48 @@ function useProvideDirectMessages(): DirectMessagesContextValue {
 
   // One inbox-wide channel owns both conversation summaries and the active thread.
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return;
 
     let disposed = false;
     let latestChannel: RealtimeChannel | null = null;
     const manager = createRealtimeSubscriptionManager({ getFallbackClient: getRealtimeClient });
-    dmMessagesSubscriptionRef.current = manager;
+    setRecoveryState(navigator.onLine ? 'connecting' : 'offline');
 
-    const subscribeToChannel = async () => {
+    let catchupTimer: ReturnType<typeof setTimeout> | undefined;
+    let catchupGeneration = 0;
+    const reconcileJoined = async (channel: RealtimeChannel, generation: number, attempt = 0) => {
+      const isCurrent = () => !disposed && latestChannel === channel && generation === catchupGeneration;
+      try {
+        await withTimeout(Promise.all([refreshConversations(true), refreshVisibleMessages()]), 12000, 'DM catch-up timed out');
+        if (isCurrent()) setRecoveryState('live');
+      } catch {
+        if (!isCurrent()) return;
+        if (attempt >= 3 || !navigator.onLine || document.visibilityState === 'hidden') {
+          setRecoveryState('offline');
+          return;
+        }
+        setRecoveryState('recovering');
+        catchupTimer = setTimeout(() => {
+          if (isCurrent()) void reconcileJoined(channel, generation, attempt + 1);
+        }, 500 * 2 ** attempt);
+      }
+    };
+    let joinFailures = 0;
+    let joinWatchdog: ReturnType<typeof setTimeout> | undefined;
+    const retryJoin = (delay: number) => {
+      if (disposed) return;
+      clearTimeout(joinWatchdog);
+      ++catchupGeneration;
+      if (joinFailures >= 5 || !navigator.onLine || document.visibilityState === 'hidden') {
+        setRecoveryState('offline');
+        return;
+      }
+      setRecoveryState('recovering');
+      if (manager.scheduleResubscribe(delay * 2 ** joinFailures)) joinFailures++;
+    };
+    const recentInsertIds = new Set<string>();
+    let joinGeneration = 0;
+    const createChannel = async (generation: number) => {
       const realtimeClient =
         (await getWorkingClient().catch(() => getRealtimeClient())) ||
         getRealtimeClient();
@@ -368,18 +414,23 @@ function useProvideDirectMessages(): DirectMessagesContextValue {
         throw new Error('Realtime client unavailable');
       }
 
+      if (disposed || generation !== joinGeneration) return null;
       const nextChannel = realtimeClient
-        .channel(createRealtimeChannelName(`dm_messages:${user.id}`))
+        .channel(createRealtimeChannelName(`dm_messages:${userId}`))
         .on(
           'postgres_changes',
           { event: 'INSERT', schema: 'public', table: 'dm_messages' },
           (payload: any) => {
+            if (disposed || latestChannel !== nextChannel || identityRef.current !== userId) return;
             const incoming = payload.new as Partial<DMMessage>;
             if (!incoming.id || !incoming.conversation_id || !incoming.sender_id || !incoming.created_at) {
               void refreshConversations();
               return;
             }
             const incomingId = incoming.id;
+            if (recentInsertIds.has(incomingId)) return;
+            recentInsertIds.add(incomingId);
+            if (recentInsertIds.size > 256) recentInsertIds.delete(recentInsertIds.values().next().value!);
             const incomingConversationId = incoming.conversation_id;
             const incomingSenderId = incoming.sender_id;
             const incomingCreatedAt = incoming.created_at;
@@ -392,9 +443,10 @@ function useProvideDirectMessages(): DirectMessagesContextValue {
                 return prev;
               }
 
+              if (prev[convIndex].last_message?.id === incomingId) return prev;
               const updated = [...prev];
               let unread = updated[convIndex].unread_count;
-              if (incomingSenderId !== user.id) {
+              if (incomingSenderId !== userId) {
                 unread = (unread || 0) + 1;
               }
 
@@ -432,9 +484,14 @@ function useProvideDirectMessages(): DirectMessagesContextValue {
               refreshConversationsDebounced();
             }
 
-            void activeMessageHandlersRef.current.insert(incoming);
-            if (incomingSenderId !== user.id) {
-              playMessage();
+            void Promise.resolve(activeMessageHandlersRef.current.insert(incoming)).catch(() => {
+              if (disposed || latestChannel !== nextChannel || selectedConversationRef.current !== incomingConversationId) return;
+              setRecoveryState('recovering');
+              clearTimeout(catchupTimer);
+              void reconcileJoined(nextChannel, ++catchupGeneration);
+            });
+            if (incomingSenderId !== userId && incoming.conversation_id) {
+              playMessage(incoming.conversation_id);
             }
           }
         )
@@ -442,6 +499,7 @@ function useProvideDirectMessages(): DirectMessagesContextValue {
           'postgres_changes',
           { event: 'UPDATE', schema: 'public', table: 'dm_messages' },
           (payload: any) => {
+            if (disposed || latestChannel !== nextChannel || identityRef.current !== userId) return;
             const incoming = payload.new as Partial<DMMessage>;
             setConversations(prev => {
               const convIndex = prev.findIndex(c => c.id === incoming.conversation_id);
@@ -469,6 +527,7 @@ function useProvideDirectMessages(): DirectMessagesContextValue {
           'postgres_changes',
           { event: 'DELETE', schema: 'public', table: 'dm_messages' },
           (payload: any) => {
+            if (disposed || latestChannel !== nextChannel || identityRef.current !== userId) return;
             const removed = payload.old as Partial<DMMessage>;
             activeMessageHandlersRef.current.delete(removed);
             void refreshConversations();
@@ -479,38 +538,93 @@ function useProvideDirectMessages(): DirectMessagesContextValue {
       nextChannel.subscribe(async (status: string) => {
         if (disposed || latestChannel !== nextChannel) return;
 
-        if (isRecoverableRealtimeStatus(status)) {
-          try {
-            await runRealtimeRecovery('channel-error');
-            await refreshConversations();
-          } catch {
-            // A scheduled plain resubscribe remains available below.
-          }
+        if (status === 'SUBSCRIBED') {
+          setRecoveryState(previous => previous === 'connecting' ? 'connecting' : 'recovering');
+          clearTimeout(joinWatchdog);
+          joinFailures = 0;
+          manager.cancelScheduledResubscribe();
+          clearTimeout(catchupTimer);
+          await reconcileJoined(nextChannel, ++catchupGeneration);
+          return;
         }
-
-        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-          manager.scheduleResubscribe(status === 'CLOSED' ? 1000 : 1500);
+        if (isRecoverableRealtimeStatus(status) || status === 'CLOSED') {
+          retryJoin(status === 'CLOSED' ? 1000 : 1500);
+          if (joinFailures === 1 && isRecoverableRealtimeStatus(status)) {
+            void runRealtimeRecovery('channel-error').catch(() => undefined);
+          }
         }
       });
 
       return { channel: nextChannel, client: realtimeClient };
     };
 
+    const subscribeToChannel = async () => {
+      latestChannel = null;
+      const generation = ++joinGeneration;
+      clearTimeout(joinWatchdog);
+      joinWatchdog = setTimeout(() => {
+        if (!disposed && generation === joinGeneration) retryJoin(1000);
+      }, 15000);
+      try {
+        return await createChannel(generation);
+      } catch {
+        if (generation === joinGeneration) retryJoin(1000);
+        return null;
+      }
+    };
+    let lastResume = -Infinity;
+    const restart = (source: 'manual' | 'external' | 'lifecycle') => {
+      if (disposed || document.visibilityState === 'hidden') return;
+      if (!navigator.onLine) {
+        setRecoveryState('offline');
+        return;
+      }
+      if (source !== 'manual' && Date.now() - lastResume < 1000) return;
+      // An auth-client repair may be announced while our backoff is already armed.
+      if (source === 'external' && joinFailures > 0) return;
+      lastResume = Date.now();
+      joinFailures = 0;
+      ++catchupGeneration;
+      setRecoveryState('recovering');
+      if (source === 'external') {
+        void Promise.allSettled([refreshConversations(), refreshVisibleMessages()]);
+      }
+      void manager.resubscribe();
+    };
+    restartRef.current = restart;
+    const resume = () => {
+      if (document.visibilityState === 'hidden') lastResume = -Infinity;
+      else restart('lifecycle');
+    };
+    const offline = () => {
+      lastResume = -Infinity;
+      ++catchupGeneration;
+      clearTimeout(joinWatchdog);
+      clearTimeout(catchupTimer);
+      manager.cancelScheduledResubscribe();
+      setRecoveryState('offline');
+    };
     manager.setSubscribe(subscribeToChannel);
-    void manager.start().catch(() => {
-      // Manual refresh and the recovery event repair a transient boot failure.
-    });
+    void manager.start();
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('offline', offline);
+    window.addEventListener('online', resume);
+    window.addEventListener('pageshow', resume);
 
     return () => {
       disposed = true;
+      clearTimeout(catchupTimer);
+      document.removeEventListener('visibilitychange', resume);
+      clearTimeout(joinWatchdog);
+      window.removeEventListener('offline', offline);
+      window.removeEventListener('online', resume);
+      window.removeEventListener('pageshow', resume);
       latestChannel = null;
       manager.clearSubscribe(subscribeToChannel);
       void manager.stop();
-      if (dmMessagesSubscriptionRef.current === manager) {
-        dmMessagesSubscriptionRef.current = null;
-      }
+      if (restartRef.current === restart) restartRef.current = undefined;
     };
-  }, [playMessage, refreshConversations, refreshConversationsDebounced, user]);
+  }, [playMessage, refreshConversations, refreshConversationsDebounced, refreshVisibleMessages, userId]);
 
   const sendMessage = useCallback(
     async (
@@ -607,6 +721,8 @@ function useProvideDirectMessages(): DirectMessagesContextValue {
   }, [hasNewer, messages, refreshConversationsDebounced, user?.id]);
 
   return {
+    recoveryState,
+    retryRecovery,
     conversations,
     loading,
     currentConversation,
@@ -658,11 +774,12 @@ export function useConversationMessages(conversationId: string | null) {
   const [sending, setSending] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const { user, profile } = useAuth();
-  const clientResetRef = useRef<() => Promise<void>>();
+  const clientResetRef = useRef<(reportFailure?: boolean) => Promise<void>>();
   const activeConversationIdRef = useRef<string | null>(conversationId);
   activeConversationIdRef.current = conversationId;
   const hasNewerRef = useRef(false);
   const fetchRequestIdRef = useRef(0);
+  const historyRequestRef = useRef<number | null>(null);
   const pendingIntentsRef = useRef(new Map<string, string>());
   const activeUserIdRef = useRef(user?.id);
   activeUserIdRef.current = user?.id;
@@ -849,40 +966,57 @@ export function useConversationMessages(conversationId: string | null) {
     const existing = hydrationFetchesRef.current.get(messageId);
     if (existing) return existing;
 
-    const request = getWorkingClient()
-      .then(workingClient =>
-        workingClient
-          .from('dm_messages')
-          .select(DM_MESSAGE_WITH_SENDER_SELECT)
-          .eq('id', messageId)
-          .eq('conversation_id', conversationId)
-          .maybeSingle()
-      )
-      .then(({ data, error }) => (error || !data ? null : data as unknown as DMMessage))
-      .catch(() => null)
-      .finally(() => {
-        hydrationFetchesRef.current.delete(messageId);
-      });
+    const epoch = sendScopeEpochRef.current.version;
+    const read = async () => {
+      for (const delay of [0, 350, 1000, 2500]) {
+        if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+        if (epoch !== sendScopeEpochRef.current.version || activeConversationIdRef.current !== conversationId) return null;
+        try {
+          const message = await fetchConversationMessage(messageId);
+          if (message) return message;
+        } catch {
+          // A committed insert can arrive before its joined row is readable.
+        }
+      }
+      return null;
+    };
+    const request = read().finally(() => {
+      if (hydrationFetchesRef.current.get(messageId) === request) hydrationFetchesRef.current.delete(messageId);
+    });
 
     hydrationFetchesRef.current.set(messageId, request);
     return request;
-  }, [conversationId]);
+  }, [conversationId, fetchConversationMessage]);
 
   const loadLatestMessages = useCallback(async () => {
     await clientResetRef.current?.();
   }, []);
 
   const refreshVisibleMessages = useCallback(async () => {
+    if (historyRequestRef.current === fetchRequestIdRef.current) {
+      throw new Error('DM history window is loading');
+    }
     if (hasNewerRef.current || !followingLatestRef.current) {
       const scope = activeConversationIdRef.current;
       const ids = latestMessagesRef.current.filter(isServerDMCursorMessage).map(message => message.id);
       if (!scope || ids.length === 0) return;
       const finishReconnectTiming = beginChatTiming('reconnect', 'dm');
       const snapshotRevision = messageRevisionRef.current;
+      const epoch = sendScopeEpochRef.current.version;
+      const windowId = fetchRequestIdRef.current;
       const client = await getWorkingClient();
       const { data, error } = await client.from('dm_messages').select(DM_MESSAGE_WITH_SENDER_SELECT)
         .eq('conversation_id', scope).in('id', ids).order('created_at', { ascending: true }).order('id', { ascending: true });
-      if (error || activeConversationIdRef.current !== scope) return;
+      if (epoch !== sendScopeEpochRef.current.version || windowId !== fetchRequestIdRef.current) return;
+      if (error) throw error;
+      const visibleTail = latestMessagesRef.current.filter(isServerDMCursorMessage).slice(-1)[0];
+      if (visibleTail && !hasNewerRef.current) {
+        const { data: newest, error: newestError } = await client.from('dm_messages').select('id, created_at')
+          .eq('conversation_id', scope).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1);
+        if (epoch !== sendScopeEpochRef.current.version || windowId !== fetchRequestIdRef.current) return;
+        if (newestError) throw newestError;
+        if (newest?.[0] && compareMessageKey(newest[0], visibleTail) > 0) updateHasNewer(true);
+      }
       setMessages(previous => mergeDMMessagesByStableKey([
         ...((data ?? []) as unknown as DMMessage[]).filter(message => (messageChangesRef.current.get(message.id)?.revision ?? 0) <= snapshotRevision),
         ...previous.filter(message => !ids.includes(message.id) || (messageChangesRef.current.get(message.id)?.revision ?? 0) > snapshotRevision),
@@ -890,8 +1024,8 @@ export function useConversationMessages(conversationId: string | null) {
       finishReconnectTiming();
       return;
     }
-    await clientResetRef.current?.();
-  }, [setMessages]);
+    await clientResetRef.current?.(true);
+  }, [setMessages, updateHasNewer]);
 
   const setFollowingLatest = useCallback((following: boolean) => { followingLatestRef.current = following; }, []);
 
@@ -933,7 +1067,11 @@ export function useConversationMessages(conversationId: string | null) {
           return;
         }
 
+        if (options.reportFailure && !followingLatestRef.current && latestMessagesRef.current.length) {
+          throw new Error('DM reading position changed during refresh');
+        }
         if (error) {
+          if (options.reportFailure) throw error;
           if (!options.silent) {
             setMessages(prev => prev.filter(
               message => message.optimistic || message.delivery_status === 'sending' || message.delivery_status === 'failed'
@@ -963,7 +1101,8 @@ export function useConversationMessages(conversationId: string | null) {
             return boundDMMessagesForWindow(mergedMessages, 'latest').messages;
           });
         }
-      } catch {
+      } catch (error) {
+        if (options.reportFailure) throw error;
         if (!disposed && requestId === fetchRequestIdRef.current) {
           if (!options.silent) {
             setMessages(prev => prev.filter(
@@ -980,9 +1119,9 @@ export function useConversationMessages(conversationId: string | null) {
       }
     };
 
-    const resetWithFreshClient = async () => {
+    const resetWithFreshClient = async (reportFailure = false) => {
       if (!conversationId || disposed) return;
-      await fetchMessages({ silent: true });
+      await fetchMessages({ silent: true, reportFailure });
     };
 
     clientResetRef.current = resetWithFreshClient;
@@ -995,12 +1134,13 @@ export function useConversationMessages(conversationId: string | null) {
 
     return () => {
       disposed = true;
+      activeConversationIdRef.current = null;
       fetchRequestIdRef.current += 1;
       if (clientResetRef.current === resetWithFreshClient) {
         clientResetRef.current = undefined;
       }
     };
-  }, [conversationId, setHasMore, setMessages, updateHasNewer, user]);
+  }, [conversationId, setHasMore, setMessages, updateHasNewer, user?.id]);
 
   useEffect(() => {
     hydrateLocalOutboxMessages();
@@ -1057,8 +1197,11 @@ export function useConversationMessages(conversationId: string | null) {
     );
     if (alreadyHydrated) return;
 
+    const epoch = sendScopeEpochRef.current.version;
     const message = await hydrateConversationMessage(incoming.id);
-    if (!message || activeConversationIdRef.current !== incoming.conversation_id) return;
+    if (epoch !== sendScopeEpochRef.current.version || messageChangesRef.current.get(incoming.id)?.deleted) return;
+    if (activeConversationIdRef.current !== incoming.conversation_id) return;
+    if (!message) throw new Error('DM insert hydration exhausted');
     const exists = findMatchingMessageIndex(latestMessagesRef.current, message) >= 0;
     if (hasNewerRef.current && !exists) {
       messageChangesRef.current.set(message.id, { revision: ++messageRevisionRef.current, deleted: false, deferredKey: { id: message.id, created_at: message.created_at } });
@@ -1112,6 +1255,7 @@ export function useConversationMessages(conversationId: string | null) {
     const requestedConversationId = conversationId;
     const snapshotRevision = messageRevisionRef.current;
     const requestId = ++fetchRequestIdRef.current;
+    historyRequestRef.current = requestId;
     setLoadingMore(true);
     try {
       const result = await getDMMessageWindow(requestedConversationId, messageId, { limit: 60 });
@@ -1162,6 +1306,7 @@ export function useConversationMessages(conversationId: string | null) {
       setLoadedConversationId(requestedConversationId);
       return true;
     } finally {
+      if (historyRequestRef.current === requestId) historyRequestRef.current = null;
       if (activeConversationIdRef.current === conversationId && requestId === fetchRequestIdRef.current) setLoadingMore(false);
     }
   }, [conversationId]);
@@ -1171,6 +1316,7 @@ export function useConversationMessages(conversationId: string | null) {
     const scope = conversationId;
     const snapshotRevision = messageRevisionRef.current;
     const requestId = ++fetchRequestIdRef.current;
+    historyRequestRef.current = requestId;
     setLoadingMore(true);
     try {
       const result = await getDMReadWindow(scope, { readAnchor: true, limit: 60 });
@@ -1188,6 +1334,7 @@ export function useConversationMessages(conversationId: string | null) {
       setLoadedConversationId(scope);
       return true;
     } finally {
+      if (historyRequestRef.current === requestId) historyRequestRef.current = null;
       if (activeConversationIdRef.current === scope && fetchRequestIdRef.current === requestId) setLoadingMore(false);
     }
   }, [conversationId]);

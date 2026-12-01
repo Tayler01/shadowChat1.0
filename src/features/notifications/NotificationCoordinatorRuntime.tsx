@@ -17,7 +17,7 @@ import {
 } from 'react'
 import { waitForDisplayedSource } from './foregroundNotificationDisplay'
 import { PERSONAL_BLOCKS_CHANGED_EVENT } from '../../lib/personalBlocking'
-import { clearNativeReadNotification, getNativeForegroundLifecycle, isNativeForegroundPresentationManaged, postNativeAppMessage } from '../../lib/nativeAppBridge'
+import { clearNativeReadNotification, getNativeForegroundLifecycle, isNativeForegroundPresentationManaged, postNativeAppMessage, requestNativeForegroundPresentation } from '../../lib/nativeAppBridge'
 import type { NativeForegroundAdmission } from './nativeForegroundAdmission'
 import { enqueueForegroundMember, filterForegroundQueue, pendingForegroundEntries, permittedForegroundGroup, settleForegroundPermission, type ForegroundGroup } from './foregroundNotificationQueue'
 import type { NotificationBannerV2 } from './NotificationBannerV2'
@@ -165,7 +165,7 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
 }) {
   const { user } = useAuth()
   const isDesktop = useIsDesktop()
-  const { playNotificationCue } = useSoundEffects()
+  const { playNotificationCue, playTimelineCue, enabled: uiSounds } = useSoundEffects()
   const [queue, setQueue] = useState<ForegroundGroup[]>([])
   const [selectedProfile, setSelectedProfile] = useState<User | null>(null)
   const preferencesRef = useRef<NotificationCoordinatorPreferences | null>(null)
@@ -320,7 +320,10 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
     return request
   }, [user?.id])
 
-  const handleEvent = useCallback(async (event: NotificationEventRecord) => {
+  const timelineSoundRef = useRef({ enabled: uiSounds, play: playTimelineCue })
+  timelineSoundRef.current = { enabled: uiSounds, play: playTimelineCue }
+
+  const handleEvent = useCallback(async (event: NotificationEventRecord, live = false) => {
     if (!user?.id || event.user_id !== user.id || excludeEvent?.(event)) return
 
     requestAppBadgeRefresh()
@@ -386,9 +389,25 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
       if (sourceActive) {
         // Observing a message still being inserted must not delay the next
         // recovered event (or its service worker's display handshake).
-        void waitForDisplayedSource(event, 1_000, signal).then(displayed => {
-          if (displayed && isCurrentSession()) confirmDisplayed([event.id])
-        })
+        void waitForDisplayedSource(event, 1_000, signal).then(async displayed => {
+          if (!displayed || !isCurrentSession()) return
+          const timelineKind = event.type === 'reaction' ? 'reaction' :
+            ['group_message', 'dm_message', 'mention', 'reply'].includes(event.type) ? 'message' : null
+          const canSound = () => timelineSoundRef.current.enabled && isCurrentSession() &&
+            preferencesVersion === preferencesVersionRef.current &&
+            isNotificationSourceActive(presentation.route, window.location.href) &&
+            Date.now() - Date.parse(event.created_at) < 2_000
+          try {
+            if (managed && live && timelineKind && canSound()) {
+              const decision = await requestNativeForegroundPresentation(event.user_id, event.id)
+              if ((decision === 'granted' || decision === 'unmanaged') && canSound()) {
+                timelineSoundRef.current.play(timelineKind, canSound)
+              }
+            }
+          } finally {
+            if (isCurrentSession()) confirmDisplayed([event.id])
+          }
+        }).catch(() => {})
         return
       }
       if (event.type === 'hype_event') {
@@ -562,7 +581,7 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
               filter: `user_id=eq.${user.id}`,
             },
             (payload: { new: unknown }) => {
-              if (!disposed && channel === next) void handleEvent(payload.new as NotificationEventRecord)
+              if (!disposed && channel === next) void handleEvent(payload.new as NotificationEventRecord, true)
             },
           )
           .on(

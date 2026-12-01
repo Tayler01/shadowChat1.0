@@ -1,9 +1,9 @@
 /* The host sends effective Comfort and master-sound choices for this local mix. */
 (() => {
   let context, master, ambience, piecesEnabled = false, ambienceEnabled = false, paused = true, disposed = false
-  let lastVariant = -1, generation = 0
+  let pieceVolume = 0.8, generation = 0
   const buffers = new Map(), loading = new Map(), activePieces = new Set()
-  const files = ['fireplace-loop', 'stone-slide', ...Array.from({ length: 4 }, (_, i) => `stone-place-${i}`)]
+  const files = ['fireplace-loop', 'checkers-slide', 'checkers-place']
   const getContext = () => {
     if (disposed) return null
     if (!context) {
@@ -18,7 +18,7 @@
     if (loading.has(name)) return loading.get(name)
     const audio = getContext()
     if (!audio) return Promise.resolve(null)
-    const promise = fetch(`../audio/${name}.mp3`).then(r => { if (!r.ok) throw new Error('Sound unavailable'); return r.arrayBuffer() })
+    const promise = fetch(name === 'fireplace-loop' ? '../audio/fireplace-loop.mp3' : `/interface-sounds/${name}.wav`).then(r => { if (!r.ok) throw new Error('Sound unavailable'); return r.arrayBuffer() })
       .then(data => audio.decodeAudioData(data)).then(buffer => { if (!disposed) buffers.set(name, buffer); return buffer }).catch(() => null).finally(() => loading.delete(name))
     loading.set(name, promise); return promise
   }
@@ -51,29 +51,28 @@
       if (!ambience) ambience = source(buffers.get('fireplace-loop'), .07, 1, true)
     } catch { /* Browser autoplay policy may require another user gesture. */ }
   }
-  const configure = (nextPiecesEnabled, nextAmbienceEnabled, nextPaused) => {
+  const configure = (nextPiecesEnabled, nextAmbienceEnabled, nextPaused, volume = 0.8) => {
     const pieces = Boolean(nextPiecesEnabled), room = Boolean(nextAmbienceEnabled), stopped = Boolean(nextPaused)
     if (pieces !== piecesEnabled || room !== ambienceEnabled || stopped !== paused) generation++
-    piecesEnabled = pieces; ambienceEnabled = room; paused = stopped
+    if (pieceVolume !== volume) stopPieces()
+    pieceVolume = Math.max(0, Math.min(1, volume)); piecesEnabled = pieces; ambienceEnabled = room; paused = stopped
     if (!piecesEnabled || paused) stopPieces()
     if (!ambienceEnabled || paused) stopAmbience()
     if (!paused && (piecesEnabled || ambienceEnabled)) void unlock()
   }
   const play = cue => {
-    if (!['slide', 'place', 'capture', 'crown'].includes(cue) || !piecesEnabled || paused || disposed || activePieces.size > 5) return
+    if (!['slide', 'place', 'capture', 'crown'].includes(cue) || !piecesEnabled || !pieceVolume || paused || disposed || activePieces.size > 5) return
     if (cue === 'slide') {
       // Some moves are lifted cleanly; avoid the same scrape on every move.
       if (Math.random() < .55) {
-        const sound = source(buffers.get('stone-slide'), .09 + Math.random() * .02, .98 + Math.random() * .06)
+        const sound = source(buffers.get('checkers-slide'), (.22 + Math.random() * .02) * pieceVolume, .98 + Math.random() * .06)
         if (sound) activePieces.add(sound)
       }
       return
     }
-    let index = Math.floor(Math.random() * 3)
-    if (index >= lastVariant && lastVariant >= 0) index++
-    lastVariant = index
-    const gain = cue === 'crown' ? .28 : cue === 'capture' ? .17 : .23
-    const sound = source(buffers.get(`stone-place-${index}`), gain * (.92 + Math.random() * .12), .98 + Math.random() * .04)
+    const gain = cue === 'crown' ? .65 : cue === 'capture' ? .56 : .42
+    const rate = cue === 'crown' ? 1.18 : cue === 'capture' ? .84 : 1
+    const sound = source(buffers.get('checkers-place'), gain * pieceVolume, rate + Math.random() * .035)
     if (sound) activePieces.add(sound)
   }
   window.ShadowStudyAudio = {

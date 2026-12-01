@@ -13,6 +13,7 @@ import {
   Waves,
 } from 'lucide-react'
 import { Button } from '../ui/Button'
+import { DeviceFeedbackOptions } from './DeviceFeedbackOptions'
 import { useComfortPreferences } from '../../hooks/useComfortPreferences'
 import type {
   ComfortAutoplay,
@@ -385,12 +386,19 @@ export function AccessibilityComfortPanel() {
             onChange={celebrationSounds => updatePreferences({ celebrationSounds })}
           />
           <ComfortToggle
+            label="In-app alert sounds on this device"
+            description="Play alerts allowed by your account while the app is open."
+            checked={preferences.inAppAlertSounds}
+            onChange={inAppAlertSounds => updatePreferences({ inAppAlertSounds })}
+          />
+          <ComfortToggle
             label="Haptics"
             description="Allow supported devices to vibrate for special feedback."
             checked={preferences.haptics}
             onChange={haptics => updatePreferences({ haptics })}
           />
         </div>
+        <DeviceFeedbackOptions />
       </section>
     </div>
   )

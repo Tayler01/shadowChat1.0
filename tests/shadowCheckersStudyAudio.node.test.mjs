@@ -42,6 +42,11 @@ test('piece and fireplace channels follow their separate host settings', async (
   audio.play('place')
   assert.equal(sounds.length, 2)
   const [fire, piece] = sounds
+  assert.equal(piece.buffer.name, '/interface-sounds/checkers-place.wav')
+  assert.equal(fire.buffer.name, '../audio/fireplace-loop.mp3')
+  audio.configure(true, true, false, 0)
+  audio.play('place')
+  assert.equal(sounds.length, 2, 'a zero effect volume silences pieces without muting room ambience')
   audio.configure(false, true, false)
   assert.equal(piece.stopped, true)
   assert.equal(fire.stopped, undefined, 'piece mute leaves fireplace running')

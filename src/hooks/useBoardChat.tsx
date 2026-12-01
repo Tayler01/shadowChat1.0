@@ -802,7 +802,7 @@ export function useBoardChat(boardSlug: string, boardTitle = 'Board Chat'): Mess
     })
 
     if (added && user && normalizedMessage.user_id !== user.id) {
-      playMessage()
+      playMessage(undefined, true)
     }
   }, [playMessage, setHasNewerValue, user])
 
@@ -930,7 +930,7 @@ export function useBoardChat(boardSlug: string, boardTitle = 'Board Chat'): Mess
                   return beforeHas !== afterHas
                 })
                 if (!changedByCurrent) {
-                  playReaction()
+                  playReaction(undefined, true)
                 }
               }
               return sortBoardMessagesByStableKey(nextMessages)

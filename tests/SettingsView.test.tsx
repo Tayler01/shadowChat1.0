@@ -303,7 +303,7 @@ test('settings notification toggles save independently', () => {
   expect(mockUpdatePreference).toHaveBeenCalledWith('group_enabled', false)
 })
 
-test('settings exposes the real rich-notification preview and saves presentation privacy', () => {
+test('settings exposes the real rich-notification preview and saves presentation privacy', async () => {
   render(<SettingsView onToggleSidebar={jest.fn()} />)
 
   fireEvent.click(screen.getByRole('button', { name: /notifications & audio/i }))
@@ -312,10 +312,10 @@ test('settings exposes the real rich-notification preview and saves presentation
   expect(screen.getByTestId('notification-preview-sample')).toHaveTextContent(
     'JJ commented on your ShadowPin',
   )
-  expect(screen.getByRole('button', {
+  expect(await screen.findByRole('button', {
     name: /choose shadowpin comment notification sound/i,
   })).toBeInTheDocument()
-  fireEvent.click(screen.getByRole('switch', { name: /toggle foreground obsidian sounds/i }))
+  fireEvent.click(screen.getByRole('switch', { name: /toggle in-app alert sounds for this account/i }))
   fireEvent.click(screen.getByRole('switch', { name: /toggle media previews/i }))
   fireEvent.click(screen.getByRole('radio', { name: /^private/i }))
 

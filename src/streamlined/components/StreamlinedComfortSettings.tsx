@@ -1,5 +1,6 @@
 import { Check, Eye, Hand, Monitor, RotateCcw, SlidersHorizontal, Smartphone, Waves, type LucideIcon } from 'lucide-react'
 import toast from 'react-hot-toast'
+import { DeviceFeedbackOptions } from '../../components/settings/DeviceFeedbackOptions'
 import { useComfortPreferences } from '../../hooks/useComfortPreferences'
 import {
   getComfortProfileLabel,
@@ -144,8 +145,11 @@ export function StreamlinedComfortSettings() {
           checked={preferences.uiSounds} onChange={uiSounds => updatePreferences({ uiSounds })} />
         <SettingsSwitchRow label="Celebration sounds" description="Hype bells and celebration tones."
           checked={preferences.celebrationSounds} onChange={celebrationSounds => updatePreferences({ celebrationSounds })} />
+        <SettingsSwitchRow label="In-app alert sounds on this device" description="Play alerts allowed by your account while the app is open."
+          checked={preferences.inAppAlertSounds} onChange={inAppAlertSounds => updatePreferences({ inAppAlertSounds })} />
         <SettingsSwitchRow label="Haptics" description="Lets supported devices vibrate for special feedback."
           checked={preferences.haptics} onChange={haptics => updatePreferences({ haptics })} />
+        <DeviceFeedbackOptions />
       </SettingsGroup>
     </div>
   </SettingsSheet>

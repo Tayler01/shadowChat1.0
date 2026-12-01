@@ -10,6 +10,8 @@ A newer iPhone can separately enroll in presentation arbitration using its scope
 
 For an enrolled iPhone, a lost response, HTTP 5xx, or incomplete Expo ticket leaves delivery uncertain. The worker keeps the system reservation and skips an automatic resend. A definite rate limit or individual retryable rejection permits a bounded retry. A crash between reservation and presentation can leave the event visible only in unread history. Earlier native clients retain their existing retry policy. Verify foreground, lock-screen transitions and two-device behavior on a signed iPhone build before rollout.
 
+Push audio and Android vibration are independent account preferences, initially enabled. A saved event tone takes precedence over the category tone and then the event default. Muting push audio still delivers the alert and badge. iOS sends a bundled WAV for app tones, the OS default for the explicit System Default choice, and no sound for Silent. Apple controls lock-screen haptics. New Android binaries can vibrate silently or play a tone without vibration. Earlier Android binaries follow their installed notification channels. Browsers use their platform tone and suppress both sound and vibration on a silent notification. The foreground sound setting applies separately while the app is open.
+
 ## Documentation Status - September 30, 2026
 
 The August 4 containment remains the permanent boundary for the old database

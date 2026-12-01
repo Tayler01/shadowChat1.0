@@ -16,6 +16,7 @@ import { usePwaInstallPrompt } from '../../hooks/usePwaInstallPrompt'
 import { usePushNotifications } from '../../hooks/usePushNotifications'
 import { getBrowserTimeZone, type NotificationPreferences } from '../../lib/push'
 import { NativeBadgeDiagnostics } from './NativeBadgeDiagnostics'
+import { StreamlinedNotificationTones } from './StreamlinedNotificationTones'
 import {
   SettingsActionRow,
   SettingsGroup,
@@ -261,6 +262,21 @@ export function StreamlinedNotificationsSettings() {
         <h3 className="streamlined-settings-sublabel">ShadowPin</h3>
         {shadowPinAlerts.map(([key, label]) => <SettingsSwitchRow key={key} label={label} checked={preferences[key]}
           pending={isPending(key)} onChange={value => void savePreferences({ [key]: value }, label)} />)}
+      </SettingsGroup>
+
+      <SettingsGroup label="Notification sounds">
+        <SettingsSwitchRow label="In-app alert sounds for this account" description="Allow alerts to play on your signed-in devices. Comfort can mute this device."
+          checked={preferences.notification_foreground_sounds_enabled} pending={isPending('notification_foreground_sounds_enabled')}
+          onChange={value => void savePreferences({ notification_foreground_sounds_enabled: value }, 'In-app alert sounds')} />
+        {typeof preferences.notification_push_sounds_enabled === 'boolean' && <SettingsSwitchRow label="Push sounds"
+          description="Play a tone for background alerts. Your device controls the volume and Focus settings."
+          checked={preferences.notification_push_sounds_enabled} pending={isPending('notification_push_sounds_enabled')}
+          onChange={value => void savePreferences({ notification_push_sounds_enabled: value }, 'Push sounds')} />}
+        {typeof preferences.notification_push_vibration_enabled === 'boolean' && <SettingsSwitchRow label="Android push vibration"
+          description="Let background alerts vibrate on Android. On iPhone, use system Haptics settings."
+          checked={preferences.notification_push_vibration_enabled} pending={isPending('notification_push_vibration_enabled')}
+          onChange={value => void savePreferences({ notification_push_vibration_enabled: value }, 'Android push vibration')} />}
+        <StreamlinedNotificationTones key={preferences.user_id} userId={preferences.user_id} />
       </SettingsGroup>
 
       <SettingsGroup label="What notifications show" labelId="streamlined-preview-settings"

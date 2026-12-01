@@ -11,7 +11,9 @@ describe('notification sound lockdown contracts', () => {
     const source = read('src/hooks/useSoundEffects.tsx')
 
     expect(source).toContain("localStorage.removeItem('notificationSoundUrls')")
-    expect(source).toContain('createOscillator')
+    expect(source).not.toContain('createOscillator')
+    expect(source).toContain('NOTIFICATION_SOUND_IDS.includes(id)')
+    expect(source).toContain('/notification-sounds/${id}.wav')
     expect(source).not.toContain("from('notification_sounds')")
     expect(source).not.toContain('/sounds/message.mp3')
     expect(source).not.toContain('/sounds/reaction.mp3')

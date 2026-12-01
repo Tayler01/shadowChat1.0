@@ -70,17 +70,14 @@ import {
 } from './NotificationPreviewChoices'
 import {
   NOTIFICATION_EVENT_PRESENTATION_OPTIONS,
-  fetchNotificationCategoryPresentationPreferences,
-  fetchNotificationEventPresentationPreferences,
-  getDefaultNotificationEventSoundMap,
   getNotificationSoundLabel,
-  updateNotificationEventSound,
 } from '../../features/notifications/notificationPresentationPreferences'
 import type {
   ActiveNotificationEventType,
   NotificationSoundSection,
 } from '../../features/notifications/notificationPresentationPreferences'
 import type { NotificationSoundId } from '../../features/notifications/notificationEnvelopeV2'
+import { useNotificationTonePreferences } from '../../hooks/useNotificationTonePreferences'
 
 const ShadowPinActivityAdmin = React.lazy(() =>
   import('./ShadowPinActivityAdmin').then(module => ({ default: module.ShadowPinActivityAdmin }))
@@ -426,9 +423,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [showPhoneInstallGuide, setShowPhoneInstallGuide] = useState(false)
   const [showFeedbackSubmission, setShowFeedbackSubmission] = useState(false)
   const [adminUserSearch, setAdminUserSearch] = useState('')
-  const [notificationSoundMap, setNotificationSoundMap] = useState(
-    getDefaultNotificationEventSoundMap,
-  )
   const [activeNotificationSoundEvent, setActiveNotificationSoundEvent] =
     useState<ActiveNotificationEventType | null>(null)
   const { scheme, setScheme } = useTheme()
@@ -436,6 +430,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const { signOut, deleteAccount, user: currentUser } = useAuth()
   const shouldLoadAdminUsers = activeSection === 'admin' && activeAdminSection === 'access'
   const shouldLoadPushSettings = activeSection === 'notifications-audio'
+  const tones = useNotificationTonePreferences(shouldLoadPushSettings ? currentUser?.id : null)
+  const notificationSoundMap = tones.sounds
   const {
     role: adminRole,
     isAdmin: isFullAdmin,
@@ -696,29 +692,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }, [activeSection])
 
   useEffect(() => {
-    if (
-      activeSection !== 'notifications-audio' ||
-      !currentUser?.id
-    ) return
-
-    let active = true
-    void fetchNotificationCategoryPresentationPreferences(currentUser.id)
-      .then(categoryMap => fetchNotificationEventPresentationPreferences(
-        currentUser.id,
-        categoryMap,
-      ))
-      .then(eventMap => {
-        if (active) setNotificationSoundMap(eventMap)
-      })
-      .catch(() => {
-        if (active) setNotificationSoundMap(getDefaultNotificationEventSoundMap())
-      })
-    return () => {
-      active = false
-    }
-  }, [activeSection, currentUser?.id])
-
-  useEffect(() => {
     const scrollContainer = scrollContainerRef.current
     if (!scrollContainer) return
 
@@ -736,8 +709,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   ) => {
     if (!currentUser?.id) return false
     try {
-      await updateNotificationEventSound(currentUser.id, eventType, soundId)
-      setNotificationSoundMap(current => ({ ...current, [eventType]: soundId }))
+      await tones.save(eventType, soundId)
       toast.success('Notification sound updated')
       return true
     } catch (error) {
@@ -1030,12 +1002,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               />
             )}
             <ToggleRow
-              label="Foreground Obsidian Sounds"
-              description="Play the selected branded cue while ShadoChat is open. Background PWA sound is controlled by your phone."
+              label="In-app alert sounds for this account"
+              description="Allow alerts to play on your signed-in devices. Comfort can mute this device."
               enabled={preferences.notification_foreground_sounds_enabled}
               disabled={pushSaving}
-              onChange={enabled => savePreference('Foreground Obsidian Sounds', 'notification_foreground_sounds_enabled', enabled)}
+              onChange={enabled => savePreference('In-app alert sounds', 'notification_foreground_sounds_enabled', enabled)}
             />
+            {typeof preferences.notification_push_sounds_enabled === 'boolean' && <ToggleRow
+              label="Push sounds" description="Play a tone for background alerts. Your device controls the volume and Focus settings."
+              enabled={preferences.notification_push_sounds_enabled} disabled={pushSaving}
+              onChange={enabled => savePreference('Push sounds', 'notification_push_sounds_enabled', enabled)}
+            />}
+            {typeof preferences.notification_push_vibration_enabled === 'boolean' && <ToggleRow
+              label="Android push vibration" description="Let background alerts vibrate on Android. On iPhone, use system Haptics settings."
+              enabled={preferences.notification_push_vibration_enabled} disabled={pushSaving}
+              onChange={enabled => savePreference('Android push vibration', 'notification_push_vibration_enabled', enabled)}
+            />}
           </div>
         </section>
       )}
@@ -1248,7 +1230,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="space-y-3">
           <ToggleRow
             label="In-app sound effects"
-            description="Play interface feedback and foreground notification cues while ShadoChat is open."
+            description="Play feedback for messages and reactions on this device."
             enabled={sounds}
             onChange={setSounds}
           />
@@ -1260,7 +1242,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           />
         </div>
 
-        {preferences && (
+        {preferences && !notificationSoundMap && <div className="mt-4" role="status">
+          {tones.failed ? <>Couldn’t load your notification tones. <Button type="button" size="sm" variant="secondary" onClick={tones.retry}>Try again</Button></> : 'Loading notification tones…'}
+        </div>}
+        {preferences && notificationSoundMap && (
           <div className="mt-5 border-t border-[var(--border-subtle)] pt-4">
             <h3 className="text-sm font-semibold text-[var(--text-primary)]">Sound for each notification</h3>
             <p className="mt-1 text-xs leading-5 text-[var(--text-muted)]">
@@ -1949,7 +1934,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           open={showFeedbackSubmission}
           onClose={() => setShowFeedbackSubmission(false)}
         />
-        {activeNotificationSoundOption && (
+        {activeNotificationSoundOption && notificationSoundMap && (
           <NotificationSoundPicker
             open
             title={activeNotificationSoundOption.label}

@@ -112,6 +112,7 @@ final class NotificationService: UNNotificationServiceExtension, URLSessionTaskD
     interaction.donate(completion:nil)
     guard let updated = try? content.updating(from:intent),
           let result = updated.mutableCopy() as? UNMutableNotificationContent else { finish(content, binding:binding); return }
+    result.sound = content.sound
     result.categoryIdentifier = content.categoryIdentifier
     result.attachments = content.attachments
     result.userInfo = content.userInfo

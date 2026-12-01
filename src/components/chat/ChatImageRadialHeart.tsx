@@ -463,10 +463,21 @@ export function ChatImageRadialHeart({
     }, 1180)
   }
 
+  const heartPending = useRef(false)
+  const toggleHeart = async () => {
+    if (heartPending.current) return
+    heartPending.current = true
+    try {
+      await onHeart()
+    } finally {
+      heartPending.current = false
+    }
+  }
+
   const runAction = (action: ChatImageQuickAction) => {
     showFeedback(action)
     if (action === 'heart') {
-      void onHeart()
+      void toggleHeart()
       return
     }
     if (action === 'open') {
@@ -672,7 +683,7 @@ export function ChatImageRadialHeart({
   }
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLSpanElement>) => {
-    if (disabled) return
+    if (disabled || (event.target instanceof Element && event.target.closest('button'))) return
     if (event.isPrimary === false) return
     if (typeof event.button === 'number' && event.button !== 0) return
 
@@ -690,6 +701,7 @@ export function ChatImageRadialHeart({
   // pointerdown arrived for it, or the pointer was cancelled before the touch
   // began) still starts one; touch events then carry it to the end.
   const handleTouchStart = (event: ReactTouchEvent<HTMLSpanElement>) => {
+    if (event.target instanceof Element && event.target.closest('button')) return
     touchDownRef.current = event.touches.length > 0
     spanProps.onTouchStart?.(event)
     if (disabled || pressRef.current || event.touches.length !== 1) return
@@ -795,10 +807,19 @@ export function ChatImageRadialHeart({
     >
       {children}
       {heartCount > 0 && (
-        <span className="pointer-events-none absolute bottom-1.5 right-1.5 z-20 inline-flex items-center gap-1 rounded-full border border-[rgba(255,255,255,0.18)] bg-[rgba(4,5,6,0.72)] px-2 py-1 text-[0.7rem] font-semibold text-[var(--text-primary)] shadow-[0_8px_18px_rgba(0,0,0,0.28)] backdrop-blur-md">
+        <button
+          type="button"
+          disabled={disabled}
+          aria-pressed={hearted}
+          aria-label={`${hearted ? 'Remove heart from' : 'Heart'} image, ${heartCount} ${heartCount === 1 ? 'heart' : 'hearts'}`}
+          onClick={event => {
+            event.stopPropagation()
+            void toggleHeart()
+          }}
+          className="absolute bottom-1.5 right-1.5 z-20 inline-flex items-center gap-1 rounded-full border border-[rgba(255,255,255,0.18)] bg-[rgba(4,5,6,0.72)] px-2 py-1 text-[0.7rem] font-semibold text-[var(--text-primary)] shadow-[0_8px_18px_rgba(0,0,0,0.28)] backdrop-blur-md">
           <Heart className={cn('h-3.5 w-3.5 text-[#ff91af]', hearted && 'fill-current')} />
           <span>{heartCount}</span>
-        </span>
+        </button>
       )}
       <ChatImageActionFeedback feedback={feedback} />
       <ChatImageRadialMenu

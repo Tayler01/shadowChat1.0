@@ -16,6 +16,9 @@ export type ComfortTextScale = 100 | 115 | 130
 export type ComfortDensity = 'compact' | 'comfortable' | 'spacious'
 export type ComfortTouchTarget = 'standard' | 'large'
 export type ComfortAutoplay = 'muted' | 'never'
+export type InterfaceSoundStyle = 'glass' | 'soft'
+export type CelebrationSoundStyle = 'halo' | 'spark'
+export type HapticStyle = 'light' | 'standard'
 
 export type ComfortPreferences = {
   version: typeof COMFORT_PREFERENCES_VERSION
@@ -28,10 +31,15 @@ export type ComfortPreferences = {
   touchTarget: ComfortTouchTarget
   autoplay: ComfortAutoplay
   uiSounds: boolean
+  inAppAlertSounds: boolean
+  uiSoundStyle: InterfaceSoundStyle
   celebrationSounds: boolean
+  celebrationSoundStyle: CelebrationSoundStyle
+  soundVolume: number
   gameMusic: boolean
   gameSfx: boolean
   haptics: boolean
+  hapticStyle: HapticStyle
 }
 
 export type SystemComfortPreferences = {
@@ -78,10 +86,15 @@ export const DEFAULT_COMFORT_PREFERENCES: ComfortPreferences = Object.freeze({
   touchTarget: 'standard',
   autoplay: 'muted',
   uiSounds: true,
+  inAppAlertSounds: true,
+  uiSoundStyle: 'glass',
   celebrationSounds: true,
+  celebrationSoundStyle: 'halo',
+  soundVolume: 0.8,
   gameMusic: true,
   gameSfx: true,
   haptics: true,
+  hapticStyle: 'standard',
 })
 
 export const COMFORT_PRESETS: Readonly<Record<ComfortPresetId, ComfortPreferences>> = Object.freeze({
@@ -93,6 +106,7 @@ export const COMFORT_PRESETS: Readonly<Record<ComfortPresetId, ComfortPreference
     transparency: 'solid',
     autoplay: 'never',
     uiSounds: false,
+    inAppAlertSounds: false,
     celebrationSounds: false,
     gameMusic: false,
     gameSfx: false,
@@ -137,6 +151,7 @@ export const getComfortProfileLabel = (preset: ComfortPresetId | null | undefine
 const comfortValueKeys: ReadonlyArray<keyof ComfortPreferences> = [
   'preset', 'motion', 'transparency', 'contrast', 'textScale', 'density', 'touchTarget',
   'autoplay', 'uiSounds', 'celebrationSounds', 'gameMusic', 'gameSfx', 'haptics',
+  'inAppAlertSounds', 'uiSoundStyle', 'celebrationSoundStyle', 'soundVolume', 'hapticStyle',
 ]
 
 /** True when a reset would change nothing, so no undo needs to be offered. */
@@ -200,10 +215,19 @@ export function parseComfortPreferences(raw: unknown): ComfortPreferences {
       ? value.autoplay as ComfortAutoplay
       : base.autoplay,
     uiSounds: typeof value.uiSounds === 'boolean' ? value.uiSounds : base.uiSounds,
+    // Before this switch existed, the UI-sounds switch also muted alerts.
+    inAppAlertSounds: typeof value.inAppAlertSounds === 'boolean' ? value.inAppAlertSounds
+      : typeof value.uiSounds === 'boolean' ? value.uiSounds : base.inAppAlertSounds,
+    uiSoundStyle: value.uiSoundStyle === 'glass' || value.uiSoundStyle === 'soft' ? value.uiSoundStyle : base.uiSoundStyle,
     celebrationSounds: typeof value.celebrationSounds === 'boolean' ? value.celebrationSounds : base.celebrationSounds,
+    celebrationSoundStyle: value.celebrationSoundStyle === 'halo' || value.celebrationSoundStyle === 'spark'
+      ? value.celebrationSoundStyle : base.celebrationSoundStyle,
+    soundVolume: typeof value.soundVolume === 'number' && Number.isFinite(value.soundVolume)
+      ? Math.max(0, Math.min(1, value.soundVolume)) : base.soundVolume,
     gameMusic: typeof value.gameMusic === 'boolean' ? value.gameMusic : base.gameMusic,
     gameSfx: typeof value.gameSfx === 'boolean' ? value.gameSfx : base.gameSfx,
     haptics: typeof value.haptics === 'boolean' ? value.haptics : base.haptics,
+    hapticStyle: value.hapticStyle === 'light' || value.hapticStyle === 'standard' ? value.hapticStyle : base.hapticStyle,
   }
 }
 
@@ -225,7 +249,6 @@ export function loadComfortPreferences(storage: ComfortStorage | null = getDefau
     const legacyUiSounds = storage.getItem('soundEffectsEnabled')
     const legacyCelebrationSounds = storage.getItem('hypeSoundEffectsEnabled')
     return parseComfortPreferences({
-      ...DEFAULT_COMFORT_PREFERENCES,
       uiSounds: legacyUiSounds === null ? DEFAULT_COMFORT_PREFERENCES.uiSounds : legacyUiSounds === 'true',
       celebrationSounds: legacyCelebrationSounds === null
         ? DEFAULT_COMFORT_PREFERENCES.celebrationSounds
@@ -300,10 +323,15 @@ export const COMFORT_ATTRIBUTE_NAMES = Object.freeze([
   'data-comfort-touch-target',
   'data-comfort-autoplay',
   'data-comfort-ui-sounds',
+  'data-comfort-in-app-alert-sounds',
   'data-comfort-celebration-sounds',
   'data-comfort-game-music',
   'data-comfort-game-sfx',
   'data-comfort-haptics',
+  'data-comfort-ui-sound-style',
+  'data-comfort-celebration-sound-style',
+  'data-comfort-sound-volume',
+  'data-comfort-haptic-style',
 ] as const)
 
 export type ComfortAttributeName = typeof COMFORT_ATTRIBUTE_NAMES[number]
@@ -323,10 +351,15 @@ export function getComfortAttributeMap(effective: EffectiveComfortPreferences): 
     'data-comfort-touch-target': effective.touchTarget,
     'data-comfort-autoplay': effective.autoplay,
     'data-comfort-ui-sounds': enabledAttribute(effective.uiSounds),
+    'data-comfort-in-app-alert-sounds': enabledAttribute(effective.inAppAlertSounds),
     'data-comfort-celebration-sounds': enabledAttribute(effective.celebrationSounds),
     'data-comfort-game-music': enabledAttribute(effective.gameMusic),
     'data-comfort-game-sfx': enabledAttribute(effective.gameSfx),
     'data-comfort-haptics': enabledAttribute(effective.haptics),
+    'data-comfort-ui-sound-style': effective.uiSoundStyle,
+    'data-comfort-celebration-sound-style': effective.celebrationSoundStyle,
+    'data-comfort-sound-volume': String(effective.soundVolume),
+    'data-comfort-haptic-style': effective.hapticStyle,
   }
 }
 

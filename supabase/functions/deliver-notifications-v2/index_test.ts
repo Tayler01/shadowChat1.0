@@ -138,6 +138,9 @@ const createDeliveryFaultBackend = (provider: () => Promise<Response>, receipt =
   token?: Record<string, unknown>
   event?: Record<string, unknown>
   preferences?: Record<string, unknown>
+  eventTone?: string
+  categoryTone?: string
+  defaultTone?: string
   claim?: Record<string, unknown>
   blocks?: unknown[]
   confirmedInstallations?: string[]
@@ -176,7 +179,7 @@ const createDeliveryFaultBackend = (provider: () => Promise<Response>, receipt =
     if (name === 'claim_notification_outbox_v2') return Response.json([{ outbox_id: 'outbox', lease_token: 'lease', event_id: eventId, user_id: userId, expires_at: new Date(Date.now() + 90_000).toISOString(), ...overrides.claim }])
     if (name === 'notification_outbox_v2') return Response.json([{ attempt_count: overrides.attempt ?? 1, max_attempts: 3 }])
     if (name === 'notification_events') return Response.json([{ id: eventId, type: 'dm_message', entity_id: eventId, actor_id: null, conversation_id: null, read_at: null, resolved_at: null, ...overrides.event }])
-    if (name === 'notification_envelopes_v2') return Response.json([{ event_id: eventId, user_id: userId, category_key: 'dm', title: 'Message', body: 'Canary', private_title: 'Notification', private_body: null, actor_id: null, route: '/?view=dms', group_key: `dm:${eventId}`, priority: 'high', action_keys: overrides.quickActions ? ['open','mark_read'] : ['open'], sound_id: 'system_default', android_channel_key: 'messages_v1', badge_category: 'dm', media_ref: null, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 90_000).toISOString() }])
+    if (name === 'notification_envelopes_v2') return Response.json([{ event_id: eventId, user_id: userId, category_key: 'dm', title: 'Message', body: 'Canary', private_title: 'Notification', private_body: null, actor_id: null, route: '/?view=dms', group_key: `dm:${eventId}`, priority: 'high', action_keys: overrides.quickActions ? ['open','mark_read'] : ['open'], sound_id: overrides.defaultTone ?? 'system_default', android_channel_key: 'messages_v1', badge_category: 'dm', media_ref: null, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 90_000).toISOString() }])
     if (name === 'notification_presentation_receipts_v2') return Response.json((overrides.confirmedInstallations || []).map(installation_id => ({ installation_id })))
     if (name === 'notification_conversation_mutes') return Response.json([])
     if (name === 'users') {
@@ -224,7 +227,10 @@ const createDeliveryFaultBackend = (provider: () => Promise<Response>, receipt =
       return Response.json(targets)
     }
     if (name === 'get_app_badge_state_v2') return Response.json({ total: overrides.badge === null ? null : overrides.badge ?? 0 })
-    if (name === 'notification_event_presentation_preferences' || name === 'notification_category_presentation_preferences') return Response.json([])
+    if (name === 'notification_event_presentation_preferences' || name === 'notification_category_presentation_preferences') {
+      const tone = name === 'notification_event_presentation_preferences' ? overrides.eventTone : overrides.categoryTone
+      return Response.json(tone ? [{ sound_id: tone }] : [])
+    }
     throw new Error(`Unexpected test backend call: ${name}`)
   }
   return { fetchMock, target, sibling, providerMessages, installationSelect: () => installationSelect, calls: () => providerCalls }
@@ -802,6 +808,7 @@ Deno.test('Android delivery is data-only while iOS invokes the rich notification
   assert.deepEqual(android.data, {
     envelopeV2: { ...envelope, type: 'dm_message', entityId: envelope.entityId },
     badgeCount: 3,
+    vibrationEnabled: true,
   })
 
   const ios = toExpoMessage(
@@ -901,6 +908,43 @@ Deno.test('iOS ShadowPin delivery carries legacy rich content while scoped trans
   })
   assert.equal(envelope.actor.label, 'JJ', 'Scoped delivery cannot mutate sibling legacy payloads')
   assert.equal(envelope.media.thumbnailUrl, 'https://shadochat.online/pin.jpg')
+})
+
+Deno.test('actual push packets use current tone and independent background vibration across generic, private and rich iPhone alerts', async () => {
+  for (const rich of [false, true]) {
+    const runtime = { ...canaryRuntime, rich_presentation_enabled: rich }
+    for (const scenario of [
+      { sound: undefined, vibration: undefined, eventTone: undefined, categoryTone: undefined, expected: 'shadow_whisper', file: 'shadow_whisper.wav' },
+      { sound: true, vibration: false, eventTone: undefined, categoryTone: 'pin_shutter', expected:'pin_shutter', file:'pin_shutter.wav' },
+      { sound: true, vibration: true, eventTone:'system_default', categoryTone:'silent', expected:'system_default', file:'default' },
+      { sound: true, vibration: true, eventTone:'silent', categoryTone:'gold_signal', expected:'silent', file:undefined },
+      { sound: false, vibration: true, eventTone:'gold_signal', categoryTone:'pin_shutter', expected:'silent', file:undefined },
+      { sound: false, vibration: false, eventTone:'gold_signal', categoryTone:'pin_shutter', expected:'silent', file:undefined },
+    ]) {
+      const backend = createDeliveryFaultBackend(accepted,false,{
+        runtime, installation:{ ...scopedInstallation, rich_notification_version:1 }, androidSibling:true,
+        eventTone:scenario.eventTone, categoryTone:scenario.categoryTone, defaultTone:'shadow_whisper',
+        preferences:{ notification_push_sounds_enabled:scenario.sound, notification_push_vibration_enabled:scenario.vibration,
+          notification_preview_mode: rich ? 'full' : 'private', notification_foreground_sounds_enabled:false },
+      })
+      await withWorkerMock(backend.fetchMock,async () => {
+        Deno.env.set('SUPABASE_URL','https://abcdefghijklmnopqrst.supabase.co')
+        assert.equal((await handleNotificationDeliveryRequest(canaryRequest())).status,200)
+      })
+      const [iphone,android] = backend.providerMessages[0]
+      const appleData=iphone.data as {envelopeV2:{soundId:string};richNotificationVersion?:number}
+      const androidData=android.data as {envelopeV2:{soundId:string};vibrationEnabled:boolean}
+      assert.equal(appleData.richNotificationVersion,rich ? 1 : undefined)
+      assert.equal(appleData.envelopeV2.soundId,scenario.expected)
+      assert.equal(Object.hasOwn(iphone,'sound'),scenario.file!==undefined)
+      assert.equal(iphone.sound,scenario.file)
+      assert.ok(iphone.title)
+      assert.equal(iphone.badge,0)
+      assert.equal(androidData.envelopeV2.soundId,scenario.expected)
+      assert.equal(androidData.vibrationEnabled,scenario.vibration!==false)
+      assert.equal(android.title,undefined)
+    }
+  }
 })
 
 Deno.test('event sound overrides category sound and category remains the fallback', () => {

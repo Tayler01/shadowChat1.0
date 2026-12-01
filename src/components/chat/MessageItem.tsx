@@ -1,3 +1,4 @@
+import { captureHapticGesture } from '../../lib/nativeHaptics'
 import { VoiceNotePlayer } from './VoiceNotePlayer'
 import './everyday-chat.css'
 import { PrivateMediaImage } from '../ui/PrivateMediaImage'
@@ -290,8 +291,10 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
     }
 
     const handleReaction = async (emoji: string) => {
+      const confirmFeedback = captureHapticGesture('confirmation')
       try {
         await onToggleReaction(message.id, emoji)
+        confirmFeedback()
       } catch (error) {
         const notice = await getBlockedActionMessage(moderationScope, error, 'Failed to update reaction')
         showActionErrorToast(notice)

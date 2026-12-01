@@ -35,7 +35,7 @@ import {
 } from '../_shared/notification-delivery.ts'
 
 import { notificationActorAvatar } from '../_shared/notification-envelope-v2.ts'
-import { resolveWebPushPayload, recoveryNotificationTag } from '../_shared/web-push-policy.ts'
+import { resolveWebPushPayload, recoveryNotificationTag, type WebPushPresentationPreferences } from '../_shared/web-push-policy.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -66,13 +66,10 @@ type SendPushRequestBody = {
   bridgeDeviceId?: string
 }
 
-type NotificationPrefs = {
+type NotificationPrefs = WebPushPresentationPreferences & {
   updated_at?: string
   user_id: string
   notifications_enabled: boolean
-  notification_preview_mode?: 'full' | 'sender_only' | 'private'
-  notification_media_enabled?: boolean
-  notification_quick_actions_enabled?: boolean
   dm_enabled?: boolean
   mention_enabled?: boolean
   reply_enabled?: boolean
@@ -349,7 +346,9 @@ const getPushOrigin = (body: SendPushRequestBody) =>
 
 // A projection of the account's preferences only. Missing additive columns on
 // an older schema keep quick actions off without breaking basic notifications.
-const NOTIFICATION_PREFERENCE_SELECT = '*' as const
+// Bring each owner's saved tones into the existing recipient query, including
+// group fan-out. A second per-member lookup would scale with the whole room.
+const NOTIFICATION_PREFERENCE_SELECT = '*,audio:users!notification_preferences_user_id_fkey(event_sounds:notification_event_presentation_preferences(event_type,sound_id),category_sounds:notification_category_presentation_preferences(category_key,sound_id))' as const
 
 const authenticateRequest = async (req: Request, body: SendPushRequestBody) => {
   const supabaseUrl = Deno.env.get('SUPABASE_URL')

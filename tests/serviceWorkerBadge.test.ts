@@ -187,6 +187,21 @@ describe('service worker app badge handling', () => {
     expect(showNotification).toHaveBeenCalledTimes(scenario === 'displayed' ? 0 : 1)
   })
 
+  it.each([
+    [true, true, true], [true, false, true], [false, false, false], [false, true, false],
+  ])('honors saved browser audio and vibration without hiding the alert', async (pushSilent, vibrationEnabled, expectedSilent) => {
+    const { listeners, showNotification } = loadServiceWorker()
+    const pending: Promise<unknown>[] = []
+    listeners.push({ data: { json: () => ({ title: 'Update', data: { type:'dm_message', pushSilent, vibrationEnabled } }) },
+      waitUntil: (task: Promise<unknown>) => pending.push(task) })
+    await Promise.all(pending)
+    expect(showNotification).toHaveBeenCalledTimes(1)
+    const options = (showNotification.mock.calls as unknown as [string,NotificationOptions][])[0][1]
+    expect(options.silent).toBe(expectedSilent)
+    if (pushSilent || vibrationEnabled) expect(options).not.toHaveProperty('vibrate')
+    else expect(options).toHaveProperty('vibrate',[])
+  })
+
   it('renders a current v2 envelope with rich media, grouping, and mark-read action', async () => {
     const { listeners, showNotification } = loadServiceWorker()
     const pending: Promise<unknown>[] = []

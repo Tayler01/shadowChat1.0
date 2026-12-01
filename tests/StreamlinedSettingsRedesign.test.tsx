@@ -286,6 +286,28 @@ describe('notifications', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Resume notifications' }))
     expect(updatePreferences).toHaveBeenCalledWith({ mute_until: null })
   })
+
+  test('background sound, background vibration and in-app sound submit independent account choices', () => {
+    const updatePreferences = jest.fn().mockResolvedValue(undefined)
+    mockPush({ nativeApp: false, supported: true, permission: 'granted', subscribed: true, loading: false,
+      preferences: { ...savedPreferences, notification_foreground_sounds_enabled: false,
+        notification_push_sounds_enabled: true, notification_push_vibration_enabled: false }, updatePreferences })
+    openNotifications()
+    fireEvent.click(screen.getByRole('switch', { name: 'In-app alert sounds for this account' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Push sounds' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Android push vibration' }))
+    expect(updatePreferences.mock.calls).toEqual([
+      [{ notification_foreground_sounds_enabled: true }], [{ notification_push_sounds_enabled: false }],
+      [{ notification_push_vibration_enabled: true }],
+    ])
+  })
+
+  test('older communities keep the existing alert controls and omit unsupported push settings', () => {
+    openNotifications()
+    expect(screen.getByRole('switch', { name: 'Direct messages' })).toBeEnabled()
+    expect(screen.queryByRole('switch', { name: 'Push sounds' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: 'Android push vibration' })).not.toBeInTheDocument()
+  })
 })
 
 describe('account', () => {

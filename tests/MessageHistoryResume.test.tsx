@@ -64,6 +64,28 @@ describe.each([['full', FullList], ['streamlined', StreamlinedList]] as const)('
     api.messages = rows(-50, 300); rerender(); await tick()
     expect(screen.getByText('History 0')).toBeInTheDocument()
   })
+  it('requests on an upward swipe and admits the next page immediately when its boundary changes', async () => {
+    const { api, container, rerender } = setup({}, rows(10, 16))
+    await tick(700)
+    container.scrollTop = 500
+    fireEvent.scroll(container)
+    await tick(16)
+    expect(api.loadOlderMessages).toHaveBeenCalledTimes(0)
+    container.scrollTop = 380
+    fireEvent.scroll(container)
+    await tick(16)
+    expect(api.loadOlderMessages).toHaveBeenCalledTimes(1)
+    fireEvent.scroll(container)
+    await tick(16)
+    expect(api.loadOlderMessages).toHaveBeenCalledTimes(1)
+    api.messages = rows(4, 16)
+    rerender()
+    container.scrollTop = 170
+    fireEvent.scroll(container)
+    await tick(16)
+    expect(api.loadOlderMessages).toHaveBeenCalledTimes(2)
+  })
+
   it('keeps positioning protected until the target settles', async () => {
     Object.assign(mockScroll, { ready: false, target: 'm10', state: 'targetingDeepLink' })
     const { api, container } = setup({ initialMessageId: 'm10' })
@@ -87,6 +109,35 @@ describe.each([['full', FullList], ['streamlined', StreamlinedList]] as const)('
     afterPrepend = true; api.messages = rows(-50, 250); rerender()
     expect(container.scrollTop).toBe(200)
   })
+  it('keeps swipe progress across a concurrent append and a delayed older page', async () => {
+    const { api, container, rerender } = setup({}, rows(10, 16))
+    let prependedHeight = 0
+    jest.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function(this: HTMLElement) {
+      const viewport = this === container
+      const top = viewport ? 0 : this.dataset.messageId === 'm10' ? 175 + prependedHeight - container.scrollTop : 1000
+      const height = viewport ? 400 : 40
+      return { top, bottom: top + height, left: 0, right: 390, width: 390, height, x: 0, y: top, toJSON: () => {} }
+    })
+    let resolveOlder!: () => void
+    api.loadOlderMessages.mockImplementation(() => new Promise<void>(resolve => { resolveOlder = resolve }))
+    await tick(700)
+    container.scrollTop = 165
+    fireEvent.scroll(container)
+    await tick(16)
+    container.scrollTop = 105
+    fireEvent.scroll(container)
+    await tick(16)
+    api.messages = rows(10, 17)
+    rerender()
+    expect(container.scrollTop).toBe(105)
+    prependedHeight = 200
+    api.messages = rows(4, 17)
+    rerender()
+    expect(container.scrollTop).toBe(305)
+    resolveOlder()
+    await tick(16)
+  })
+
   it('offers an explicit retry after a failed older-page request', async () => {
     const { api } = setup({}, rows(0, 2))
     api.loadOlderMessages.mockRejectedValueOnce(new Error('offline'))

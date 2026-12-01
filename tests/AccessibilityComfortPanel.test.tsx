@@ -4,6 +4,23 @@ import { ComfortPreferencesProvider } from '../src/hooks/useComfortPreferences'
 import { COMFORT_STORAGE_KEY } from '../src/lib/comfortPreferences'
 
 const originalMatchMedia = window.matchMedia
+const mockPreviewInterface = jest.fn().mockResolvedValue(true)
+const mockPreviewCelebration = jest.fn().mockResolvedValue(true)
+const mockStopPreview = jest.fn()
+const mockHaptic = jest.fn().mockReturnValue(true)
+const mockSetHaptics = jest.fn()
+
+jest.mock('../src/hooks/useSoundEffects', () => ({
+  useSoundEffects: () => ({
+    previewInterfaceCue: mockPreviewInterface,
+    previewCelebrationCue: mockPreviewCelebration,
+    stopSoundPreview: mockStopPreview,
+  }),
+}))
+jest.mock('../src/lib/nativeHaptics', () => ({
+  setNativeHapticPreferences: (...args: unknown[]) => mockSetHaptics(...args),
+  playNativeHaptic: (...args: unknown[]) => mockHaptic(...args),
+}))
 
 beforeEach(() => {
   localStorage.clear()
@@ -34,6 +51,40 @@ const renderPanel = () => render(
     <AccessibilityComfortPanel />
   </ComfortPreferencesProvider>
 )
+
+test('device choices persist silently, preview on request and respect volume and haptic consent', async () => {
+  renderPanel()
+  expect(mockSetHaptics).toHaveBeenLastCalledWith({ enabled: true, style: 'standard' })
+  const toggle = screen.getByRole('button', { name: 'Sound and haptic options' })
+  fireEvent.click(toggle)
+  fireEvent.change(screen.getByRole('combobox', { name: /interface tone/i }), { target: { value: 'soft' } })
+  fireEvent.change(screen.getByRole('combobox', { name: /celebration tone/i }), { target: { value: 'spark' } })
+  fireEvent.change(screen.getByRole('combobox', { name: /haptic strength/i }), { target: { value: 'light' } })
+  expect(mockPreviewInterface).not.toHaveBeenCalled()
+  expect(mockPreviewCelebration).not.toHaveBeenCalled()
+  expect(mockHaptic).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Preview interface tone' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Preview celebration tone' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Try haptics' }))
+  expect(mockPreviewInterface).toHaveBeenCalledWith('soft')
+  expect(mockPreviewCelebration).toHaveBeenCalledWith('spark')
+  expect(mockHaptic).toHaveBeenCalledWith('selection', 'light')
+
+  fireEvent.click(screen.getByRole('switch', { name: /in-app alert sounds on this device/i }))
+  fireEvent.click(screen.getByRole('switch', { name: /haptics/i }))
+  expect(screen.getByRole('button', { name: 'Try haptics' })).toBeDisabled()
+  expect(mockSetHaptics).toHaveBeenLastCalledWith({ enabled: false, style: 'light' })
+  fireEvent.change(screen.getByRole('slider', { name: 'App effects volume' }), { target: { value: '0' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Preview interface tone' }))
+  expect(await screen.findByText(/raise the app effects volume/i)).toBeInTheDocument()
+  expect(mockPreviewInterface).toHaveBeenCalledTimes(1)
+  expect(JSON.parse(localStorage.getItem(COMFORT_STORAGE_KEY) ?? '{}')).toMatchObject({
+    uiSounds: true, inAppAlertSounds: false, celebrationSounds: true, uiSoundStyle: 'soft',
+    celebrationSoundStyle: 'spark', haptics: false, hapticStyle: 'light', soundVolume: 0,
+  })
+  fireEvent.click(toggle)
+  expect(mockStopPreview).toHaveBeenCalled()
+})
 
 test('offers named profiles and applies Calm as a complete runtime policy', async () => {
   renderPanel()

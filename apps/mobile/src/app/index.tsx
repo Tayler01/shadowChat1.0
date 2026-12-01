@@ -1,3 +1,4 @@
+import { createHapticController, hapticCapabilityScript } from '@/lib/hapticFeedback';
 import { NATIVE_LOADING_PRESENTATION_SCRIPT } from '@/lib/nativeLoadingPresentation';
 import type { Session } from '@supabase/supabase-js';
 import * as Crypto from 'expo-crypto';
@@ -97,6 +98,7 @@ export default function ShadowChatAppScreen() {
   useEffect(() => {
     if (!isSupabaseConfigured) reportLaunch(1, 'Configuration required');
   }, [reportLaunch]);
+  const haptics = useMemo(createHapticController, [context]);
   const APP_ORIGIN=context.community.origin;
   const APP_URL=new URL(`/?nativeApp=1&nativeBridge=${appRuntime.streamlined ? 4 : 3}`,APP_ORIGIN).href;
   const isAllowedAppUrl=useCallback((value:string)=>communityController?.acceptsBridge(context,value)===true || (value==='about:blank' && isCurrentCommunity(context)),[context]);
@@ -561,8 +563,12 @@ export default function ShadowChatAppScreen() {
     if (launch) { reportLaunch(launch.progress, launch.stage); return; }
     if (clipboardBridge.handle(event.nativeEvent.data, event.nativeEvent.url)) return;
     const message = parseNativeWebMessage(event.nativeEvent.data);
+    if (message?.type === 'haptic_preferences' || message?.type === 'play_haptic') {
+      haptics.handle(message);
+      return;
+    }
     if (message) processNativeMessage(message);
-  }, [clipboardBridge, context, processNativeMessage, reportLaunch]);
+  }, [clipboardBridge, context, haptics, processNativeMessage, reportLaunch]);
 
   const handleNavigationChange = useCallback((navigation: WebViewNavigation) => {
     setCanGoBack(navigation.canGoBack);
@@ -602,7 +608,7 @@ export default function ShadowChatAppScreen() {
         hideKeyboardAccessoryView
         contentInsetAdjustmentBehavior="never"
         decelerationRate="normal"
-        injectedJavaScriptBeforeContentLoaded={`${foregroundBootstrapScript(APP_ORIGIN)}${notificationCapabilityScript(APP_ORIGIN, appRuntime.streamlined && supportsRichNotifications())}window.__SHADOWCHAT_NATIVE_CLIPBOARD__ = ${JSON.stringify(clipboardBridge.available)};${NATIVE_BOOTSTRAP_SCRIPT}${NATIVE_MAIN_DOCUMENT_LINK_SCRIPT}${appRuntime.streamlined ? NATIVE_LOADING_PRESENTATION_SCRIPT + STREAMLINED_LAUNCH_SCRIPT : ''}`}
+        injectedJavaScriptBeforeContentLoaded={`${hapticCapabilityScript(APP_ORIGIN)}${foregroundBootstrapScript(APP_ORIGIN)}${notificationCapabilityScript(APP_ORIGIN, appRuntime.streamlined && supportsRichNotifications())}window.__SHADOWCHAT_NATIVE_CLIPBOARD__ = ${JSON.stringify(clipboardBridge.available)};${NATIVE_BOOTSTRAP_SCRIPT}${NATIVE_MAIN_DOCUMENT_LINK_SCRIPT}${appRuntime.streamlined ? NATIVE_LOADING_PRESENTATION_SCRIPT + STREAMLINED_LAUNCH_SCRIPT : ''}`}
         javaScriptCanOpenWindowsAutomatically={false}
         javaScriptEnabled
         mediaPlaybackRequiresUserAction={false}
@@ -629,6 +635,7 @@ export default function ShadowChatAppScreen() {
         onLoadStart={() => {
           setLoadError(null);
           clipboardBridge.reset();
+          haptics.reset();
           setWebReady(false);
           reportLaunch(0.1, 'Loading community page');
         }}
