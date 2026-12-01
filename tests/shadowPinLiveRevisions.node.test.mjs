@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { PGlite } from '@electric-sql/pglite'
 
-const migration = await readFile(new URL('../supabase/migrations/20261201090000_shadow_pin_live_revisions.sql', import.meta.url), 'utf8')
+const migration = await readFile(new URL('../supabase/migrations/20261201120232_shadow_pin_live_revisions.sql', import.meta.url), 'utf8')
 const uuid = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0')
 const [reader, blocked, category, privateCategory, image, hiddenImage, comment] = Array.from({ length: 7 }, (_, i) => uuid(i + 1))
 
