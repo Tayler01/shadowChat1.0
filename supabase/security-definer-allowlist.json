@@ -2,6 +2,7 @@
   "reviewed_on": "2026-11-17",
   "expected_total_security_definers": 171,
   "private_security_definers": [
+    "private.record_shadow_pin_revision()",
     "private.can_operator_access_moderation_case(uuid,uuid)",
     "private.can_operator_read_moderation_evidence(uuid,uuid)",
     "private.can_read_captured_moderation_media(text)",

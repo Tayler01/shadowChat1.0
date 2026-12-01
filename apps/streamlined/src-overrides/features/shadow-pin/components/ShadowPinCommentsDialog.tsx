@@ -1,3 +1,4 @@
+import { useShadowPinLive } from '../../../../../../src/features/shadow-pin/hooks/useShadowPinLive'
 import { PrivateMediaImage } from '../../../../../../src/components/ui/PrivateMediaImage'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
@@ -699,7 +700,8 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
       const rows = await refreshShadowPinCommentRows(image.id, ids)
       const newer = latest && !hasNewerRef.current
         ? await fetchShadowPinNewerComments(image.id, { createdAt: latest.created_at, id: latest.id })
-        : { comments: [], hasNewer: hasNewerRef.current }
+        : latest ? { comments: [], hasNewer: hasNewerRef.current }
+          : { comments: (await fetchShadowPinComments(image.id)).comments, hasNewer: false }
       if (!aliveRef.current || generation !== generationRef.current) return
       captureScrollAnchor()
       const requested = new Set(ids)
@@ -723,15 +725,8 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
   }, [captureScrollAnchor, image.id, ready])
   const reconcileRef = useRef(reconcileVisibleWindow)
   reconcileRef.current = reconcileVisibleWindow
-  useEffect(() => {
-    const reconcile = () => { void reconcileRef.current() }
-    window.addEventListener('online', reconcile)
-    document.addEventListener('visibilitychange', reconcile)
-    return () => {
-      window.removeEventListener('online', reconcile)
-      document.removeEventListener('visibilitychange', reconcile)
-    }
-  }, [])
+  useShadowPinLive(open && ready ? userId ?? null : null,
+    image.category_id ?? null, async () => { await reconcileRef.current() }, image.id)
   useEffect(() => {
     if (!open || !ready) return
     const timer = window.setInterval(() => {

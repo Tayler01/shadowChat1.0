@@ -1,3 +1,5 @@
+import { useShadowPinLive } from '../shadow-pin/hooks/useShadowPinLive'
+import { readShadowPinFeedWindow } from '../shadow-pin/hooks/readShadowPinFeedWindow'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '../../hooks/useAuth'
 import { PERSONAL_BLOCKS_CHANGED_EVENT } from '../../lib/personalBlocking'
@@ -77,7 +79,7 @@ export const useInnerCircleFeed = (circleId: string | null, enabled = true) => {
   const hasMoreRef = useRef(hasMore)
   const generationRef = useRef(0)
   const loadingMoreRef = useRef(false)
-  const lastResumeRefreshAtRef = useRef(0)
+
   const heartVersionsRef = useRef(new Map<string, number>())
 
   const writeCache = useCallback((entry: Omit<CircleFeedCacheEntry, 'fetchedAt'>) => {
@@ -113,7 +115,9 @@ export const useInnerCircleFeed = (circleId: string | null, enabled = true) => {
     const generation = ++generationRef.current
     if (showLoading) setLoading(true)
     try {
-      const page = await listMyShadowPinCircleFeed(circleId, null)
+      const page = await readShadowPinFeedWindow(cursor => listMyShadowPinCircleFeed(circleId, cursor),
+        showLoading ? 0 : imagesRef.current.length,
+        () => generationRef.current === generation)
       if (generationRef.current !== generation) return
       applyFeed({ images: page.images, cursor: page.nextCursor, hasMore: page.hasMore })
       setError(null)
@@ -224,29 +228,19 @@ export const useInnerCircleFeed = (circleId: string | null, enabled = true) => {
       clearFeed()
       void refresh(true)
     }
-    const refreshAfterResume = () => {
-      const now = Date.now()
-      if (now - lastResumeRefreshAtRef.current < 750) return
-      lastResumeRefreshAtRef.current = now
-      feedByUserCircle.delete(key)
-      void refresh(false)
-    }
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') refreshAfterResume()
-    }
     window.addEventListener(INNER_CIRCLES_CHANGED_EVENT, invalidateAndRefresh)
     window.addEventListener(CONNECTIONS_CHANGED_EVENT, invalidateAndRefresh)
     window.addEventListener(PERSONAL_BLOCKS_CHANGED_EVENT, invalidateAndRefresh)
-    window.addEventListener('focus', refreshAfterResume)
-    document.addEventListener('visibilitychange', handleVisibility)
     return () => {
       window.removeEventListener(INNER_CIRCLES_CHANGED_EVENT, invalidateAndRefresh)
       window.removeEventListener(CONNECTIONS_CHANGED_EVENT, invalidateAndRefresh)
       window.removeEventListener(PERSONAL_BLOCKS_CHANGED_EVENT, invalidateAndRefresh)
-      window.removeEventListener('focus', refreshAfterResume)
-      document.removeEventListener('visibilitychange', handleVisibility)
     }
   }, [circleId, clearFeed, enabled, key, refresh])
+
+  useShadowPinLive(enabled && key ? userId : null, null, async () => {
+    if (!loadingMoreRef.current) await refresh(false)
+  })
 
   return useMemo(() => ({
     images,

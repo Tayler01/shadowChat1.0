@@ -73,6 +73,7 @@ import type { DMRouteAction, InnerCircleRouteAction } from '../../../../../src/l
 import { saveMessageToLibrary } from '../../../../../src/lib/messageLibrary'
 import { ImageModal } from '../ui/ImageModal'
 import { ChatImageRadialHeart } from '../../../../../src/components/chat/ChatImageRadialHeart'
+import { getImageHeartReaction } from '../../../../../src/components/chat/imageHeartReaction'
 import { BlockedConversationNotice } from '../../../../../src/components/dms/BlockedConversationNotice'
 import { useBlockedUsers } from '../../../../../src/hooks/useBlockedUsers'
 import { useDMConversationHub } from '../../../../../src/hooks/useDMConversationHub'
@@ -118,7 +119,6 @@ interface DirectMessagesViewProps {
 }
 
 const HISTORY_LOAD_COOLDOWN_MS = 1800
-const HEART_REACTION = '\u2764\uFE0F'
 
 const normalizeEmojiValue = (emoji: string) => {
   const value = emoji.trim()
@@ -212,11 +212,9 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
   const isLocalDelivery = message.optimistic || message.delivery_status === 'sending' || message.delivery_status === 'failed'
   const isFailedLocalMessage = isOwn && message.delivery_status === 'failed'
   const showIncomingAvatar = !isGrouped && !isOwn
+  const imageHeart = getImageHeartReaction(message.reactions, currentUserId)
   // An edit mark or an unsettled send always keeps its own visible time.
   const showTime = !timeShownByNext || Boolean(message.edited_at) || isLocalDelivery
-  const imageHeartReaction = message.reactions?.[HEART_REACTION] || message.reactions?.['\u2764']
-  const imageHeartCount = Number(imageHeartReaction?.count ?? 0)
-  const currentUserImageHearted = Boolean(currentUserId && imageHeartReaction?.users?.includes(currentUserId))
   const bubbleColor = undefined
   const bubbleStyle = bubbleColor
     ? { backgroundColor: bubbleColor, color: getReadableTextColor(bubbleColor) }
@@ -516,11 +514,11 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
             <ChatImageRadialHeart
               className="mt-1"
               data-message-focus-ignore="true"
-              hearted={currentUserImageHearted}
-              heartCount={imageHeartCount}
+              hearted={imageHeart.hearted}
+              heartCount={imageHeart.count}
               disabled={isLocalDelivery}
               tiltSide={isOwn ? 'right' : 'left'}
-              onHeart={() => reactToMessage(HEART_REACTION)}
+              onHeart={() => reactToMessage(imageHeart.key)}
               onOpen={() => setShowImageModal(true)}
               onShare={() => setShowShadowPinShare(true)}
             >

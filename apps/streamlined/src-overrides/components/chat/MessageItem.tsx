@@ -41,6 +41,7 @@ import { showActionErrorToast } from '../../../../../src/lib/toastNotifications'
 import { MessageReactions } from '../../../../../src/components/chat/MessageReactions'
 import { MessageSentStatus } from '../../../../../src/components/chat/MessageSentStatus'
 import { ChatImageRadialHeart } from '../../../../../src/components/chat/ChatImageRadialHeart'
+import { getImageHeartReaction } from '../../../../../src/components/chat/imageHeartReaction'
 import { useOptionalHype } from '../../../../../src/hooks/useHype'
 import { HALO_MARKER_FRESH_MS, formatHypeEntryLabel, getHypeTier } from '../../../../../src/lib/hypePresentation'
 import { saveMessageToLibrary } from '../../../../../src/lib/messageLibrary'
@@ -120,7 +121,6 @@ const normalizeEmojiValue = (emoji: string) => {
   return value
 }
 
-const HEART_REACTION = '\u2764\uFE0F'
 
 export const MessageItem: React.FC<MessageItemProps> = React.memo(
   ({
@@ -184,9 +184,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
     const hypeTier = getHypeTier(hypeCount)
     const hypeUsers = message.hype_users ?? []
     const hasCurrentUserHyped = hypeUsers.some(user => user.user_id === profile?.id)
-    const imageHeartReaction = message.reactions?.[HEART_REACTION] || message.reactions?.['\u2764']
-    const imageHeartCount = Number(imageHeartReaction?.count ?? 0)
-    const currentUserImageHearted = Boolean(profile?.id && imageHeartReaction?.users?.includes(profile.id))
+    const imageHeart = getImageHeartReaction(message.reactions, profile?.id)
     const usesMediaHypeFrame = isFloatingMediaMessage && hypeTier > 0
     const usesBubbleHypeFrame = !isFloatingMediaMessage && hypeTier > 0
     // Media, Hype and assistant bubbles keep their own complete frame.
@@ -559,11 +557,11 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                         'chat-media-frame relative mt-1 inline-block max-w-full rounded-[var(--radius-md)] align-top',
                         usesMediaHypeFrame && 'hype-message-shell chat-media-frame--hyped'
                       )}
-                      hearted={currentUserImageHearted}
-                      heartCount={imageHeartCount}
+                      hearted={imageHeart.hearted}
+                      heartCount={imageHeart.count}
                       disabled={isLocalDelivery}
                       tiltSide="left"
-                      onHeart={() => handleReaction(HEART_REACTION)}
+                      onHeart={() => handleReaction(imageHeart.key)}
                       onOpen={() => setShowImageModal(true)}
                       onShare={() => setShowShadowPinShare(true)}
                     >

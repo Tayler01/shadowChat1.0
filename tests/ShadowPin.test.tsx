@@ -1,5 +1,7 @@
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
+import { ShadowPin as StreamlinedShadowPin } from '../apps/streamlined/src-overrides/features/shadow-pin/ShadowPin'
+import * as live from '../src/features/shadow-pin/hooks/useShadowPinLive'
 import { ShadowPin } from '../src/features/shadow-pin/ShadowPin'
 import { ShadowPinGoldPinBadge } from '../src/features/shadow-pin/components/ShadowPinGoldPinBadge'
 import * as shadowPinApi from '../src/features/shadow-pin/api/shadowPinApi'
@@ -56,6 +58,9 @@ jest.mock('../src/hooks/useAuth', () => ({
     user: mockAuthUser,
   }),
 }))
+
+jest.mock('../apps/streamlined/src-overrides/hooks/useAuth', () => ({ useAuth: () => ({ user: mockAuthUser }) }))
+jest.mock('../apps/streamlined/src-overrides/hooks/MessagesContext', () => ({ useOptionalMessages: () => null }))
 
 jest.mock('../src/hooks/useAdminAccess', () => ({
   useAdminAccess: () => ({
@@ -3906,4 +3911,47 @@ test('ShadowPin edit image offers one save action with no save-and-exit, draft, 
   } finally {
     jest.useRealTimers()
   }
+})
+
+
+test('Streamlined refreshes the open pin search without losing the query', async () => {
+  const read = jest.spyOn(shadowPinApi, 'searchShadowPinImages')
+    .mockResolvedValueOnce([image('first match', 900, 900)])
+    .mockResolvedValue([image('new match', 900, 900)])
+  const invalidation = jest.spyOn(live, 'useShadowPinLive').mockImplementation(() => {})
+  try {
+    render(<StreamlinedShadowPin />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open category search' }))
+    const input = await screen.findByRole('searchbox', { name: 'Search all of ShadowPin' })
+    fireEvent.change(input, { target: { value: 'match' } })
+    expect(await screen.findByText('Pin first match')).toBeVisible()
+    const subscription = invalidation.mock.calls.slice().reverse().find(([user]) => user === mockAuthUser.id)
+    expect(subscription).toBeDefined()
+    await act(() => subscription![2](() => true))
+    expect(await screen.findByText('Pin new match')).toBeVisible()
+    expect(screen.queryByText('Pin first match')).toBeNull()
+    expect(input).toHaveValue('match')
+  } finally { invalidation.mockRestore(); read.mockRestore() }
+})
+
+test('Streamlined keeps an open deep-linked Theater current and removes it when the pin becomes unavailable', async () => {
+  const target = image('deep-target', 900, 900)
+  const exact = jest.spyOn(shadowPinApi, 'fetchShadowPinImage').mockResolvedValue(target)
+  const neighbors = jest.spyOn(shadowPinApi, 'fetchShadowPinImageNeighbors').mockResolvedValue({ previous: null, next: null })
+  const invalidation = jest.spyOn(live, 'useShadowPinLive').mockImplementation(() => {})
+  try {
+    render(<StreamlinedShadowPin initialImageId={target.id} />)
+    await waitFor(() => expect(within(screen.getByTestId('shadow-pin-theater')).getByText(target.title)).toBeVisible())
+    const theater = screen.getByTestId('shadow-pin-theater')
+    const subscription = invalidation.mock.calls.find(([user, , , id]) => user === mockAuthUser.id && id === target.id)
+    expect(subscription).toBeDefined()
+    exact.mockResolvedValue({ ...target, title: 'Updated from another member', heart_count: 3 })
+    await act(() => subscription![2](() => true))
+    expect(await screen.findByText('Updated from another member')).toBeVisible()
+    expect(screen.getByTestId('shadow-pin-theater')).toBe(theater)
+    exact.mockResolvedValue(null)
+    await act(() => subscription![2](() => true))
+    expect(await screen.findByText('Pin unavailable')).toBeVisible()
+    expect(screen.queryByText('Updated from another member')).toBeNull()
+  } finally { invalidation.mockRestore(); neighbors.mockRestore(); exact.mockRestore() }
 })
