@@ -1,3 +1,4 @@
+import { useShadowPinLive } from '../../../../../src/features/shadow-pin/hooks/useShadowPinLive'
 import { isNativeAppWebView } from '../../../../../src/lib/nativeAppBridge'
 import { youtubePrivacyEnhancedUrl } from '../../../../../src/lib/youtubePrivacy'
 import { PrivateMediaVideo } from '../../../../../src/components/ui/PrivateMediaPlayer'
@@ -3456,11 +3457,11 @@ function ShadowPinHome({
   }
 
   const connectionsViewerImage = modal?.type === 'image-viewer'
-    ? activeConnectionsState.images.find(image => image.id === modal.image.id) ?? modal.image
+    ? activeConnectionsState.images.find(image => image.id === modal.image.id) ?? (initialImage?.id === modal.image.id ? initialImage : modal.image)
     : null
   const connectionsViewerImages = useMemo(
     () => buildViewerSequence(
-      [...activeConnectionsState.images, ...(initialNeighbors ?? []), ...viewerSessionImages],
+      [...viewerSessionImages, ...(initialNeighbors ?? []), ...activeConnectionsState.images],
       connectionsViewerImage ?? initialImage
     ),
     [activeConnectionsState.images, connectionsViewerImage, initialImage, initialNeighbors, viewerSessionImages]
@@ -3894,6 +3895,18 @@ function ShadowPinHome({
       window.clearTimeout(timerId)
     }
   }, [categorySearchQuery, categorySearchVisible])
+  const liveSearchQuery = categorySearchVisible ? categorySearchQuery.trim() : ''
+  const liveSearchRef = useRef(liveSearchQuery)
+  liveSearchRef.current = liveSearchQuery
+  useShadowPinLive(liveSearchQuery ? user?.id ?? null : null, null, async current => {
+    const query = liveSearchRef.current
+    if (!query || pinSearchLoading) return
+    const results = await searchShadowPinImages(query, 8)
+    if (current() && liveSearchRef.current === query) {
+      setPinSearchResults(results)
+      setPinSearchError(null)
+    }
+  })
   const categorySearchRevealProgress = categorySearchVisible
     ? 1
     : Math.min(1, categorySearchPullDistance / CATEGORY_SEARCH_PULL_DISTANCE_PX)
@@ -4453,7 +4466,7 @@ function ShadowPinHome({
       )}
       {commentsImage && feedModeState.mode === 'connections' && (
         <ShadowPinCommentsDialog
-          image={commentsImage}
+          image={activeConnectionsState.images.find(row => row.id === commentsImage.id) ?? commentsImage}
           initialCommentId={initialCommentId}
           open
 
@@ -4647,14 +4660,14 @@ function ShadowPinCategoryScreen({
     }
   }
   const viewerImage = modal?.type === 'image-viewer'
-    ? imagesState.images.find(image => image.id === modal.image.id) ?? modal.image
+    ? imagesState.images.find(image => image.id === modal.image.id) ?? (initialImage?.id === modal.image.id ? initialImage : modal.image)
     : null
   const coldExactViewer = Boolean(initialImage && !imagesState.images.some(image => image.id === initialImage.id))
   const viewerImages = useMemo(
     () => buildViewerSequence(
       coldExactViewer
         ? [...(initialNeighbors ?? []), ...viewerSessionImages]
-        : [...imagesState.images, ...(initialNeighbors ?? []), ...viewerSessionImages],
+        : [...viewerSessionImages, ...(initialNeighbors ?? []), ...imagesState.images],
       viewerImage ?? initialImage
     ),
     [coldExactViewer, imagesState.images, initialImage, initialNeighbors, viewerImage, viewerSessionImages]
@@ -4852,7 +4865,7 @@ function ShadowPinCategoryScreen({
       )}
       {commentsImage && (
         <ShadowPinCommentsDialog
-          image={commentsImage}
+          image={imagesState.images.find(row => row.id === commentsImage.id) ?? commentsImage}
           initialCommentId={initialCommentId}
           open
 
@@ -4890,6 +4903,7 @@ export function ShadowPin({
   onCircleChange = NOOP_SHADOW_PIN_CIRCLE_CHANGE,
 }: ShadowPinProps) {
   const badgeState = useAppBadgeState()
+  const { user } = useAuth()
   const [activeCategoryId, setActiveCategoryId] = useState<string | null>(null)
   const [returnHomeAfterViewerClose, setReturnHomeAfterViewerClose] = useState(false)
   const [initialImage, setInitialImage] = useState<ShadowPinImage | null>(null)
@@ -5037,6 +5051,28 @@ export function ShadowPin({
       cancelled = true
     }
   }, [initialCircleId, initialFeedMode, initialImageId, onCircleChange, onFeedModeChange])
+
+  useShadowPinLive(initialImageId && initialImage ? user?.id ?? null : null, null, async current => {
+    if (!initialImageId) return
+    const window = initialFeedMode === 'connections'
+      ? await (initialCircleId ? getMyShadowPinCircleFeedWindow(initialCircleId, initialImageId)
+        : fetchMyShadowPinConnectionFeedWindow(initialImageId))
+      : null
+    const target = window ? window.target : await fetchShadowPinImage(initialImageId)
+    if (!current()) return
+    if (!target) {
+      routedViewerImagesRef.current.delete(initialImageId)
+      setInitialImage(null)
+      setInitialNeighbors([])
+      setActiveCategoryId(null)
+      setInitialImageStatus('unavailable')
+      return
+    }
+    routedViewerImagesRef.current.set(target.id, target)
+    setInitialImage(target)
+    if (window) setInitialNeighbors(window.images.filter(row => row.id !== target.id))
+    else setActiveCategoryId(target.category_id ?? null)
+  }, initialImageId ?? undefined)
 
   if (initialImageId && !activeCategoryId && initialImageStatus !== 'idle') {
     return (
