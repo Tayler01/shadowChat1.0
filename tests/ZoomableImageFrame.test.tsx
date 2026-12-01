@@ -31,7 +31,7 @@ const renderZoomableImage = (onZoomChange?: (zoomed: boolean) => void, onSwipeDo
 
 const firePointer = (
   element: HTMLElement,
-  type: 'pointerdown' | 'pointermove' | 'pointerup',
+  type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel' | 'lostpointercapture',
   options: {
     pointerId: number
     pointerType: string
@@ -144,4 +144,29 @@ test('does not reset zoom when a parent supplies a new callback identity', () =>
     </ZoomableImageFrame>
   )
   expect(content.style.transform).toContain('scale(1.8)')
+})
+
+test('exposes live downward displacement, resets on interruption, and publishes an accepted release', () => {
+  const dismiss = jest.fn()
+  const { frame } = renderZoomableImage(undefined, dismiss)
+  const finger = { pointerId: 1, pointerType: 'touch', clientX: 10, clientY: 10 }
+  const pull = () => {
+    firePointer(frame, 'pointerdown', finger)
+    firePointer(frame, 'pointermove', { ...finger, clientY: 110 })
+    expect(frame.dataset.dismissPhase).toBe('dragging')
+    expect(frame.style.getPropertyValue('--viewer-dismiss-y')).toBe('100px')
+    expect(frame.style.getPropertyValue('--viewer-dismiss-progress')).toBe('0.25')
+  }
+  for (const interruption of ['pointercancel', 'lostpointercapture'] as const) {
+    pull()
+    firePointer(frame, interruption, finger)
+    expect(frame.dataset.dismissPhase).toBe('idle')
+    expect(frame.style.getPropertyValue('--viewer-dismiss-y')).toBe('0px')
+    firePointer(frame, 'pointerup', { ...finger, clientY: 110 })
+    expect(dismiss).not.toHaveBeenCalled()
+  }
+  pull()
+  firePointer(frame, 'pointerup', { ...finger, clientY: 110 })
+  expect(frame.dataset.dismissPhase).toBe('released')
+  expect(dismiss).toHaveBeenCalledTimes(1)
 })
