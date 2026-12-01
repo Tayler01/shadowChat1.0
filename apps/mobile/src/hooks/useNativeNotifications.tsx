@@ -51,6 +51,7 @@ import {
 } from '@/types/notification-envelope-v2';
 import { runNotificationStage } from '@/lib/notifications/registrationPipeline';
 import type { NativeNotificationStage } from '@/lib/nativeAppBridge';
+import { reconcileDeliveredReadState, type DeliveredNotification } from '@/lib/notifications/deliveredReadState';
 import { createBadgeSynchronizer, queueBadgeWrite } from '@/lib/notifications/badgeSynchronizer';
 import { subscribeBadgeLifecycle } from '@/lib/notifications/badgeLifecycle';
 import { diagnosedBadgeOperations, type BadgeDiagnostics } from '@/lib/notifications/badgeDiagnostics';
@@ -203,6 +204,7 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
   const pendingNotifeeEvents = useRef<Pick<NotifeeEvent, 'type' | 'detail'>[]>([]);
   const sessionRef = useRef<Session | null>(null);
   const badgeProviderActive = useRef(true);
+  const accountGeneration = useRef(0);
   const badgeUpdatesAllowed = useRef(true);
   useEffect(() => {
     badgeProviderActive.current = true;
@@ -277,40 +279,78 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
   const syncBadgeCount = useCallback(() => runCommunityOperation(context,
     () => badgeSynchronizer.sync()), [badgeSynchronizer, context]);
 
-  const dismissEnvelopeNotifications = useCallback((eventIds: string[]) => runCommunityOperation(context,async () => {
-    const targetIds = new Set(eventIds);
-    const presented = await Notifications.getPresentedNotificationsAsync()
-      .catch(() => []);
-    await Promise.allSettled(
-      presented
-        .filter(notification => {
-          const envelope = getEnvelopeFromNotification(notification, true);
-          return envelope?.eventIds.some(eventId => targetIds.has(eventId));
-        })
-        .map(notification =>
-          Notifications.dismissNotificationAsync(notification.request.identifier)
-        )
-    );
-    const displayed = await notifee.getDisplayedNotifications().catch(() => []);
-    const affectedGroupKeys = new Set<string>();
-    await Promise.allSettled(
-      displayed
-        .filter(item => {
-          const envelope = scopedNotifee(item.notification, true);
-          const matches =
-            envelope?.eventIds.some(eventId => targetIds.has(eventId)) ?? false;
-          if (matches && envelope?.groupKey) {
-            affectedGroupKeys.add(envelope.groupKey);
-          }
-          return matches;
-        })
-        .map(item => item.notification.id
-          ? notifee.cancelNotification(item.notification.id)
-          : Promise.resolve())
-    );
-    await reconcileAndroidNotificationGroups(affectedGroupKeys)
-      .catch(() => undefined);
-  }), [context, getEnvelopeFromNotification, scopedNotifee]);
+  const dismissEnvelopeNotifications = useCallback((eventIds?: string[]) => runCommunityOperation(context, async () => {
+    const userId = sessionRef.current?.user.id;
+    if (!userId) return;
+    const generation = accountGeneration.current;
+    const installationKey = rememberedInstallation(context.community)?.installationKey;
+    const current = () => valid() && badgeProviderActive.current && accountGeneration.current === generation &&
+      sessionRef.current?.user.id === userId &&
+      (!appRuntime.streamlined || rememberedInstallation(context.community)?.installationKey === installationKey);
+    const targetIds = eventIds ? new Set(eventIds) : null;
+    const matches = (envelope: NotificationEnvelopeV2 | null) =>
+      envelope && (!targetIds || envelope.eventIds.some(id => targetIds.has(id)));
+    const [presented, displayed] = await Promise.all([
+      Notifications.getPresentedNotificationsAsync().catch(() => []),
+      notifee.getDisplayedNotifications().catch(() => []),
+    ]);
+    if (!current()) return;
+    const items: DeliveredNotification[] = [];
+    const changedGroups = new Set<string>();
+    for (const item of presented) {
+      const envelope = getEnvelopeFromNotification(item, true);
+      if (envelope && matches(envelope)) {
+        items.push({ eventIds: envelope.eventIds, dismiss: () => Notifications.dismissNotificationAsync(item.request.identifier) });
+      }
+    }
+    for (const item of displayed) {
+      const id = item.notification.id;
+      const envelope = scopedNotifee(item.notification, true);
+      if (id && envelope && matches(envelope)) {
+        items.push({ eventIds: envelope.eventIds, dismiss: async () => {
+          await notifee.cancelNotification(id);
+          if (envelope.groupKey) changedGroups.add(envelope.groupKey);
+        } });
+      }
+    }
+    await reconcileDeliveredReadState({
+      notifications: items, current,
+      read: async ids => {
+        const { data, error } = await client.from('notification_events').select('id,read_at,resolved_at')
+          .eq('user_id', userId).in('id', ids);
+        if (error) throw error;
+        return (data ?? []).filter(row => row.read_at || row.resolved_at).map(row => row.id);
+      },
+    });
+    if (current() && changedGroups.size) {
+      await reconcileAndroidNotificationGroups(changedGroups).catch(() => undefined);
+    }
+  }), [client, context, getEnvelopeFromNotification, scopedNotifee, valid]);
+
+  // Coalesce bursts from web read commits, app resume and channel joins. If
+  // a read lands during the tray scan, perform one more scan after it.
+  const reconcileTray = useMemo(() => {
+    let pending: Promise<void> | null = null;
+    let dirty = false;
+    return () => {
+      dirty = true;
+      if (!pending) {
+        pending = (async () => {
+          try {
+            while (dirty) {
+              dirty = false;
+              try { await dismissEnvelopeNotifications(); }
+              catch (error) { if (!dirty) throw error; }
+            }
+          } finally { pending = null; }
+        })();
+      }
+      return pending;
+    };
+  }, [dismissEnvelopeNotifications]);
+  const reconcileNotifications = useCallback(async () => {
+    await Promise.all([syncBadgeCount(), reconcileTray()]);
+  }, [reconcileTray, syncBadgeCount]);
 
   const markEnvelopeRead = useCallback(async (
     envelope: NotificationEnvelopeV2
@@ -324,7 +364,7 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
       if (readError) throw readError;
     }
     await Promise.all([
-      dismissEnvelopeNotifications(envelope.eventIds),
+      dismissEnvelopeNotifications(envelope.eventIds).catch(() => undefined),
       syncBadgeCount(),
     ]);
   }), [client, context, dismissEnvelopeNotifications, syncBadgeCount, valid]);
@@ -807,6 +847,7 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
     const applySession = (nextSession: Session | null) => {
       const priorSession = sessionRef.current;
       if (nextSession?.user.id !== priorSession?.user.id) {
+        accountGeneration.current++;
         badgeUpdatesAllowed.current = Boolean(nextSession?.user);
         setBadgeDiagnostics(null);
         setRouteDiagnostics(null);
@@ -873,7 +914,7 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
   useEffect(() => {
     if (!session?.user.id) return;
     if (appRuntime.streamlined) return subscribeBadgeLifecycle({
-      refresh: syncBadgeCount,
+      refresh: reconcileNotifications,
       subscribeState: listener => AppState.addEventListener('change', listener),
       subscribeReceived: listener => Notifications.addNotificationReceivedListener(listener),
     });
@@ -882,7 +923,7 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
       if (state === 'active') void syncBadgeCount().catch(() => undefined);
     });
     return () => subscription.remove();
-  }, [session?.user.id, syncBadgeCount]);
+  }, [session?.user.id, reconcileNotifications, syncBadgeCount]);
 
   useEffect(() => {
     const refreshPermission = async () => {
@@ -999,17 +1040,17 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
             resolved_at?: string | null;
           };
           if (updated.id && (updated.read_at || updated.resolved_at)) {
-            void dismissEnvelopeNotifications([updated.id]);
+            void reconcileTray().catch(() => undefined);
           }
         }
       )
       .subscribe(status => {
-        if (status === 'SUBSCRIBED' && valid()) void syncBadgeCount().catch(() => undefined);
+        if (status === 'SUBSCRIBED' && valid()) void reconcileNotifications().catch(() => undefined);
       });
     return () => {
       void client.removeChannel(channel);
     };
-  }, [client, dismissEnvelopeNotifications, session?.user, syncBadgeCount, valid]);
+  }, [client, reconcileTray, reconcileNotifications, session?.user, syncBadgeCount, valid]);
 
   useEffect(() => {
     if (!presentation) return;
@@ -1031,7 +1072,7 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
       stage,
       enable,
       disableThisDevice,
-      refreshBadge: syncBadgeCount,
+      refreshBadge: reconcileNotifications,
       updatePolicy: richPolicy.change,
       confirmDisplayed: registration.confirmForegroundDisplay,
       authorizeForeground: (request) =>
@@ -1061,7 +1102,7 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
       permission,
       requestId,
       stage,
-      syncBadgeCount,
+      reconcileNotifications,
     ]
   );
 

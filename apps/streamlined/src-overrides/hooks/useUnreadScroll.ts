@@ -1,3 +1,4 @@
+import { useRoomReadRetry } from '../../../../src/hooks/useRoomReadRetry'
 import { beginChatTiming, type ChatTimingSurface } from '../../../../src/lib/chatPerformance'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { MOBILE_VIEWPORT_UPDATED_EVENT } from '../../../../src/lib/mobileViewport'
@@ -93,6 +94,7 @@ export function useUnreadScroll<TMessage>({
   const positionTargetId = initialMessageId ?? (savedAnchor && messages.some(message => getMessageId(message) === savedAnchor.id) ? savedAnchor.id : null)
   const scopeGenerationRef = useRef({ key: `${readerId ?? ''}:${surfaceKey}`, version: 0 })
   const scopeKey = `${readerId ?? ''}:${surfaceKey}:${initialMessageId ?? ''}`
+  const readRetry = useRoomReadRetry(scopeKey, enabled)
   if (scopeGenerationRef.current.key !== scopeKey) scopeGenerationRef.current = { key: scopeKey, version: scopeGenerationRef.current.version + 1 }
   const [readyScope, setReadyScope] = useState<string | null>(null)
   const [autoScroll, setAutoScrollState] = useState(true)
@@ -342,10 +344,10 @@ export function useUnreadScroll<TMessage>({
     return true
   }, [getMessageId])
 
-  const markReadToCandidate = useCallback(async (
+  const markReadToCandidate = useCallback(async function markCandidate(
     candidate: ObservedMessage<TMessage> | null,
     clearDivider = false
-  ) => {
+  ): Promise<void> {
     if (!enabledRef.current || document.querySelector('[aria-modal="true"]') && !containerRef.current?.closest('[aria-modal="true"]') || !candidate || !isCandidateBeyondCursor(candidate)) return
     if (loadingRef.current || cursorLoadingRef.current || !restorationReadyRef.current || !initialUnreadJumpDoneRef.current) return
     if (initialUnreadReadHoldRef.current && !clearDivider) return
@@ -360,11 +362,21 @@ export function useUnreadScroll<TMessage>({
     try {
       await onMarkReadRef.current(candidate.message)
       if (scopeGeneration !== scopeGenerationRef.current.version) return
+      readRetry.clear()
       lastMarkedKeyRef.current = markKey
       setLastFlushedMessageId(candidate.id)
       if (clearDivider && autoScrollRef.current) {
         setFirstUnreadMessageId(null)
       }
+    } catch (error) {
+      if (scopeGeneration === scopeGenerationRef.current.version && lastObservedMessageRef.current?.key === markKey) {
+        readRetry.failed(markKey, () => {
+          if (scopeGeneration !== scopeGenerationRef.current.version) return
+          const visible = updateLastObservedMessage()
+          if (visible?.key === markKey) void markCandidate(visible, clearDivider).catch(() => undefined)
+        })
+      }
+      throw error
     } finally {
       if (scopeGeneration === scopeGenerationRef.current.version && readInFlightKeyRef.current === markKey) {
         readInFlightKeyRef.current = null
@@ -373,7 +385,7 @@ export function useUnreadScroll<TMessage>({
         setFeedState('bottomPinned')
       }
     }
-  }, [containerRef, isCandidateBeyondCursor, setFeedState])
+  }, [containerRef, isCandidateBeyondCursor, readRetry, setFeedState, updateLastObservedMessage])
 
   const markObservedRead = useCallback(async (
     clearDivider = false,
