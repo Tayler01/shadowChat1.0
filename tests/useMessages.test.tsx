@@ -1,7 +1,7 @@
 import { MessagesProvider as StreamlinedMessagesProvider, useMessages as useStreamlinedMessages } from '../apps/streamlined/src-overrides/hooks/useMessages';
 jest.mock('../apps/streamlined/src-overrides/hooks/useAuth', () => jest.requireMock('../src/hooks/useAuth'));
 jest.mock('../apps/streamlined/src-overrides/lib/supabase', () => jest.requireMock('../src/lib/supabase'));
-import { renderHook, act, waitFor } from '@testing-library/react';
+import { render, renderHook, act, waitFor } from '@testing-library/react';
 import {
   MessagesProvider,
   useMessages,
@@ -1145,6 +1145,20 @@ describe.each([
     }
     return queries;
   };
+
+  it('keeps the joined channel for a refreshed profile and replaces it for a new account', async () => {
+    queueWindow([]);
+    const view = render(<EditionProvider><span>first render</span></EditionProvider>);
+    await waitFor(() => expect(workingClient.channel).toHaveBeenCalledTimes(1));
+    const refreshed = {...user, display_name: 'Updated name'};
+    (useAuth as jest.Mock).mockReturnValue({user: refreshed, profile: refreshed});
+    await act(async () => { view.rerender(<EditionProvider><span>refreshed</span></EditionProvider>); });
+    expect(workingClient.channel).toHaveBeenCalledTimes(1);
+    (useAuth as jest.Mock).mockReturnValue({user: {...refreshed, id: 'next-member'}});
+    await act(async () => { view.rerender(<EditionProvider><span>switched accounts</span></EditionProvider>); });
+    expect(workingClient.channel).toHaveBeenCalledTimes(2);
+    view.unmount();
+  });
 
   it('retries a failed channel factory and reads the missed insert on join', async () => {
     workingClient.channel.mockImplementationOnce(() => { throw new Error('socket unavailable'); });

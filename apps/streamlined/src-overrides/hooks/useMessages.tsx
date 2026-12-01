@@ -1,3 +1,4 @@
+import { listenForTimelineReceipt } from '../../../../src/lib/timelineReceipt';
 import { createGroupRecovery, type GroupRecoveryState } from '../../../../src/lib/groupRecovery';
 import { isContentPolicyRejection, normalizeContentPolicyError } from '../../../../src/lib/contentPolicy'
 import { prepareMessageMedia } from '../../../../src/lib/privateMediaCopies';
@@ -654,6 +655,7 @@ function useProvideMessages(): MessagesContextValue {
   const [targetStatus, setTargetStatus] = useState<GeneralChatMessageWindowStatus>('not_requested');
   const [anchorStatus, setAnchorStatus] = useState<GeneralChatMessageWindowStatus>('not_requested');
   const { user, profile } = useAuth();
+  const userId = user?.id;
   const { playMessage, playReaction } = useSoundEffects();
   const channelRef = useRef<RealtimeChannel | null>(null);
   const subscriptionRef = useRef<ReturnType<typeof createRealtimeSubscriptionManager> | null>(null);
@@ -769,11 +771,11 @@ function useProvideMessages(): MessagesContextValue {
         added = !exists;
         return loadedOlderRef.current ? sortMessagesByStableKey(nextMessages) : trimMessageWindow(nextMessages);
       });
-      if (added && user && msg.user_id !== user.id) {
+      if (added && userId && msg.user_id !== userId) {
         playMessage();
       }
     },
-    [playMessage, setHasNewerValue, user]
+    [playMessage, setHasNewerValue, userId]
   );
 
   const loadLatestMessages = useCallback(async () => {
@@ -1136,7 +1138,7 @@ function useProvideMessages(): MessagesContextValue {
 
   // Subscribe to real-time updates
   useEffect(() => {
-    if (!user) {
+    if (!userId) {
       return;
     }
 
@@ -1154,6 +1156,7 @@ function useProvideMessages(): MessagesContextValue {
       state: setRecoveryState,
     });
     recoveryRef.current = recovery;
+    const stopReceipts = listenForTimelineReceipt('chat', recovery.reconcile);
 
     const subscribeToChannel = async () => {
       const attempt = ++generation;
@@ -1166,7 +1169,7 @@ function useProvideMessages(): MessagesContextValue {
 
       // Supabase reuses channels by topic, so each resubscribe gets a fresh topic.
       // Message payloads arrive only through RLS-filtered Postgres Changes.
-      const newChannel = currentClient.channel(createRealtimeChannelName(`public:messages:${user.id}`))
+      const newChannel = currentClient.channel(createRealtimeChannelName(`public:messages:${userId}`))
         .on(
         'postgres_changes',
         {
@@ -1226,8 +1229,8 @@ function useProvideMessages(): MessagesContextValue {
                 const changedByCurrent = Object.keys({ ...prevUsers, ...currUsers }).some(e => {
                   const before = prevUsers[e]?.users || []
                   const after = currUsers[e]?.users || []
-                  const beforeHas = before.includes(user.id)
-                  const afterHas = after.includes(user.id)
+                  const beforeHas = before.includes(userId)
+                  const afterHas = after.includes(userId)
                   return beforeHas !== afterHas
                 })
                 if (!changedByCurrent) {
@@ -1272,13 +1275,14 @@ function useProvideMessages(): MessagesContextValue {
 
     return () => {
       disposed = true;
+      stopReceipts();
       recovery.stop();
       recoveryRef.current = null;
       subscriptionManager?.clearSubscribe(subscribeToChannel);
       void subscriptionManager?.stop();
       channelRef.current = null;
     };
-  }, [addNewMessage, hydrateMessage, playReaction, refreshVisibleMessages, user]);
+  }, [addNewMessage, hydrateMessage, playReaction, refreshVisibleMessages, userId]);
 
   const sendMessage = useCallback(async (
     content: string,

@@ -24,8 +24,10 @@ describe('group recovery when the network is unavailable', () => {
     visibility.mockReturnValue('visible')
     document.dispatchEvent(new Event('visibilitychange'))
     expect(join).toHaveBeenCalledTimes(1)
-    await recovery.subscribed()
+    // Reconciliation starts before the new socket acknowledges its join.
     expect(refresh).toHaveBeenCalledTimes(1)
+    await recovery.subscribed()
+    expect(refresh).toHaveBeenCalledTimes(2)
     expect(state).toHaveBeenLastCalledWith('live')
     recovery.failed()
     recovery.stop()

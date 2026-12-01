@@ -1,3 +1,4 @@
+import { listenForTimelineReceipt } from '../lib/timelineReceipt';
 import { prepareMessageMedia } from '../lib/privateMediaCopies';
 import { PRIVATE_MEDIA_ENABLED } from '../lib/privateMediaUrls';
 import { isContentPolicyRejection, normalizeContentPolicyError } from '../lib/contentPolicy'
@@ -586,11 +587,14 @@ function useProvideDirectMessages(): DirectMessagesContextValue {
       joinFailures = 0;
       ++catchupGeneration;
       setRecoveryState('recovering');
-      if (source === 'external') {
-        void Promise.allSettled([refreshConversations(), refreshVisibleMessages()]);
-      }
+      // The protected read is independent of the socket handshake. The
+      // post-join reconciliation still covers arrivals during that handshake.
+      void Promise.allSettled([refreshConversations(), refreshVisibleMessages()]);
       void manager.resubscribe();
     };
+    const stopReceipts = listenForTimelineReceipt('dms', async () => {
+      await Promise.all([refreshConversations(true), refreshVisibleMessages()]);
+    });
     restartRef.current = restart;
     const resume = () => {
       if (document.visibilityState === 'hidden') lastResume = -Infinity;
@@ -614,6 +618,7 @@ function useProvideDirectMessages(): DirectMessagesContextValue {
     return () => {
       disposed = true;
       clearTimeout(catchupTimer);
+      stopReceipts();
       document.removeEventListener('visibilitychange', resume);
       clearTimeout(joinWatchdog);
       window.removeEventListener('offline', offline);
@@ -706,11 +711,13 @@ function useProvideDirectMessages(): DirectMessagesContextValue {
             .map(message => message.id);
         })()
       : undefined;
-    void clearDMNotifications(
-      conversationId,
-      readMessageIds?.length === 1 ? readMessageIds[0] : undefined,
-      readMessageIds && readMessageIds.length > 1 ? readMessageIds : undefined
-    );
+    if (!throughMessageId || readMessageIds?.length) {
+      void clearDMNotifications(
+        conversationId,
+        readMessageIds?.length === 1 ? readMessageIds[0] : undefined,
+        readMessageIds && readMessageIds.length > 1 ? readMessageIds : undefined
+      );
+    }
     requestAppBadgeRefresh();
     setConversations(prev =>
       prev.map(c =>
