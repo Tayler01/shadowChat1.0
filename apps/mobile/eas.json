@@ -45,6 +45,17 @@
       "env": {
         "EXPO_PUBLIC_NOTIFICATION_ENVIRONMENT": "production"
       }
+    },
+    "testflight43": {
+      "extends": "streamlined",
+      "ios": {
+        "env": {
+          "SHADOWCHAT_STREAMLINED_APP_VERSION": "1.0.3",
+          "SHADOWCHAT_IOS_BUILD_NUMBER": "43",
+          "SHADOWCHAT_STREAMLINED_WEB_ORIGIN": "https://dec01-build43--shadowchat-streamlined.netlify.app",
+          "SHADOWCHAT_DEMO_WEB_ORIGIN": "https://dec01-build43--shadowchat-review-demo.netlify.app"
+        }
+      }
     }
   },
   "submit": {
