@@ -104,12 +104,22 @@ export const ZoomableImageFrame: React.FC<ZoomableImageFrameProps> = ({
     }
   }, [])
 
+  // The viewer can style its image/backdrop directly without rendering on every pointer move.
+  const publishDismiss = useCallback((phase: 'idle' | 'dragging' | 'released', distance = 0) => {
+    const frame = frameRef.current
+    if (!frame) return
+    frame.dataset.dismissPhase = phase
+    frame.style.setProperty('--viewer-dismiss-y', `${distance}px`)
+    frame.style.setProperty('--viewer-dismiss-progress', String(clamp(distance / Math.max(frame.clientHeight, 1), 0, 1)))
+  }, [])
+
   const reset = useCallback(() => {
+    publishDismiss('idle')
     dismissStart.current = null
     pointersRef.current.clear()
     gestureRef.current = null
     setClampedTransform(initialTransform)
-  }, [setClampedTransform])
+  }, [publishDismiss, setClampedTransform])
 
   useEffect(() => {
     reset()
@@ -166,6 +176,7 @@ export const ZoomableImageFrame: React.FC<ZoomableImageFrameProps> = ({
     const point = getLocalPoint(event.clientX, event.clientY)
     const pointer = { pointerId: event.pointerId, ...point }
     dismissStart.current = onSwipeDown && pointersRef.current.size === 0 && transformRef.current.scale === MIN_SCALE && event.pointerType !== 'mouse' ? pointer : null
+    publishDismiss('idle')
     pointersRef.current.set(event.pointerId, pointer)
     event.currentTarget.setPointerCapture?.(event.pointerId)
 
@@ -181,6 +192,14 @@ export const ZoomableImageFrame: React.FC<ZoomableImageFrameProps> = ({
 
     const point = getLocalPoint(event.clientX, event.clientY)
     pointersRef.current.set(event.pointerId, { pointerId: event.pointerId, ...point })
+
+    const start = dismissStart.current
+    if (start?.pointerId === event.pointerId && transformRef.current.scale === MIN_SCALE) {
+      const dx = Math.abs(point.x - start.x)
+      const dy = point.y - start.y
+      if (dy > 0 && dy > dx * 1.5) publishDismiss('dragging', dy)
+      else publishDismiss('idle')
+    }
 
     const gesture = gestureRef.current
     if (!gesture) return
@@ -212,18 +231,23 @@ export const ZoomableImageFrame: React.FC<ZoomableImageFrameProps> = ({
   }
 
   const endPointer = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!pointersRef.current.has(event.pointerId)) return
     const start = dismissStart.current
     dismissStart.current = null
+    publishDismiss('idle')
     if (event.type === 'pointerup' && start?.pointerId === event.pointerId && transformRef.current.scale === MIN_SCALE) {
       const point = getLocalPoint(event.clientX, event.clientY)
       const dy = point.y - start.y
       if (dy >= 72 && dy > Math.abs(point.x - start.x) * 1.5) {
+        publishDismiss('released', dy)
         event.stopPropagation()
         onSwipeDown?.()
       }
     }
     pointersRef.current.delete(event.pointerId)
-    event.currentTarget.releasePointerCapture?.(event.pointerId)
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
 
     const remaining = Array.from(pointersRef.current.values())
     if (remaining.length >= 2) {
@@ -285,6 +309,7 @@ export const ZoomableImageFrame: React.FC<ZoomableImageFrameProps> = ({
       onPointerMove={handlePointerMove}
       onPointerUp={endPointer}
       onPointerCancel={endPointer}
+      onLostPointerCapture={endPointer}
       onDoubleClick={handleDoubleClick}
       onWheel={handleWheel}
     >
