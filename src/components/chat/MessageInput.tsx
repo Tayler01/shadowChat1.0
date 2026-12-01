@@ -6,7 +6,7 @@ import { FileText, Film, Image as ImageIcon, Send, Smile, Command, Plus, Mic, Vi
 import './everyday-chat.css'
 import { useTyping } from '../../hooks/useTyping'
 import { Button } from '../ui/Button'
-import { cn, processSlashCommand, slashCommands } from '../../lib/utils'
+import { processSlashCommand, slashCommands } from '../../lib/utils'
 import type { ChatMessage, ChatMessageType } from '../../lib/supabase'
 import { uploadVoiceMessage, uploadChatFileAsset, uploadChatImageAsset, removeUnusedChatUploadAsset } from '../../lib/supabase'
 import type { EmojiClickData } from '../../types'
