@@ -1,7 +1,7 @@
 import { MessagesProvider as StreamlinedMessagesProvider, useMessages as useStreamlinedMessages } from '../apps/streamlined/src-overrides/hooks/useMessages';
 jest.mock('../apps/streamlined/src-overrides/hooks/useAuth', () => jest.requireMock('../src/hooks/useAuth'));
 jest.mock('../apps/streamlined/src-overrides/lib/supabase', () => jest.requireMock('../src/lib/supabase'));
-import { renderHook, act, waitFor } from '@testing-library/react';
+import { render, renderHook, act, waitFor } from '@testing-library/react';
 import {
   MessagesProvider,
   useMessages,
@@ -1112,7 +1112,7 @@ test.each([false,true])('General Broadcast transport is preserved only before pr
 describe.each([
   ['full', useMessages, MessagesProvider],
   ['streamlined', useStreamlinedMessages, StreamlinedMessagesProvider],
-] as const)('%s subscription snapshot gap', (_edition, useEditionMessages, EditionProvider) => {
+] as const)('%s subscription snapshot gap', (edition, useEditionMessages, EditionProvider) => {
   const user = { id: 'gap-user', username: 'fixture' } as any;
   let statusHandler: (status: string) => Promise<void>;
   let insertHandler: (payload: any) => Promise<void>;
@@ -1136,6 +1136,83 @@ describe.each([
     .mockReturnValueOnce(createThenableQuery({data:[],error:null}))
     .mockReturnValueOnce(createThenableQuery({data:[...rows].reverse(),error:null}));
 
+  const queueVisible = (rows: Message[]) => {
+    const queries = [];
+    for (let i = 0; i < rows.length; i += 40) {
+      const query = createThenableQuery({data: rows.slice(i, i + 40), error: null}, {in: jest.fn().mockReturnThis()});
+      queries.push(query);
+      workingClient.from.mockReturnValueOnce(query);
+    }
+    return queries;
+  };
+
+  it('keeps the joined channel for a refreshed profile and replaces it for a new account', async () => {
+    queueWindow([]);
+    const view = render(<EditionProvider><span>first render</span></EditionProvider>);
+    await waitFor(() => expect(workingClient.channel).toHaveBeenCalledTimes(1));
+    const refreshed = {...user, display_name: 'Updated name'};
+    (useAuth as jest.Mock).mockReturnValue({user: refreshed, profile: refreshed});
+    await act(async () => { view.rerender(<EditionProvider><span>refreshed</span></EditionProvider>); });
+    expect(workingClient.channel).toHaveBeenCalledTimes(1);
+    (useAuth as jest.Mock).mockReturnValue({user: {...refreshed, id: 'next-member'}});
+    await act(async () => { view.rerender(<EditionProvider><span>switched accounts</span></EditionProvider>); });
+    expect(workingClient.channel).toHaveBeenCalledTimes(2);
+    view.unmount();
+  });
+
+  it('retries a failed channel factory and reads the missed insert on join', async () => {
+    workingClient.channel.mockImplementationOnce(() => { throw new Error('socket unavailable'); });
+    const first = makeDbMessage('first', '2026-10-28T12:00:00Z');
+    const missed = makeDbMessage('missed', '2026-10-28T12:01:00Z');
+    queueWindow([first]);
+    const hook = renderHook(() => useEditionMessages(), {wrapper: EditionProvider});
+    await waitFor(() => expect(hook.result.current.recoveryState).toBe('recovering'));
+    await waitFor(() => expect(workingClient.channel).toHaveBeenCalledTimes(2));
+    queueVisible([first]);
+    queueWindow([missed]);
+    await act(async () => { await statusHandler('SUBSCRIBED'); });
+    expect(hook.result.current.messages.map(message => message.id)).toEqual(['first', 'missed']);
+    expect(hook.result.current.recoveryState).toBe('live');
+  });
+
+  it('continues from the end of each complete page, including equal timestamps', async () => {
+    const first = makeDbMessage('first', '2026-10-28T12:00:00Z');
+    const page = makeLatestWindow().map(row => ({...row, created_at: '2026-10-28T12:01:00Z'}));
+    const last = makeDbMessage('last', '2026-10-28T12:02:00Z');
+    queueWindow([first]);
+    const hook = renderHook(() => useEditionMessages(), {wrapper: EditionProvider});
+    await waitFor(() => expect(hook.result.current.loading).toBe(false));
+    queueVisible([first]);
+    queueWindow(page);
+    const nextQuery = createThenableQuery({data: [last], error: null});
+    workingClient.from.mockReturnValueOnce(createThenableQuery({data: [], error: null})).mockReturnValueOnce(nextQuery);
+    await act(async () => { await statusHandler('SUBSCRIBED'); });
+    expect(nextQuery.or).toHaveBeenCalledWith(expect.stringContaining('id.gt.m39'));
+    const ids = hook.result.current.messages.map(message => message.id);
+    expect(ids).toEqual(['first', ...page.map(message => message.id), 'last']);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('recovers a failed protected insert behind a successful live insert', async () => {
+    const first = makeDbMessage('first', '2026-10-28T12:00:00Z');
+    const missed = makeDbMessage('missed', '2026-10-28T12:01:00Z');
+    const later = makeDbMessage('later', '2026-10-28T12:02:00Z');
+    queueWindow([first]);
+    const hook = renderHook(() => useEditionMessages(), {wrapper: EditionProvider});
+    await waitFor(() => expect(hook.result.current.loading).toBe(false));
+    queueVisible([first]);
+    queueWindow([]);
+    await act(async () => { await statusHandler('SUBSCRIBED'); });
+    workingClient.from.mockReturnValueOnce(createQuery({maybeSingle: jest.fn().mockResolvedValue({data:null,error:new Error('temporary')})}));
+    await act(async () => { await insertHandler({new: missed}); });
+    workingClient.from.mockReturnValueOnce(createQuery({maybeSingle: jest.fn().mockResolvedValue({data:later,error:null})}));
+    await act(async () => { await insertHandler({new: later}); });
+    expect(hook.result.current.messages.map(message => message.id)).toEqual(['first', 'later']);
+    queueVisible([first, later]);
+    queueWindow([missed, later]);
+    await waitFor(() => expect(hook.result.current.messages.map(message => message.id)).toEqual(['first', 'missed', 'later']));
+  });
+
   it('reconciles a committed insert between initial snapshot and join without duplicate live replay', async () => {
     const root=makeDbMessage('gap-root','2026-10-28T12:00:00Z');
     const inserted=makeDbMessage('gap-insert','2026-10-28T12:01:00Z');
@@ -1144,7 +1221,8 @@ describe.each([
     await waitFor(()=>expect(hook.result.current.loading).toBe(false));
     expect(hook.result.current.messages.map(m=>m.id)).toEqual([root.id]);
     // Commit is visible to REST, but no INSERT event is delivered before join.
-    queueWindow([root,inserted]);
+    queueVisible([root]);
+    queueWindow([inserted]);
     await act(async()=>{await statusHandler('SUBSCRIBED');});
     expect(hook.result.current.messages.map(m=>m.id)).toEqual([root.id,inserted.id]);
     await act(async()=>{await insertHandler({new:{id:inserted.id}});});
@@ -1159,16 +1237,29 @@ describe.each([
     const older=makeDbMessage('older-root','2026-05-03T11:00:00Z');
     if(mode==='older'){
       queueWindow([older]);await act(async()=>{await hook.result.current.loadOlderMessages();});
+    }else if(edition==='streamlined'){
+      // This edition reads an exact target as flat rows: the target itself,
+      // then pinned, older and newer pages around it.
+      const around=(prefix:string,count:number,createdAt:string)=>Array.from({length:count},(_,index)=>makeDbMessage(`${prefix}-${String(index).padStart(2,'0')}`,createdAt));
+      workingClient.from
+        .mockReturnValueOnce(createQuery({maybeSingle:jest.fn().mockResolvedValue({data:older,error:null})}))
+        .mockReturnValueOnce(createThenableQuery({data:[],error:null}))
+        .mockReturnValueOnce(createThenableQuery({data:around('before-target',19,'2026-05-03T10:00:00Z'),error:null}))
+        .mockReturnValueOnce(createThenableQuery({data:around('after-target',20,'2026-05-03T11:30:00Z'),error:null}));
+      await act(async()=>{await hook.result.current.ensureMessageWindow(older.id);});
+      expect(fetchGeneralChatThreadedWindow).not.toHaveBeenCalled();
     }else{
       (fetchGeneralChatThreadedWindow as jest.Mock).mockResolvedValueOnce({messages:[older],pinnedMessages:[],hasOlder:true,hasNewer:true,windowMode:'target',targetStatus:'found',anchorStatus:'not_requested',targetThreadId:older.id});
       await act(async()=>{await hook.result.current.ensureMessageWindow(older.id);});
     }
     const before={ids:hook.result.current.messages.map(m=>m.id),mode:hook.result.current.windowMode,hasOlder:hook.result.current.hasOlder,hasNewer:hook.result.current.hasNewer,targetStatus:hook.result.current.targetStatus,anchorStatus:hook.result.current.anchorStatus};
-    const visible=createThenableQuery({data:hook.result.current.messages,error:null},{in:jest.fn().mockReturnThis()});
-    workingClient.from.mockReturnValueOnce(visible);
+    const visible = queueVisible(hook.result.current.messages);
+    queueWindow([makeDbMessage('new-arrival', '2026-10-28T13:00:00Z')]);
     await act(async()=>{await statusHandler('SUBSCRIBED');});
-    expect(visible.in).toHaveBeenCalledWith('id',before.ids);
-    expect({ids:hook.result.current.messages.map(m=>m.id),mode:hook.result.current.windowMode,hasOlder:hook.result.current.hasOlder,hasNewer:hook.result.current.hasNewer,targetStatus:hook.result.current.targetStatus,anchorStatus:hook.result.current.anchorStatus}).toEqual(before);
+    for (const [index, query] of visible.entries()) {
+      expect(query.in).toHaveBeenCalledWith('id', before.ids.slice(index * 40, (index + 1) * 40));
+    }
+    expect({ids:hook.result.current.messages.map(m=>m.id),mode:hook.result.current.windowMode,hasOlder:hook.result.current.hasOlder,hasNewer:hook.result.current.hasNewer,targetStatus:hook.result.current.targetStatus,anchorStatus:hook.result.current.anchorStatus}).toEqual({...before,hasNewer:true});
     expect(before.mode).toBe(mode);
     hook.unmount();
   });
