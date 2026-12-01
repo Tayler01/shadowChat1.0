@@ -55,7 +55,7 @@ export function SettingsGroup({ label, labelId, icon: Icon, tone = 'default', ca
   </section>
 }
 
-export type SettingsValueTone = 'current' | 'muted' | 'attention'
+export type SettingsValueTone = 'current' | 'neutral' | 'muted' | 'attention'
 
 function RowValue({ value, tone = 'current' }: { value: ReactNode; tone?: SettingsValueTone }) {
   return <span className="streamlined-settings-row-value" data-tone={tone}>
@@ -188,13 +188,16 @@ export function SettingsNotice({ icon: Icon, tone = 'default', children, detail,
   action?: ReactNode
   live?: 'status' | 'alert' | 'none'
 }) {
+  // Text and action share one column, so a wrapped action lines up under the sentence.
   return <div className="streamlined-settings-notice" data-tone={tone}>
     <Icon className={`streamlined-settings-notice-icon${Icon === Loader2 ? ' animate-spin' : ''}`} aria-hidden="true" />
-    <p className="streamlined-settings-notice-text" role={live === 'none' ? undefined : live}>
-      {children}
-      {detail && <small>{detail}</small>}
-    </p>
-    {action}
+    <div className="streamlined-settings-notice-body">
+      <p className="streamlined-settings-notice-text" role={live === 'none' ? undefined : live}>
+        {children}
+        {detail && <small>{detail}</small>}
+      </p>
+      {action}
+    </div>
   </div>
 }
 
@@ -244,13 +247,13 @@ export function SettingsChoice<T extends string | number>({ label, description, 
   return <div className="streamlined-settings-choice">
     <label id={labelId} htmlFor={asSelect ? selectId : undefined} className="streamlined-settings-row-title">{label}</label>
     {description && <span id={descriptionId} className="streamlined-settings-row-help">{description}</span>}
-    {asSelect ? <select id={selectId} value={value} aria-describedby={description ? descriptionId : undefined}
+    {asSelect ? <span className="streamlined-settings-select"><select id={selectId} value={value} aria-describedby={description ? descriptionId : undefined}
       onChange={event => {
         const option = options.find(candidate => String(candidate.value) === event.target.value)
         if (option) onChange(option.value)
-      }} className="obsidian-input streamlined-settings-input mt-2">
+      }} className="obsidian-input streamlined-settings-input">
       {options.map(option => <option key={String(option.value)} value={option.value}>{option.label}</option>)}
-    </select> : <div ref={groupRef} role="radiogroup" aria-labelledby={labelId} aria-describedby={description ? descriptionId : undefined}
+    </select></span> : <div ref={groupRef} role="radiogroup" aria-labelledby={labelId} aria-describedby={description ? descriptionId : undefined}
       className="streamlined-settings-segments" onKeyDown={moveSelection}>
       {options.map(option => {
         const selected = option.value === value

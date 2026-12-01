@@ -201,7 +201,8 @@ export function StreamlinedNotificationsSettings() {
   const statusError = push.error && push.error !== saveFailure ? push.error : null
 
   return <SettingsSheet>
-    <SettingsGroup label="This device" labelId="streamlined-device-notifications">
+    <SettingsGroup label="This device" labelId="streamlined-device-notifications"
+      caption={device === 'checking' ? undefined : 'Permission and this switch belong to this device only.'}>
       <SettingsNotice icon={notice.icon} tone={notice.tone} detail={noticeDetail} action={noticeAction}>{noticeText}</SettingsNotice>
       <SettingsSwitchRow label="Push notifications"
         description={push.subscribed ? 'Alerts reach this device while the app is in the background.' : 'Get alerts while the app is in the background.'}
@@ -221,6 +222,13 @@ export function StreamlinedNotificationsSettings() {
     {!preferences && !loadFailed && push.loading && <SettingsGroup label="Your choices"><SettingsLoading label="Loading your choices..." /></SettingsGroup>}
 
     {preferences && <>
+      {/* Everything below is the saved account row, whatever this device can do. */}
+      <p className="streamlined-settings-scope">
+        <strong>Your account</strong>
+        {device === 'on' || device === 'checking'
+          ? 'Saved choices. They apply on every signed-in device, including the full app.'
+          : 'Saved choices, kept while push is off here. They apply on every signed-in device, including the full app.'}
+      </p>
       <SettingsGroup label="Pause" labelId="streamlined-quiet-settings">
         {snoozedUntil
           ? <SettingsNotice icon={MoonStar} detail="Nothing will alert you until then."
@@ -247,7 +255,7 @@ export function StreamlinedNotificationsSettings() {
         </div>}
       </SettingsGroup>
 
-      <SettingsGroup label="What notifies you" labelId="streamlined-alert-settings" caption="These choices follow your account, including in the full app.">
+      <SettingsGroup label="What notifies you" labelId="streamlined-alert-settings">
         <SettingsSwitchRow label="All alerts for this account" checked={preferences.notifications_enabled}
           pending={isPending('notifications_enabled')} onChange={value => void savePreferences({ notifications_enabled: value }, 'All alerts for this account')} />
         <SettingsSwitchRow label="Mute group chat" description="Pause group chat alerts while keeping direct messages available."

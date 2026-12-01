@@ -65,12 +65,30 @@ html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .streamli
   font-size: .6875rem; font-weight: 600; line-height: 1.4; letter-spacing: .14em; text-transform: uppercase;
   color: var(--theme-accent-readable);
 }
-.streamlined-settings-group[data-tone='danger'] > .streamlined-settings-label { color: var(--text-primary); }
-.streamlined-settings-group[data-tone='danger'] > .streamlined-settings-label svg { color: var(--state-danger); }
 .streamlined-settings-caption { margin: 0; padding: .5rem 1rem 0; font-size: .75rem; line-height: 1.25rem; color: var(--text-muted); overflow-wrap: anywhere; }
 .streamlined-settings-list { border-top: 1px solid var(--border-subtle); border-bottom: 1px solid var(--border-subtle); }
 .streamlined-settings-list > * + * { border-top: 1px solid var(--border-subtle); }
-.streamlined-settings-group[data-tone='danger'] > .streamlined-settings-list { border-color: var(--state-danger); }
+/* Scope line: says who the groups beneath it belong to (this device or the account). */
+.streamlined-settings-scope {
+  margin: 2rem 1rem 0; padding-top: .875rem; border-top: 1px solid var(--border-panel);
+  font-size: .75rem; line-height: 1.25rem; color: var(--text-muted); overflow-wrap: anywhere;
+}
+.streamlined-settings-scope strong { display: block; margin-bottom: .125rem; font-size: .9375rem; font-weight: 600; line-height: 1.35; color: var(--text-primary); }
+.streamlined-settings-scope + .streamlined-settings-group { margin-top: 1.25rem; }
+/* A heading that is itself the row (the delete-account disclosure). */
+.streamlined-settings-heading-row { margin: 0; font: inherit; }
+/* Destructive entry: quiet at rest. Its icon and help stay neutral until it is opened. */
+.streamlined-settings-group[data-tone='danger'] .streamlined-settings-row-icon { color: var(--text-muted); }
+.streamlined-settings-group[data-tone='danger'] .streamlined-settings-row[aria-expanded='true'] .streamlined-settings-row-icon { color: var(--state-danger); }
+.streamlined-settings-group[data-tone='danger'] .streamlined-settings-row-help { color: var(--text-secondary); }
+.streamlined-settings-confirm {
+  margin: 0 1rem; padding: .875rem 0 1rem 1rem; border-top: 0;
+  border-inline-start: 2px solid var(--state-danger);
+}
+.streamlined-settings-list > .streamlined-settings-confirm { border-top: 0; margin-bottom: 1rem; }
+.streamlined-settings-confirm-label { display: block; margin-bottom: .5rem; font-size: .9375rem; font-weight: 600; line-height: 1.35; color: var(--text-primary); overflow-wrap: anywhere; }
+.streamlined-settings-confirm-actions { display: grid; gap: .5rem; margin-top: .875rem; }
+.streamlined-settings-build { margin: 1.75rem 1rem 0; font-size: .75rem; line-height: 1.25rem; text-align: center; color: var(--text-muted); overflow-wrap: anywhere; user-select: text; }
 .streamlined-settings-sublabel {
   margin: 0; padding: .875rem 1rem .375rem; font-size: .75rem; font-weight: 600; line-height: 1.4;
   color: var(--text-secondary);
@@ -102,6 +120,7 @@ html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .streamli
 .streamlined-settings-row-value svg { flex: none; }
 .streamlined-settings-row-body[data-stack='true'] .streamlined-settings-row-value { max-width: none; margin-top: .125rem; text-align: left; }
 .streamlined-settings-row-value[data-tone='muted'] { color: var(--text-muted); }
+.streamlined-settings-row-value[data-tone='neutral'] { color: var(--text-secondary); }
 .streamlined-settings-row-value[data-tone='attention'] { color: var(--text-primary); }
 .streamlined-settings-row-value[data-tone='attention'] svg { color: var(--state-warning); }
 .streamlined-settings-row-chevron { flex: none; width: 1rem; height: 1rem; color: var(--text-muted); }
@@ -159,18 +178,37 @@ html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .streamli
 .streamlined-settings-spinner { flex: none; width: 1rem; height: 1rem; color: var(--theme-accent-readable); }
 
 /* Status line: icon + sentence + at most one action. */
-.streamlined-settings-notice { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; padding: .75rem 1rem; }
+.streamlined-settings-notice { display: flex; align-items: center; gap: .75rem; padding: .75rem 1rem; }
+/* The action wraps inside the text column, never back under the icon. */
+.streamlined-settings-notice-body { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; min-width: 0; }
 .streamlined-settings-notice-icon { flex: none; width: 1.125rem; height: 1.125rem; color: var(--theme-accent-readable); }
+/* Large text or a narrow phone: the action always sits under the sentence, and the
+   icon stays with the first line instead of floating beside a tall block. */
+html:is([data-comfort-text-scale='115'], [data-comfort-text-scale='130']) .streamlined-settings-notice { align-items: flex-start; }
+html:is([data-comfort-text-scale='115'], [data-comfort-text-scale='130']) .streamlined-settings-notice-icon { margin-top: .0625rem; }
+html:is([data-comfort-text-scale='115'], [data-comfort-text-scale='130']) .streamlined-settings-notice-body { flex-direction: column; align-items: flex-start; }
+html:is([data-comfort-text-scale='115'], [data-comfort-text-scale='130']) .streamlined-settings-notice-body > .streamlined-settings-notice-text { flex: none; width: 100%; }
+/* Phone widths: an action usually wraps under its sentence, so the icon keeps to the first line. */
+@media (max-width: 30rem) {
+  .streamlined-settings-notice:has(.streamlined-settings-action) { align-items: flex-start; }
+  .streamlined-settings-notice:has(.streamlined-settings-action) .streamlined-settings-notice-icon { margin-top: .0625rem; }
+}
+@media (max-width: 21.5rem) {
+  .streamlined-settings-notice { align-items: flex-start; }
+  .streamlined-settings-notice-icon { margin-top: .0625rem; }
+  .streamlined-settings-notice-body { flex-direction: column; align-items: flex-start; }
+  .streamlined-settings-notice-body > .streamlined-settings-notice-text { flex: none; width: 100%; }
+}
 .streamlined-settings-notice[data-tone='muted'] .streamlined-settings-notice-icon { color: var(--text-muted); }
 .streamlined-settings-notice[data-tone='warning'] .streamlined-settings-notice-icon { color: var(--state-warning); }
 .streamlined-settings-notice[data-tone='danger'] { background: var(--state-danger-soft); }
 .streamlined-settings-notice[data-tone='danger'] .streamlined-settings-notice-icon { color: var(--state-danger); }
-.streamlined-settings-notice-text { flex: 1 1 10rem; min-width: 0; font-size: .875rem; line-height: 1.4; color: var(--text-primary); overflow-wrap: anywhere; }
+.streamlined-settings-notice-text { flex: 1 1 14rem; min-width: 0; font-size: .875rem; line-height: 1.4; color: var(--text-primary); overflow-wrap: anywhere; }
 .streamlined-settings-notice-text small { display: block; margin-top: .125rem; font-size: .75rem; line-height: 1.25rem; color: var(--text-muted); }
 .streamlined-settings-action {
   display: inline-flex; flex: none; align-items: center; justify-content: center; gap: .375rem;
   min-height: max(2.75rem, var(--comfort-control-min-size)); padding: .375rem .875rem; border-radius: 999px;
-  border: 1px solid var(--theme-accent-border-soft); font-size: .8125rem; font-weight: 600;
+  border: 1px solid rgb(var(--theme-accent-rgb) / .45); font-size: .8125rem; font-weight: 600;
   color: var(--theme-accent-readable); background: transparent;
   transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease, opacity var(--dur-fast) ease;
 }
@@ -183,6 +221,19 @@ html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .streamli
 .streamlined-settings-field { display: block; padding: .625rem 1rem .75rem; }
 .streamlined-settings-field > span:first-child { display: block; margin-bottom: .375rem; font-size: .9375rem; font-weight: 500; overflow-wrap: anywhere; }
 .streamlined-settings-input { width: 100%; min-width: 0; min-height: max(3rem, var(--comfort-control-min-size)); padding: 0 .75rem; border-radius: var(--radius-sm); font-size: 1rem; }
+/* Native select, drawn as a ledger field: the system picker stays, the browser chrome goes. */
+.streamlined-settings-select { position: relative; display: block; margin-top: .5rem; }
+.streamlined-settings-select > select {
+  appearance: none; -webkit-appearance: none; padding-right: 2.75rem; cursor: pointer;
+  font-weight: 500; line-height: 1.3; text-overflow: ellipsis; color: var(--text-primary);
+}
+.streamlined-settings-select > select option { color: var(--text-primary); background: var(--bg-shell); }
+.streamlined-settings-select::after {
+  content: ''; position: absolute; top: 50%; right: 1rem; width: .5rem; height: .5rem; pointer-events: none;
+  border-right: 2px solid var(--theme-accent-readable); border-bottom: 2px solid var(--theme-accent-readable);
+  transform: translateY(-70%) rotate(45deg);
+}
+.streamlined-settings-select > select:focus-visible { outline: 2px solid var(--theme-accent-readable); outline-offset: 2px; }
 
 /* Segmented choice: selected segment carries a check mark, not only gold. */
 .streamlined-settings-choice { padding: .75rem 1rem; }
@@ -233,6 +284,8 @@ html[data-shadowchat-native-app='true'] .streamlined-restricted-account { paddin
   [aria-checked='true'] > .streamlined-settings-switch { border-color: Highlight; }
   [aria-checked='true'] > .streamlined-settings-switch::after { background: Highlight; }
   .streamlined-settings-segment[aria-checked='true'], .streamlined-settings-tile[aria-pressed='true'] { border-color: Highlight; outline: 1px solid Highlight; }
+  .streamlined-settings-select::after { border-color: ButtonText; }
+  .streamlined-settings-confirm { border-inline-start-color: Mark; }
 }
 @media (min-width: 768px) {
   .streamlined-settings-sheet { padding-inline: 1.25rem; }
