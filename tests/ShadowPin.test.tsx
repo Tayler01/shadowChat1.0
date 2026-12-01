@@ -3925,7 +3925,7 @@ test('Streamlined refreshes the open pin search without losing the query', async
     const input = await screen.findByRole('searchbox', { name: 'Search all of ShadowPin' })
     fireEvent.change(input, { target: { value: 'match' } })
     expect(await screen.findByText('Pin first match')).toBeVisible()
-    const subscription = invalidation.mock.calls.filter(([user]) => user === mockAuthUser.id).at(-1)
+    const subscription = invalidation.mock.calls.slice().reverse().find(([user]) => user === mockAuthUser.id)
     expect(subscription).toBeDefined()
     await act(() => subscription![2](() => true))
     expect(await screen.findByText('Pin new match')).toBeVisible()
