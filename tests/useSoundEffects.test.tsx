@@ -65,9 +65,9 @@ test('honors selected styles, zero volume, and deliberate recurring preview canc
   expect(await app.sound.previewCelebrationCue('spark')).toBe(true)
   release()
   expect(await old).toBe(false)
-  expect(audio.sources.at(-1)?.buffer.path).toBe('/interface-sounds/hype-strike.wav')
+  expect(audio.sources[audio.sources.length - 1]?.buffer.path).toBe('/interface-sounds/hype-strike.wav')
   app.set({ soundVolume: 0 })
-  expect(audio.sources.at(-1)?.stop).toHaveBeenCalled()
+  expect(audio.sources[audio.sources.length - 1]?.stop).toHaveBeenCalled()
   expect(await app.sound.previewNotificationCue('gold_signal')).toBe(false)
 })
 
