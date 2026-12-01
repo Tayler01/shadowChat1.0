@@ -510,6 +510,12 @@ export function ChatImageRadialHeart({
     event.stopPropagation()
   }
 
+  const handleClick = (event: ReactMouseEvent<HTMLSpanElement>) => {
+    spanProps.onClick?.(event)
+    // The photo does not receive pointer events so a normal tap lands here.
+    if (!event.defaultPrevented && event.target === event.currentTarget) void onOpen?.()
+  }
+
   return (
     <span
       {...spanProps}
@@ -521,6 +527,7 @@ export function ChatImageRadialHeart({
         className
       )}
       onClickCapture={handleClickCapture}
+      onClick={handleClick}
       onContextMenu={event => event.preventDefault()}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
