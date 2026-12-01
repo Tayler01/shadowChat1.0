@@ -460,6 +460,48 @@ Deno.test('scope capability, rollout, privacy, source and opt-in gate provider e
   }
 })
 
+Deno.test('iOS TestFlight rich preview grant is scoped to one project, recipient and installation generation', async () => {
+  const origin = 'https://abcdefghijklmnopqrst.supabase.co'
+  const id = '33333333-3333-4333-8333-333333333333'
+  const tuple = [origin, scopedInstallation.user_id, id, scopedInstallation.installation_key, new Date(Date.now() + 60000).toISOString()]
+  const key = 'IOS_BUILD43_RICH_PREVIEW_INSTALL'
+  const previous = Deno.env.get(key)
+  try {
+    for (const mismatch of ['none', 'origin', 'recipient', 'id', 'generation', 'build', 'capability', 'android', 'environment', 'expired', 'malformed', 'private', 'sender_only', 'media_off', 'off']) {
+      const grant = [...tuple]
+      const field = ['origin', 'recipient', 'id', 'generation'].indexOf(mismatch)
+      if (field >= 0) grant[field] += '-other'
+      if (mismatch === 'expired') grant[4] = new Date(0).toISOString()
+      if (mismatch === 'malformed') grant[4] = 'invalid'
+      Deno.env.set(key, mismatch === 'off' ? '' : grant.join('|'))
+      const backend = createDeliveryFaultBackend(accepted, false, {
+        installation: { ...scopedInstallation, environment: mismatch === 'environment' ? 'preview' : 'production', platform: mismatch === 'android' ? 'android' : 'ios',
+          build_number: mismatch === 'build' ? '42' : '43', rich_notification_version: mismatch === 'capability' ? null : 1 },
+        event: { actor_id: '99999999-9999-4999-8999-999999999999', dm_message_id: '22222222-2222-4222-8222-222222222222', conversation_id: 'fixture' },
+        preferences: { notification_preview_mode: ['sender_only','private'].includes(mismatch) ? mismatch : 'full',
+          notification_media_enabled: mismatch !== 'media_off', notification_quick_actions_enabled: true },
+        token: { environment: 'production' }, quickActions: true,
+      })
+      await withWorkerMock(backend.fetchMock, async () => {
+        Deno.env.set('SUPABASE_URL', origin)
+        Deno.env.set('NOTIFICATION_DELIVERY_ENVIRONMENT', 'production')
+        await handleNotificationDeliveryRequest(canaryRequest())
+      })
+      const packet = backend.providerMessages[0][0]
+      const data = packet.data as { richNotificationVersion?: number; richActions?: string[]; envelopeV2: { privacy: string; actor?: {avatarUrl?:string}; content: { title: string } } }
+      const allowed = ['none', 'sender_only', 'media_off', 'private'].includes(mismatch)
+      assert.equal(data.richNotificationVersion === 1, allowed, mismatch)
+      assert.equal(Boolean(data.envelopeV2.actor?.avatarUrl), mismatch === 'none', mismatch)
+      if (mismatch === 'private') assert.equal(data.envelopeV2.actor, null)
+      if (mismatch === 'sender_only') assert.equal(data.envelopeV2.content.title, 'Kai')
+      assert.deepEqual(data.richActions ?? [], [])
+    }
+  } finally {
+    if (previous === undefined) Deno.env.delete(key)
+    else Deno.env.set(key, previous)
+  }
+})
+
 Deno.test('actual scoped dispatch fails closed on unsupported build/capability, recipient, key and server project', async () => {
   for (const installation of [
     { build_number: '21' }, { build_number: '22.0' }, { build_number: '022' },

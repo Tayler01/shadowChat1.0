@@ -612,6 +612,14 @@ const processClaim = async (
   budget: NativeCanaryBudget,
   richPresentationEnabled: boolean,
 ) => {
+  // Operator opt-in for a single TestFlight installation. Bind the grant to its
+  // project, account and enrollment generation. It grants presentation only.
+  const [project, recipient, installId, installKey, expiresAt, ...extra] =
+    (Deno.env.get('IOS_BUILD43_RICH_PREVIEW_INSTALL') || '').split('|')
+  const testInstall = Boolean(installId && installKey && !extra.length &&
+    project === Deno.env.get('SUPABASE_URL') && recipient === claim.user_id &&
+    Date.parse(expiresAt) > Date.now())
+
   const [
     envelopeResult,
     eventResult,
@@ -639,7 +647,7 @@ const processClaim = async (
       .maybeSingle(),
     supabase
       .from('notification_installations')
-      .select(richPresentationEnabled
+      .select(richPresentationEnabled || testInstall
         ? 'id, user_id, installation_key, build_number, community_scope_version, rich_notification_version, platform, environment, foreground_until, channel_schema_version'
         : 'id, user_id, installation_key, build_number, community_scope_version, platform, environment, foreground_until, channel_schema_version')
       .eq('user_id', claim.user_id)
@@ -1001,9 +1009,13 @@ const processClaim = async (
       badge,
       claim.user_id,
       {
-        enabled: richPresentationEnabled,
+        enabled: richPresentationEnabled || Boolean(testInstall &&
+          installation.platform === 'ios' && installation.build_number === '43' &&
+          installation.environment === 'production' && installation.user_id === claim.user_id &&
+          installation.id === installId && installation.installation_key === installKey && Date.parse(expiresAt) > Date.now()),
+
         vibrationEnabled: preferences.notification_push_vibration_enabled !== false,
-        quickActions: preferences.notification_quick_actions_enabled === true,
+        quickActions: richPresentationEnabled && preferences.notification_quick_actions_enabled === true,
         canReply: Boolean(event.actor_id && event.actor_id !== claim.user_id &&
           ((event.type === 'dm_message' && event.dm_message_id && event.conversation_id) ||
           (['group_message', 'mention', 'reply'].includes(event.type) && event.message_id))),
