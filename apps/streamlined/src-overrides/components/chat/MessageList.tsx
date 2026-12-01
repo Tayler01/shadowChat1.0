@@ -5,6 +5,7 @@ import { ArrowDown, Undo2 } from 'lucide-react'
 import { useOptionalMessages, type MessagesContextValue } from '../../hooks/MessagesContext'
 import { useTyping } from '../../hooks/useTyping'
 import { groupMessagesByDate, shouldGroupMessage } from '../../../../../src/lib/utils'
+import { describeConversationRun } from '../../../../../src/lib/conversationRun'
 import { MessageItem } from './MessageItem'
 import toast from 'react-hot-toast'
 import { fetchGeneralChatReplyMappings, markGeneralNotificationEventsReadThrough, type Message } from '../../lib/supabase'
@@ -1335,6 +1336,13 @@ export const MessageList: React.FC<MessageListProps> = ({
             const message = groupMessage as Message
             const prev = group.messages[idx - 1] as Message | undefined
             const isGrouped = shouldGroupMessage(message, prev)
+            // A run stops at the unread boundary as well as the day separator.
+            const following = group.messages[idx + 1] as Message | undefined
+            const run = describeConversationRun(
+              message,
+              firstUnreadMessageId === message.id ? undefined : prev,
+              following && following.id !== firstUnreadMessageId ? following : undefined
+            )
             return (
               <React.Fragment key={message.id}>
                 {firstUnreadMessageId === message.id && (
@@ -1365,6 +1373,7 @@ export const MessageList: React.FC<MessageListProps> = ({
                     avatarFetchPriority={eagerAvatarMessageIds.has(message.id) ? 'high' : undefined}
                     moderationScope={moderationScope}
                     showSentStatus={message.id === latestSentMessageId}
+                    runPosition={run.position}
                   />
                 </div>
               </React.Fragment>

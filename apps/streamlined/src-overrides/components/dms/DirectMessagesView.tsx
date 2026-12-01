@@ -49,6 +49,7 @@ import { UserRoleBadge } from '../../../../../src/components/ui/UserRoleBadge'
 import { UserPresenceBadge } from '../../../../../src/components/ui/UserPresenceBadge'
 import { UserAchievementBadges } from '../../../../../src/components/ui/UserAchievementBadges'
 import { formatTime, shouldGroupMessage, getReadableTextColor, cn } from '../../../../../src/lib/utils'
+import { describeConversationRun, type ConversationRunPosition } from '../../../../../src/lib/conversationRun'
 import { useIsDesktop } from '../../../../../src/hooks/useIsDesktop'
 import { LoadingSpinner } from '../../../../../src/components/ui/LoadingSpinner'
 import { useTyping } from '../../hooks/useTyping'
@@ -154,6 +155,8 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
   avatarLoading = 'lazy',
   avatarFetchPriority,
   showSentStatus = false,
+  runPosition = 'single',
+  timeShownByNext = false,
 }: {
   message: DMMessage
   previousMessage?: DMMessage
@@ -174,6 +177,10 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
   avatarFetchPriority?: 'high' | 'low' | 'auto'
   // Set by the view on the latest server-confirmed own message only.
   showSentStatus?: boolean
+  // Set by the view so a same-sender run reads as one cluster.
+  runPosition?: ConversationRunPosition
+  // The next bubble of the run already shows this exact clock time.
+  timeShownByNext?: boolean
 }) {
   const { openReport } = useModerationReport()
   const [editing, setEditing] = useState(false)
@@ -197,6 +204,8 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
   const isLocalDelivery = message.optimistic || message.delivery_status === 'sending' || message.delivery_status === 'failed'
   const isFailedLocalMessage = isOwn && message.delivery_status === 'failed'
   const showIncomingAvatar = !isGrouped && !isOwn
+  // An edit mark or an unsettled send always keeps its own visible time.
+  const showTime = !timeShownByNext || Boolean(message.edited_at) || isLocalDelivery
   const imageHeartReaction = message.reactions?.[HEART_REACTION] || message.reactions?.['\u2764']
   const imageHeartCount = Number(imageHeartReaction?.count ?? 0)
   const currentUserImageHearted = Boolean(currentUserId && imageHeartReaction?.users?.includes(currentUserId))
@@ -367,6 +376,7 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
       tabIndex={-1}
       data-dm-message-row="true"
       data-message-id={message.id}
+      data-message-run={runPosition}
       className={`group flex ${isOwn ? 'justify-end' : 'justify-start'} ${isGrouped ? 'mt-1' : 'mt-4'}`}
     >
       <div
@@ -422,14 +432,18 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
             onJump={onJumpToMessage}
             onRetry={onRetryReplyQuote}
             align={isOwn ? 'end' : 'start'}
-            className={showIncomingAvatar ? 'ml-8' : undefined}
+            className={isIncoming ? 'ml-8' : undefined}
           />
         )}
 
         <div
           ref={bubbleShellRef}
           {...focusGestures}
-          className={`message-focus-holdable relative w-fit max-w-full rounded-2xl ${showIncomingAvatar ? 'ml-8' : ''} ${isOwn ? 'ml-auto' : ''} ${
+          data-run-position={isFloatingMediaMessage ? undefined : runPosition}
+          data-run-side={isFloatingMediaMessage ? undefined : isOwn ? 'end' : 'start'}
+          className={`message-focus-holdable relative w-fit max-w-full rounded-2xl ${isIncoming ? 'ml-8' : ''} ${isOwn ? 'ml-auto' : ''} ${
+            isFloatingMediaMessage ? '' : `conversation-run-bubble ${isOwn ? 'conversation-run-bubble--own' : ''}`
+          } ${
             isFloatingMediaMessage ? 'bg-transparent px-0 py-0 shadow-none' : 'px-4 py-2'
           } ${
             bubbleStyle
@@ -530,7 +544,14 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
 
           {!editing && (
             <>
-              <p className={`mt-1 text-xs ${isOwn ? 'text-[var(--theme-accent-readable)]/85' : 'text-[var(--text-muted)]'}`}>
+              {/* One visible time per same-minute run; every bubble keeps
+                  its exact time for assistive technology. */}
+              <p
+                data-message-time={showTime ? 'visible' : 'assistive'}
+                className={showTime
+                  ? `mt-1 text-xs ${isOwn ? 'text-[var(--theme-accent-readable)]/85' : 'text-[var(--text-muted)]'}`
+                  : 'sr-only'}
+              >
                 <time dateTime={message.created_at}>
                 {formatTime(message.created_at)}
                 </time>
@@ -572,7 +593,7 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
             currentUserId={currentUserId ?? undefined}
             onReact={reactToMessage}
             align={isOwn ? 'end' : 'start'}
-            className={showIncomingAvatar ? 'ml-8' : undefined}
+            className={isIncoming ? 'ml-8' : undefined}
           />
         )}
         {!editing && showSentStatus && isOwn && !isLocalDelivery && (
@@ -1761,7 +1782,16 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
                 </div>
               )}
 
-              {!currentConv.is_blocked && messages.map((message, index) => (
+              {!currentConv.is_blocked && messages.map((message, index) => {
+                // A run stops at a day separator and at the unread boundary.
+                const neighbour = (other: DMMessage | undefined, boundaryId: string) =>
+                  other && boundaryId !== firstUnreadDMMessageId && isSameLocalDay(other.created_at, message.created_at) ? other : undefined
+                const run = describeConversationRun(
+                  message,
+                  neighbour(messages[index - 1], message.id),
+                  neighbour(messages[index + 1], messages[index + 1]?.id ?? '')
+                )
+                return (
                 <React.Fragment key={message.id}>
                   <DMHubDayBoundary previous={messages[index - 1]?.created_at} current={message.created_at} />
                   {firstUnreadDMMessageId === message.id && (
@@ -1784,9 +1814,12 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
                     avatarLoading={eagerDMAvatarMessageIds.has(message.id) ? 'eager' : 'lazy'}
                     avatarFetchPriority={eagerDMAvatarMessageIds.has(message.id) ? 'high' : undefined}
                     showSentStatus={message.id === latestSentMessageId}
+                    runPosition={run.position}
+                    timeShownByNext={run.timeShownByNext}
                   />
                 </React.Fragment>
-              ))}
+                )
+              })}
 
               {uploading && (
                 <div className="flex items-center space-x-2 text-sm text-[var(--text-muted)]">

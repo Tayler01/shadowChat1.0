@@ -120,6 +120,56 @@
   }
 }
 
+/* ---- Conversation runs ---- */
+/* Consecutive bubbles from one sender read as a single cluster: the corners
+   facing a neighbour tighten, only the first bubble keeps its lift and full
+   accent, and the rows close up. Media, Hype and assistant frames opt out. */
+.conversation-run-bubble {
+  --conversation-run-joint: 0.375rem;
+}
+
+.conversation-run-bubble[data-run-side='start']:is([data-run-position='middle'], [data-run-position='end']) {
+  border-start-start-radius: var(--conversation-run-joint);
+}
+
+.conversation-run-bubble[data-run-side='start']:is([data-run-position='start'], [data-run-position='middle']) {
+  border-end-start-radius: var(--conversation-run-joint);
+}
+
+.conversation-run-bubble[data-run-side='end']:is([data-run-position='middle'], [data-run-position='end']) {
+  border-start-end-radius: var(--conversation-run-joint);
+}
+
+.conversation-run-bubble[data-run-side='end']:is([data-run-position='start'], [data-run-position='middle']) {
+  border-end-end-radius: var(--conversation-run-joint);
+}
+
+.conversation-run-bubble:is([data-run-position='middle'], [data-run-position='end']) {
+  box-shadow: none;
+}
+
+/* High contrast keeps every own frame at full strength. */
+html:not([data-comfort-contrast='high']) .conversation-run-bubble--own:is([data-run-position='middle'], [data-run-position='end']) {
+  border-color: rgb(var(--theme-accent-rgb) / 0.24);
+}
+
+/* Closing a run up must never let neighbouring Message actions targets
+   overlap: a continued row keeps one touch target of pitch above the shortest
+   (single-line, 2.375rem) bubble, counting the Comfort row padding. */
+.conversation-run-row {
+  padding-top: max(
+    0px,
+    max(2.75rem, var(--comfort-control-min-size, 0px)) - 2.375rem - var(--comfort-message-row-grouped-start, 0.25rem) -
+      var(--comfort-message-row-end, 0.25rem)
+  );
+}
+
+/* The DM stack spaces every row alike; a continued row uses the same Comfort
+   density step as a grouped general-chat row. */
+.comfort-message-stack > [data-dm-message-row='true']:is([data-message-run='middle'], [data-message-run='end']):not([hidden]) {
+  margin-top: calc(var(--comfort-message-row-grouped-start) + 0.25rem) !important;
+}
+
 /* ---- Group search entry ---- */
 /* The room keeps its full height: this only clears the status bar where the
    edition has not already padded for it. */

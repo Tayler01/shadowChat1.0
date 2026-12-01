@@ -61,6 +61,7 @@ import {
 } from '../../../../../src/components/chat/messageDisplay'
 import { InlineReplyQuote } from '../../../../../src/streamlined/InlineReplyQuote'
 import { buildInlineReplyQuote, type InlineReplyQuoteModel } from '../../../../../src/streamlined/inlineReplyModel'
+import type { ConversationRunPosition } from '../../../../../src/lib/conversationRun'
 
 interface MessageItemProps {
   message: Message
@@ -92,6 +93,9 @@ interface MessageItemProps {
   replyFocus?: boolean
   // Set by the feed on the latest server-confirmed own message only.
   showSentStatus?: boolean
+  // Set by the feed so a same-sender run reads as one cluster. Surfaces that
+  // do not pass it keep every bubble as its own frame.
+  runPosition?: ConversationRunPosition
 }
 
 const ImageModal = lazy(() => import('../ui/ImageModal').then(module => ({ default: module.ImageModal })))
@@ -141,6 +145,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
     messageActionsPortalClassName,
     replyFocus = true,
     showSentStatus = false,
+    runPosition = 'single',
   }) => {
     const { profile } = useAuth()
     const { isOperator } = useAdminAccess({ includeUsers: false })
@@ -184,6 +189,8 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
     const currentUserImageHearted = Boolean(profile?.id && imageHeartReaction?.users?.includes(profile.id))
     const usesMediaHypeFrame = isFloatingMediaMessage && hypeTier > 0
     const usesBubbleHypeFrame = !isFloatingMediaMessage && hypeTier > 0
+    // Media, Hype and assistant bubbles keep their own complete frame.
+    const isFramedRunBubble = runPosition !== 'single' && !isFloatingMediaMessage && !usesBubbleHypeFrame && !isAIMessage
     const haloTargetRef = useRef<HTMLDivElement>(null)
     const halo = useHaloMessageStrike(message.id, haloTargetRef, { sheen: hypeTier >= 4 })
     const avatarSrc = isShadoAI
@@ -397,7 +404,11 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
       <>
         <div
           id={`${domIdPrefix}-${message.id}`}
-          className="group relative ml-2 min-w-0 py-1"
+          className={cn(
+            'group relative ml-2 min-w-0',
+            runPosition === 'middle' || runPosition === 'end' ? 'conversation-run-row' : 'pt-1',
+            runPosition === 'start' || runPosition === 'middle' ? 'pb-0' : 'pb-1'
+          )}
         >
         {!isGrouped && (
           <div className="absolute left-0 top-1 z-10">
@@ -441,15 +452,23 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                 <UserAchievementBadges user={message.user} />
                 <UserPresenceBadge userId={message.user?.id} presenceVisibility={message.user?.presence_visibility} />
               </span>
-              <span className="shrink-0 whitespace-nowrap text-xs text-[var(--text-muted)]">
+              <time dateTime={message.created_at} className="shrink-0 whitespace-nowrap text-xs text-[var(--text-muted)]">
                 {formatTime(message.created_at)}
-              </span>
+              </time>
               {message.edited_at && (
                 <span className="text-xs text-[var(--text-muted)]/80">
                   (edited)
                 </span>
               )}
             </div>
+          )}
+          {/* A continued bubble shares its run's header; its own exact time
+              stays available to assistive technology. */}
+          {isGrouped && (
+            <p className="sr-only" data-message-time="assistive">
+              <time dateTime={message.created_at}>{formatTime(message.created_at)}</time>
+              {message.edited_at && ' (edited)'}
+            </p>
           )}
 
           {isEditing ? (
@@ -502,8 +521,11 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                 <div
                   ref={bubbleRef}
                   {...focusGestures}
+                  data-run-position={isFramedRunBubble ? runPosition : undefined}
+                  data-run-side={isFramedRunBubble ? 'start' : undefined}
                   className={cn(
                     'message-focus-holdable relative peer space-y-1 break-words rounded-[var(--radius-md)]',
+                    isFramedRunBubble && 'conversation-run-bubble',
                     usesBubbleHypeFrame && 'hype-message-bubble',
                     isFloatingMediaMessage
                       ? 'bg-transparent px-0 py-0 text-[var(--text-primary)] shadow-none'
@@ -515,7 +537,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                       : bubbleStyle
                       ? ''
                       : isOwner
-                      ? 'border border-[rgb(var(--theme-accent-rgb)/0.42)] bg-[var(--bg-panel)] text-[var(--text-primary)]'
+                      ? 'conversation-run-bubble--own border border-[rgb(var(--theme-accent-rgb)/0.42)] bg-[var(--bg-panel)] text-[var(--text-primary)]'
                       : 'border border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-primary)]'
                   )}
                   style={bubbleStyle}
