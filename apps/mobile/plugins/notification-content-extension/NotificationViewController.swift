@@ -48,14 +48,14 @@ public final class NotificationViewController: UIViewController, UNNotificationC
   private let mediaView = UIImageView()
   private var mediaAspectConstraint: NSLayoutConstraint?
   private var renderGeneration = 0
+  private var displayedNotification: UNNotification?
 
   // MARK: - View lifecycle
 
   public override func loadView() {
     let root = UIView()
-    // The system notification platter supplies the background in both
-    // appearances; semantic label colours keep contrast on top of it.
-    root.backgroundColor = .clear
+    // Match semantic label colours even while the extension host is transitioning.
+    root.backgroundColor = .systemBackground
     root.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 12, leading: 16, bottom: 14, trailing: 16)
     view = root
   }
@@ -64,6 +64,25 @@ public final class NotificationViewController: UIViewController, UNNotificationC
     super.viewDidLoad()
     configureViews()
     applyLayoutForContentSize()
+    // The host can show and size this view before delivering didReceive.
+    // Its default content is hidden, so provide a readable first frame.
+    renderGeneric()
+  }
+
+  public override func viewWillAppear(_ animated: Bool) {
+    super.viewWillAppear(animated)
+    if let displayedNotification, !ScopedNotificationPresentation.canExpand(displayedNotification) {
+      renderGeneration += 1
+      self.displayedNotification = nil
+      renderGeneric()
+    }
+  }
+
+  public override func viewDidDisappear(_ animated: Bool) {
+    super.viewDidDisappear(animated)
+    renderGeneration += 1
+    displayedNotification = nil
+    renderGeneric()
   }
 
   public override func viewDidLayoutSubviews() {
@@ -86,6 +105,7 @@ public final class NotificationViewController: UIViewController, UNNotificationC
     loadViewIfNeeded()
     renderGeneration += 1
     let generation = renderGeneration
+    displayedNotification = nil
 
     guard ScopedNotificationPresentation.canExpand(notification) else {
       renderGeneric()
@@ -96,11 +116,12 @@ public final class NotificationViewController: UIViewController, UNNotificationC
     let title = Self.displayText(content.title, limit: Self.maximumTitleCharacters)
     let subtitle = Self.displayText(content.subtitle, limit: Self.maximumSubtitleCharacters)
     let body = Self.displayText(content.body, limit: Self.maximumBodyCharacters)
-    guard title != nil || body != nil else {
+    guard title != nil || subtitle != nil || body != nil else {
       renderGeneric()
       return
     }
 
+    displayedNotification = notification
     render(title: title, subtitle: subtitle, body: body)
 
     let media = content.attachments.first { $0.identifier == Self.mediaAttachmentIdentifier }
@@ -118,6 +139,11 @@ public final class NotificationViewController: UIViewController, UNNotificationC
         : nil
       DispatchQueue.main.async {
         guard let self, self.renderGeneration == generation else { return }
+        guard ScopedNotificationPresentation.canExpand(notification) else {
+          self.displayedNotification = nil
+          self.renderGeneric()
+          return
+        }
         self.show(media: mediaImage, portrait: portraitImage)
       }
     }
@@ -192,13 +218,10 @@ public final class NotificationViewController: UIViewController, UNNotificationC
     view.addSubview(contentStack)
 
     let margins = view.layoutMarginsGuide
-    let bottom = contentStack.bottomAnchor.constraint(equalTo: margins.bottomAnchor)
-    bottom.priority = .defaultHigh
     NSLayoutConstraint.activate([
       contentStack.topAnchor.constraint(equalTo: margins.topAnchor),
       contentStack.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
       contentStack.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
-      bottom,
       portraitView.widthAnchor.constraint(equalToConstant: Self.portraitPointSize),
       portraitView.heightAnchor.constraint(equalToConstant: Self.portraitPointSize),
     ])
@@ -273,14 +296,18 @@ public final class NotificationViewController: UIViewController, UNNotificationC
   }
 
   private func updatePreferredContentSize() {
-    let width = view.bounds.width
-    guard width > 0 else { return }
-    let fitting = view.systemLayoutSizeFitting(
-      CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+    // The host can start at zero width or retain the last delivery's height.
+    // Measure the content independently of those bounds and fit again once
+    // the host supplies its real width.
+    let width = view.bounds.width > 0 ? view.bounds.width : max(preferredContentSize.width, 320)
+    let margins = view.layoutMargins
+    let contentWidth = max(1, width - margins.left - margins.right)
+    let fitting = contentStack.systemLayoutSizeFitting(
+      CGSize(width: contentWidth, height: UIView.layoutFittingCompressedSize.height),
       withHorizontalFittingPriority: .required,
       verticalFittingPriority: .fittingSizeLevel
     )
-    let height = ceil(fitting.height)
+    let height = max(72, ceil(fitting.height + margins.top + margins.bottom))
     guard height > 0, abs(preferredContentSize.height - height) > 0.5 || preferredContentSize.width != width else {
       return
     }

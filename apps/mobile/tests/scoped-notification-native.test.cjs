@@ -247,6 +247,19 @@ test('a fresh iOS project embeds both extensions, dependencies, source membershi
         const controller = fs.readFileSync(path.join(ios, name, swift), 'utf8');
         assert.match(controller, /class NotificationViewController/);
         assert.ok(controller.includes('ScopedNotificationPresentation.canExpand(notification)'));
+        const plist = require('@expo/plist').default.parse(
+          fs.readFileSync(path.join(ios, name, name + '-Info.plist'), 'utf8')
+        ).NSExtension;
+        assert.equal(plist.NSExtensionPrincipalClass, '$(PRODUCT_MODULE_NAME).NotificationViewController');
+        assert.equal(plist.NSExtensionAttributes.UNNotificationExtensionDefaultContentHidden, true);
+        const firstFrame = controller.slice(controller.indexOf('override func viewDidLoad()'), controller.indexOf('override func viewWillAppear('));
+        assert.match(firstFrame, /configureViews\(\)[\s\S]*renderGeneric\(\)/, 'the host must have visible safe text before delivering a notification');
+        assert.match(controller, /contentStack\.systemLayoutSizeFitting\(/, 'size the stack independently of any stale host height');
+        assert.match(controller, /let width = view\.bounds\.width > 0 \?/, 'zero-width host initialization still produces a preferred size');
+        const attachmentCommit = controller.slice(controller.indexOf('DispatchQueue.main.async'), controller.indexOf('// MARK: - Rendering'));
+        assert.match(attachmentCommit, /renderGeneration == generation[\s\S]*canExpand\(notification\)[\s\S]*self\.show\(media:/,
+          'permissions and delivery identity must still match when decoded images commit');
+        assert.doesNotMatch(controller, /\.userInfo|URLSession/, 'the controller renders only sanitized system content and local attachments');
         for (const id of ['shadowchat-actor', 'shadowchat-media'])
           assert.ok(controller.includes(id));
       }
