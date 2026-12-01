@@ -1,9 +1,10 @@
 import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
-import { AlertTriangle, ArrowLeftRight, Check, ChevronDown, ChevronUp, KeyRound, LogOut, Mail, UserRound } from 'lucide-react'
+import { ArrowLeftRight, Check, ChevronDown, ChevronUp, KeyRound, LogOut, Mail, Trash2, UserRound } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { Avatar } from '../../components/ui/Avatar'
 import { Button } from '../../components/ui/Button'
 import { useAuth } from '../../../apps/streamlined/src-overrides/hooks/useAuth'
+import { CURRENT_APP_BUILD_ID } from '../../lib/appReleases'
 import { canChangeNativeCommunity, requestNativeCommunityChooser } from '../nativeCommunity'
 import { SettingsActionRow, SettingsGroup, SettingsInfoRow, SettingsLoading, SettingsNotice, SettingsSheet } from './SettingsRows'
 
@@ -32,7 +33,7 @@ export function StreamlinedAccountSettings({ allowProfileEditing = true, initial
   const editLabelId = useId()
   const identityId = useId()
   const confirmationId = useId()
-  const consequenceId = useId()
+  const deletePanelId = useId()
   const canDelete = confirmation.trim().toUpperCase() === 'DELETE'
 
   const revealFinalStep = () => {
@@ -151,7 +152,7 @@ export function StreamlinedAccountSettings({ allowProfileEditing = true, initial
     </SettingsGroup>}
 
     <SettingsGroup label="Sign-in" labelId="streamlined-signin-settings">
-      {user?.email && <SettingsInfoRow icon={Mail} title="Email" value={user.email} stacked />}
+      {user?.email && <SettingsInfoRow icon={Mail} title="Email" value={user.email} valueTone="neutral" stacked />}
       <SettingsActionRow icon={KeyRound} title="Reset password"
         help={user?.email ? 'Sends a link to this address' : 'No email address is on file for this account'}
         disabled={Boolean(busy) || !user?.email} loading={busy === 'password'} onClick={() => void resetPassword()} />
@@ -166,30 +167,38 @@ export function StreamlinedAccountSettings({ allowProfileEditing = true, initial
         disabled={Boolean(busy)} loading={busy === 'community'} onClick={() => void changeCommunity()} />}
     </SettingsGroup>
 
-    <SettingsGroup label="Delete account" labelId="streamlined-delete-account" icon={AlertTriangle} tone="danger">
-      <div className="px-4 py-4">
-        <p id={consequenceId} className="text-sm leading-6 text-[var(--text-primary)]">
-          Permanently deletes your shared ShadowChat account. You lose access to both the streamlined and full app. This cannot be undone.
-        </p>
-        <Button className="mt-4 w-full" variant={deleting ? 'secondary' : 'danger'} style={{ minHeight: 'max(48px, var(--comfort-control-min-size))' }}
-          disabled={Boolean(busy)} aria-expanded={deleting} aria-describedby={consequenceId}
-          onClick={() => { setDeleting(value => !value); setConfirmation('') }}>
-          {deleting ? 'Cancel deletion' : 'Delete account'}
-        </Button>
-        {deleting && <div ref={finalStepRef} className="streamlined-settings-keyboard-clear mt-4 space-y-4">
-          <label htmlFor={confirmationId} className="block">
-            <span className="mb-2 block font-medium">Type DELETE to confirm</span>
-            <input id={confirmationId} ref={confirmationInputRef} value={confirmation}
-              onChange={event => setConfirmation(event.target.value)} onFocus={keepFinalStepAboveKeyboard}
-              autoCapitalize="characters" autoCorrect="off" spellCheck={false} autoComplete="off" enterKeyHint="done"
-              disabled={Boolean(busy)} className="obsidian-input streamlined-settings-input" />
-          </label>
+    {/* Quiet at rest: a plain row. Red appears only inside the confirmation step. */}
+    <SettingsGroup tone="danger">
+      <h2 id="streamlined-delete-account" className="streamlined-settings-heading-row">
+        <SettingsActionRow icon={Trash2} title="Delete account"
+          help="Permanently deletes your shared ShadowChat account. You lose access to both the streamlined and full app. This cannot be undone."
+          disabled={Boolean(busy)} expanded={deleting} controls={deletePanelId}
+          trailing={deleting
+            ? <ChevronUp className="streamlined-settings-row-chevron" aria-hidden="true" />
+            : <ChevronDown className="streamlined-settings-row-chevron" aria-hidden="true" />}
+          onClick={() => { setDeleting(value => !value); setConfirmation('') }} />
+      </h2>
+      {deleting && <div id={deletePanelId} ref={finalStepRef} className="streamlined-settings-confirm streamlined-settings-keyboard-clear">
+        <label htmlFor={confirmationId} className="block">
+          <span className="streamlined-settings-confirm-label">Type DELETE to confirm</span>
+          <input id={confirmationId} ref={confirmationInputRef} value={confirmation}
+            onChange={event => setConfirmation(event.target.value)} onFocus={keepFinalStepAboveKeyboard}
+            autoCapitalize="characters" autoCorrect="off" spellCheck={false} autoComplete="off" enterKeyHint="done"
+            disabled={Boolean(busy)} className="obsidian-input streamlined-settings-input" />
+        </label>
+        <div className="streamlined-settings-confirm-actions">
           <Button className="w-full" variant="danger" style={{ minHeight: 'max(48px, var(--comfort-control-min-size))' }}
             disabled={Boolean(busy) || !canDelete} loading={busy === 'delete'} onClick={() => void removeAccount()}>
             Permanently delete account
           </Button>
-        </div>}
-      </div>
+          <Button className="w-full" variant="ghost" style={{ minHeight: 'max(48px, var(--comfort-control-min-size))' }}
+            disabled={Boolean(busy)} onClick={() => { setDeleting(false); setConfirmation('') }}>
+            Keep my account
+          </Button>
+        </div>
+      </div>}
     </SettingsGroup>
+
+    {CURRENT_APP_BUILD_ID && <p className="streamlined-settings-build">Build {CURRENT_APP_BUILD_ID}</p>}
   </SettingsSheet>
 }
