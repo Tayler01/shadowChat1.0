@@ -35,7 +35,7 @@ export function useComposerKeyboardDismiss(fieldRef: RefObject<HTMLTextAreaEleme
   useEffect(() => {
     const field = fieldRef.current
     const form = field?.form
-    if (!chatGestures || isDesktop || !focused || !field || !form) return
+    if (!chatGestures || isDesktop || !field || !form) return
 
     const tapAway = (event: MouseEvent) => {
       if (document.activeElement === field && event.target instanceof Node && !form.contains(event.target)) dismissKeyboard()
@@ -46,7 +46,7 @@ export function useComposerKeyboardDismiss(fieldRef: RefObject<HTMLTextAreaEleme
     let start: { x: number; y: number; id: number } | null = null
     const begin = (event: TouchEvent) => {
       start = null
-      if (event.touches.length !== 1 || !(event.target instanceof Element)) return
+      if (document.activeElement !== field || event.touches.length !== 1 || !(event.target instanceof Element)) return
       if (event.target.closest('button, a, [role="button"]')) return
       if (event.target === field && (field.selectionStart !== field.selectionEnd || field.scrollHeight > field.clientHeight + 4)) return
       const touch = event.touches[0]
@@ -78,7 +78,7 @@ export function useComposerKeyboardDismiss(fieldRef: RefObject<HTMLTextAreaEleme
       form.removeEventListener('touchcancel', reset)
       form.removeEventListener('touchend', reset)
     }
-  }, [chatGestures, dismissKeyboard, fieldRef, focused, isDesktop])
+  }, [chatGestures, dismissKeyboard, fieldRef, isDesktop])
 
   const beginGesture = useCallback((event: PointerEvent<HTMLButtonElement>) => {
     if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return
