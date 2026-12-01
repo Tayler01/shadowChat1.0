@@ -486,6 +486,8 @@ export function ChatImageRadialHeart({
 
     if (!wasActive) return
 
+    // The compatibility click follows release, however long the finger was held.
+    markPressConsumed()
     event.preventDefault()
     event.stopPropagation()
     setRadialState(state => ({ ...state, open: false, selected: null }))
