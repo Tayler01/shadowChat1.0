@@ -6,6 +6,10 @@ const coordinator = fs.readFileSync(
   path.join(process.cwd(), 'src', 'features', 'activation', 'FirstRunActivationCoordinator.tsx'),
   'utf8'
 )
+const statusCard = fs.readFileSync(
+  path.join(process.cwd(), 'src', 'features', 'activation', 'ActivationStatusCard.tsx'),
+  'utf8'
+)
 const installGuide = fs.readFileSync(
   path.join(process.cwd(), 'src', 'components', 'onboarding', 'PhoneInstallGuide.tsx'),
   'utf8'
@@ -22,10 +26,11 @@ describe('activation shell integration contract', () => {
   })
 
   test('keeps action and success cards above chat/DM footer and keyboard insets', () => {
-    expect(coordinator).toContain("currentView === 'chat' || currentView === 'dms'")
-    expect(coordinator).toContain('var(--shadowchat-mobile-chat-footer-height,9.5rem)')
-    expect(coordinator).toContain('var(--shadowchat-keyboard-inset,0px)')
-    expect(coordinator.match(/\$\{mobileCardBottom\}/g)).toHaveLength(2)
+    expect(coordinator).toContain('currentView={currentView}')
+    expect(statusCard).toContain("currentView === 'chat' || currentView === 'dms'")
+    expect(statusCard).toContain('var(--shadowchat-mobile-chat-footer-height,9.5rem)')
+    expect(statusCard).toContain('var(--shadowchat-keyboard-inset,0px)')
+    expect(statusCard.match(/\$\{mobileCardBottom\}/g)).toHaveLength(2)
   })
 
   test('does not show the Android tutorial video on the iPhone tab', () => {
