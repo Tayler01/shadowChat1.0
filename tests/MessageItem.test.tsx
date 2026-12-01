@@ -238,9 +238,8 @@ test('opens uploaded images in a top-level mobile-safe viewer', async () => {
   expect(screen.getByRole('button', { name: /close image/i })).toBeInTheDocument()
 })
 
-test('tapping an unhearted image count reacts once and a downward swipe closes its viewer', async () => {
+test.each(['\u2764\uFE0F', '\u2764'])('tapping an unhearted image count reuses %s and a downward swipe closes its viewer', async emoji => {
   const onToggleReaction = jest.fn().mockResolvedValue(undefined)
-  const emoji = '\u2764\uFE0F'
   render(
     <MessageItem message={{ ...baseMessage, reactions: { [emoji]: { count: 1, users: ['another-user'] } } }}
       onEdit={async () => {}} onDelete={async () => {}} onTogglePin={async () => {}}

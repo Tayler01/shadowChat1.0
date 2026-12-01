@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
+import { getImageHeartReaction } from '../src/components/chat/imageHeartReaction'
 import { ChatImageRadialHeart } from '../src/components/chat/ChatImageRadialHeart'
 
 const pointer = (node: Element, type: string, extra: object = {}) => {
@@ -13,6 +14,15 @@ const setup = (tiltSide: 'left' | 'right' = 'right') => {
 }
 beforeEach(() => { jest.useFakeTimers(); Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' }) })
 afterEach(() => { jest.runOnlyPendingTimers(); jest.useRealTimers() })
+
+it('counts members once across both stored heart spellings and toggles the spelling they used', () => {
+  const rows = {
+    '\u2764': { count: 2, users: ['a', 'b'] },
+    '\u2764\uFE0F': { count: 2, users: ['b', 'c'] },
+  }
+  expect(getImageHeartReaction(rows, 'a')).toEqual({ key: '\u2764', count: 3, hearted: true })
+  expect(getImageHeartReaction(rows, 'd')).toEqual({ key: '\u2764\uFE0F', count: 3, hearted: false })
+})
 
 it('lets a heart tap react once while a request is pending without opening the image', () => {
   const heart = jest.fn(() => new Promise<void>(() => {}))

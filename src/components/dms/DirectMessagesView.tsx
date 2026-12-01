@@ -63,6 +63,7 @@ import type { DMRouteAction, InnerCircleRouteAction } from '../../lib/appRouting
 import { saveMessageToLibrary } from '../../lib/messageLibrary'
 import { ImageModal } from '../ui/ImageModal'
 import { ChatImageRadialHeart } from '../chat/ChatImageRadialHeart'
+import { getImageHeartReaction } from '../chat/imageHeartReaction'
 import { BlockedConversationNotice } from './BlockedConversationNotice'
 import { useBlockedUsers } from '../../hooks/useBlockedUsers'
 import { useDMConversationHub } from '../../hooks/useDMConversationHub'
@@ -104,7 +105,6 @@ interface DirectMessagesViewProps {
 
 const HISTORY_LOAD_SCROLL_THRESHOLD = 180
 const HISTORY_LOAD_COOLDOWN_MS = 1800
-const HEART_REACTION = '\u2764\uFE0F'
 
 type DmReplyDraftParent = MessagePreviewSource & { sender_id: string }
 
@@ -208,9 +208,7 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
   const isFailedLocalMessage = isOwn && message.delivery_status === 'failed'
   const showIncomingAvatar = !isGrouped && !isOwn
   const parentQuote = useMemo(() => (parentMessage ? buildInlineReplyQuote(parentMessage) : null), [parentMessage])
-  const imageHeartReaction = message.reactions?.[HEART_REACTION] || message.reactions?.['\u2764']
-  const imageHeartCount = Number(imageHeartReaction?.count ?? 0)
-  const currentUserImageHearted = Boolean(currentUserId && imageHeartReaction?.users?.includes(currentUserId))
+  const imageHeart = getImageHeartReaction(message.reactions, currentUserId)
   const bubbleColor = undefined
   const bubbleStyle = bubbleColor
     ? { backgroundColor: bubbleColor, color: getReadableTextColor(bubbleColor) }
@@ -504,11 +502,11 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
             <ChatImageRadialHeart
               className="mt-1"
               data-message-focus-ignore="true"
-              hearted={currentUserImageHearted}
-              heartCount={imageHeartCount}
+              hearted={imageHeart.hearted}
+              heartCount={imageHeart.count}
               disabled={isLocalDelivery}
               tiltSide={isOwn ? 'right' : 'left'}
-              onHeart={() => reactToMessage(HEART_REACTION)}
+              onHeart={() => reactToMessage(imageHeart.key)}
               onOpen={() => setShowImageModal(true)}
               onShare={() => setShowShadowPinShare(true)}
             >
