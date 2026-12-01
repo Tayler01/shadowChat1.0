@@ -998,6 +998,16 @@ const processClaim = async (
     return { delivered: false, cancelled: true }
   }
 
+  let scopedRead = false
+  if (!richPresentationEnabled && testInstall && preferences.notification_quick_actions_enabled === true &&
+      attemptTokens.some(token => token.installation_id === installId)) {
+    const grant = await supabase.rpc('ios43_notification_read_granted', {
+      target_recipient: claim.user_id, target_installation_id: installId, target_installation_key: installKey,
+      target_event_id: claim.event_id,
+    })
+    scopedRead = !grant.error && grant.data === true
+  }
+
   const preparedMessages = new Map(attemptTokens.map(token => {
     const installation = installationById.get(token.installation_id)!
     return [token.installation_id, toExpoMessage(
@@ -1015,8 +1025,8 @@ const processClaim = async (
           installation.id === installId && installation.installation_key === installKey && Date.parse(expiresAt) > Date.now()),
 
         vibrationEnabled: preferences.notification_push_vibration_enabled !== false,
-        quickActions: richPresentationEnabled && preferences.notification_quick_actions_enabled === true,
-        canReply: Boolean(event.actor_id && event.actor_id !== claim.user_id &&
+        quickActions: (richPresentationEnabled || (scopedRead && installation.id === installId)) && preferences.notification_quick_actions_enabled === true,
+        canReply: richPresentationEnabled && Boolean(event.actor_id && event.actor_id !== claim.user_id &&
           ((event.type === 'dm_message' && event.dm_message_id && event.conversation_id) ||
           (['group_message', 'mention', 'reply'].includes(event.type) && event.message_id))),
       },

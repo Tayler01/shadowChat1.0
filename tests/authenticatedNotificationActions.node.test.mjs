@@ -70,6 +70,7 @@ test('notification action permissions and posting behavior in PostgreSQL', async
     create function public.is_active_member_for_service(uid uuid) returns bool language sql stable as $$
       select exists(select 1 from public.users where id=uid and active) $$;
     ${['notification_events','notification_preferences','notification_envelopes_v2','notification_installations','notification_delivery_targets_v2'].map(table).join('\n')}
+    alter table public.notification_installations add primary key (id);
     alter table public.notification_installations add column community_scope_version smallint, add column rich_notification_version smallint;
     alter table public.notification_events add foreign key (message_id) references public.messages on delete cascade,
       add foreign key (dm_message_id) references public.dm_messages on delete cascade;
@@ -104,6 +105,7 @@ test('notification action permissions and posting behavior in PostgreSQL', async
       and public.is_active_member_for_service(auth.uid()));
     ${await readSql('20261125010000_authenticated_notification_reply')}
     ${await readSql('20261125144700_credential_scoped_notification_read')}
+    ${await readSql('20261201225200_ios43_scoped_notification_read')}
   `)
   await db.exec(`
     insert into auth.users(id) values ('${member}'),('${author}'),('${outsider}');
@@ -134,6 +136,31 @@ test('notification action permissions and posting behavior in PostgreSQL', async
     has_column_privilege('authenticated','public.notification_events','presented_at','UPDATE') as presented_at`),
     {whole_table: false, read_at: true, presented_at: false})
   await db.exec('update public.notification_preferences set notification_quick_actions_enabled=true,dm_enabled=true,group_enabled=true')
+  await check('one scoped iOS grant acknowledges only a delivered target inside its authorized time and generation', async () => {
+    await db.exec(`update public.notification_v2_runtime_config set rich_presentation_enabled=false;
+      update public.notification_installations set build_number='43' where id='${device}'`)
+    assert.equal(await mark(), false)
+    await admin()
+    await db.query(`insert into private.ios43_notification_read_grants values ($1,$2,$3,now()-interval '1 minute',now()+interval '60 minutes')`,[device,member,key])
+    assert.equal(await mark(groupNotice,'b'.repeat(64)),false)
+    assert.equal(await mark(groupNotice,proof,uuid(55)),false)
+    assert.equal(await mark(),true)
+    await admin()
+    for (const [column, value] of [['build_number','42'],['platform','android'],['environment','preview']]) {
+      await db.exec('savepoint before_change')
+      await db.query('update public.notification_installations set '+column+'=$1 where id=$2',[value,device])
+      assert.equal(await mark(),false)
+      await admin(); await db.exec('rollback to before_change')
+    }
+    await db.exec("update public.notification_delivery_targets_v2 set created_at=now()-interval '3 hours'")
+    assert.equal(await mark(),false)
+    await admin()
+    await db.exec("update public.notification_delivery_targets_v2 set created_at=now();update private.ios43_notification_read_grants set valid_from=now()-interval '2 hours',expires_at=now()-interval '1 minute'")
+    assert.equal(await mark(),false)
+    await admin()
+    assert.equal((await row("select has_table_privilege('anon','private.ios43_notification_read_grants','SELECT') as ok")).ok,false)
+    assert.equal((await row("select has_function_privilege('authenticated','public.ios43_notification_read_granted(uuid,uuid,uuid,uuid)','EXECUTE') as ok")).ok,false)
+  })
   await check('text replies use canonical timelines and reconcile durable confirmation on retry', async () => {
     await signed()
     const sent = await reply(groupNotice, '  👋 hi\n')
