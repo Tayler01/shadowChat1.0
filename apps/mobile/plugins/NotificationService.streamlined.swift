@@ -112,6 +112,11 @@ final class NotificationService: UNNotificationServiceExtension, URLSessionTaskD
     interaction.donate(completion:nil)
     guard let updated = try? content.updating(from:intent),
           let result = updated.mutableCopy() as? UNMutableNotificationContent else { finish(content, binding:binding); return }
+    // Keep the communication intent's sender identity and system portrait,
+    // but retain the preview already filtered by the device and server.
+    result.title = content.title
+    result.subtitle = content.subtitle
+    result.body = content.body
     result.sound = content.sound
     result.categoryIdentifier = content.categoryIdentifier
     result.attachments = content.attachments
