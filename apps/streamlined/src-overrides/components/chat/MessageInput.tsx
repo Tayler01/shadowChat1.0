@@ -1206,7 +1206,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             size="sm"
             onClick={() => setShowAttachmentMenu(prev => !prev)}
             disabled={disabled || staged.busy}
-            className={cn('composer-tool h-12 rounded-xl p-0', keyboard.keyboardVisible ? 'w-10' : 'w-11')}
+            className={cn('composer-tool h-12 rounded-xl p-0', keyboard.keyboardVisible ? 'w-11' : 'w-12')}
             data-open={showAttachmentMenu ? 'true' : undefined}
             aria-label="Add attachment"
           >
@@ -1219,7 +1219,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               title="Hide keyboard"
               onMouseDown={event => event.preventDefault()}
               onClick={() => { clearHypeLongPressTimer(); keyboard.dismissKeyboard() }}
-              className="composer-tool flex h-12 w-10 items-center justify-center rounded-xl text-[var(--text-muted)]"
+              className="composer-tool flex h-12 w-11 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)]"
             >
               <ChevronDown className="h-4 w-4" />
             </button>

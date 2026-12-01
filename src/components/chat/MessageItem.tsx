@@ -766,27 +766,31 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                 </button>
               )}
               {isFailedLocalMessage && (
-                <div className="mt-1.5 flex flex-wrap items-center gap-2 pl-1 text-xs text-red-300">
+                <div className="everyday-failed-row mt-0.5 pl-1 text-xs text-red-300">
                   <span>Failed to send</span>
                   {onRetryFailed && (
                     <button
                       type="button"
                       onClick={() => void handleRetryFailed()}
                       disabled={retryingFailedMessage}
-                      className="inline-flex items-center gap-1 rounded-full border border-red-300/30 px-2 py-0.5 font-semibold text-red-200 transition-colors hover:border-red-200/50 hover:text-red-100 disabled:cursor-wait disabled:opacity-60"
+                      className="everyday-failed-action text-red-200 hover:text-red-100 disabled:cursor-wait disabled:opacity-60"
                     >
-                      <RefreshCw className={cn('h-3 w-3', retryingFailedMessage && 'animate-spin')} />
-                      <span>{retryingFailedMessage ? 'Retrying' : 'Retry'}</span>
+                      <span className="everyday-failed-action__chip border-red-300/30">
+                        <RefreshCw className={cn('h-3 w-3', retryingFailedMessage && 'animate-spin')} aria-hidden="true" />
+                        {retryingFailedMessage ? 'Retrying' : 'Retry'}
+                      </span>
                     </button>
                   )}
                   {onDiscardFailed && (
                     <button
                       type="button"
                       onClick={handleDiscardFailed}
-                      className="inline-flex items-center gap-1 rounded-full border border-[rgba(255,255,255,0.12)] px-2 py-0.5 font-semibold text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+                      className="everyday-failed-action text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     >
-                      <XCircle className="h-3 w-3" />
-                      <span>Discard</span>
+                      <span className="everyday-failed-action__chip border-[rgba(255,255,255,0.12)]">
+                        <XCircle className="h-3 w-3" aria-hidden="true" />
+                        Discard
+                      </span>
                     </button>
                   )}
                 </div>

@@ -1181,9 +1181,9 @@ export const MessageList: React.FC<MessageListProps> = ({
             void handleJumpToLatest()
           }}
           aria-label="Jump to latest"
-          className="theme-floating-action fixed right-4 bottom-[calc(env(safe-area-inset-bottom)_+_var(--shadowchat-mobile-chat-footer-height,9.5rem)_+_var(--shadowchat-keyboard-inset,0px)_+_0.5rem)] z-50 rounded-full p-2 transition-transform hover:-translate-y-0.5 md:bottom-32"
+          className="everyday-jump-latest"
         >
-          <ArrowDown className="w-5 h-5" />
+          <span className="everyday-jump-latest__disc"><ArrowDown className="h-5 w-5" aria-hidden="true" /></span>
         </button>
       )}
       </div>

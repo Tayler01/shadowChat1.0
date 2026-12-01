@@ -137,6 +137,24 @@ button.composer-tool.composer-tool {
   gap: 0.125rem;
 }
 
+/* Keyboard open on a phone: Add attachment and Hide keyboard each keep a full
+   2.75rem target and sit flush, their discs still 0.5rem apart. The row gives
+   the width back from its own gaps, so the entry keeps its room and Send
+   keeps its size and its distance from the entry. */
+@media (max-width: 767px) {
+  .composer-row[data-keyboard-open='true'] {
+    gap: 0.25rem;
+  }
+
+  .composer-row[data-keyboard-open='true'] .composer-tools {
+    gap: 0;
+  }
+
+  .composer-row[data-keyboard-open='true'] .composer-send {
+    margin-inline-start: 0.25rem;
+  }
+}
+
 /* Send. Empty is a neutral plate with an outline glyph; ready is the accent
    plate with a solid glyph; pressed sinks. Touch never leaves a ring behind:
    keyboard focus keeps the shared :focus-visible outline. The 3rem rounded
@@ -328,6 +346,113 @@ html:not([data-comfort-contrast='high']) .conversation-run-bubble--own:is([data-
    density step as a grouped general-chat row. */
 .comfort-message-stack > [data-dm-message-row='true']:is([data-message-run='middle'], [data-message-run='end']):not([hidden]) {
   margin-top: calc(var(--comfort-message-row-grouped-start) + 0.25rem) !important;
+}
+
+/* ---- Jump to latest ---- */
+/* Centred above the composer on a phone, clear of the right-hand actions
+   gutter. The target is a full touch size; only the opaque disc shows, so the
+   arrow never reads as part of the bubble behind it. */
+.everyday-jump-latest {
+  position: fixed;
+  left: 50%;
+  bottom: calc(
+    env(safe-area-inset-bottom, 0px) + var(--shadowchat-mobile-chat-footer-height, 9.5rem) +
+      var(--shadowchat-keyboard-inset, 0px) + 0.25rem
+  );
+  z-index: 50;
+  display: inline-flex;
+  width: max(2.75rem, var(--comfort-control-min-size, 0px));
+  height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  transform: translateX(-50%);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.everyday-jump-latest__disc {
+  display: inline-flex;
+  width: 2.25rem;
+  height: 2.25rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 1px solid rgb(var(--theme-accent-rgb) / 0.42);
+  background:
+    linear-gradient(180deg, rgb(var(--theme-accent-strong-rgb) / 0.16), rgb(var(--theme-accent-rgb) / 0.26)),
+    var(--theme-elevated);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  color: var(--theme-accent-readable);
+  transition: transform var(--dur-fast) var(--ease-press);
+}
+
+.everyday-jump-latest:active .everyday-jump-latest__disc {
+  transform: scale(0.94);
+}
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .everyday-jump-latest:active .everyday-jump-latest__disc {
+  transform: none;
+}
+
+/* With "Back to where you were" showing, the arrow rides above that pill. */
+.everyday-return-anchor + .everyday-jump-latest {
+  bottom: calc(
+    env(safe-area-inset-bottom, 0px) + var(--shadowchat-mobile-chat-footer-height, 9.5rem) +
+      var(--shadowchat-keyboard-inset, 0px) + 3.25rem
+  );
+}
+
+@media (min-width: 768px) {
+  .everyday-jump-latest,
+  .everyday-return-anchor + .everyday-jump-latest {
+    left: auto;
+    right: 1rem;
+    bottom: 8rem;
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .everyday-jump-latest__disc {
+    border: 1px solid ButtonText;
+    background: Canvas;
+  }
+}
+
+/* ---- Failed send: Retry and Discard ---- */
+/* Each action is a full touch target; the small chip inside is all that
+   shows, so the row stays one line and the two never share a tap. */
+.everyday-failed-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.25rem;
+}
+
+.everyday-failed-action {
+  display: inline-flex;
+  min-width: max(2.75rem, var(--comfort-control-min-size, 0px));
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  font-weight: 600;
+  transition: color var(--dur-fast) var(--ease-press);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.everyday-failed-action__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 999px;
+  padding: 0.125rem 0.5rem;
+}
+
+.everyday-failed-action:active:not(:disabled) .everyday-failed-action__chip {
+  background: rgb(255 255 255 / 0.08);
 }
 
 /* ---- Group search entry ---- */

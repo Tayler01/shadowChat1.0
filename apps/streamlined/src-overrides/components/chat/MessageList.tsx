@@ -1454,7 +1454,7 @@ export const MessageList: React.FC<MessageListProps> = ({
           type="button"
           onClick={handleReturnToAnchor}
           data-testid="inline-reply-return"
-          className="theme-floating-action fixed left-1/2 bottom-[calc(env(safe-area-inset-bottom)_+_var(--shadowchat-mobile-chat-footer-height,9.5rem)_+_var(--shadowchat-keyboard-inset,0px)_+_0.5rem)] z-50 inline-flex min-h-11 -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full px-4 text-sm md:bottom-32"
+          className="everyday-return-anchor theme-floating-action fixed left-1/2 bottom-[calc(env(safe-area-inset-bottom)_+_var(--shadowchat-mobile-chat-footer-height,9.5rem)_+_var(--shadowchat-keyboard-inset,0px)_+_0.5rem)] z-50 inline-flex min-h-11 -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full px-4 text-sm md:bottom-32"
         >
           <Undo2 className="h-4 w-4" aria-hidden="true" />
           Back to where you were
@@ -1468,9 +1468,9 @@ export const MessageList: React.FC<MessageListProps> = ({
             void handleJumpToLatest()
           }}
           aria-label="Jump to latest"
-          className="theme-floating-action fixed right-4 bottom-[calc(env(safe-area-inset-bottom)_+_var(--shadowchat-mobile-chat-footer-height,9.5rem)_+_var(--shadowchat-keyboard-inset,0px)_+_0.5rem)] z-50 rounded-full p-2 transition-transform hover:-translate-y-0.5 md:bottom-32"
+          className="everyday-jump-latest"
         >
-          <ArrowDown className="w-5 h-5" />
+          <span className="everyday-jump-latest__disc"><ArrowDown className="h-5 w-5" aria-hidden="true" /></span>
         </button>
       )}
       </div>

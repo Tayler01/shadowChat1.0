@@ -548,27 +548,31 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
                 {message.edited_at && ' (edited)'}
               </p>
               {isFailedLocalMessage && (
-                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-red-300">
+                <div className="everyday-failed-row mt-0.5 text-xs text-red-300">
                   <span>Failed to send</span>
                   {onRetryFailed && (
                     <button
                       type="button"
                       onClick={() => void retryFailedMessage()}
                       disabled={retryingFailedMessage}
-                      className="inline-flex items-center gap-1 rounded-full border border-red-300/30 px-2 py-0.5 font-semibold text-red-200 transition-colors hover:border-red-200/50 hover:text-red-100 disabled:cursor-wait disabled:opacity-60"
+                      className="everyday-failed-action text-red-200 hover:text-red-100 disabled:cursor-wait disabled:opacity-60"
                     >
-                      <RefreshCw className={cn('h-3 w-3', retryingFailedMessage && 'animate-spin')} />
-                      <span>{retryingFailedMessage ? 'Retrying' : 'Retry'}</span>
+                      <span className="everyday-failed-action__chip border-red-300/30">
+                        <RefreshCw className={cn('h-3 w-3', retryingFailedMessage && 'animate-spin')} aria-hidden="true" />
+                        {retryingFailedMessage ? 'Retrying' : 'Retry'}
+                      </span>
                     </button>
                   )}
                   {onDiscardFailed && (
                     <button
                       type="button"
                       onClick={discardFailedMessage}
-                      className="inline-flex items-center gap-1 rounded-full border border-[rgba(255,255,255,0.12)] px-2 py-0.5 font-semibold text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+                      className="everyday-failed-action text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     >
-                      <XCircle className="h-3 w-3" />
-                      <span>Discard</span>
+                      <span className="everyday-failed-action__chip border-[rgba(255,255,255,0.12)]">
+                        <XCircle className="h-3 w-3" aria-hidden="true" />
+                        Discard
+                      </span>
                     </button>
                   )}
                 </div>
@@ -1794,9 +1798,9 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
                   type="button"
                   onClick={() => void handleJumpToLatest()}
                   aria-label={hasNewer ? 'Load latest messages' : 'Jump to latest'}
-                  className="theme-floating-action fixed right-4 bottom-[calc(env(safe-area-inset-bottom)_+_var(--shadowchat-mobile-chat-footer-height,9.5rem)_+_var(--shadowchat-keyboard-inset,0px)_+_0.5rem)] z-50 rounded-full p-2 transition-transform hover:-translate-y-0.5 md:bottom-32"
+                  className="everyday-jump-latest"
                 >
-                  <ArrowDown className="w-5 h-5" />
+                  <span className="everyday-jump-latest__disc"><ArrowDown className="h-5 w-5" aria-hidden="true" /></span>
                 </button>
               )}
               </div>
