@@ -1153,16 +1153,17 @@ export const MessageInput: React.FC<MessageInputProps> = ({
       )}
 
       {/* Input Form */}
-      <form onSubmit={handleSubmit} className="flex items-end gap-2.5 md:gap-3">
+      <form onSubmit={handleSubmit} className="composer-row flex items-end gap-2 md:gap-3" data-keyboard-open={keyboard.keyboardVisible ? 'true' : undefined}>
         {/* Attachment Button */}
-        <div ref={attachmentMenuRef} className="relative flex h-12 shrink-0 items-center">
+        <div ref={attachmentMenuRef} className="composer-tools relative flex h-12 shrink-0 items-center">
           <Button
             type="button"
             variant="ghost"
             size="sm"
             onClick={() => setShowAttachmentMenu(prev => !prev)}
             disabled={disabled || staged.busy}
-            className={cn('h-12 rounded-xl p-0', keyboard.keyboardVisible ? 'w-8' : 'w-12')}
+            className={cn('composer-tool h-12 rounded-xl p-0', keyboard.keyboardVisible ? 'w-10' : 'w-11')}
+            data-open={showAttachmentMenu ? 'true' : undefined}
             aria-label="Add attachment"
           >
             <Plus className="w-4 h-4" />
@@ -1174,9 +1175,9 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               title="Hide keyboard"
               onMouseDown={event => event.preventDefault()}
               onClick={() => { clearHypeLongPressTimer(); keyboard.dismissKeyboard() }}
-              className="flex h-12 w-8 items-center justify-center rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              className="composer-tool flex h-12 w-10 items-center justify-center rounded-xl text-[var(--text-muted)]"
             >
-              <ChevronDown className="h-3.5 w-3.5" />
+              <ChevronDown className="h-4 w-4" />
             </button>
           )}
           {showAttachmentMenu && (
@@ -1335,11 +1336,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
           ref={keyboard.gestureHandleRef}
           disabled={disabled || (!message.trim() && staged.items.length === 0 && !canLongPressHype && !keyboard.keyboardVisible)}
           aria-disabled={staged.busy || undefined}
-          className={cn(
-            'hype-send-button h-12 w-12 touch-none rounded-xl p-0',
-            canLongPressHype && 'border-[rgba(var(--theme-accent-strong-rgb),0.28)]',
-            (hypePressing || hype?.ringing) && 'border-[rgba(var(--theme-accent-strong-rgb),0.76)] bg-[rgba(var(--theme-accent-rgb),0.16)] text-[var(--theme-accent-readable)] shadow-[0_0_24px_rgba(var(--theme-accent-rgb),0.26)]'
-          )}
+          variant="ghost"
+          className="composer-send hype-send-button h-12 w-12 touch-none rounded-xl p-0"
           data-halo-charge={hypeChargeState}
           data-send-state={message.trim() || staged.items.length > 0 ? 'ready' : 'empty'}
           data-hype-surface={hype ? 'general' : undefined}

@@ -87,18 +87,178 @@
   white-space: nowrap;
 }
 
-/* Empty vs ready is carried by the glyph (outline vs solid), not only by
-   colour. The button box and its Halo charge styling are left alone. */
+/* Attachment and hide-keyboard controls: a quiet 2.25rem disc drawn inside
+   the full-height hit area, so two neighbours never read as one control. */
+button.composer-tool.composer-tool {
+  position: relative;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-secondary);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.composer-tool::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 50%;
+  background: var(--bg-input);
+  transform: translate(-50%, -50%);
+  transition:
+    background-color var(--dur-fast) var(--ease-press),
+    border-color var(--dur-fast) var(--ease-press),
+    transform var(--dur-fast) var(--ease-press);
+}
+
+.composer-tool > * {
+  position: relative;
+}
+
+.composer-tool:active:not(:disabled)::before,
+.composer-tool[data-open='true']::before {
+  border-color: rgb(var(--theme-accent-rgb) / 0.24);
+  background: rgb(var(--theme-accent-rgb) / 0.13);
+}
+
+.composer-tool:active:not(:disabled)::before {
+  transform: translate(-50%, -50%) scale(0.92);
+}
+
+.composer-tool[data-open='true'] {
+  color: var(--theme-accent-readable);
+}
+
+.composer-tools {
+  gap: 0.125rem;
+}
+
+/* Send. Empty is a neutral plate with an outline glyph; ready is the accent
+   plate with a solid glyph; pressed sinks. Touch never leaves a ring behind:
+   keyboard focus keeps the shared :focus-visible outline. The 3rem rounded
+   box is fixed because the Halo charge ring is drawn to it. Accent colours
+   are written as rgb(var(--…-rgb) / a): the triples are space separated. */
+button.composer-send.composer-send {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  box-shadow: none;
+  color: var(--text-muted);
+  transform: none;
+  transition:
+    background-color var(--dur-fast) var(--ease-press),
+    border-color var(--dur-fast) var(--ease-press),
+    box-shadow var(--dur-med) var(--ease-premium),
+    color var(--dur-fast) var(--ease-press),
+    opacity var(--dur-fast) var(--ease-press),
+    transform var(--dur-fast) var(--ease-press);
+}
+
+button.composer-send.composer-send:disabled {
+  opacity: 0.55;
+}
+
+/* Hype available with nothing typed: the pips carry it, the rim only hints. */
+button.composer-send.composer-send[data-halo-charge='ready'][data-send-state='empty'] {
+  border-color: rgb(var(--theme-accent-rgb) / 0.26);
+  color: var(--text-secondary);
+}
+
+button.composer-send.composer-send[data-send-state='ready'] {
+  border-color: rgb(var(--theme-accent-strong-rgb) / 0.46);
+  background:
+    linear-gradient(180deg, rgb(var(--theme-accent-strong-rgb) / 0.26), rgb(var(--theme-accent-rgb) / 0.34)),
+    var(--bg-input);
+  box-shadow: 0 0.25rem 0.875rem rgb(var(--theme-accent-rgb) / 0.16);
+  color: var(--theme-accent-readable);
+}
+
+button.composer-send.composer-send:active:not(:disabled) {
+  transform: scale(0.94);
+  box-shadow: none;
+}
+
+button.composer-send.composer-send[data-send-state='empty']:active:not(:disabled) {
+  background: var(--bg-input-focus);
+}
+
+button.composer-send.composer-send[data-send-state='ready']:active:not(:disabled) {
+  background: rgb(var(--theme-accent-rgb) / 0.2);
+}
+
+/* Holding for Hype: the charge ring draws the edge, so the rim steps back. */
+button.composer-send.composer-send:is([data-halo-charge='charging'], [data-halo-charge='pending']) {
+  border-color: transparent;
+  background: rgb(var(--theme-accent-rgb) / 0.14);
+  box-shadow: 0 0 1.25rem rgb(var(--theme-accent-rgb) / 0.2);
+  color: var(--theme-accent-readable);
+  transform: none;
+}
+
 .everyday-send-icon {
-  transition: opacity var(--dur-fast) var(--ease-premium);
+  transition: opacity var(--dur-fast) var(--ease-press);
 }
 
 .everyday-send-icon[data-send-state='empty'] {
-  opacity: 0.62;
+  opacity: 0.8;
 }
 
 .everyday-send-icon[data-send-state='ready'] {
   fill: currentColor;
+}
+
+/* Touch: the focused entry warms its own edge instead of drawing the full
+   keyboard-navigation outline around the box. Fine pointers, High contrast
+   and forced colours keep the shared outline. */
+@media (hover: none) and (pointer: coarse) {
+  html:not([data-comfort-contrast='high']) .theme-composer-surface [data-composer-entry='true']:has(textarea:focus-visible) {
+    outline: none !important;
+    border-color: rgb(var(--theme-accent-rgb) / 0.42);
+    background: var(--bg-input-focus);
+    box-shadow: 0 0 0 3px rgb(var(--theme-accent-rgb) / 0.1);
+  }
+
+  /* A tapped tool or send keeps focus; show it on the control itself. */
+  html:not([data-comfort-contrast='high']) :is(.composer-tool, .composer-send):focus-visible {
+    outline: none !important;
+  }
+
+  html:not([data-comfort-contrast='high']) .composer-tool:focus-visible::before {
+    border-color: rgb(var(--theme-accent-rgb) / 0.6);
+  }
+
+  html:not([data-comfort-contrast='high']) button.composer-send.composer-send:focus-visible {
+    border-color: rgb(var(--theme-accent-strong-rgb) / 0.7);
+  }
+}
+
+@media (forced-colors: active) {
+  :is(.composer-tool, .composer-send):focus-visible {
+    outline: var(--comfort-focus-width) solid Highlight !important;
+  }
+
+  .theme-composer-surface [data-composer-entry='true']:has(textarea:focus-visible) {
+    outline: var(--comfort-focus-width) solid Highlight !important;
+  }
+}
+
+/* Reduced motion and Calm: states change colour only, nothing sinks. */
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) button.composer-send.composer-send:active {
+  transform: none;
+}
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .composer-tool:active::before {
+  transform: translate(-50%, -50%);
+}
+
+@media (forced-colors: active) {
+  button.composer-send.composer-send[data-send-state='ready'] {
+    border-color: Highlight;
+    color: Highlight;
+  }
 }
 
 /* ---- General chat bubble line ---- */
