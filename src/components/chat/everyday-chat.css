@@ -87,8 +87,7 @@
   white-space: nowrap;
 }
 
-/* Attachment and hide-keyboard controls: a quiet 2.25rem disc drawn inside
-   the full-height hit area, so two neighbours never read as one control. */
+/* The attachment disc sits inside the full-height touch target. */
 button.composer-tool.composer-tool {
   position: relative;
   border-color: transparent;
@@ -135,24 +134,6 @@ button.composer-tool.composer-tool {
 
 .composer-tools {
   gap: 0.125rem;
-}
-
-/* Keyboard open on a phone: Add attachment and Hide keyboard each keep a full
-   2.75rem target and sit flush, their discs still 0.5rem apart. The row gives
-   the width back from its own gaps, so the entry keeps its room and Send
-   keeps its size and its distance from the entry. */
-@media (max-width: 767px) {
-  .composer-row[data-keyboard-open='true'] {
-    gap: 0.25rem;
-  }
-
-  .composer-row[data-keyboard-open='true'] .composer-tools {
-    gap: 0;
-  }
-
-  .composer-row[data-keyboard-open='true'] .composer-send {
-    margin-inline-start: 0.25rem;
-  }
 }
 
 /* Send. Empty is a neutral plate with an outline glyph; ready is the accent

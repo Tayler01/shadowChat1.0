@@ -2,7 +2,7 @@ import { PrivateMediaImage } from '../ui/PrivateMediaImage'
 import { isContentPolicyRejection } from '../../lib/contentPolicy'
 import React, { useState, useRef, useEffect, useCallback, Suspense } from 'react'
 import { motion } from 'framer-motion'
-import { ChevronDown, FileText, Film, Image as ImageIcon, Send, Smile, Command, Plus, Mic, Video, X } from 'lucide-react'
+import { FileText, Film, Image as ImageIcon, Send, Smile, Command, Plus, Mic, Video, X } from 'lucide-react'
 import './everyday-chat.css'
 import { useTyping } from '../../hooks/useTyping'
 import { Button } from '../ui/Button'
@@ -166,7 +166,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   const hypeContext = useOptionalHype()
   const hype = isGeneralHypeSurface(cacheKey) ? hypeContext : undefined
   const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const keyboard = useComposerKeyboardDismiss(textareaRef)
+  const keyboard = useComposerKeyboardDismiss(textareaRef, { chatGestures: true })
   const { beginGesture, moveGesture, endGesture } = keyboard
   const attachmentMenuRef = useRef<HTMLDivElement>(null)
   const replyHypeCount = replyingTo?.hypeCount ?? 0
@@ -1153,7 +1153,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
       )}
 
       {/* Input Form */}
-      <form onSubmit={handleSubmit} className="composer-row flex items-end gap-2 md:gap-3" data-keyboard-open={keyboard.keyboardVisible ? 'true' : undefined}>
+      <form onSubmit={handleSubmit} className="composer-row flex items-end gap-2 md:gap-3">
         {/* Attachment Button */}
         <div ref={attachmentMenuRef} className="composer-tools relative flex h-12 shrink-0 items-center">
           <Button
@@ -1162,24 +1162,12 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             size="sm"
             onClick={() => setShowAttachmentMenu(prev => !prev)}
             disabled={disabled || staged.busy}
-            className={cn('composer-tool h-12 rounded-xl p-0', keyboard.keyboardVisible ? 'w-11' : 'w-12')}
+            className="composer-tool h-12 w-12 rounded-xl p-0"
             data-open={showAttachmentMenu ? 'true' : undefined}
             aria-label="Add attachment"
           >
             <Plus className="w-4 h-4" />
           </Button>
-          {keyboard.keyboardVisible && (
-            <button
-              type="button"
-              aria-label="Hide keyboard"
-              title="Hide keyboard"
-              onMouseDown={event => event.preventDefault()}
-              onClick={() => { clearHypeLongPressTimer(); keyboard.dismissKeyboard() }}
-              className="composer-tool flex h-12 w-11 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)]"
-            >
-              <ChevronDown className="h-4 w-4" />
-            </button>
-          )}
           {showAttachmentMenu && (
             <div className="everyday-menu absolute bottom-full left-0 z-10 mb-2 min-w-44 overflow-hidden rounded-[var(--radius-sm)]" data-attachment-menu="true">
               <button

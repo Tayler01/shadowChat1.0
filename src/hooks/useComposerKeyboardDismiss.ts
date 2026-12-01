@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent, type RefOb
 import { useIsDesktop } from './useIsDesktop'
 
 /** Explicit dismissal also fences late send completions from reopening input. */
-export function useComposerKeyboardDismiss(fieldRef: RefObject<HTMLTextAreaElement | null>) {
+export function useComposerKeyboardDismiss(fieldRef: RefObject<HTMLTextAreaElement | null>, { chatGestures = false } = {}) {
   const isDesktop = useIsDesktop()
   const [focused, setFocused] = useState(false)
   const focusIntentRef = useRef(0)
@@ -31,6 +31,54 @@ export function useComposerKeyboardDismiss(fieldRef: RefObject<HTMLTextAreaEleme
     fieldRef.current?.blur()
     setFocused(false)
   }, [fieldRef])
+
+  useEffect(() => {
+    const field = fieldRef.current
+    const form = field?.form
+    if (!chatGestures || isDesktop || !focused || !field || !form) return
+
+    const tapAway = (event: MouseEvent) => {
+      if (document.activeElement === field && event.target instanceof Node && !form.contains(event.target)) dismissKeyboard()
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) dismissKeyboard()
+    }
+    let start: { x: number; y: number; id: number } | null = null
+    const begin = (event: TouchEvent) => {
+      start = null
+      if (event.touches.length !== 1 || !(event.target instanceof Element)) return
+      if (event.target.closest('button, a, [role="button"]')) return
+      if (event.target === field && (field.selectionStart !== field.selectionEnd || field.scrollHeight > field.clientHeight + 4)) return
+      const touch = event.touches[0]
+      start = { x: touch.clientX, y: touch.clientY, id: touch.identifier }
+    }
+    const move = (event: TouchEvent) => {
+      if (!start || event.touches.length !== 1) { start = null; return }
+      const touch = event.touches[0]
+      const dx = Math.abs(touch.clientX - start.x)
+      const dy = touch.clientY - start.y
+      if (touch.identifier !== start.id || dx > 24 || dy < -12) { start = null; return }
+      if (dy >= 44 && dy > dx * 1.5 && field.selectionStart === field.selectionEnd) {
+        start = null
+        dismissKeyboard()
+      }
+    }
+    const reset = () => { start = null }
+    document.addEventListener('click', tapAway, true)
+    field.addEventListener('keydown', escape)
+    form.addEventListener('touchstart', begin, { passive: true })
+    form.addEventListener('touchmove', move, { passive: true })
+    form.addEventListener('touchcancel', reset)
+    form.addEventListener('touchend', reset)
+    return () => {
+      document.removeEventListener('click', tapAway, true)
+      field.removeEventListener('keydown', escape)
+      form.removeEventListener('touchstart', begin)
+      form.removeEventListener('touchmove', move)
+      form.removeEventListener('touchcancel', reset)
+      form.removeEventListener('touchend', reset)
+    }
+  }, [chatGestures, dismissKeyboard, fieldRef, focused, isDesktop])
 
   const beginGesture = useCallback((event: PointerEvent<HTMLButtonElement>) => {
     if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return
