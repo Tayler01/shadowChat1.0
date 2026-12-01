@@ -1205,7 +1205,7 @@ export function CreatePinComposer({
                       ? <><Check className="h-4 w-4 shrink-0" aria-hidden="true" /> Ready to {isEdit ? 'save' : 'post'}</>
                       : mediaInspecting ? 'Checking video length' : missing}
                 </p>
-                <Button type="button" className="cp-post" disabled={locked || confirming} onClick={() => void post()}>
+                <Button type="button" className="cp-post" data-ready={ready || busy || settling} disabled={locked || confirming} onClick={() => void post()}>
                   {busy && state.operation !== 'published' && <Loader2 className={cn('mr-2 h-4 w-4', !isReducedMotion && 'animate-spin')} aria-hidden="true" />}
                   {busy ? creatorStatusTitle(state.operation, statusOptions) : postLabel}
                 </Button>

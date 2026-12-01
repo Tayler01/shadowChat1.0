@@ -1465,7 +1465,7 @@ function CategoryFormModal({
                   <label className="cp-chip"><ImagePlus className="h-4 w-4" aria-hidden="true" /> {file ? 'Choose different' : 'Replace cover'}{fileInput}</label>
                   <button type="button" className="cp-chip" onClick={() => { setSourceMode('url'); setFile(null) }}><LinkIcon className="h-4 w-4" aria-hidden="true" /> Use a link</button>
                   {file && (
-                    <button type="button" className="cp-chip" onClick={() => setFile(null)}><X className="h-4 w-4" aria-hidden="true" /> {currentCoverUrl ? 'Keep current' : 'Remove'}</button>
+                    <button type="button" className="cp-chip cp-chip--quiet" onClick={() => setFile(null)}><X className="h-4 w-4" aria-hidden="true" /> {currentCoverUrl ? 'Keep current' : 'Remove'}</button>
                   )}
                 </div>
                 {!file && <p className="cp-field__help">The current cover stays until you save a new one.</p>}
@@ -1488,7 +1488,7 @@ function CategoryFormModal({
                 </label>
                 <div className="cp-media-actions">
                   <label className="cp-chip"><ImagePlus className="h-4 w-4" aria-hidden="true" /> Choose a file instead{fileInput}</label>
-                  <button type="button" className="cp-chip" onClick={() => { setSourceMode('file'); setUrl('') }}><X className="h-4 w-4" aria-hidden="true" /> {currentCoverUrl ? 'Keep current' : 'Remove link'}</button>
+                  <button type="button" className="cp-chip cp-chip--quiet" onClick={() => { setSourceMode('file'); setUrl('') }}><X className="h-4 w-4" aria-hidden="true" /> {currentCoverUrl ? 'Keep current' : 'Remove link'}</button>
                 </div>
               </>
             )}
@@ -1523,9 +1523,9 @@ function CategoryFormModal({
             </div>
           )}
         </fieldset>
-        <footer className="cp-bar grid shrink-0 grid-cols-2 gap-2 border-t px-3 py-2 sm:flex sm:justify-end">
-          <Button type="button" variant="secondary" className="w-full sm:w-auto" onClick={onClose} disabled={saving}>Cancel</Button>
-          <Button type="submit" className="w-full sm:w-auto" loading={saving}>{saving ? 'Processing image...' : mode === 'create' ? 'Create' : 'Save'}</Button>
+        <footer className="cp-bar cp-sheet__footer shrink-0 border-t">
+          <Button type="button" variant="ghost" className="cp-sheet__cancel" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button type="submit" className="cp-post cp-sheet__submit" data-ready={Boolean(title.trim())} loading={saving}>{saving ? 'Processing image...' : mode === 'create' ? 'Create' : 'Save'}</Button>
         </footer>
       </form>
     </div>
@@ -2753,7 +2753,7 @@ function ImageCard({
             event.stopPropagation()
             onToggleOverlay()
           }}
-          className="absolute left-0 top-0 z-30 inline-flex h-12 w-12 items-center justify-center text-[var(--text-gold)] [filter:drop-shadow(0_2px_3px_rgba(0,0,0,0.95))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]"
+          className="sp-tile-menu absolute left-0 top-0 z-30 h-12 w-12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]"
           aria-label={`${overlayOpen ? 'Hide' : 'Show'} details for ${image.title}`}
           aria-expanded={overlayOpen}
         >

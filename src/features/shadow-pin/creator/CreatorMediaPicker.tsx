@@ -189,7 +189,7 @@ export function CreatorMediaPicker({
             <label className="cp-chip"><RefreshCw className="h-4 w-4" aria-hidden="true" /> {keepsExistingMedia ? 'Replace media' : 'Choose different'}{fileInput}</label>
             <button type="button" className="cp-chip" onClick={onUseLink}><LinkIcon className="h-4 w-4" aria-hidden="true" /> Use a link</button>
             {!keepsExistingMedia && (
-              <button type="button" className="cp-chip" onClick={onRemove}>
+              <button type="button" className="cp-chip cp-chip--quiet" onClick={onRemove}>
                 {canRestoreExisting ? <Undo2 className="h-4 w-4" aria-hidden="true" /> : <X className="h-4 w-4" aria-hidden="true" />}
                 {canRestoreExisting ? 'Keep original' : 'Remove'}
               </button>
@@ -223,7 +223,7 @@ export function CreatorMediaPicker({
           <div className="cp-media-actions">
             <label className="cp-chip"><ImagePlus className="h-4 w-4" aria-hidden="true" /> Choose a file instead{fileInput}</label>
             {canRestoreExisting
-              ? <button type="button" className="cp-chip" onClick={onRemove}><Undo2 className="h-4 w-4" aria-hidden="true" /> Keep original</button>
+              ? <button type="button" className="cp-chip cp-chip--quiet" onClick={onRemove}><Undo2 className="h-4 w-4" aria-hidden="true" /> Keep original</button>
               : <button type="button" className="cp-chip" onClick={onUseFile}><X className="h-4 w-4" aria-hidden="true" /> Remove link</button>}
           </div>
         </div>
