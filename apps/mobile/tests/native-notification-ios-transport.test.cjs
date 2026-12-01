@@ -55,11 +55,22 @@ test('real provider consumes iOS Notifee PRESS after auth restoration and routes
   let observation='unknown', owner='push_owned', pauseObservation; const grants=[];
   const foregroundLogic=load('src/lib/notifications/foregroundArbitration.ts',{'expo':{requireOptionalNativeModule:()=>null},'react-native':{Platform:{OS:'ios'}},'../appRuntime':{appRuntime}});
   const session={user:{id:uid}};
+  const presented = [], dismissed = [], queried = [], badges = [];
+  const terminal = new Set();
+  let badgeTotal = 0;
   const noop=async()=>{}; const removable=()=>({remove(){}});
   const notifee={onForegroundEvent:fn=>{foreground=fn;return()=>{}},getInitialNotification:async()=>null,getDisplayedNotifications:async()=>[],setBadgeCount:noop,cancelNotification:noop,cancelAllNotifications:noop};
   const channel={on(){return this},subscribe(){return this}};
   const client={
-    rpc:async()=>({data:{total:0},error:null}),channel:()=>channel,removeChannel:noop,
+    rpc:async()=>({data:{total:badgeTotal},error:null}),channel:()=>channel,removeChannel:noop,
+    from(table) {
+      assert.equal(table,'notification_events');
+      return { select() { return this; }, eq(column, value) { assert.equal(column,'user_id'); assert.equal(value,uid); return this; },
+        async in(column, ids) {
+          assert.equal(column,'id'); queried.push(...ids);
+          return {data:ids.map(id=>({id,read_at:terminal.has(id)?'2026-12-01':null,resolved_at:null})),error:null};
+        } };
+    },
     auth:{getSession:async()=>({data:{session:null}}),onAuthStateChange:fn=>{
       authCallback=fn;return {data:{subscription:{unsubscribe(){}}}};
     }},
@@ -73,14 +84,14 @@ test('real provider consumes iOS Notifee PRESS after auth restoration and routes
   const presenter=load('src/lib/notifications/androidPresenter.ts',{'./richPolicy':{},'@notifee/react-native':{__esModule:true,default:notifee},'./config':{},'./transportData':transport,'../appRuntime':{appRuntime},'../../community/communityBindings':{currentTransportScope:()=>scope,readTransportScope:bindings.readTransportScope},'@/types/notification-envelope-v2':parser});
   const provider=load('src/hooks/useNativeNotifications.tsx',{
     react:React,'react/jsx-runtime':require('react/jsx-runtime'),'@notifee/react-native':{__esModule:true,default:notifee,EventType:{PRESS:1,ACTION_PRESS:2}},
-    'expo-notifications':{getPermissionsAsync:async()=>({status:'denied'}),addPushTokenListener:removable,addNotificationReceivedListener:removable,addNotificationResponseReceivedListener:fn=>{sdkResponse=fn;return removable()},getLastNotificationResponseAsync:async()=>null,clearLastNotificationResponseAsync:noop,getPresentedNotificationsAsync:async()=>[],setBadgeCountAsync:noop,getBadgeCountAsync:async()=>0,dismissNotificationAsync:noop},
+    'expo-notifications':{getPermissionsAsync:async()=>({status:'denied'}),addPushTokenListener:removable,addNotificationReceivedListener:removable,addNotificationResponseReceivedListener:fn=>{sdkResponse=fn;return removable()},getLastNotificationResponseAsync:async()=>null,clearLastNotificationResponseAsync:noop,getPresentedNotificationsAsync:async()=>presented,setBadgeCountAsync:async count=>badges.push(count),getBadgeCountAsync:async()=>badges.at(-1)??0,dismissNotificationAsync:async id=>dismissed.push(id)},
     'react-native':{Platform:{OS:'ios'},AppState:{currentState:'active',addEventListener:removable},StyleSheet:{create:v=>v}},'react-native-safe-area-context':{useSafeAreaInsets:()=>({top:0})},
     '@/lib/supabase':{getSupabase:()=>client,isSupabaseConfigured:true,nativeRealtimeTopic:v=>v},'@/lib/appRuntime':{appRuntime},'@/community/NativeCommunityBoundary':{useCommunityBinding:()=>({context})},
     '@/community/communityBindings':{isCurrentCommunity:()=>true,runCommunityOperation:(_c,fn)=>fn(),scopeMatchesInstallation:bindings.scopeMatchesInstallation,rememberedInstallation:()=>identity},
     '@/lib/notifications/config':{configureNativeNotifications:noop},'@/lib/notifications/registration':{bindCommunityRegistration:()=>registration,isNativeNotificationCredentialRejectedError:()=>false},
     '@/lib/notifications/androidPresenter':presenter,'@/lib/nativeAppBridge':{publishNativeNotificationRoute:url=>routes.push(url)},'@/lib/notifications/routes':load('src/lib/notifications/routes.ts',{'../appRuntime':{appRuntime}}),
     '@/lib/notifications/foregroundArbitration':{currentForegroundLifecycle:()=>active},'@/lib/notifications/androidResponses':{},'@/lib/notifications/richPolicy':{readRichBinding:()=>null},'@/lib/notifications/replyDraft':{}, './useRichNotificationPolicy':{useRichNotificationPolicy:()=>({clear:noopClear,change:noopClear})},'@/lib/notifications/actionLedger':load('src/lib/notifications/actionLedger.ts'),'@/lib/notifications/transportData':transport,'@/types/notification-envelope-v2':parser,'@/lib/notifications/registrationPipeline':{},'@/lib/notifications/badgeSynchronizer':load('src/lib/notifications/badgeSynchronizer.ts'),
-    '@/lib/notifications/badgeLifecycle':load('src/lib/notifications/badgeLifecycle.ts'), '@/lib/notifications/badgeDiagnostics':load('src/lib/notifications/badgeDiagnostics.ts'),
+    '@/lib/notifications/deliveredReadState':load('src/lib/notifications/deliveredReadState.ts'), '@/lib/notifications/badgeLifecycle':load('src/lib/notifications/badgeLifecycle.ts'), '@/lib/notifications/badgeDiagnostics':load('src/lib/notifications/badgeDiagnostics.ts'),
   });
   try{
     function Probe(){notifier=provider.useNativeNotifications();return null;}
@@ -115,5 +126,25 @@ test('real provider consumes iOS Notifee PRESS after auth restoration and routes
     assert.equal(routes.length,1);
     await React.act(async()=>{sdkResponse({actionIdentifier:'default',notification:{request:{identifier:'expo-test',content:{data}}}});});
     assert.equal(routes.at(-1),route,'Expo direct-data path remains valid');
+    // A committed room read missed by both realtime channels. Only the web
+    // refresh hint arrives; the native provider must repair the tray as well.
+    const unreadId='ef124281-774d-4900-a096-dcadb083abcd';
+    const readGroupId='c1a28281-774d-4900-a096-dcadb083abce';
+    const foreignId='c428f619-e9b8-4e79-9e49-1c1c3d780f50';
+    function tray(id, body) { return {request:{identifier:id,content:{data:{body}}}}; }
+    presented.push(tray('read-dm',data),
+      tray('read-group',{...data,envelopeV2:{...envelope,type:'group_message',category:'general_chat',badgeCategory:'group',groupKey:'group:general',route:'/?view=chat',eventId:readGroupId,eventIds:[readGroupId]}}),
+      tray('mixed-group',{...data,envelopeV2:{...envelope,eventIds:[envelope.eventId,unreadId]}}),
+      tray('foreign-community',{envelopeV2:{...envelope,eventId:foreignId,eventIds:[foreignId]},communityScope:{...scope,projectRef:'foreign'}}));
+    terminal.add(envelope.eventId); terminal.add(readGroupId);
+    badgeTotal=1;
+    await React.act(async()=>{await notifier.refreshBadge();});
+    assert.deepEqual(dismissed,['read-dm','read-group']);
+    assert.ok(queried.includes(unreadId) && !queried.includes(foreignId));
+    assert.equal(badges.at(-1),1,'unread sibling remains on the canonical icon');
+    terminal.add(unreadId); badgeTotal=0;
+    await React.act(async()=>{await notifier.refreshBadge();});
+    assert.ok(dismissed.includes('mixed-group') && !dismissed.includes('foreign-community'));
+    assert.equal(badges.at(-1),0);
   }finally{await React.act(async()=>root.unmount());global.window=prior.window;global.document=prior.document;global.IS_REACT_ACT_ENVIRONMENT=prior.act;dom.window.close()}
 });

@@ -61,6 +61,7 @@ let cachedBadgeState: AppBadgeState = EMPTY_APP_BADGE_STATE
 let badgeStateRequest: Promise<AppBadgeState> | null = null
 let badgeIdentity: string | null = null
 let badgeGeneration = 0
+let badgeReadRevision = 0
 let badgeRefreshTimer: ReturnType<typeof setTimeout> | null = null
 
 export const resetAppBadgeStateForUser = (userId: string | null) => {
@@ -242,31 +243,31 @@ export const fetchAppBadgeState = async () => {
   const request = (async () => {
     const workingClient = await getWorkingClient()
     if (generation !== badgeGeneration) return EMPTY_APP_BADGE_STATE
-    const {
-      data: { user },
-      error: userError,
-    } = await workingClient.auth.getUser()
-
+    const { data: { user }, error: userError } = await workingClient.auth.getUser()
     if (generation !== badgeGeneration) return EMPTY_APP_BADGE_STATE
     if (userError) throw userError
     if (!user) return EMPTY_APP_BADGE_STATE
     if (badgeIdentity !== null && user.id !== badgeIdentity) throw new Error('Badge identity changed')
 
-    const { data, error } = await workingClient.rpc('get_app_badge_state_v2', {
-      target_user_id: user.id,
-    })
-
-    if (error) {
-      throw error
+    // Multiple consumers can share a read, but a confirmed change during that
+    // read needs a new snapshot before any consumer publishes its result.
+    while (generation === badgeGeneration) {
+      const revision = badgeReadRevision
+      try {
+        const { data, error } = await workingClient.rpc('get_app_badge_state_v2', { target_user_id: user.id })
+        if (generation !== badgeGeneration) return EMPTY_APP_BADGE_STATE
+        if (revision !== badgeReadRevision) continue
+        if (error) throw error
+        return normalizeBadgeState(data)
+      } catch (error) {
+        if (revision === badgeReadRevision) throw error
+      }
     }
-
-    if (generation !== badgeGeneration) return EMPTY_APP_BADGE_STATE
-    return normalizeBadgeState(data)
+    return EMPTY_APP_BADGE_STATE
   })().finally(() => {
-    if (generation === badgeGeneration && badgeStateRequest === request) badgeStateRequest = null
+    if (badgeStateRequest === request) badgeStateRequest = null
   })
   badgeStateRequest = request
-
   return request
 }
 
@@ -303,6 +304,7 @@ export const refreshAppBadge = async (fallbackCount = 0) => {
 
 export const requestAppBadgeRefresh = () => {
   if (typeof window === 'undefined') return
+  badgeReadRevision += 1
   if (badgeRefreshTimer !== null) return
   badgeRefreshTimer = setTimeout(() => {
     badgeRefreshTimer = null
