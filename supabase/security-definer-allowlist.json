@@ -1,6 +1,6 @@
 {
   "reviewed_on": "2026-11-17",
-  "expected_total_security_definers": 171,
+  "expected_total_security_definers": 172,
   "private_security_definers": [
     "private.record_shadow_pin_revision()",
     "private.can_operator_access_moderation_case(uuid,uuid)",
@@ -155,6 +155,7 @@
     "settle_native_notification_enrollment_attempt_v1(uuid,uuid,text,text,text,text)"
   ],
   "internal_signatures": [
+    "ios43_notification_read_granted(uuid,uuid,uuid,uuid)",
     "acquire_native_notification_worker_v2(text)",
     "begin_native_notification_submissions_v1(uuid,uuid,jsonb)",
     "block_hype_message_reactions()",

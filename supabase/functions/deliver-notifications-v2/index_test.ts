@@ -148,6 +148,7 @@ const createDeliveryFaultBackend = (provider: () => Promise<Response>, receipt =
   quickActions?: boolean
   badge?: number | null
   policyChanged?: boolean
+  scopedReadGrant?: boolean
   androidSibling?: boolean
   foregroundOwnsAtSubmission?: boolean
   runtime?: typeof canaryRuntime & { audience_mode?: string }
@@ -173,6 +174,7 @@ const createDeliveryFaultBackend = (provider: () => Promise<Response>, receipt =
       return await provider()
     }
     const name = url.pathname.split('/').at(-1)
+    if (name === 'ios43_notification_read_granted') return Response.json(overrides.scopedReadGrant === true)
     if (name === 'notification_v2_runtime_config') return Response.json([overrides.runtime || canaryRuntime])
     if (name === 'acquire_native_notification_worker_v2') return Response.json('worker-lease')
     if (name === 'release_native_notification_worker_v2' || name === 'validate_notification_outbox_v2_lease' || name === 'complete_notification_outbox_v2') return Response.json(true)
@@ -467,7 +469,7 @@ Deno.test('iOS TestFlight rich preview grant is scoped to one project, recipient
   const key = 'IOS_BUILD43_RICH_PREVIEW_INSTALL'
   const previous = Deno.env.get(key)
   try {
-    for (const mismatch of ['none', 'origin', 'recipient', 'id', 'generation', 'build', 'capability', 'android', 'environment', 'expired', 'malformed', 'private', 'sender_only', 'media_off', 'off']) {
+    for (const mismatch of ['none', 'origin', 'recipient', 'id', 'generation', 'build', 'capability', 'android', 'environment', 'expired', 'malformed', 'private', 'sender_only', 'media_off', 'read_grant', 'off']) {
       const grant = [...tuple]
       const field = ['origin', 'recipient', 'id', 'generation'].indexOf(mismatch)
       if (field >= 0) grant[field] += '-other'
@@ -480,7 +482,7 @@ Deno.test('iOS TestFlight rich preview grant is scoped to one project, recipient
         event: { actor_id: '99999999-9999-4999-8999-999999999999', dm_message_id: '22222222-2222-4222-8222-222222222222', conversation_id: 'fixture' },
         preferences: { notification_preview_mode: ['sender_only','private'].includes(mismatch) ? mismatch : 'full',
           notification_media_enabled: mismatch !== 'media_off', notification_quick_actions_enabled: true },
-        token: { environment: 'production' }, quickActions: true,
+        token: { environment: 'production' }, quickActions: true, scopedReadGrant: mismatch === 'read_grant',
       })
       await withWorkerMock(backend.fetchMock, async () => {
         Deno.env.set('SUPABASE_URL', origin)
@@ -489,12 +491,12 @@ Deno.test('iOS TestFlight rich preview grant is scoped to one project, recipient
       })
       const packet = backend.providerMessages[0][0]
       const data = packet.data as { richNotificationVersion?: number; richActions?: string[]; envelopeV2: { privacy: string; actor?: {avatarUrl?:string}; content: { title: string } } }
-      const allowed = ['none', 'sender_only', 'media_off', 'private'].includes(mismatch)
+      const allowed = ['none', 'sender_only', 'media_off', 'private', 'read_grant'].includes(mismatch)
       assert.equal(data.richNotificationVersion === 1, allowed, mismatch)
-      assert.equal(Boolean(data.envelopeV2.actor?.avatarUrl), mismatch === 'none', mismatch)
+      assert.equal(Boolean(data.envelopeV2.actor?.avatarUrl), ['none', 'read_grant'].includes(mismatch), mismatch)
       if (mismatch === 'private') assert.equal(data.envelopeV2.actor, null)
       if (mismatch === 'sender_only') assert.equal(data.envelopeV2.content.title, 'Kai')
-      assert.deepEqual(data.richActions ?? [], [])
+      assert.deepEqual(data.richActions ?? [], mismatch === 'read_grant' ? ['mark_read'] : [])
     }
   } finally {
     if (previous === undefined) Deno.env.delete(key)
