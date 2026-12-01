@@ -6,6 +6,7 @@ import { ActiveUsersButton } from '../../../apps/streamlined/src-overrides/compo
 import { useOptionalClientReset } from '../../hooks/ClientResetContext'
 import { useOptionalComfortPreferences } from '../../hooks/useComfortPreferences'
 import { cn } from '../../lib/utils'
+import { playNativeHaptic } from '../../lib/nativeHaptics'
 import { openSettingsMain } from '../../lib/settingsNavigation'
 import { usePendingTab } from '../tabFeedback'
 import type { AppView } from '../../types/navigation'
@@ -21,7 +22,6 @@ interface MobileNavProps {
 }
 
 const formatBadge = (count: number) => count > 99 ? '99+' : String(count)
-const TAB_HAPTIC_MS = 8
 // Focus this long after the last press came from the keyboard, not from that press.
 const POINTER_FOCUS_WINDOW_MS = 1000
 const tabOf = (target: EventTarget) => (target as Element).closest?.('[data-tab]')?.getAttribute('data-tab') ?? null
@@ -79,7 +79,8 @@ export function MobileNav({
     if (!event.currentTarget.contains(document.activeElement)) setInput(null)
     // A keyboard activation reports no pointer detail and needs no haptic.
     if (event.detail === 0 || !tabOf(event.target) || !comfort?.effectivePreferences.haptics) return
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') navigator.vibrate(TAB_HAPTIC_MS)
+    // The shared selection cue honours the member's haptic strength and the native bridge.
+    playNativeHaptic('selection')
   }
 
   return (
