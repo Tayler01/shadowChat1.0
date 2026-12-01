@@ -551,11 +551,19 @@ html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .everyday
   border-radius: 999px;
   background: var(--theme-elevated);
   box-shadow: var(--shadow-panel);
-  padding: 0.25rem 0.625rem 0.25rem 0.375rem;
+  padding: 0.25rem 0.375rem 0.25rem 0.375rem;
   color: var(--text-primary);
   font-size: 0.875rem;
   font-weight: 600;
   line-height: 1.25rem;
+}
+
+.everyday-dm-identity__chevron {
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+  margin-left: -0.25rem;
+  color: var(--text-muted);
 }
 
 .everyday-dm-identity:focus-visible {

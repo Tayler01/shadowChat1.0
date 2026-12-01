@@ -2,11 +2,11 @@ import { useEffect, useId, useRef, useState, type Ref } from 'react'
 import {
   Bell,
   BellOff,
+  ChevronRight,
   Images,
   Search,
   ShieldAlert,
   ShieldCheck,
-  UserRound,
 } from 'lucide-react'
 import type { PresenceVisibility } from '../../../types'
 import { cn } from '../../../lib/utils'
@@ -127,7 +127,14 @@ export function DMHubConversationDetailsSheet({
       testId="dm-hub-conversation-details"
       className="everyday-opaque"
     >
-      <div className="mb-4 flex items-center gap-3 rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.025)] p-3">
+      {/* The person: one tappable card is the way into their profile. */}
+      <button
+        type="button"
+        onClick={() => onOpenProfile(conversationId)}
+        aria-label={`View profile for ${displayName}${username ? `, @${username}` : ''}`}
+        data-dm-details-profile="true"
+        className="mb-4 flex min-h-12 w-full items-center gap-3 rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.025)] p-3 text-left transition-[background-color,border-color] hover:border-[var(--border-glow)] hover:bg-[var(--theme-surface-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--theme-focus-ring)]"
+      >
         <Avatar
           src={avatarThumbnailUrl || avatarUrl || undefined}
           alt={displayName}
@@ -139,11 +146,15 @@ export function DMHubConversationDetailsSheet({
           loading="eager"
           fetchPriority="high"
         />
-        <div className="min-w-0 flex-1">
-          <p className="truncate font-semibold text-[var(--text-primary)]">{displayName}</p>
-          {username && <p className="truncate text-sm text-[var(--text-muted)]">@{username}</p>}
-        </div>
-      </div>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-semibold text-[var(--text-primary)]">{displayName}</span>
+          {username && <span className="block truncate text-sm text-[var(--text-muted)]">@{username}</span>}
+        </span>
+        <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-semibold text-[var(--theme-accent-readable)]" aria-hidden="true">
+          Profile
+          <ChevronRight className="h-4 w-4" />
+        </span>
+      </button>
 
       <div className="space-y-2" aria-label={`Options for ${displayName}`}>
         <DetailsAction
@@ -166,12 +177,8 @@ export function DMHubConversationDetailsSheet({
           disabled={busyAction === 'notifications'}
           onClick={() => void onToggleNotifications(conversationId, !muted)}
         />
-        <DetailsAction
-          label="View profile"
-          description={`Open ${displayName}'s member profile.`}
-          icon={UserRound}
-          onClick={() => onOpenProfile(conversationId)}
-        />
+        {/* Safety sits apart from the everyday conversation tools. */}
+        <div role="separator" className="!my-3 h-px bg-[var(--border-subtle)]" />
         <DetailsAction
           label={blockedByMe ? `Unblock ${displayName}` : `Block ${displayName}`}
           description={blockedByMe

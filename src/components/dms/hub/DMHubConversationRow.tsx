@@ -343,7 +343,6 @@ export function DMHubConversationRow({
               description={conversation.archived ? 'Move this conversation back to the Inbox view.' : 'Hide this conversation from Inbox without deleting messages.'}
               icon={conversation.archived ? ArchiveRestore : Archive}
               onClick={() => runAction(() => onToggleArchive(conversation.id, !conversation.archived), true)}
-              danger={!conversation.archived}
             />
           )}
         </div>
