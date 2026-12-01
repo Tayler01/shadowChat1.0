@@ -238,6 +238,26 @@ test('opens uploaded images in a top-level mobile-safe viewer', async () => {
   expect(screen.getByRole('button', { name: /close image/i })).toBeInTheDocument()
 })
 
+test('tapping an unhearted image count reacts once and a downward swipe closes its viewer', async () => {
+  const onToggleReaction = jest.fn().mockResolvedValue(undefined)
+  const emoji = '\u2764\uFE0F'
+  render(
+    <MessageItem message={{ ...baseMessage, reactions: { [emoji]: { count: 1, users: ['another-user'] } } }}
+      onEdit={async () => {}} onDelete={async () => {}} onTogglePin={async () => {}}
+      onToggleReaction={onToggleReaction} />
+  )
+  await act(async () => { await userEvent.click(screen.getByRole('button', { name: 'Heart image, 1 heart' })) })
+  expect(onToggleReaction).toHaveBeenCalledTimes(1)
+  expect(onToggleReaction).toHaveBeenCalledWith(baseMessage.id, emoji)
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  await act(async () => { await userEvent.click(screen.getByAltText(/uploaded image/i)) })
+  const dialog = await screen.findByRole('dialog', { name: /uploaded image/i })
+  const frame = dialog.querySelector('[data-zoomable-image-frame]')!
+  fireChatImagePointer(frame, 'pointerdown', { pointerId: 1, clientX: 60, clientY: 20 })
+  fireChatImagePointer(frame, 'pointerup', { pointerId: 1, clientX: 64, clientY: 140 })
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+
 test('hides quick reactions for image messages and exposes full radial image controls', async () => {
   jest.useFakeTimers()
   const onToggleReaction = jest.fn().mockResolvedValue(undefined)
