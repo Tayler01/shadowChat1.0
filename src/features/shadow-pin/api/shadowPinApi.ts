@@ -20,6 +20,7 @@ import type {
   ShadowPinCommentReactionSummary,
 } from '../types'
 import { embedPublicProfile } from '../../../../supabase/functions/_shared/public-profile'
+import { withVisiblePinCount } from '../categoryCounts'
 import type { UserReadCursor } from '../../../lib/readCursors'
 import { classifyComposerFile } from '../../../lib/composerAttachments'
 import {
@@ -31,6 +32,8 @@ const CATEGORY_SELECT = `
   *,
   ${embedPublicProfile('creator', 'users!creator_id')}
 `
+// Read-only projection: leave create/update/RPC representations unchanged.
+const CATEGORY_BROWSE_SELECT = `${CATEGORY_SELECT}, pin_stats:shadow_pin_images(count)`
 
 export const SHADOW_PIN_IMAGE_SELECT = `
   id,
@@ -195,16 +198,20 @@ export async function fetchShadowPinCategories() {
   const { data: { user } } = await client.auth.getUser()
   if (!user) throw new Error('Sign in to view ShadowPin.')
 
-  const { data, error } = await client
+  const query = (projection: string) => client
     .from('shadow_pin_categories')
-    .select(CATEGORY_SELECT)
+    .select(projection)
     .is('deleted_at', null)
     .order('latest_image_created_at', { ascending: false, nullsFirst: false })
     .order('created_at', { ascending: false })
-
+  let result = await query(CATEGORY_BROWSE_SELECT)
+  // Counts enrich browsing. If the optional relationship is unavailable, keep
+  // the existing visibility-governed collection read working with unknown counts.
+  if (result.error) result = await query(CATEGORY_SELECT)
+  const { data, error } = result
   if (error) throw error
 
-  const categories = (data ?? []) as unknown as ShadowPinCategory[]
+  const categories = ((data ?? []) as unknown as Array<ShadowPinCategory & { pin_stats?: unknown }>).map(withVisiblePinCount)
   const categoryIds = categories.map(category => category.id)
   if (categoryIds.length === 0) return []
 
@@ -223,13 +230,15 @@ export async function fetchShadowPinCategory(categoryId: string) {
   const { data: { user } } = await client.auth.getUser()
   if (!user) throw new Error('Sign in to view ShadowPin.')
 
-  const { data, error } = await client
+  const query = (projection: string) => client
     .from('shadow_pin_categories')
-    .select(CATEGORY_SELECT)
+    .select(projection)
     .eq('id', categoryId)
     .is('deleted_at', null)
     .maybeSingle()
-
+  let result = await query(CATEGORY_BROWSE_SELECT)
+  if (result.error) result = await query(CATEGORY_SELECT)
+  const { data, error } = result
   if (error) throw error
   if (!data) return null
 
@@ -240,7 +249,7 @@ export async function fetchShadowPinCategory(categoryId: string) {
     .eq('category_id', categoryId)
 
   if (heartsError) throw heartsError
-  return attachCategoryHearts([data as unknown as ShadowPinCategory], hearts ?? [])[0]
+  return attachCategoryHearts([withVisiblePinCount(data as unknown as ShadowPinCategory & { pin_stats?: unknown })], hearts ?? [])[0]
 }
 
 export async function fetchShadowPinImages(categoryId: string, page = 0) {

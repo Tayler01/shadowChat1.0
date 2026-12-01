@@ -1,3 +1,5 @@
+import { readShadowPinFeedWindow } from './readShadowPinFeedWindow'
+import { useShadowPinLive } from './useShadowPinLive'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '../../../hooks/useAuth'
 import { PERSONAL_BLOCKS_CHANGED_EVENT } from '../../../lib/personalBlocking'
@@ -58,7 +60,7 @@ export function useShadowPinConnectionFeed(enabled: boolean) {
   const [error, setError] = useState<string | null>(null)
   const generationRef = useRef(0)
   const loadingMoreRef = useRef(false)
-  const lastResumeRefreshAtRef = useRef(0)
+
 
   const writeCache = useCallback((entry: Omit<FeedCacheEntry, 'fetchedAt'>) => {
     if (!userId) return
@@ -71,7 +73,9 @@ export function useShadowPinConnectionFeed(enabled: boolean) {
     if (showLoading) setLoading(true)
     setError(null)
     try {
-      const page = await fetchMyShadowPinConnectionFeed(null)
+      const page = await readShadowPinFeedWindow(fetchMyShadowPinConnectionFeed,
+        showLoading ? 0 : cacheByUserId.get(userId)?.images.length ?? 0,
+        () => generationRef.current === generation)
       if (generationRef.current !== generation) return
       let nextAcceptedCount = cacheByUserId.get(userId)?.acceptedCount ?? null
       if (page.images.length === 0) {
@@ -156,27 +160,17 @@ export function useShadowPinConnectionFeed(enabled: boolean) {
       setAcceptedCount(null)
       void refresh(true)
     }
-    const refreshAfterResume = () => {
-      const now = Date.now()
-      if (now - lastResumeRefreshAtRef.current < 750) return
-      lastResumeRefreshAtRef.current = now
-      invalidateAndRefresh()
-    }
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') refreshAfterResume()
-    }
-
     window.addEventListener(CONNECTIONS_CHANGED_EVENT, invalidateAndRefresh)
     window.addEventListener(PERSONAL_BLOCKS_CHANGED_EVENT, invalidateAndRefresh)
-    window.addEventListener('focus', refreshAfterResume)
-    document.addEventListener('visibilitychange', handleVisibility)
     return () => {
       window.removeEventListener(CONNECTIONS_CHANGED_EVENT, invalidateAndRefresh)
       window.removeEventListener(PERSONAL_BLOCKS_CHANGED_EVENT, invalidateAndRefresh)
-      window.removeEventListener('focus', refreshAfterResume)
-      document.removeEventListener('visibilitychange', handleVisibility)
     }
   }, [enabled, refresh, userId])
+
+  useShadowPinLive(enabled ? userId : null, null, async () => {
+    if (!loadingMoreRef.current) await refresh(false)
+  })
 
   const updateImage = useCallback((imageId: string, updater: (image: ShadowPinImage) => ShadowPinImage) => {
     setImages(current => {

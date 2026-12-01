@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useShadowPinLive } from './useShadowPinLive'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   createShadowPinCategory,
   deleteShadowPinCategory,
@@ -7,6 +8,7 @@ import {
   updateShadowPinCategory,
 } from '../api/shadowPinApi'
 import type { ShadowPinCategory, ShadowPinCategoryFormValues } from '../types'
+import { preserveVisiblePinCount } from '../categoryCounts'
 import { useAuth } from '../../../hooks/useAuth'
 
 const SHADOW_PIN_CATEGORY_CACHE_MS = 5 * 60 * 1000
@@ -88,6 +90,8 @@ export function invalidateShadowPinCategoriesCache(userId?: string) {
 export function useShadowPinCategories() {
   const { user } = useAuth()
   const cacheUserId = user?.id ?? 'anonymous'
+  const activeUser = useRef(cacheUserId)
+  activeUser.current = cacheUserId
   const cached = getFreshCategoryCache(cacheUserId)
   const [categories, setCategories] = useState<ShadowPinCategory[]>(() => cached?.categories ?? [])
   const [loading, setLoading] = useState(!cached)
@@ -105,12 +109,14 @@ export function useShadowPinCategories() {
 
     setLoading(!freshCache || force)
     try {
-      setCategories(await loadCategories(cacheUserId, force))
+      const rows = await loadCategories(cacheUserId, force)
+      if (activeUser.current !== cacheUserId) return
+      setCategories(rows)
       setError(null)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load ShadowPin')
+      if (activeUser.current === cacheUserId) setError(err instanceof Error ? err.message : 'Unable to load ShadowPin')
     } finally {
-      setLoading(false)
+      if (activeUser.current === cacheUserId) setLoading(false)
     }
   }, [cacheUserId])
 
@@ -121,6 +127,15 @@ export function useShadowPinCategories() {
   useEffect(() => {
     void load()
   }, [load])
+
+  useShadowPinLive(user?.id ?? null, null, async current => {
+    if (loading || saving) return
+    const before = categoryCacheByUserId.get(cacheUserId)
+    const rows = await fetchShadowPinCategories()
+    if (!current() || categoryCacheByUserId.get(cacheUserId) !== before) return
+    setCategories(writeCategoryCache(cacheUserId, rows))
+    setError(null)
+  })
 
   const createCategory = useCallback(async (values: ShadowPinCategoryFormValues) => {
     setSaving(true)
@@ -142,10 +157,10 @@ export function useShadowPinCategories() {
     try {
       const category = await updateShadowPinCategory(categoryId, values)
       const nextCategories = updateCategoryCache(cacheUserId, current => current.map(existing => (
-        existing.id === category.id ? category : existing
+        existing.id === category.id ? preserveVisiblePinCount(existing, category) : existing
       )))
       setCategories(nextCategories)
-      return normalizeCategory(category)
+      return normalizeCategory(nextCategories.find(item => item.id === category.id) ?? category)
     } finally {
       setSaving(false)
     }
