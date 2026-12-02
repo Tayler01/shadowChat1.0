@@ -1241,27 +1241,23 @@ describe.each([
     const older=makeDbMessage('older-root','2026-05-03T11:00:00Z');
     if(mode==='older'){
       queueWindow([older]);await act(async()=>{await hook.result.current.loadOlderMessages();});
-    }else if(edition==='streamlined'){
-      // This edition reads an exact target as flat rows: the target itself,
-      // then pinned, older and newer pages around it.
-      const around=(prefix:string,count:number,createdAt:string)=>Array.from({length:count},(_,index)=>makeDbMessage(`${prefix}-${String(index).padStart(2,'0')}`,createdAt));
-      workingClient.from
-        .mockReturnValueOnce(createQuery({maybeSingle:jest.fn().mockResolvedValue({data:older,error:null})}))
-        .mockReturnValueOnce(createThenableQuery({data:[],error:null}))
-        .mockReturnValueOnce(createThenableQuery({data:around('before-target',19,'2026-05-03T10:00:00Z'),error:null}))
-        .mockReturnValueOnce(createThenableQuery({data:around('after-target',20,'2026-05-03T11:30:00Z'),error:null}));
-      await act(async()=>{await hook.result.current.ensureMessageWindow(older.id);});
-      expect(fetchGeneralChatThreadedWindow).not.toHaveBeenCalled();
     }else{
       (fetchGeneralChatThreadedWindow as jest.Mock).mockResolvedValueOnce({messages:[older],pinnedMessages:[],hasOlder:true,hasNewer:true,windowMode:'target',targetStatus:'found',anchorStatus:'not_requested',targetThreadId:older.id});
       await act(async()=>{await hook.result.current.ensureMessageWindow(older.id);});
     }
     const before={ids:hook.result.current.messages.map(m=>m.id),mode:hook.result.current.windowMode,hasOlder:hook.result.current.hasOlder,hasNewer:hook.result.current.hasNewer,targetStatus:hook.result.current.targetStatus,anchorStatus:hook.result.current.anchorStatus};
-    const visible = queueVisible(hook.result.current.messages);
-    if (edition === 'full') queueWindow([makeDbMessage('new-arrival', '2026-10-28T13:00:00Z')]);
-    await act(async()=>{await statusHandler('SUBSCRIBED');});
-    for (const [index, query] of visible.entries()) {
-      expect(query.in).toHaveBeenCalledWith('id', before.ids.slice(index * 40, (index + 1) * 40));
+    if (edition === 'full') {
+      const visible = queueVisible(hook.result.current.messages);
+      queueWindow([makeDbMessage('new-arrival', '2026-10-28T13:00:00Z')]);
+      await act(async()=>{await statusHandler('SUBSCRIBED');});
+      for (const [index, query] of visible.entries()) {
+        expect(query.in).toHaveBeenCalledWith('id', before.ids.slice(index * 40, (index + 1) * 40));
+      }
+    } else {
+      const visible = createThenableQuery({data:hook.result.current.messages,error:null},{in:jest.fn().mockReturnThis()});
+      workingClient.from.mockReturnValueOnce(visible);
+      await act(async()=>{await statusHandler('SUBSCRIBED');});
+      expect(visible.in).toHaveBeenCalledWith('id',before.ids);
     }
     expect({ids:hook.result.current.messages.map(m=>m.id),mode:hook.result.current.windowMode,hasOlder:hook.result.current.hasOlder,hasNewer:hook.result.current.hasNewer,targetStatus:hook.result.current.targetStatus,anchorStatus:hook.result.current.anchorStatus}).toEqual(edition === 'full' ? {...before,hasNewer:true} : before);
     expect(before.mode).toBe(mode);

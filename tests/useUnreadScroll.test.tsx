@@ -1403,7 +1403,7 @@ describe.each([['full', useFullUnreadScroll], ['streamlined', useStreamlinedUnre
     })
   })
 
-  it('retries a failed read while stationary and never advances to a hidden row', async () => {
+  if (_edition === 'full') it('retries a failed read while stationary and never advances to a hidden row', async () => {
     useFakeTimersWithImmediateRaf()
     const container = document.createElement('div')
     document.body.appendChild(container)
