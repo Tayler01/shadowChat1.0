@@ -1,3 +1,4 @@
+import { watchTimelineInserts, type TimelineKey } from '../../../../src/lib/timelineInsertWatch';
 import { listenForTimelineReceipt } from '../../../../src/lib/timelineReceipt';
 import { isContentPolicyRejection, normalizeContentPolicyError } from '../../../../src/lib/contentPolicy'
 import { prepareMessageMedia } from '../../../../src/lib/privateMediaCopies';
@@ -818,6 +819,7 @@ export function useConversationMessages(conversationId: string | null) {
   if (sendScopeEpochRef.current.key !== sendScopeKey) sendScopeEpochRef.current = { key: sendScopeKey, version: sendScopeEpochRef.current.version + 1 };
   const messageRevisionRef = useRef(0);
   const messageChangesRef = useRef(new Map<string, DMRealtimeChange>());
+  const initialScanKey = useRef<TimelineKey | null>();
   const latestMessagesRef = useRef<DMMessage[]>([]);
   const hydrationFetchesRef = useRef<Map<string, Promise<DMMessage | null>>>(new Map());
   const followingLatestRef = useRef(true);
@@ -831,6 +833,7 @@ export function useConversationMessages(conversationId: string | null) {
     activeConversationIdRef.current = conversationId;
     hydrationFetchesRef.current.clear();
     messageChangesRef.current.clear();
+    initialScanKey.current = undefined;
     setSending([...pendingIntentsRef.current.values()].includes(`${user?.id}:${conversationId}`));
   }, [conversationId, user?.id]);
 
@@ -1094,6 +1097,7 @@ export function useConversationMessages(conversationId: string | null) {
           }
         } else {
           const fetchedMessages = ((data || []) as unknown as DMMessage[]).reverse()
+          initialScanKey.current ??= fetchedMessages[fetchedMessages.length - 1] ?? null;
           setHasMore((data?.length || 0) === MESSAGE_FETCH_LIMIT);
           updateHasNewer(false);
           setMessages(prev => {
@@ -1202,7 +1206,7 @@ export function useConversationMessages(conversationId: string | null) {
     }
   }, [loadingMore, hasMore, conversationId, messages, setMessages, setHasMore, updateHasNewer]);
 
-  const handleRealtimeInsert = useCallback(async (incoming: Partial<DMMessage>) => {
+  const handleRealtimeInsert = useCallback(async (incoming: Partial<DMMessage>, recovered?: DMMessage) => {
     const activeConversationId = activeConversationIdRef.current;
     if (!activeConversationId || incoming.conversation_id !== activeConversationId || !incoming.id) return;
 
@@ -1212,7 +1216,7 @@ export function useConversationMessages(conversationId: string | null) {
     if (alreadyHydrated) return;
 
     const epoch = sendScopeEpochRef.current.version;
-    const message = await hydrateConversationMessage(incoming.id);
+    const message = recovered ?? await hydrateConversationMessage(incoming.id);
     if (epoch !== sendScopeEpochRef.current.version || messageChangesRef.current.get(incoming.id)?.deleted) return;
     if (activeConversationIdRef.current !== incoming.conversation_id) return;
     if (!message) throw new Error('DM insert hydration exhausted');
@@ -1239,6 +1243,18 @@ export function useConversationMessages(conversationId: string | null) {
       },
     ], 'latest').messages);
   }, [hydrateConversationMessage, setMessages, updateHasNewer]);
+
+  useEffect(() => {
+    if (!conversationId || !user?.id) return;
+    return watchTimelineInserts<DMMessage>({
+      conversationId,
+      baseline: () => initialScanKey.current,
+      select: DM_MESSAGE_WITH_SENDER_SELECT,
+      known: id => Boolean(messageChangesRef.current.get(id)?.deleted || messageChangesRef.current.get(id)?.deferredKey) ||
+        latestMessagesRef.current.some(row => row.id === id && !row.optimistic && Boolean(row.sender)),
+      apply: row => { void handleRealtimeInsert(row, row) },
+    });
+  }, [conversationId, user?.id, handleRealtimeInsert]);
 
   const handleRealtimeUpdate = useCallback((incoming: Partial<DMMessage>) => {
     if (
