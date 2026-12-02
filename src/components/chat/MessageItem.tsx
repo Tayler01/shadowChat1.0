@@ -563,7 +563,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                 rows={2}
               />
               <div className="flex space-x-2">
-                <Button size="sm" onClick={handleEditSave} type="button">
+                <Button size="sm" onClick={handleEditSave} type="button" className="everyday-target-touch">
                   <Check className="w-4 h-4 mr-1" />
                   Save
                 </Button>
@@ -572,6 +572,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                   variant="ghost"
                   onClick={() => setIsEditing(false)}
                   type="button"
+                  className="everyday-target-touch"
                 >
                   Cancel
                 </Button>

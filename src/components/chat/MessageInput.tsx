@@ -1046,7 +1046,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             <button
               type="button"
               onClick={() => setReplyPreviewExpanded(current => !current)}
-              className="mt-1 text-[0.7rem] font-semibold text-[var(--theme-accent-readable)]"
+              className="everyday-target-touch inline-flex items-center text-[0.7rem] font-semibold text-[var(--theme-accent-readable)] max-md:-mb-1.5 max-md:-mt-1 md:mt-1"
               aria-expanded={replyPreviewExpanded}
             >
               {replyPreviewExpanded ? 'Show less' : 'Show full message'}
@@ -1134,7 +1134,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                 setComposerMessage(cleanText)
                 textareaRef.current?.focus()
               }}
-              className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-panel-soft)] px-3 py-1 text-sm text-[var(--text-secondary)] transition-colors hover:border-[var(--border-glow)] hover:bg-[var(--theme-surface-hover)] hover:text-[var(--theme-accent-readable)]"
+              className="everyday-target-touch inline-flex items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-panel-soft)] px-3 py-1 text-left text-sm text-[var(--text-secondary)] transition-colors hover:border-[var(--border-glow)] hover:bg-[var(--theme-surface-hover)] hover:text-[var(--theme-accent-readable)]"
             >
               {/* Display the original suggestion but insert cleaned version */}
               {s.replace(/^[\d.)-\s]*["']?|["']?$/g, '').trim()}

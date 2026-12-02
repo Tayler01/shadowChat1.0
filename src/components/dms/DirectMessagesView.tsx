@@ -499,11 +499,11 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
                 className="obsidian-input min-h-20 w-full resize-none rounded-[var(--radius-md)] p-3 text-base md:text-sm"
               />
               <div className="flex gap-2">
-                <Button type="button" size="sm" onClick={() => void saveEdit()} disabled={!draft.trim()}>
+                <Button type="button" size="sm" onClick={() => void saveEdit()} disabled={!draft.trim()} className="everyday-target-touch">
                   <Check className="mr-2 h-4 w-4" />
                   Save
                 </Button>
-                <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(false)}>
+                <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(false)} className="everyday-target-touch">
                   <X className="mr-2 h-4 w-4" />
                   Cancel
                 </Button>

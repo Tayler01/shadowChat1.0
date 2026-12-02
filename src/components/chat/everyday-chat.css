@@ -419,6 +419,32 @@ html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .everyday
   }
 }
 
+/* A Hype edge pill pointing down shares the centre above the composer. The
+   arrow rides above it, as it does above "Back to where you were", so neither
+   covers the other's target. */
+@media (max-width: 767px) {
+  html:has(.halo-pill-slot[data-halo-edge='below']) .everyday-jump-latest {
+    bottom: calc(
+      env(safe-area-inset-bottom, 0px) + var(--shadowchat-mobile-chat-footer-height, 9.5rem) +
+        var(--shadowchat-keyboard-inset, 0px) + 3.5rem
+    );
+  }
+}
+
+/* ---- Shared touch size ---- */
+/* Height only, for controls that keep their own look: 44px, or the Comfort
+   large-controls size. The -touch form applies on phones and touch pointers
+   and leaves the desktop size alone. */
+:is(button, a).everyday-target {
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  :is(button, a).everyday-target-touch {
+    min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  }
+}
+
 /* ---- Failed send: Retry and Discard ---- */
 /* Each action is a full touch target; the small chip inside is all that
    shows, so the row stays one line and the two never share a tap. */

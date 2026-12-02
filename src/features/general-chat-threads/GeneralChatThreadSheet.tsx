@@ -406,9 +406,9 @@ export function GeneralChatThreadSheet({
               <button
                 type="button"
                 onClick={scrollToLatest}
-                className="absolute bottom-full left-1/2 mb-2 inline-flex min-h-10 -translate-x-1/2 items-center gap-2 rounded-full border border-[var(--border-glow)] bg-[var(--bg-panel-strong)] px-4 text-sm font-medium text-[var(--theme-accent-readable)] shadow-[var(--shadow-panel)]"
+                className="absolute bottom-full left-1/2 everyday-target mb-2 inline-flex -translate-x-1/2 items-center gap-2 rounded-full border border-[var(--border-glow)] bg-[var(--bg-panel-strong)] px-4 text-sm font-medium text-[var(--theme-accent-readable)] shadow-[var(--shadow-panel)]"
               >
-                <ArrowDown className="h-4 w-4" />
+                <ArrowDown className="h-4 w-4" aria-hidden="true" />
                 {thread.pendingReplyCount > 0 ? `${thread.pendingReplyCount} new ${thread.pendingReplyCount === 1 ? 'reply' : 'replies'}` : 'Jump to latest'}
               </button>
             )}
@@ -440,9 +440,9 @@ export function GeneralChatThreadSheet({
                   <button
                     type="button"
                     onClick={scrollToLatest}
-                    className="absolute bottom-full left-1/2 mb-2 inline-flex min-h-10 -translate-x-1/2 items-center gap-2 rounded-full border border-[var(--border-glow)] bg-[var(--bg-panel-strong)] px-4 text-sm font-medium text-[var(--theme-accent-readable)] shadow-[var(--shadow-panel)]"
+                    className="absolute bottom-full left-1/2 everyday-target mb-2 inline-flex -translate-x-1/2 items-center gap-2 rounded-full border border-[var(--border-glow)] bg-[var(--bg-panel-strong)] px-4 text-sm font-medium text-[var(--theme-accent-readable)] shadow-[var(--shadow-panel)]"
                   >
-                    <ArrowDown className="h-4 w-4" />
+                    <ArrowDown className="h-4 w-4" aria-hidden="true" />
                     {thread.pendingReplyCount > 0 ? `${thread.pendingReplyCount} new ${thread.pendingReplyCount === 1 ? 'reply' : 'replies'}` : 'Jump to latest'}
                   </button>
                 )}
