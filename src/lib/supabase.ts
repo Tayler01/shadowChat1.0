@@ -1261,6 +1261,36 @@ export const resolveGeneralChatThreadId = async (messageId: string) => {
   return data?.thread_id ? String(data.thread_id) : null
 }
 
+export interface GeneralChatReplyMapping {
+  messageId: string
+  threadId: string
+  parentMessageId: string
+}
+
+export const fetchGeneralChatReplyMappings = async (
+  messageIds: string[]
+): Promise<GeneralChatReplyMapping[]> => {
+  const uniqueIds = [...new Set(messageIds.filter(Boolean))].slice(0, 100)
+  if (uniqueIds.length === 0) return []
+
+  const workingClient = await getWorkingClient()
+  const { data, error } = await workingClient
+    .from('general_chat_thread_replies')
+    .select('message_id, thread_id, parent_message_id')
+    .in('message_id', uniqueIds)
+
+  if (error) throw error
+  return (Array.isArray(data) ? data : []).flatMap((row: any) => (
+    row?.message_id && row?.thread_id && row?.parent_message_id
+      ? [{
+        messageId: String(row.message_id),
+        threadId: String(row.thread_id),
+        parentMessageId: String(row.parent_message_id),
+      }]
+      : []
+  ))
+}
+
 export const isGeneralChatMessageWindowRpcUnavailable = (error: unknown) => {
   const record = error as { code?: string; message?: string; details?: string; hint?: string }
   const haystack = `${record?.code || ''} ${record?.message || ''} ${record?.details || ''} ${record?.hint || ''}`

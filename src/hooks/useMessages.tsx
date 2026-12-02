@@ -1,3 +1,4 @@
+import { notifyInlineReplyParentChange } from '../components/chat/inlineReplyModel';
 import { watchTimelineInserts, type TimelineKey } from '../lib/timelineInsertWatch';
 import { listenForTimelineReceipt } from '../lib/timelineReceipt';
 import { createGroupRecovery, type GroupRecoveryState } from '../lib/groupRecovery';
@@ -1142,6 +1143,7 @@ function useProvideMessages(): MessagesContextValue {
   }, [loadLatestMessages, setHasNewerValue, setWindowModeValue]);
 
   const refreshVisibleMessages = useCallback(async (active: () => boolean) => {
+    if (active()) notifyInlineReplyParentChange('general', { type: 'recovered' });
     const container = document.querySelector<HTMLElement>('[data-testid="message-scroll"]')
     const browsing = () => !followingLatestRef.current || hasNewerRef.current || loadedOlderRef.current || Boolean(container && container.scrollHeight - container.scrollTop - container.clientHeight > 80)
     const requestId = fetchRequestIdRef.current
@@ -1353,6 +1355,7 @@ function useProvideMessages(): MessagesContextValue {
           (payload: any) => {
             const incoming = payload.new as Partial<Message>
             if (!incoming?.id || disposed || attempt !== generation) return
+            notifyInlineReplyParentChange('general', { type: 'message', id: incoming.id });
             messageChangesRef.current.set(incoming.id, { revision: ++messageRevisionRef.current, deleted: false });
 
             setMessages(prev => {
@@ -1395,6 +1398,7 @@ function useProvideMessages(): MessagesContextValue {
           },
           (payload: any) => {
             if (disposed || attempt !== generation) return
+            notifyInlineReplyParentChange('general', { type: 'message', id: payload.old.id });
             messageChangesRef.current.set(payload.old.id, { revision: ++messageRevisionRef.current, deleted: true });
             setMessages(prev =>
               prev.filter(msg => msg.id !== payload.old.id)
