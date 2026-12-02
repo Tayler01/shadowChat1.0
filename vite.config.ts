@@ -9,13 +9,19 @@ export default defineConfig(({ mode }) => {
   const shadoLiveRealEnabled = isEnabled('VITE_FEATURE_SHADO_LIVE_REAL')
   const shadowCircuitEnabled = (process.env.VITE_FEATURE_SHADOW_CIRCUIT ?? env.VITE_FEATURE_SHADOW_CIRCUIT ?? 'true').trim().toLowerCase() === 'true'
 
+  // Production member storage and realtime channels require authenticated access.
+  const privateDefaults: Record<string, string> = {}
+  if (mode === 'production') {
+    for (const key of ['VITE_PRIVATE_MEDIA_ENABLED', 'VITE_PRIVATE_REALTIME_ENABLED']) {
+      if ((process.env[key] ?? env[key]) === undefined) {
+        privateDefaults[`import.meta.env.${key}`] = JSON.stringify('true')
+      }
+    }
+  }
+
   return {
     define: {
-      // Member uploads are private. Full-web releases must still request signed
-      // URLs when a deployment omits the optional private-media setting.
-      ...(mode === 'production' && (process.env.VITE_PRIVATE_MEDIA_ENABLED ?? env.VITE_PRIVATE_MEDIA_ENABLED) === undefined
-        ? { 'import.meta.env.VITE_PRIVATE_MEDIA_ENABLED': JSON.stringify('true') }
-        : {}),
+      ...privateDefaults,
       __SHADOWCHAT_BOARDS_ENABLED__: JSON.stringify(isEnabled('VITE_FEATURE_BOARDS')),
       __SHADOWCHAT_ESP_ADMIN_ENABLED__: JSON.stringify(isEnabled('VITE_FEATURE_ESP_ADMIN')),
       __SHADOWCHAT_ACTIVITY_ENABLED__: JSON.stringify(isEnabled('VITE_FEATURE_ACTIVITY')),
