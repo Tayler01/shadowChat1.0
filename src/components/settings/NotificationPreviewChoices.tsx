@@ -151,7 +151,7 @@ export const NOTIFICATION_PREVIEW_OPTIONS: ReadonlyArray<{
   {
     value: 'full',
     label: 'Sender and message',
-    help: 'Who it is from and what they said.',
+    help: 'The default for group messages and DMs. The banner shows the sender and as much of the message as fits.',
   },
   {
     value: 'sender_only',
@@ -160,8 +160,8 @@ export const NOTIFICATION_PREVIEW_OPTIONS: ReadonlyArray<{
   },
   {
     value: 'private',
-    label: 'Private',
-    help: 'Only that something arrived. No name and no message.',
+    label: 'Private (previews off)',
+    help: 'Both the banner and the expanded notification show a generic alert.',
   },
 ]
 
