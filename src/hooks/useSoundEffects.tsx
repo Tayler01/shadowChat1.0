@@ -33,7 +33,7 @@ const uiMix = (style: InterfaceStyle) => style === 'soft'
 const celebrationRate = (style: CelebrationStyle) => style === 'spark' ? 1.18 : 1
 const notificationPath = (id: NotificationSoundId) =>
   id !== 'silent' && id !== 'system_default' && NOTIFICATION_SOUND_IDS.includes(id)
-    ? `/notification-sounds/${id}.wav` : null
+    ? `/web-notification-sounds/${id}.wav` : null
 
 function useProvideSoundEffects() {
   const { preferences, updatePreferences } = useComfortPreferences()
