@@ -135,12 +135,15 @@ async function publicChecks(origin, sha) {
   }
   assert.equal((await get(base + 'frame.html')).headers.get('x-frame-options')?.toLowerCase(), 'sameorigin')
   for (const [method, status] of [['GET',405],['POST',401]]) {
-    const r = await fetch(new URL('/api/shadow-pin/media', origin), {method, redirect:'error', signal:AbortSignal.timeout(30000)})
+    const options = method === 'POST' ? {headers:{'Content-Type':'application/json'}, body:'{}'} : {}
+    const r = await fetch(new URL('/api/shadow-pin/media', origin), {method, ...options, redirect:'error', signal:AbortSignal.timeout(30000)})
     assert.equal(r.status, status)
   }
 }
 
-async function run(stage) {
+export async function run(stage, mainSha = () =>
+  execFileSync('gh', ['api', 'repos/' + process.env.GITHUB_REPOSITORY + '/git/ref/heads/main', '--jq', '.object.sha'], {encoding:'utf8'}).trim()
+) {
   const info = await siteInfo()
   const previous = info.published_deploy.id
   if (stage === 'environment') {
@@ -173,8 +176,7 @@ async function run(stage) {
   // The first parity release may have a separately tagged source history.
   if (liveSha !== process.env.FULL_WEB_APPROVED_BASE_SHA) execFileSync('git', ['merge-base','--is-ancestor',liveSha,sha])
   for (const draft of [true, false]) {
-    const head = execFileSync('gh', ['api', 'repos/' + process.env.GITHUB_REPOSITORY + '/git/ref/heads/main', '--jq', '.object.sha'], {encoding:'utf8'}).trim()
-    assert.equal(head, sha, 'Main advanced before publication')
+    assert.equal(mainSha(), sha, 'Main advanced before publication')
     assert.equal((await siteInfo()).published_deploy.id, previous)
     const created = await (await api('/sites/' + site + '/deploys','POST',{draft})).json()
     assert.equal(created.site_id, site)
