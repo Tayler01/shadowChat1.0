@@ -3399,7 +3399,7 @@ function ShadowPinHome({
   const [manageDrafts, setManageDrafts] = useState(initialCreatorOpen)
   const [creatorOpen, setCreatorOpen] = useState(initialCreatorOpen)
   const [creatorTargetImage, setCreatorTargetImage] = useState<ShadowPinImage | null>(null)
-  const CreatorSurface = manageDrafts ? LazyShadowPinCreatorStudio : LazyNewPinComposer
+  const CreatorSurface = manageDrafts || creatorTargetImage ? LazyShadowPinCreatorStudio : LazyNewPinComposer
   const [creatorAttentionVisible, setCreatorAttentionVisible] = useState(false)
   const creatorAttentionRequestRef = useRef(0)
   const refreshCreatorAttention = useCallback(async () => {
@@ -4587,6 +4587,7 @@ function ShadowPinCategoryScreen({
   const [modal, setModal] = useState<ModalMode>(null)
   const [creatorOpen, setCreatorOpen] = useState(false)
   const [creatorTargetImage, setCreatorTargetImage] = useState<ShadowPinImage | null>(null)
+  const CreatorSurface = creatorTargetImage ? LazyShadowPinCreatorStudio : LazyNewPinComposer
   const [commentsImage, setCommentsImage] = useState<ShadowPinImage | null>(null)
   const [viewerSessionImages, setViewerSessionImages] = useState<ShadowPinImage[]>([])
   const openedInitialTargetRef = useRef<string | null>(null)
@@ -4844,7 +4845,7 @@ function ShadowPinCategoryScreen({
       </main>
       {creatorOpen && (
         <Suspense fallback={<div className="fixed inset-0 z-[138] flex items-center justify-center bg-[var(--bg-app)]"><LoadingSpinner /></div>}>
-          <LazyNewPinComposer
+          <CreatorSurface
             open
             initialCategoryId={categoryId}
             targetImage={creatorTargetImage}
