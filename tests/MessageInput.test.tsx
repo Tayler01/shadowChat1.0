@@ -1097,7 +1097,9 @@ test('late send queue and acknowledgement cannot steal focus after explicit keyb
     act(() => textarea.focus())
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send message' })) })
     const onQueued = onSendMessage.mock.calls[0][6] as () => void
-    fireEvent.click(screen.getByRole('button', { name: 'Hide keyboard' }))
+    expect(screen.queryByRole('button', { name: 'Hide keyboard' })).toBeNull()
+    fireEvent.click(document.body)
+    expect(textarea).not.toHaveFocus()
     const otherControl = screen.getByRole('button', { name: 'Other control' })
     act(() => otherControl.focus())
     await act(async () => { onQueued(); resolveSend() })
@@ -1203,5 +1205,39 @@ test('uses keyboard-aware mobile sizing for the GIF picker', async () => {
       configurable: true,
       value: originalInnerWidth,
     })
+  }
+})
+
+test('downward composer swipe preserves the draft and leaves horizontal movement, selections and scrolling alone', () => {
+  const originalWidth = window.innerWidth
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
+  try {
+    const send = jest.fn()
+    render(<MessageInput onSendMessage={send} />)
+    const field = screen.getByRole('textbox') as HTMLTextAreaElement
+    fireEvent.change(field, { target: { value: 'Keep my draft' } })
+    act(() => field.focus())
+    const swipe = (dx: number, dy: number) => {
+      const point = (x: number, y: number) => [{ identifier: 1, clientX: x, clientY: y }]
+      fireEvent.touchStart(field, { touches: point(80, 80) })
+      expect(fireEvent.touchMove(field, { touches: point(80 + dx, 80 + dy) })).toBe(true)
+      fireEvent.touchEnd(field)
+    }
+    swipe(60, 50)
+    expect(field).toHaveFocus()
+    field.setSelectionRange(0, 3)
+    swipe(0, 65)
+    expect(field).toHaveFocus()
+    field.setSelectionRange(3, 3)
+    Object.defineProperty(field, 'scrollHeight', { configurable: true, value: 500 })
+    swipe(0, 65)
+    expect(field).toHaveFocus()
+    Object.defineProperty(field, 'scrollHeight', { value: 0 })
+    swipe(1, 65)
+    expect(field).not.toHaveFocus()
+    expect(field).toHaveValue('Keep my draft')
+    expect(send).not.toHaveBeenCalled()
+  } finally {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
   }
 })
