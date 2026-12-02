@@ -1,3 +1,4 @@
+import { watchTimelineInserts, type TimelineKey } from '../lib/timelineInsertWatch';
 import { listenForTimelineReceipt } from '../lib/timelineReceipt';
 import { createGroupRecovery, type GroupRecoveryState } from '../lib/groupRecovery';
 import { PRIVATE_REALTIME_ENABLED } from '../lib/privateRealtimeChannels';
@@ -705,6 +706,8 @@ function useProvideMessages(): MessagesContextValue {
   }
   const recoveryRef = useRef<ReturnType<typeof createGroupRecovery> | null>(null);
   const [recoveryState, setRecoveryState] = useState<GroupRecoveryState>('connecting');
+  const deliveredInsertIds = useRef(new Set<string>());
+  const initialScanKey = useRef<TimelineKey | null>();
   const recoveryCursor = useRef<GeneralChatMessageKey | null>(null);
   const retryRecovery = useCallback(() => { void recoveryRef.current?.retry() }, []);
   useRealtimeRecovery(retryRecovery);
@@ -810,6 +813,9 @@ function useProvideMessages(): MessagesContextValue {
     (msg: Message) => {
       let added = false;
       const normalizedMessage = withSentDeliveryState(msg as Message) as Message;
+      const delivered = deliveredInsertIds.current;
+      delivered.add(msg.id);
+      if (delivered.size > 256) delivered.delete(delivered.values().next().value!);
       if (normalizedMessage.reply_to) {
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('shadowchat:general-thread-message', {
@@ -898,6 +904,7 @@ function useProvideMessages(): MessagesContextValue {
       }
 
       recoveryCursor.current = getNewestServerWindowMessage(window.messages);
+      initialScanKey.current ??= recoveryCursor.current;
       applyWindowMetadata({
         ...window,
         windowMode: 'latest',
@@ -1189,6 +1196,8 @@ function useProvideMessages(): MessagesContextValue {
   }, [fetchMessages, fetchMessageWindow, setHasNewerValue]);
 
   useEffect(() => {
+    initialScanKey.current = undefined;
+    deliveredInsertIds.current.clear();
     recoveryCursor.current = null;
     void fetchMessages().catch(() => recoveryRef.current?.gap());
     return () => { fetchRequestIdRef.current++ };
@@ -1273,6 +1282,15 @@ function useProvideMessages(): MessagesContextValue {
     });
     recoveryRef.current = recovery;
     const stopReceipts = listenForTimelineReceipt('chat', recovery.reconcile);
+    const stopScan = watchTimelineInserts<Message>({
+      baseline: () => initialScanKey.current,
+      select: MESSAGE_WITH_USER_SELECT,
+      known: id => Boolean(messageChangesRef.current.get(id)?.deleted) || deliveredInsertIds.current.has(id) || latestMessagesRef.current.some(row => row.id === id && !row.optimistic && Boolean(row.user)),
+      apply: row => {
+        addNewMessage(row);
+        void refreshSummaryForReply(row).catch(() => undefined);
+      },
+    });
 
     const subscribeToChannel = async () => {
       const attempt = ++generation;
@@ -1426,6 +1444,7 @@ function useProvideMessages(): MessagesContextValue {
 
     return () => {
       disposed = true;
+      stopScan();
       stopReceipts();
       recovery.stop();
       recoveryRef.current = null;
