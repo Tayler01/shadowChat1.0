@@ -12,4 +12,3 @@ export const REPLY_DRAFT_SEND_BLOCKED_TEXT: Record<ReplyDraftNoticeStatus, strin
   unavailable: 'The message you were replying to is no longer available. Cancel the reply to send this as a new message.',
   error: 'Couldn’t check the message you were replying to. Retry, or cancel the reply.',
 }
-

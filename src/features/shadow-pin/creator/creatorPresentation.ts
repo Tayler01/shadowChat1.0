@@ -63,4 +63,3 @@ export const creatorStatusTitle = (operation: CreatorOperation, { mediaKind, isE
       return ''
   }
 }
-
