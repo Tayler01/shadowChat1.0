@@ -50,15 +50,8 @@ import {
   fetchNotificationCoordinatorPreferences,
   markNotificationEventRead,
 } from './notificationApi'
-import {
-  buildNotificationPresentation,
-  getNotificationEventMediaIds,
-  isNotificationPresentationCandidate,
-  isNotificationSourceActive,
-  isNotificationTypeEnabled,
-  type NotificationCoordinatorPreferences,
-  type NotificationEventRecord,
-} from './notificationModel'
+import { isNotificationPresentationCandidate, isNotificationSourceActive } from './notificationForegroundEligibility'
+import type { NotificationCoordinatorPreferences, NotificationEventRecord } from './notificationModel'
 import type {
   NotificationEnvelopeV2,
   NotificationMediaUrlPolicy,
@@ -359,9 +352,12 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
     const finishPresentationTiming = beginChatTiming('present', 'notifications')
     try {
       let preferencesVersion = preferencesVersionRef.current
-      const [initialPreferences, { buildNotificationEnvelopeV2, getNotificationTypePolicyV2 }] = await Promise.all([
+      const [initialPreferences, { buildNotificationEnvelopeV2, getNotificationTypePolicyV2 }, {
+        buildNotificationPresentation, isNotificationTypeEnabled,
+      }] = await Promise.all([
         refreshPreferences(),
         import('./notificationEnvelopeV2'),
+        import('./notificationModel'),
       ])
       let preferences = initialPreferences
       if (!isCurrentSession()) return
@@ -492,6 +488,8 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
     void Promise.allSettled(group.members.map(async ({ presentation }) => {
       const event = presentation.event
       if (!await markNotificationEventRead(event.id) || event.user_id !== activeUserIdRef.current) return
+      const { getNotificationEventMediaIds } = await import('./notificationModel')
+      if (event.user_id !== activeUserIdRef.current) return
       await clearNotificationEventFromSystemTray({
         eventId: event.id, notificationType: event.type, conversationId: event.conversation_id,
         messageId: event.dm_message_id ?? event.message_id, ...getNotificationEventMediaIds(event),
