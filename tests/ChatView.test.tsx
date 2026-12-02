@@ -203,13 +203,8 @@ test('keeps the mobile composer enabled while a send is pending so iOS preserves
   })
 
   const composers = screen.getAllByTestId('message-input')
-  const desktopComposer = composers.find(composer => composer.getAttribute('data-class-name') === '')
-  const mobileComposer = composers.find(composer =>
-    composer.getAttribute('data-class-name')?.includes('border-t')
-  )
-
-  expect(desktopComposer).toHaveAttribute('data-disabled', 'false')
-  expect(mobileComposer).toHaveAttribute('data-disabled', 'false')
+  expect(composers).toHaveLength(1)
+  expect(composers[0]).toHaveAttribute('data-disabled', 'false')
 })
 
 test('unmounts the Lounge footer while the routed thread owns the mobile composer and navigation', async () => {

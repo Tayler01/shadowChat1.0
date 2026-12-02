@@ -1,3 +1,6 @@
+import { DesktopQuickReactions } from './DesktopQuickReactions'
+import { InlineReplyQuote } from './InlineReplyQuote'
+import type { InlineReplyQuoteModel } from './inlineReplyModel'
 import { VoiceNotePlayer } from './VoiceNotePlayer'
 import './everyday-chat.css'
 import { PrivateMediaImage } from '../ui/PrivateMediaImage'
@@ -65,6 +68,8 @@ interface MessageItemProps {
   message: Message
   previousMessage?: Message
   parentMessage?: Message
+  inlineQuote?: InlineReplyQuoteModel
+  onRetryQuote?: () => void
   onReply?: (message: Message) => void
   onOpenThread?: (message: Message) => void
   allowPin?: boolean
@@ -208,6 +213,8 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
   ({
     message,
     previousMessage,
+    inlineQuote,
+    onRetryQuote,
     parentMessage,
     onReply,
     onOpenThread,
@@ -423,6 +430,13 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
         onSelect: () => onReply?.(message),
       },
       {
+        id: 'thread',
+        label: 'Open thread',
+        icon: Reply,
+        hidden: !onOpenThread || isLocalDelivery,
+        onSelect: () => onOpenThread?.(message),
+      },
+      {
         id: 'hype',
         label: hype?.hypingMessageIds.has(message.id) ? 'Hyping' : 'Hype',
         icon: PartyPopper,
@@ -574,7 +588,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                 data-message-own={isOwner ? 'true' : undefined}
                 data-testid="message-bubble-shell"
               >
-                {parentMessage && (
+                {inlineQuote ? <InlineReplyQuote quote={inlineQuote} onJump={onJumpToMessage} onRetry={onRetryQuote} /> : parentMessage && (
                   <ReplyContextPreview
                     parentMessage={parentMessage}
                     content={parentPreview}
@@ -700,6 +714,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                 </div>
                 {/* One coordinated owner for actions, quick reactions and the
                     full picker; see MessageFocus. Reply keeps its Thread journey. */}
+                {canReact && <DesktopQuickReactions anchorRef={bubbleRef} focusKey={focusKey} reactions={MESSAGE_FOCUS_QUICK_REACTIONS} onReact={handleReaction} normalizeEmoji={normalizeEmojiValue} />}
                 <MessageFocus
                   focusKey={focusKey}
                   anchorRef={bubbleRef}

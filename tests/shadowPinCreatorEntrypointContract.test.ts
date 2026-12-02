@@ -10,13 +10,14 @@ describe('ShadowPin Creator Studio entrypoint contracts', () => {
 
     expect(shadowPin).toMatch(/const LazyShadowPinCreatorStudio = lazy\(\(\) => import\('\.\/creator'\)/)
     expect(importsBeforeLazyDeclaration).not.toMatch(/from ['"]\.\/creator['"]/)
-    expect(shadowPin).toContain('<LazyShadowPinCreatorStudio')
+    expect(shadowPin).toContain('LazyShadowPinCreatorStudio : LazyNewPinComposer')
+    expect(shadowPin).toContain('<CreatorSurface')
   })
 
   test('chat and DM sharing route into the same lazy Studio without direct publication', () => {
     const shareModal = source('src/features/shadow-pin/components/ShareImageToShadowPinModal.tsx')
 
-    expect(shareModal).toMatch(/lazy\(\(\) => import\('\.\.\/creator'\)/)
+    expect(shareModal).toMatch(/lazy\(\(\) => import\('\.\.\/creator\/NewPinComposer'\)/)
     expect(shareModal).toContain('<LazyShadowPinCreatorStudio')
     expect(shareModal).toContain('initialMediaUrl={imageUrl}')
     expect(shareModal).toContain("action: 'replace-viewer'")
@@ -42,7 +43,7 @@ describe('ShadowPin Creator Studio entrypoint contracts', () => {
     const creatorApi = source('src/features/shadow-pin/creator/creatorApi.ts')
 
     expect(creatorApi).toMatch(/const session = \{\s*\.\.\.asRecord\(rawSession\.upload\),\s*\.\.\.rawSession,\s*\} as TusSession/)
-    expect(creatorApi).toContain('uploadUrl: session.uploadUrl')
+    expect(creatorApi).toContain('let uploadUrl = session.uploadUrl')
     expect(creatorApi).toContain('AuthorizationSignature: session.authorizationSignature')
     expect(creatorApi).toContain('bunnyVideoId: session.bunnyVideoId')
     expect(creatorApi).toContain("action: 'create-draft-upload'")

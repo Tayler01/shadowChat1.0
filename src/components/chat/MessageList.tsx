@@ -1,3 +1,4 @@
+import { useInlineReplyParents } from './useInlineReplyParents'
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useCallback, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { ArrowDown } from 'lucide-react'
@@ -28,7 +29,7 @@ import { getSavedMessageScrollAnchor, saveMessageScrollAnchor, scrollMessageWith
 interface MessageListProps {
   messagesApi?: MessagesContextValue
   onReply?: (message: Message) => void
-  onOpenThread?: (message: Message) => void
+  onOpenThread?: (message: Message, threadId?: string) => void
   failedMessages?: FailedMessage[]
   onResend?: (msg: FailedMessage) => void
   onRetryFailed?: (messageId: string) => Promise<Message | null>
@@ -220,6 +221,10 @@ export const MessageList: React.FC<MessageListProps> = ({
       .filter(message => message.user_id === profile?.id || !blockedUserIds.has(message.user_id))
       .sort(compareMessagesByStableKey)
   }, [blockedUserIds, messages, profile?.id])
+  const inlineReplies = useInlineReplyParents({
+    messages: combinedMessages, loadedById: messageMap, blockedUserIds, selfId: profile?.id,
+    enabled: active && surfaceKey === 'general_chat:main',
+  })
   const latestSentMessageId = useMemo(
     () => selectLatestSentGroupMessageId(combinedMessages, { currentUserId: profile?.id, hasOlder: hasMore, hasNewer }),
     [combinedMessages, hasMore, hasNewer, profile?.id]
@@ -767,6 +772,13 @@ export const MessageList: React.FC<MessageListProps> = ({
   const jumpToMessage = useCallback(
     (id: string) => {
       const targetIndex = combinedMessagesRef.current.findIndex(message => message.id === id)
+      if (targetIndex < 0 && ensureMessageWindow) {
+        pendingJumpMessageIdRef.current = id
+        void ensureMessageWindow(id).catch(() => {
+          if (pendingJumpMessageIdRef.current === id) pendingJumpMessageIdRef.current = null
+        })
+        return
+      }
       if (targetIndex >= 0 && (targetIndex < renderWindowStartRef.current || targetIndex >= renderWindowStartRef.current + DEFAULT_RENDER_WINDOW_SIZE)) {
         pendingJumpMessageIdRef.current = id
         capturePendingAnchor()
@@ -776,7 +788,7 @@ export const MessageList: React.FC<MessageListProps> = ({
 
       scrollAndHighlightMessage(id)
     },
-    [capturePendingAnchor, scrollAndHighlightMessage]
+    [capturePendingAnchor, ensureMessageWindow, scrollAndHighlightMessage]
   )
 
   useLayoutEffect(() => {
@@ -1042,8 +1054,11 @@ export const MessageList: React.FC<MessageListProps> = ({
                     message={message}
                     previousMessage={prev}
                     parentMessage={messageMap.get(message.reply_to ?? '')}
+                    inlineQuote={inlineReplies.quotes.get(message.id)}
+                    onRetryQuote={inlineReplies.retryFailedParents}
+                    replyFocus
                     onReply={onReply}
-                    onOpenThread={onOpenThread}
+                    onOpenThread={onOpenThread && (row => onOpenThread(row, inlineReplies.threadIdOf(row) ?? row.id))}
                     onEdit={handleEdit}
                     onDelete={handleDelete}
                     onTogglePin={togglePin}

@@ -1,3 +1,7 @@
+import { DesktopQuickReactions } from '../chat/DesktopQuickReactions'
+import { getWorkingClient } from '../../lib/supabase'
+import { useReplyDraft } from '../../hooks/useReplyDraft'
+import { HISTORY_EDGE_PX, isApproachingHistory, type HistoryScrollSample } from '../../lib/historyPrefetch'
 import { VoiceNotePlayer } from '../chat/VoiceNotePlayer'
 import '../chat/everyday-chat.css'
 import { isContentPolicyRejection } from '../../lib/contentPolicy'
@@ -42,7 +46,7 @@ import { MessageSentStatus } from '../chat/MessageSentStatus'
 import { selectLatestSentDirectMessageId } from '../../lib/messageDeliveryPresentation'
 import { describeConversationRun, type ConversationRunPosition } from '../../lib/conversationRun'
 import { buildMessageFocusPreview, MESSAGE_FOCUS_QUICK_REACTIONS } from '../chat/messageFocusModel'
-import { useMessageFocusGestures } from '../chat/useMessageFocus'
+import { focusMessageComposer, useMessageFocusGestures } from '../chat/useMessageFocus'
 import { InlineReplyQuote } from '../chat/InlineReplyQuote'
 import { buildInlineReplyQuote } from '../chat/inlineReplyModel'
 import { getImageHeartReaction } from '../chat/imageHeartReaction'
@@ -54,7 +58,7 @@ import { useIsDesktop } from '../../hooks/useIsDesktop'
 import { LoadingSpinner } from '../ui/LoadingSpinner'
 import { useTyping } from '../../hooks/useTyping'
 import { useReadCursor } from '../../hooks/useReadCursor'
-import { getSavedMessageScrollAnchor, scrollMessageWithinContainer } from '../../lib/messageScrollAnchor'
+import { getSavedMessageScrollAnchor, restoreMessageScrollAnchor, scrollMessageWithinContainer } from '../../lib/messageScrollAnchor'
 import { useUnreadScroll } from '../../hooks/useUnreadScroll'
 import { useAllUsers } from '../../hooks/useAllUsers'
 import toast from 'react-hot-toast'
@@ -77,8 +81,7 @@ import {
   getImageMessageDisplaySrc,
   getMessagePreviewText,
   getMessageCaption,
-  messageToReplyTarget,
-  type ReplyTarget,
+  type MessagePreviewSource,
 } from '../chat/messageDisplay'
 import { useModerationReport } from '../../features/moderation/useModerationReport'
 import { MEMBER_REPORTING_FEATURE_ENABLED } from '../../config/featureFlags'
@@ -97,8 +100,26 @@ interface DirectMessagesViewProps {
   onConnectionsRoute?: (action: InnerCircleRouteAction, circleId?: string) => void
 }
 
-const HISTORY_LOAD_SCROLL_THRESHOLD = 180
 const HISTORY_LOAD_COOLDOWN_MS = 1800
+
+type DmReplyDraftParent = MessagePreviewSource & { sender_id: string }
+
+// A normal caller-authorised read, pinned to the open conversation: row
+// security decides what comes back. It validates a restored reply draft whose
+// parent is outside the loaded window.
+const fetchDmReplyDraftParent = async (conversationId: string, id: string): Promise<DmReplyDraftParent | null> => {
+  const workingClient = await getWorkingClient()
+  const { data, error } = await workingClient
+    .from('dm_messages')
+    .select('*')
+    .eq('conversation_id', conversationId)
+    .eq('id', id)
+    .maybeSingle()
+
+  if (error) throw error
+  const parent = data as unknown as (DmReplyDraftParent & { conversation_id: string }) | null
+  return parent && parent.conversation_id === conversationId ? parent : null
+}
 
 const normalizeEmojiValue = (emoji: string) => {
   const value = emoji.trim()
@@ -429,6 +450,7 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
         >
           {/* One coordinated owner for actions, quick reactions, the full
               picker and reply focus; see MessageFocus. */}
+          {!editing && canReact && <DesktopQuickReactions anchorRef={bubbleShellRef} focusKey={focusKey} reactions={MESSAGE_FOCUS_QUICK_REACTIONS} onReact={reactToMessage} normalizeEmoji={normalizeEmojiValue} />}
           {!editing && (
             <MessageFocus
               focusKey={focusKey}
@@ -833,10 +855,17 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
   const savedDMAnchor = useMemo(() => getSavedMessageScrollAnchor(profile?.id, `dm:${currentConversation || 'none'}`), [currentConversation, profile?.id])
   const readRestoreScopeRef = useRef<string | null>(null)
   const readRestoreMountedRef = useRef(true)
-  const prevHeightRef = useRef(0)
-  const prevScrollTopRef = useRef(0)
+  const pendingHistoryAnchorRef = useRef<{
+    id: string
+    offset: number
+    scrollTop: number
+    oldestId: string
+  } | null>(null)
   const olderLoadInFlightRef = useRef(false)
   const lastHistoryRequestAtRef = useRef(0)
+  const lastHistoryBoundaryRef = useRef<string | null>(null)
+  const scrollSampleRef = useRef<HistoryScrollSample | null>(null)
+  const retryOlderRef = useRef<() => void>(() => {})
   const historyRetryTimerRef = useRef<number | null>(null)
   const scrollFrameRef = useRef<number | null>(null)
   const initialConversationAppliedRef = useRef<string | null>(null)
@@ -849,7 +878,25 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
   }
   const threadBackButtonRef = useRef<HTMLButtonElement>(null)
   const [uploading, setUploading] = useState(false)
-  const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null)
+  // The reply target is remembered with the draft (parent id only, per account
+  // and conversation) and shown again only from a row this account can read.
+  const otherUser = currentConv?.other_user
+  const fetchReplyDraftParent = useCallback(async (id: string) => {
+    if (!currentConversation) return null
+    const parent = await fetchDmReplyDraftParent(currentConversation, id)
+    if (!parent || parent.sender) return parent
+    const sender = parent.sender_id === profile?.id ? profile : parent.sender_id === otherUser?.id ? otherUser : null
+    return sender ? { ...parent, sender: { display_name: sender.display_name, username: sender.username } } : parent
+  }, [currentConversation, otherUser, profile])
+  const replyDraft = useReplyDraft<DmReplyDraftParent>({
+    scopeKey: currentConversation ? `dm-${currentConversation}` : null,
+    identityKey: profile?.id ?? null,
+    findLoadedParent: id => (selectedThreadLoaded ? messages.find(message => message.id === id) : undefined),
+    loadedReady: selectedThreadLoaded && !messagesLoading,
+    fetchParent: fetchReplyDraftParent,
+    isParentHidden: () => Boolean(currentConv?.is_blocked),
+  })
+  const { setReply, clearIf: clearSentReply } = replyDraft
   const [profileUser, setProfileUser] = useState<User | null>(null)
   const [targetAnnouncement, setTargetAnnouncement] = useState('')
   const { typingUsers } = useTyping(currentConversation ? `dm-${currentConversation}` : 'none')
@@ -867,7 +914,6 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
 
   useEffect(() => {
     initialTargetJumpDoneRef.current = null
-    setReplyTo(null)
     setPositionPresented(false)
     setTargetUnavailable(false)
     setIgnoreInitialTarget(false)
@@ -1096,15 +1142,16 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
   ) => {
     try {
       let queued = false
+      // Names the conversation the reply was sent in, so a send that settles
+      // after a switch ends that conversation's association, not this one's.
+      const sentScopeKey = currentConversation ? `dm-${currentConversation}` : null
       const acknowledgeQueue = () => {
         queued = true
-        if (activeConversationRef.current === currentConversation) setReplyTo(current => current?.id === replyToId ? null : current)
+        clearSentReply(replyToId, sentScopeKey)
         onQueued?.()
       }
       const sent = await sendMessage(content, type, fileUrl, replyToId, thumbnailUrl, { clientMessageId, onQueued: acknowledgeQueue })
-      if (sent && !queued && activeConversationRef.current === currentConversation) {
-        setReplyTo(current => current?.id === replyToId ? null : current)
-      }
+      if (sent && !queued) clearSentReply(replyToId, sentScopeKey)
       return sent
     } catch (error) {
       if (isContentPolicyRejection(error)) throw error
@@ -1112,11 +1159,13 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
       toast.error('Failed to send message')
       return null
     }
-  }, [currentConversation, sendMessage])
+  }, [clearSentReply, currentConversation, sendMessage])
 
   const handleReply = useCallback((message: DMMessage) => {
-    setReplyTo(messageToReplyTarget(message))
-  }, [])
+    setReply(message)
+    // Inside the Reply tap, so iOS raises the keyboard on the real composer.
+    if (currentConversation) focusMessageComposer(`dm-${currentConversation}`)
+  }, [currentConversation, setReply])
 
   const getUnreadDMMessages = useCallback(
     (items: DMMessage[]) => {
@@ -1142,6 +1191,10 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
   )
   const getDMMessageId = useCallback((message: DMMessage) => message.id, [])
   const getDMMessageCreatedAt = useCallback((message: DMMessage) => message.created_at, [])
+  const readableMessages = useMemo(
+    () => messages.filter(message => !message.optimistic && message.delivery_status !== 'failed'),
+    [messages]
+  )
   const getDMMessageElementId = useCallback((id: string) => `dm-message-${id}`, [])
 
   const {
@@ -1154,10 +1207,9 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
     feedState,
     initialPositionReady,
     captureScrollAnchor,
-    restoreScrollAnchor,
   } = useUnreadScroll<DMMessage>({
     containerRef: messagesRef,
-    messages: messages.filter(message => !message.optimistic && message.delivery_status !== 'failed'),
+    messages: readableMessages,
     loading: messagesLoading,
     cursor,
     cursorLoading,
@@ -1181,6 +1233,8 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
   })
 
   useEffect(() => { if (initialPositionReady) setPositionPresented(true) }, [initialPositionReady])
+
+  const showLatestControl = !autoScroll || hasNewer
 
   const previousFollowingRef = useRef(autoScroll)
   const followResumePendingRef = useRef(false)
@@ -1235,8 +1289,10 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
     const el = messagesRef.current
     if (!el || loadingMore || !hasMore || olderLoadInFlightRef.current) return
 
+    const boundary = JSON.stringify([currentConversation, messages[0]?.id])
     const now = Date.now()
     if (
+      lastHistoryBoundaryRef.current === boundary &&
       lastHistoryRequestAtRef.current > 0 &&
       now - lastHistoryRequestAtRef.current < HISTORY_LOAD_COOLDOWN_MS
     ) {
@@ -1245,24 +1301,36 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
         historyRetryTimerRef.current = window.setTimeout(() => {
           historyRetryTimerRef.current = null
           const retryEl = messagesRef.current
-          if (!retryEl || retryEl.scrollTop > HISTORY_LOAD_SCROLL_THRESHOLD) return
-          requestOlderMessages()
+          if (!retryEl || retryEl.scrollTop > HISTORY_EDGE_PX) return
+          retryOlderRef.current()
         }, retryDelay)
       }
       return
     }
 
     clearHistoryRetry()
+    lastHistoryBoundaryRef.current = boundary
     lastHistoryRequestAtRef.current = now
-    prevHeightRef.current = el.scrollHeight
-    prevScrollTopRef.current = el.scrollTop
-    captureScrollAnchor()
+    const anchor = captureScrollAnchor()
+    pendingHistoryAnchorRef.current = anchor && messages[0]
+      ? { ...anchor, oldestId: messages[0].id, scrollTop: el.scrollTop }
+      : null
     setAutoScroll(false)
     olderLoadInFlightRef.current = true
     void loadOlderMessages().finally(() => {
       olderLoadInFlightRef.current = false
     })
-  }, [captureScrollAnchor, clearHistoryRetry, hasMore, loadingMore, loadOlderMessages, setAutoScroll])
+  }, [captureScrollAnchor, clearHistoryRetry, currentConversation, hasMore, loadingMore, loadOlderMessages, messages, setAutoScroll])
+
+  useLayoutEffect(() => {
+    retryOlderRef.current = requestOlderMessages
+  }, [requestOlderMessages])
+
+  useLayoutEffect(() => {
+    scrollSampleRef.current = null
+    pendingHistoryAnchorRef.current = null
+    return clearHistoryRetry
+  }, [clearHistoryRetry, currentConversation])
 
   const handleScroll = useCallback(() => {
     if (scrollFrameRef.current !== null) return
@@ -1273,26 +1341,33 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
       if (!el) return
 
       const atBottom = handleUnreadScroll()
+      const anchor = pendingHistoryAnchorRef.current
+      if (atBottom) pendingHistoryAnchorRef.current = null
+      else if (anchor && olderLoadInFlightRef.current) {
+        anchor.offset -= el.scrollTop - anchor.scrollTop
+        anchor.scrollTop = el.scrollTop
+      }
+      const now = performance.now()
+      const approachingHistory = isApproachingHistory(el.scrollTop, el.clientHeight, now, scrollSampleRef.current)
+      scrollSampleRef.current = { top: el.scrollTop, time: now }
 
-      if (el.scrollTop <= HISTORY_LOAD_SCROLL_THRESHOLD) {
+      if (!atBottom && initialPositionReady && selectedThreadLoaded && approachingHistory) {
         requestOlderMessages()
-      } else if (atBottom && hasNewer && !loadingMore && el.scrollHeight - el.scrollTop - el.clientHeight <= HISTORY_LOAD_SCROLL_THRESHOLD) {
+      } else if (atBottom && hasNewer && !loadingMore && el.scrollHeight - el.scrollTop - el.clientHeight <= HISTORY_EDGE_PX) {
         captureScrollAnchor()
         setAutoScroll(false)
         void loadNewerMessages?.().catch(() => undefined)
       }
     })
-  }, [captureScrollAnchor, handleUnreadScroll, hasNewer, loadNewerMessages, loadingMore, requestOlderMessages, setAutoScroll])
+  }, [captureScrollAnchor, handleUnreadScroll, hasNewer, initialPositionReady, selectedThreadLoaded, loadNewerMessages, loadingMore, requestOlderMessages, setAutoScroll])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const anchor = pendingHistoryAnchorRef.current
     const el = messagesRef.current
-    if (!el) return
-    if (!loadingMore && prevHeightRef.current) {
-      restoreScrollAnchor()
-      prevHeightRef.current = 0
-      prevScrollTopRef.current = 0
-    }
-  }, [loadingMore, messages.length, restoreScrollAnchor])
+    if (!el || !anchor || !messages.length || messages[0].id === anchor.oldestId) return
+    pendingHistoryAnchorRef.current = null
+    if (!autoScroll) restoreMessageScrollAnchor(el, anchor)
+  }, [autoScroll, messages])
 
   useEffect(() => {
     return () => {
@@ -1713,7 +1788,7 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
                 )}
               </AnimatePresence>
 
-              {(!autoScroll || hasNewer) && (
+              {showLatestControl && (
                 <button
                   type="button"
                   onClick={() => void handleJumpToLatest()}
@@ -1726,46 +1801,32 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
               </div>
             </div>
 
-            <div className="hidden md:block">
-              <div className="mx-auto w-full max-w-4xl">
-                {currentConv.is_blocked ? (
-                  <BlockedConversationNotice blockedByMe={currentConv.blocked_by_me} />
-                ) : (
-                  <MessageInput
-              identityKey={profile?.id ?? null}
-                    onSendMessage={handleSendMessage}
-                    placeholder="Message..."
-                    disabled={uploading}
-                    cacheKey={`dm-${currentConversation}`}
-                    onUploadStatusChange={setUploading}
-                    messages={messages}
-                    replyingTo={replyTo || undefined}
-                    onCancelReply={() => setReplyTo(null)}
-                    typingChannel={`dm-${currentConversation}`}
-                    enableGifPicker
-                  />
-                )}
-              </div>
-            </div>
-
+            {/* The conversation's one real composer. It stays mounted at every
+                width, so its draft, reply target, staged attachments and
+                uploads survive a breakpoint change; the footer only changes
+                layout. */}
             <MobileChatFooter
               currentView={currentView}
               onViewChange={onViewChange}
+              desktopInline
+              desktopContentClassName="md:mx-auto md:w-full md:max-w-4xl"
             >
               {currentConv.is_blocked ? (
                 <BlockedConversationNotice blockedByMe={currentConv.blocked_by_me} />
               ) : (
                 <MessageInput
-              identityKey={profile?.id ?? null}
+                  identityKey={profile?.id ?? null}
                   onSendMessage={handleSendMessage}
-                  placeholder="Message..."
+                  placeholder="Message"
                   disabled={uploading}
-                  className="border-t border-[var(--border-panel)]"
+                  className="border-t border-[var(--border-panel)] md:border-t-0"
                   cacheKey={`dm-${currentConversation}`}
                   onUploadStatusChange={setUploading}
                   messages={messages}
-                  replyingTo={replyTo || undefined}
-                  onCancelReply={() => setReplyTo(null)}
+                  replyingTo={replyDraft.replyTarget || undefined}
+                  replyNotice={replyDraft.notice}
+                  onRetryReply={replyDraft.retry}
+                  onCancelReply={replyDraft.cancel}
                   typingChannel={`dm-${currentConversation}`}
                   enableGifPicker
                 />
