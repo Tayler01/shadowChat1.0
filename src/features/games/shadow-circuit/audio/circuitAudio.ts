@@ -5,7 +5,7 @@ import { fetchAsset } from '../content/fetchAsset.ts'
 // Original 16-bar Circuit Steps score, authored for this game.
 const MELODY=[76,0,79,83,81,79,76,74,72,0,76,79,78,76,74,71,69,0,72,76,74,72,71,67,71,74,78,81,79,78,74,0,76,79,83,86,83,81,79,76,72,76,79,84,83,79,76,74,69,72,76,79,78,76,72,71,71,74,78,81,79,74,71,0]
 const ROOTS=[52,48,45,47,52,48,45,47]
-type AudioOptions={sfx:boolean;music:boolean}
+type AudioOptions={sfx:boolean;music:boolean;volume?:number}
 export class CircuitAudio {
   private context:AudioContext|null=null
   private voices=new Map<OscillatorNode,{gain:GainNode;music:boolean}>()
@@ -45,6 +45,9 @@ export class CircuitAudio {
     try {const Constructor=globalThis.AudioContext??(globalThis as unknown as {webkitAudioContext:typeof AudioContext}).webkitAudioContext;this.context??=new Constructor();await this.context.resume();if(generation!==this.generation){await this.context?.suspend();return}this.startMusic()}catch{/* Audio never gates simulation. */}
   }
   configure(options:AudioOptions){
+    if (this.options.volume !== options.volume) {
+      for (const [voice, info] of this.voices) if (!info.music) this.stopVoice(voice)
+    }
     this.options=options
     for(const [voice,info] of this.voices)if(info.music?!options.music:!options.sfx)this.stopVoice(voice)
     if(!options.music)this.stopMusic()
@@ -52,6 +55,8 @@ export class CircuitAudio {
   }
   private tone(frequency:number,time:number,duration:number,volume:number,type:OscillatorType,music:boolean){
     const context=this.context;if(!context||this.voices.size>=64)return
+    if (!music) volume *= this.options.volume ?? .8
+    if (!volume) return
     const voice=context.createOscillator(),gain=context.createGain()
     voice.type=type;voice.frequency.setValueAtTime(frequency,time)
     gain.gain.setValueAtTime(0,time);gain.gain.linearRampToValueAtTime(volume,time+.012);gain.gain.exponentialRampToValueAtTime(.0001,time+duration)

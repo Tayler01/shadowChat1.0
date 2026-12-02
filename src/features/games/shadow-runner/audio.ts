@@ -104,6 +104,7 @@ export interface ShadowRunnerSfxStatus {
 export interface ShadowRunnerSfxController {
   preload: (events?: readonly ShadowRunnerSoundEvent[]) => Promise<void>
   play: (event: ShadowRunnerSoundEvent, enabled?: boolean) => void
+  setVolume: (value: number) => void
   dispose: () => void
   getStatus: () => ShadowRunnerSfxStatus
 }
@@ -114,8 +115,28 @@ export function createShadowRunnerSfxController(): ShadowRunnerSfxController {
     : window.AudioContext ?? (window as ShadowRunnerAudioWindow).webkitAudioContext
   let context: AudioContext | null = null
   let disposed = false
-  const buffers = new Map<ShadowRunnerSoundEvent, AudioBuffer>()
-  const loading = new Map<ShadowRunnerSoundEvent, Promise<void>>()
+  const buffers = new Map<string, AudioBuffer>()
+  const requested = new Set<ShadowRunnerSoundEvent>()
+  const active = new Map<AudioBufferSourceNode, { gain: GainNode; level: number }>()
+  let volume = .8
+  const stop = () => {
+    for (const [source, { gain }] of active) {
+      source.onended = null
+      try { source.stop() } catch { /* Already stopped. */ }
+      source.disconnect()
+      gain.disconnect()
+    }
+    active.clear()
+  }
+  const setVolume = (value: number) => {
+    volume = Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : .8
+    for (const { gain, level } of active.values()) gain.gain.value = volume * level
+    if (!volume) stop()
+  }
+  const onVisibility = () => { if (document.visibilityState !== 'visible') stop() }
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
+  if (typeof window !== 'undefined') window.addEventListener('pagehide', stop)
+  const loading = new Map<string, Promise<void>>()
   const loadControllers = new Set<AbortController>()
   const lastPlayedAt = new Map<ShadowRunnerSoundEvent, number>()
 
@@ -126,9 +147,11 @@ export function createShadowRunnerSfxController(): ShadowRunnerSfxController {
   }
 
   const loadEvent = (event: ShadowRunnerSoundEvent) => {
-    if (disposed || buffers.has(event)) return Promise.resolve()
+    const path = SHADOW_RUNNER_SOUND_ASSETS[event]
+    requested.add(event)
+    if (disposed || buffers.has(path)) return Promise.resolve()
 
-    const existing = loading.get(event)
+    const existing = loading.get(path)
     if (existing) return existing
 
     const controller = new AbortController()
@@ -152,7 +175,7 @@ export function createShadowRunnerSfxController(): ShadowRunnerSfxController {
       if (disposed || controller.signal.aborted) return
       const decoded = await audioContext.decodeAudioData(arrayBuffer.slice(0))
       if (!disposed && !controller.signal.aborted) {
-        buffers.set(event, decoded)
+        buffers.set(path, decoded)
       }
     })(), cancelled])
       .catch(error => {
@@ -162,10 +185,10 @@ export function createShadowRunnerSfxController(): ShadowRunnerSfxController {
         clearTimeout(timeout)
         controller.signal.removeEventListener('abort', onAbort)
         loadControllers.delete(controller)
-        loading.delete(event)
+        loading.delete(path)
       })
 
-    loading.set(event, task)
+    loading.set(path, task)
     return task
   }
 
@@ -178,7 +201,7 @@ export function createShadowRunnerSfxController(): ShadowRunnerSfxController {
   }
 
   const play = (event: ShadowRunnerSoundEvent, enabled = true) => {
-    if (!enabled || disposed) return
+    if (!enabled || !volume || disposed || document.visibilityState !== 'visible') return
 
     const audioContext = getContext()
     if (!audioContext) return
@@ -193,7 +216,7 @@ export function createShadowRunnerSfxController(): ShadowRunnerSfxController {
     if (cooldownMs > 0 && nowMs - last < cooldownMs) return
     lastPlayedAt.set(event, nowMs)
 
-    const buffer = buffers.get(event)
+    const buffer = buffers.get(SHADOW_RUNNER_SOUND_ASSETS[event])
     if (!buffer) {
       void loadEvent(event)
       return
@@ -202,7 +225,10 @@ export function createShadowRunnerSfxController(): ShadowRunnerSfxController {
     const source = audioContext.createBufferSource()
     const gain = audioContext.createGain()
     source.buffer = buffer
-    gain.gain.value = SHADOW_RUNNER_SOUND_VOLUME[event]
+    const level = SHADOW_RUNNER_SOUND_VOLUME[event]
+    gain.gain.value = level * volume
+    active.set(source, { gain, level })
+    source.onended = () => { active.delete(source); source.disconnect(); gain.disconnect() }
     source.connect(gain)
     gain.connect(audioContext.destination)
     source.start()
@@ -210,6 +236,9 @@ export function createShadowRunnerSfxController(): ShadowRunnerSfxController {
 
   const dispose = () => {
     disposed = true
+    stop()
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
+    if (typeof window !== 'undefined') window.removeEventListener('pagehide', stop)
     loadControllers.forEach(controller => controller.abort())
     loadControllers.clear()
     buffers.clear()
@@ -223,7 +252,7 @@ export function createShadowRunnerSfxController(): ShadowRunnerSfxController {
 
   const getStatus = (): ShadowRunnerSfxStatus => ({
     available: Boolean(AudioContextCtor),
-    loaded: buffers.size,
+    loaded: [...requested].filter(event => buffers.has(SHADOW_RUNNER_SOUND_ASSETS[event])).length,
     loading: loading.size,
     total: SHADOW_RUNNER_SOUND_EVENTS.length,
     contextState: context?.state,
@@ -232,6 +261,7 @@ export function createShadowRunnerSfxController(): ShadowRunnerSfxController {
   return {
     preload,
     play,
+    setVolume,
     dispose,
     getStatus,
   }

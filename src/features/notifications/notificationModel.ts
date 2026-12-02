@@ -36,6 +36,8 @@ export interface NotificationEventRecord {
 }
 
 export type NotificationCoordinatorPreferences = NotificationPreferences & {
+  muted_conversations?: Record<string, string | null>
+  notification_quick_actions_enabled?: boolean
   checkers_turn_enabled?: boolean
   badge_games_enabled?: boolean
   notification_sound_map?: Partial<
@@ -302,6 +304,14 @@ export const isNotificationTypeEnabled = (
   if (preferences.notifications_enabled === false || isNotificationQuietNow(preferences, now)) {
     return false
   }
+
+  if (event.conversation_id && preferences.muted_conversations) {
+    const until = preferences.muted_conversations[event.conversation_id]
+    if (until === null || (typeof until === 'string' && Date.parse(until) > now.getTime())) return false
+  }
+  if (preferences.general_chat_muted === true && !event.conversation_id &&
+    (event.category === 'group' || ['group_message', 'mention', 'reply', 'hype_event'].includes(event.type) ||
+      (event.type === 'reaction' && event.message_id))) return false
 
   const payload = asRecord(event.payload)
   switch (event.type) {

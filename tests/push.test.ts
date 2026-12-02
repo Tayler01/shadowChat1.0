@@ -62,6 +62,24 @@ describe('push subscription renewal', () => {
     subscribe.mockResolvedValue(createSubscription(currentVapidKey))
   })
 
+  it.each(['denied', 'default'] as const)('never asks for permission during automatic repair when permission is %s', async permission => {
+    const request = jest.fn().mockResolvedValue(permission)
+    Object.defineProperty(window, 'Notification', { configurable: true, value: { permission, requestPermission: request } })
+    await syncCurrentDeviceSubscription('browser-reader')
+    expect(request).not.toHaveBeenCalled()
+    expect(subscribe).not.toHaveBeenCalled()
+    expect(register).not.toHaveBeenCalled()
+  })
+
+  it('leaves a dismissed explicit permission prompt unsubscribed', async () => {
+    const request = jest.fn().mockResolvedValue('default')
+    Object.defineProperty(window, 'Notification', { configurable: true, value: { permission: 'default', requestPermission: request } })
+    await expect(enablePushForCurrentDevice('browser-reader')).rejects.toThrow('permission was not granted')
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(subscribe).not.toHaveBeenCalled()
+    expect(register).not.toHaveBeenCalled()
+  })
+
   it('reuses a current VAPID subscription', async () => {
     const existing = createSubscription(currentVapidKey)
     getSubscription.mockResolvedValue(existing)

@@ -9,7 +9,7 @@ jest.mock('../src/lib/supabase', () => ({
   })),
 }))
 
-import { upsertNotificationPreferences } from '../src/lib/push'
+import { getDefaultNotificationPreferences, upsertNotificationPreferences } from '../src/lib/push'
 
 beforeEach(() => {
   jest.clearAllMocks()
@@ -46,8 +46,17 @@ beforeEach(() => {
   })
 })
 
-test('upserts only the changed notification preference', async () => {
-  await upsertNotificationPreferences('user-1', { group_enabled: true })
+test('upserts only the changed preference and preserves the missing capability on older schemas', async () => {
+  const row = await upsertNotificationPreferences('user-1', { group_enabled: true })
+
+  expect(getDefaultNotificationPreferences('user-1').notification_quick_actions_enabled).toBe(false)
+  expect(row).not.toHaveProperty('notification_quick_actions_enabled')
+  expect(row).not.toHaveProperty('notification_push_sounds_enabled')
+  expect(row).not.toHaveProperty('notification_push_vibration_enabled')
+  expect(getDefaultNotificationPreferences('user-1')).toMatchObject({
+    notification_push_sounds_enabled: true, notification_push_vibration_enabled: true,
+  })
+  expect(mockSelect).toHaveBeenCalledWith('*')
 
   expect(mockFrom).toHaveBeenCalledWith('notification_preferences')
   expect(mockUpsert).toHaveBeenCalledWith(
@@ -57,4 +66,13 @@ test('upserts only the changed notification preference', async () => {
     },
     { onConflict: 'user_id' }
   )
+})
+
+test('accepts opt-in only after confirmation and reports an unsupported write on older schemas', async () => {
+  mockSingle.mockResolvedValueOnce({ data: { user_id: 'user-1', notification_quick_actions_enabled: true }, error: null })
+  const confirmed = await upsertNotificationPreferences('user-1', { notification_quick_actions_enabled: true })
+  expect(confirmed.notification_quick_actions_enabled).toBe(true)
+  const unsupported = { code: 'PGRST204', message: 'Unknown notification_quick_actions_enabled column' }
+  mockSingle.mockResolvedValueOnce({ data: null, error: unsupported })
+  await expect(upsertNotificationPreferences('user-1', { notification_quick_actions_enabled: true })).rejects.toEqual(unsupported)
 })

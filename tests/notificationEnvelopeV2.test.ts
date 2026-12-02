@@ -11,6 +11,7 @@ import {
   NOTIFICATION_PRIVACY_MODES,
   NOTIFICATION_SOUND_IDS,
   buildNotificationEnvelopeV2,
+  createCommunityNotificationMediaUrlPolicy,
   getEnvelopeVisibleContent,
   getNotificationPrimaryActionLabel,
   isNotificationEnvelopeV2,
@@ -32,6 +33,7 @@ import type {
 const now = new Date(Date.now() - 1_000)
 const notificationMediaBase =
   'https://shsqqouecvdoifzufkqm.supabase.co/storage/v1/object/public'
+const fullPolicy = { previewMode: 'full', mediaEnabled: true, quickActionsEnabled: true } as const
 
 const event = (
   overrides: Partial<NotificationEventRecord> = {},
@@ -76,6 +78,67 @@ const presentation = (
 })
 
 describe('notification envelope v2', () => {
+  const demoOrigin = 'https://shadowchat-review-demo.netlify.app'
+  const demoBackend = 'https://lzmbwrbvtugqnmuefdrm.supabase.co'
+  const demoPolicy = createCommunityNotificationMediaUrlPolicy(demoOrigin, demoBackend)
+  const demoMedia = `${demoBackend}/storage/v1/object/public/avatars/reviewer.jpg`
+
+  test('an explicit community policy replaces legacy hosts and preserves storage path restrictions', () => {
+    expect(normalizeNotificationMediaUrl(demoMedia, demoPolicy)).toBe(demoMedia)
+    expect(normalizeNotificationMediaUrl(`${demoOrigin}/icons/icon.png`, demoPolicy))
+      .toBe(`${demoOrigin}/icons/icon.png`)
+    expect(normalizeNotificationMediaUrl(`${demoBackend}/storage/v1/object/sign/avatars/a.jpg?token=demo`, demoPolicy))
+      .toBe(`${demoBackend}/storage/v1/object/sign/avatars/a.jpg?token=demo`)
+    for (const url of [
+      `${notificationMediaBase}/avatars/member.jpg`,
+      'https://shadochat.online/avatar.jpg',
+      'https://another-review-demo.netlify.app/avatar.jpg',
+      'https://video.b-cdn.net/avatar.jpg',
+      `${demoBackend}/functions/v1/avatar`,
+      `${demoBackend}/storage/v1/object/sign/avatars/a.jpg`,
+      `${demoBackend}:444/storage/v1/object/public/avatars/a.jpg`,
+      `https://user:pass@${new URL(demoBackend).hostname}/storage/v1/object/public/avatars/a.jpg`,
+      'https://127.0.0.1/avatar.jpg',
+    ]) expect(normalizeNotificationMediaUrl(url, demoPolicy)).toBeNull()
+    expect(normalizeNotificationMediaUrl(`${notificationMediaBase}/avatars/member.jpg`))
+      .toBe(`${notificationMediaBase}/avatars/member.jpg`)
+    expect(normalizeNotificationMediaUrl(demoMedia)).toBeNull()
+  })
+
+  test('missing or malformed community configuration denies all media without a legacy fallback', () => {
+    for (const [app, backend] of [
+      [undefined, demoBackend], [demoOrigin, undefined], ['', demoBackend],
+      [demoOrigin, 'https://attacker.example'], [demoOrigin, `${demoBackend}/functions/v1`],
+      ['http://shadowchat-review-demo.netlify.app', demoBackend],
+      ['https://localhost', demoBackend], ['https://127.0.0.1', demoBackend],
+      [`${demoOrigin}?host=anything`, demoBackend], [demoBackend, demoBackend],
+    ]) {
+      const invalid = createCommunityNotificationMediaUrlPolicy(app, backend)
+      for (const media of [demoMedia, `${demoOrigin}/avatar.jpg`, `${notificationMediaBase}/avatars/member.jpg`]) {
+        expect(normalizeNotificationMediaUrl(media, invalid)).toBeNull()
+      }
+    }
+  })
+
+  test('community media policy covers both avatar and thumbnail during envelope creation and validation', () => {
+    const source = event({ payload: { thumbnail_url: demoMedia } })
+    const envelope = buildNotificationEnvelopeV2(source, presentation(source, { avatarUrl: demoMedia }), {
+      ...fullPolicy,
+      mediaUrlPolicy: demoPolicy,
+    })
+    expect(envelope.actor?.avatarUrl).toBe(demoMedia)
+    expect(envelope.media?.thumbnailUrl).toBe(demoMedia)
+    expect(isNotificationEnvelopeV2(envelope, demoPolicy)).toBe(true)
+    expect(isNotificationEnvelopeV2(envelope)).toBe(false)
+    const memberAvatar = `${notificationMediaBase}/avatars/member.jpg`
+    expect(isNotificationEnvelopeV2({ ...envelope, actor: { ...envelope.actor, avatarUrl: memberAvatar } }, demoPolicy)).toBe(false)
+    expect(isNotificationEnvelopeV2({ ...envelope, media: { ...envelope.media, thumbnailUrl: memberAvatar } }, demoPolicy)).toBe(false)
+    const denied = buildNotificationEnvelopeV2(event({ payload: { thumbnail_url: memberAvatar } }),
+      presentation(source, { avatarUrl: memberAvatar }), { ...fullPolicy, mediaUrlPolicy: demoPolicy })
+    expect(denied.actor?.avatarUrl).toBeNull()
+    expect(denied.media).toBeNull()
+  })
+
   test('brands Checkers invitations as a games notification with a decision action', () => {
     const source = event({
       type: 'shadow_checkers_invite',
@@ -95,7 +158,7 @@ describe('notification envelope v2', () => {
 
   test('maps a DM into one canonical rich, actionable envelope', () => {
     const source = event()
-    const envelope = buildNotificationEnvelopeV2(source, presentation(source))
+    const envelope = buildNotificationEnvelopeV2(source, presentation(source), fullPolicy)
 
     expect(envelope).toMatchObject({
       schemaVersion: 2,
@@ -128,7 +191,7 @@ describe('notification envelope v2', () => {
         title: 'Night flight',
       },
     })
-    const full = buildNotificationEnvelopeV2(source, presentation(source))
+    const full = buildNotificationEnvelopeV2(source, presentation(source), fullPolicy)
     const senderOnly = buildNotificationEnvelopeV2(
       source,
       presentation(source),
@@ -145,18 +208,57 @@ describe('notification envelope v2', () => {
     )
     expect(getEnvelopeVisibleContent(senderOnly)).toEqual({
       title: 'JJ',
-      body: 'Open ShadowChat to view it.',
+      body: 'Open ShadoChat to view it.',
       actor: senderOnly.actor,
       media: null,
     })
     expect(getEnvelopeVisibleContent(privateEnvelope)).toEqual({
-      title: 'New ShadowChat notification',
-      body: 'Open ShadowChat to view it.',
+      title: 'New ShadoChat notification',
+      body: 'Open ShadoChat to view it.',
       actor: null,
       media: null,
     })
     expect(privateEnvelope.actor).toBeNull()
     expect(privateEnvelope.media).toBeNull()
+  })
+
+  test('redacts the envelope itself and limits older sender-only envelopes at display time', () => {
+    const source = event({ payload: { thumbnail_url: `${notificationMediaBase}/shadow-pin/private.jpg` } })
+    const message = presentation(source, { title: 'Sensitive subject', body: 'Sensitive message' })
+    const sender = buildNotificationEnvelopeV2(source, message, { ...fullPolicy, previewMode: 'sender_only' })
+    const privateEnvelope = buildNotificationEnvelopeV2(source, message)
+    for (const redacted of [sender, privateEnvelope]) {
+      const serialized = JSON.stringify(redacted)
+      expect(serialized).not.toContain('Sensitive')
+      expect(serialized).not.toContain(notificationMediaBase)
+    }
+    expect(sender.actions).toEqual(['open', 'mark_read'])
+    expect(privateEnvelope.actions).toEqual(['open'])
+    expect(privateEnvelope.actor).toBeNull()
+    const oldEnvelope = buildNotificationEnvelopeV2(source, message, fullPolicy)
+    const visible = getEnvelopeVisibleContent({ ...oldEnvelope, privacy: 'sender_only' })
+    expect(visible.title).toBe('JJ')
+    expect(visible.actor?.avatarUrl).toBeNull()
+    expect(visible.media).toBeNull()
+  })
+
+  test('full text, pictures and quick actions honor independent preferences', () => {
+    const source = event({ payload: { thumbnail_url: `${notificationMediaBase}/shadow-pin/a.jpg` } })
+    const textOnly = buildNotificationEnvelopeV2(source, presentation(source), { previewMode: 'full' })
+    expect(textOnly.content.body).toBe(presentation(source).body)
+    expect(textOnly.media).toBeNull()
+    expect(textOnly.actor?.avatarUrl).toBeNull()
+    expect(textOnly.actions).toEqual(['open'])
+    const textAndActions = buildNotificationEnvelopeV2(source, presentation(source), {
+      previewMode: 'full', mediaEnabled: false, quickActionsEnabled: true,
+    })
+    expect(textAndActions.actions).toContain('mark_read')
+    expect(textAndActions.actor?.avatarUrl).toBeNull()
+  })
+
+  test.each(['group_message', 'reply', 'mention'])('%s groups by chat across message ids', type => {
+    const source = event({ type, conversation_id: null })
+    expect(buildNotificationEnvelopeV2(source, presentation(source)).groupKey).toBe('group:general')
   })
 
   test('fails closed on external routes, unsafe media, and unknown types', () => {
@@ -171,6 +273,7 @@ describe('notification envelope v2', () => {
         route: 'https://attacker.example/steal',
         avatarUrl: 'data:text/html,bad',
       }),
+      fullPolicy,
     )
 
     expect(envelope.route).toBe('/?view=catchup')

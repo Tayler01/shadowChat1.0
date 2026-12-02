@@ -14,10 +14,15 @@
     touchTarget: 'standard',
     autoplay: 'muted',
     uiSounds: true,
+    inAppAlertSounds: true,
+    uiSoundStyle: 'glass',
     celebrationSounds: true,
+    celebrationSoundStyle: 'halo',
+    soundVolume: 0.8,
     gameMusic: true,
     gameSfx: true,
     haptics: true,
+    hapticStyle: 'standard',
   }
   var PRESETS = {
     'follow-device': DEFAULTS,
@@ -27,6 +32,7 @@
       transparency: 'solid',
       autoplay: 'never',
       uiSounds: false,
+      inAppAlertSounds: false,
       celebrationSounds: false,
       gameMusic: false,
       gameSfx: false,
@@ -91,10 +97,16 @@
       touchTarget: typeof value.touchTarget === 'string' && includes(allowed.touchTarget, value.touchTarget) ? value.touchTarget : base.touchTarget,
       autoplay: typeof value.autoplay === 'string' && includes(allowed.autoplay, value.autoplay) ? value.autoplay : base.autoplay,
       uiSounds: typeof value.uiSounds === 'boolean' ? value.uiSounds : base.uiSounds,
+      inAppAlertSounds: typeof value.inAppAlertSounds === 'boolean' ? value.inAppAlertSounds
+        : typeof value.uiSounds === 'boolean' ? value.uiSounds : base.inAppAlertSounds,
+      uiSoundStyle: value.uiSoundStyle === 'glass' || value.uiSoundStyle === 'soft' ? value.uiSoundStyle : base.uiSoundStyle,
       celebrationSounds: typeof value.celebrationSounds === 'boolean' ? value.celebrationSounds : base.celebrationSounds,
+      celebrationSoundStyle: value.celebrationSoundStyle === 'halo' || value.celebrationSoundStyle === 'spark' ? value.celebrationSoundStyle : base.celebrationSoundStyle,
+      soundVolume: typeof value.soundVolume === 'number' && Number.isFinite(value.soundVolume) ? Math.max(0, Math.min(1, value.soundVolume)) : base.soundVolume,
       gameMusic: typeof value.gameMusic === 'boolean' ? value.gameMusic : base.gameMusic,
       gameSfx: typeof value.gameSfx === 'boolean' ? value.gameSfx : base.gameSfx,
       haptics: typeof value.haptics === 'boolean' ? value.haptics : base.haptics,
+      hapticStyle: value.hapticStyle === 'light' || value.hapticStyle === 'standard' ? value.hapticStyle : base.hapticStyle,
     }
   }
 
@@ -117,7 +129,12 @@
 
   function readPreferences() {
     try {
-      return normalize(window.localStorage.getItem(STORAGE_KEY))
+      var stored = window.localStorage.getItem(STORAGE_KEY)
+      if (stored !== null) return normalize(stored)
+      var oldUi = window.localStorage.getItem('soundEffectsEnabled')
+      var oldHype = window.localStorage.getItem('hypeSoundEffectsEnabled')
+      return normalize({ uiSounds: oldUi === null ? DEFAULTS.uiSounds : oldUi === 'true',
+        celebrationSounds: oldHype === null ? DEFAULTS.celebrationSounds : oldHype === 'true' })
     } catch (_error) {
       return normalize(null)
     }
@@ -151,10 +168,15 @@
       'data-comfort-touch-target': effective.touchTarget,
       'data-comfort-autoplay': effective.autoplay,
       'data-comfort-ui-sounds': onOff(effective.uiSounds),
+      'data-comfort-in-app-alert-sounds': onOff(effective.inAppAlertSounds),
       'data-comfort-celebration-sounds': onOff(effective.celebrationSounds),
       'data-comfort-game-music': onOff(effective.gameMusic),
       'data-comfort-game-sfx': onOff(effective.gameSfx),
       'data-comfort-haptics': onOff(effective.haptics),
+      'data-comfort-ui-sound-style': effective.uiSoundStyle,
+      'data-comfort-celebration-sound-style': effective.celebrationSoundStyle,
+      'data-comfort-sound-volume': String(effective.soundVolume),
+      'data-comfort-haptic-style': effective.hapticStyle,
     }
   }
 

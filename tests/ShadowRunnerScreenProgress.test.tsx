@@ -38,7 +38,7 @@ describe('Shadow Runner progress and loader screen integration', () => {
     api.read.mockResolvedValue([])
     api.record.mockResolvedValue(undefined)
     load.mockResolvedValue(undefined)
-    createSfx.mockReturnValue({ preload: jest.fn(() => new Promise(() => undefined)), play: jest.fn(), dispose: jest.fn(), getStatus: jest.fn() })
+    createSfx.mockReturnValue({ preload: jest.fn(() => new Promise(() => undefined)), play: jest.fn(), setVolume: jest.fn(), dispose: jest.fn(), getStatus: jest.fn() })
     Object.defineProperty(window, 'matchMedia', { configurable: true, value: jest.fn().mockImplementation(() => ({ matches: true, addEventListener: jest.fn(), removeEventListener: jest.fn() })) })
   })
 

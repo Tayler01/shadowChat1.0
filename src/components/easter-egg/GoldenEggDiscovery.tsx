@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { useAuth } from '../../hooks/useAuth'
-import { useComfortPreferences } from '../../hooks/useComfortPreferences'
+import { captureHapticGesture } from '../../lib/nativeHaptics'
 import { claimGoldEasterEgg, type User } from '../../lib/supabase'
 import { GOLD_EGG_DISCOVERY_REQUEST_EVENT } from './goldEggEvents'
 
@@ -22,7 +22,6 @@ const getDisplayName = (user?: Pick<User, 'display_name' | 'username'> | null) =
 
 export function GoldenEggDiscoveryController() {
   const { profile, refreshProfile } = useAuth()
-  const { preferences: comfortPreferences } = useComfortPreferences()
   const [celebration, setCelebration] = useState<CelebrationState | null>(null)
   const celebrationTimerRef = useRef<number | null>(null)
   const awardingRef = useRef(false)
@@ -42,10 +41,6 @@ export function GoldenEggDiscoveryController() {
       },
     }))
 
-    if (comfortPreferences.haptics && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate([18, 32, 28])
-    }
-
     if (celebrationTimerRef.current !== null) {
       window.clearTimeout(celebrationTimerRef.current)
     }
@@ -58,10 +53,12 @@ export function GoldenEggDiscoveryController() {
   const claimEgg = async () => {
     if (awardingRef.current || !profile || profile.gold_easter_egg) return
 
+    const celebrate = captureHapticGesture('celebration')
     awardingRef.current = true
     try {
       await claimGoldEasterEgg()
       const nextProfile = await refreshProfile()
+      celebrate()
       showCelebration(nextProfile)
     } catch (error) {
       const message = error instanceof Error ? error.message : 'The golden egg slipped away. Try again.'

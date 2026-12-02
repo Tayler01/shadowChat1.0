@@ -214,8 +214,7 @@ export const getDefaultNotificationSoundMap = () => (
 )
 
 export const getDefaultNotificationEventSoundMap = (
-  categorySoundMap: Record<NotificationPresentationCategory, NotificationSoundId> =
-    getDefaultNotificationSoundMap(),
+  categorySoundMap: Partial<Record<NotificationPresentationCategory, NotificationSoundId>> = {},
 ) => (
   Object.fromEntries(
     NOTIFICATION_EVENT_PRESENTATION_OPTIONS.map(option => [
@@ -236,18 +235,20 @@ export const fetchNotificationCategoryPresentationPreferences = async (
 
   if (error) {
     if (
-      error.code === '42P01' ||
-      error.message?.includes('notification_category_presentation_preferences')
+      error.code === '42P01' || error.code === 'PGRST205'
     ) {
-      return getDefaultNotificationSoundMap()
+      return {}
     }
     throw error
   }
 
-  const result = getDefaultNotificationSoundMap()
+  // Match the delivery worker: only an explicitly saved category overrides
+  // individual event defaults (for example a silent room-ended alert).
+  const result: Partial<Record<NotificationPresentationCategory, NotificationSoundId>> = {}
+  const categories = getDefaultNotificationSoundMap()
   for (const row of data ?? []) {
     const category = row.category_key as NotificationPresentationCategory
-    if (category in result && isNotificationSoundId(row.sound_id)) {
+    if (Object.prototype.hasOwnProperty.call(categories, category) && isNotificationSoundId(row.sound_id)) {
       result[category] = row.sound_id
     }
   }
@@ -277,7 +278,7 @@ export const updateNotificationCategorySound = async (
 
 export const fetchNotificationEventPresentationPreferences = async (
   userId: string,
-  categorySoundMap?: Record<NotificationPresentationCategory, NotificationSoundId>,
+  categorySoundMap?: Partial<Record<NotificationPresentationCategory, NotificationSoundId>>,
 ) => {
   const fallback = categorySoundMap ??
     await fetchNotificationCategoryPresentationPreferences(userId)
@@ -290,8 +291,7 @@ export const fetchNotificationEventPresentationPreferences = async (
 
   if (error) {
     if (
-      error.code === '42P01' ||
-      error.message?.includes('notification_event_presentation_preferences')
+      error.code === '42P01' || error.code === 'PGRST205'
     ) {
       return result
     }
@@ -300,7 +300,7 @@ export const fetchNotificationEventPresentationPreferences = async (
 
   for (const row of data ?? []) {
     const eventType = row.event_type as ActiveNotificationEventType
-    if (eventType in result && isNotificationSoundId(row.sound_id)) {
+    if (Object.prototype.hasOwnProperty.call(result, eventType) && isNotificationSoundId(row.sound_id)) {
       result[eventType] = row.sound_id
     }
   }

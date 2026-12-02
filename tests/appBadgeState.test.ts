@@ -1,5 +1,5 @@
 import { getWorkingClient } from '../src/lib/supabase'
-import { fetchAppBadgeState, refreshAppBadgeState, resetAppBadgeStateForUser, getCachedAppBadgeState } from '../src/lib/appBadge'
+import { fetchAppBadgeState, refreshAppBadgeState, resetAppBadgeStateForUser, getCachedAppBadgeState, requestAppBadgeRefresh } from '../src/lib/appBadge'
 
 jest.mock('../src/lib/supabase', () => ({
   getWorkingClient: jest.fn(),
@@ -102,5 +102,22 @@ test('an old account aggregate cannot publish after account switching', async ()
   resolveRpc({ data: { total: 91, dm: 91 }, error: null })
   await pending
   expect(getCachedAppBadgeState().total).toBe(0)
+  resetAppBadgeStateForUser(null)
+})
+
+test('a read committed while a badge snapshot is in flight replaces its stale counts', async () => {
+  resetAppBadgeStateForUser('reader')
+  let release!: (response: unknown) => void
+  const rpc = jest.fn().mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+    .mockResolvedValue({ data: { total: 2, group: 0, dm: 2 }, error: null })
+  workingClient.mockResolvedValue({ auth: { getUser: async () => ({ data: { user: { id: 'reader' } } }) }, rpc } as never)
+  const pending = refreshAppBadgeState()
+  while (!release) await Promise.resolve()
+  requestAppBadgeRefresh()
+  const afterRead = refreshAppBadgeState()
+  release({ data: { total: 6, group: 4, dm: 2 }, error: null })
+  await Promise.all([pending, afterRead])
+  expect(rpc).toHaveBeenCalledTimes(2)
+  expect(getCachedAppBadgeState()).toMatchObject({ total: 2, group: 0, dm: 2 })
   resetAppBadgeStateForUser(null)
 })

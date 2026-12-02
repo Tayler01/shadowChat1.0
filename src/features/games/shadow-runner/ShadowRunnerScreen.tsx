@@ -145,6 +145,10 @@ function ShadowRunnerAccountSession({ ownerId, onExit, musicPlaying = false, onP
   }, [effectiveSoundEffectsEnabled])
 
   React.useEffect(() => {
+    sfxControllerRef.current?.setVolume(effectivePreferences.soundVolume)
+  }, [effectivePreferences.soundVolume, effectiveSoundEffectsEnabled])
+
+  React.useEffect(() => {
     if (screen === 'play' && effectiveSoundEffectsEnabled) void sfxControllerRef.current?.preload(GAMEPLAY_SOUND_EVENTS)
   }, [screen, effectiveSoundEffectsEnabled])
   React.useEffect(() => { writeShadowRunnerAudioPreference(SHADOW_RUNNER_MUSIC_ENABLED_STORAGE_KEY, musicEnabled) }, [musicEnabled])

@@ -73,7 +73,7 @@ function CircuitSession({owner,onExit}:Props&{owner:string}) {
   },[])
   const resetCamera=useCallback(()=>changeCamera({},true),[changeCamera])
   const movementIntent=({phase,pointer,direction}:PadIntent)=>{if(phase==='start')input.current.press(pointer,direction);else if(phase==='steer')input.current.steer(pointer,direction);else if(phase==='end')input.current.release(pointer);else input.current.clear()}
-  useEffect(()=>{audio.current.configure({sfx:settings.sfx&&comfort.gameSfx,music:settings.music&&comfort.gameMusic})},[settings.sfx,settings.music,comfort.gameSfx,comfort.gameMusic])
+  useEffect(()=>{audio.current.configure({sfx:settings.sfx&&comfort.gameSfx,music:settings.music&&comfort.gameMusic,volume:comfort.soundVolume})},[settings.sfx,settings.music,comfort.gameSfx,comfort.gameMusic,comfort.soundVolume])
   useEffect(()=>{scene.current?.configure({quality:settings.quality,reducedMotion:comfort.motion!=='full'})},[settings.quality,comfort.motion])
 
   useEffect(()=>{let active=true;void loadProfile(owner).then(p=>{if(!active)return;setProfile(p);setSettings(p.settings);setSaveStatus('Saved on this device')}).catch(()=>{if(active)setSaveStatus('Device save unavailable — this session can still be played.')});return()=>{active=false}},[owner])
@@ -170,7 +170,7 @@ function CircuitSession({owner,onExit}:Props&{owner:string}) {
       scene.current=runtime;runtime.resize();runtime.frame(performance.now(),false);setMode('intro')
     }catch(cause){if(generation!==loadGeneration.current)return;setError(cause instanceof Error?cause.message:typeof cause==='string'?cause:'The chamber could not be opened.');setMode('error')}
   }
-  const start=()=>{if(portrait){setNotice('Turn your phone sideways to enter the chamber.');return}setNotice('');if(mode.current==='intro'){introStart.current=performance.now();introLast.current=introStart.current;setCountdown(3);setMode(comfort.motion==='full'?'cinematic':'countdown')}else setMode('playing');void audio.current.unlock({sfx:settings.sfx&&comfort.gameSfx,music:settings.music&&comfort.gameMusic});root.current?.focus()}
+  const start=()=>{if(portrait){setNotice('Turn your phone sideways to enter the chamber.');return}setNotice('');if(mode.current==='intro'){introStart.current=performance.now();introLast.current=introStart.current;setCountdown(3);setMode(comfort.motion==='full'?'cinematic':'countdown')}else setMode('playing');void audio.current.unlock({sfx:settings.sfx&&comfort.gameSfx,music:settings.music&&comfort.gameMusic,volume:comfort.soundVolume});root.current?.focus()}
   const exit=async()=>{loadGeneration.current++;setMode('paused');await persist();onExit()}
   const menu=async()=>{await persist();scene.current?.dispose();scene.current=null;setMode('menu');void loadProfile(owner).then(setProfile).catch(()=>undefined)}
   const openPage=(next:Screen)=>{setReturnTo(scene.current?'paused':'menu');setMode(next)}
