@@ -564,6 +564,33 @@ export const toExpoMessage = (
   if (payloadBytes() > 3_800) {
     throw new Error('Notification envelope exceeds the provider payload limit')
   }
+  // A scoped iOS extension reads this field after verifying the installation.
+  // Restore the longest preview that fits after shedding optional enrichment.
+  // Leave both APS alert strings and the event capability untouched.
+  if (installation.platform === 'ios' && richScoped && envelope.privacy === 'full' &&
+      ['dm_message', 'group_message', 'mention', 'reply'].includes(eventType) &&
+      deliveryEnvelope.content.body === null && envelope.content.body) {
+    const body = envelope.content.body
+    deliveryEnvelope.content.body = body
+    if (payloadBytes() > 3_800) {
+      const characters = Array.from(body)
+      let low = 1
+      let high = characters.length - 1
+      let best: string | null = null
+      while (low <= high) {
+        const middle = Math.floor((low + high) / 2)
+        const candidate = characters.slice(0, middle).join('') + '…'
+        deliveryEnvelope.content.body = candidate
+        if (payloadBytes() <= 3_800) {
+          best = candidate
+          low = middle + 1
+        } else {
+          high = middle - 1
+        }
+      }
+      deliveryEnvelope.content.body = best
+    }
+  }
   return message
 }
 
