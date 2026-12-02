@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import React from 'react'
+import * as messageList from '../src/components/chat/MessageList'
 import { ChatView } from '../src/components/chat/ChatView'
 import { normalizeContentPolicyError } from '../src/lib/contentPolicy'
 import { getBlockedActionMessage } from '../src/lib/moderation'
@@ -81,11 +82,12 @@ jest.mock('../src/components/search/GlobalSearchButton', () => ({
 }))
 
 jest.mock('../src/components/chat/MessageInput', () => ({
-  MessageInput: ({ disabled, className, onSendMessage }: { disabled?: boolean; className?: string; onSendMessage: (content: string) => Promise<unknown> }) => {
+  MessageInput: ({ disabled, className, onSendMessage, replyingTo }: { replyingTo?: { id: string }; disabled?: boolean; className?: string; onSendMessage: (content: string) => Promise<unknown> }) => {
     mockComposerSend = onSendMessage
     return (
     <div
       data-testid="message-input"
+      data-reply-id={replyingTo?.id}
       data-disabled={String(Boolean(disabled))}
       data-class-name={className || ''}
     />
@@ -203,13 +205,8 @@ test('keeps the mobile composer enabled while a send is pending so iOS preserves
   })
 
   const composers = screen.getAllByTestId('message-input')
-  const desktopComposer = composers.find(composer => composer.getAttribute('data-class-name') === '')
-  const mobileComposer = composers.find(composer =>
-    composer.getAttribute('data-class-name')?.includes('border-t')
-  )
-
-  expect(desktopComposer).toHaveAttribute('data-disabled', 'false')
-  expect(mobileComposer).toHaveAttribute('data-disabled', 'false')
+  expect(composers).toHaveLength(1)
+  expect(composers[0]).toHaveAttribute('data-disabled', 'false')
 })
 
 test('unmounts the Lounge footer while the routed thread owns the mobile composer and navigation', async () => {
@@ -225,4 +222,25 @@ test('unmounts the Lounge footer while the routed thread owns the mobile compose
 
   expect(await screen.findByTestId('mock-thread-sheet')).toHaveAttribute('data-current-view', 'chat')
   expect(screen.queryByTestId('mobile-chat-footer')).not.toBeInTheDocument()
+})
+
+test('Reply sets the inline composer parent and Open thread retains the web thread route', async () => {
+  const onThreadRoute = jest.fn()
+  const list = jest.spyOn(messageList, 'MessageList').mockImplementation(({onReply, onOpenThread}) => {
+    const row = mockMessagesState.messages[0] as Parameters<NonNullable<typeof onReply>>[0]
+    return <><button onClick={() => onReply?.(row)}>Reply</button>
+      <button onClick={() => onOpenThread?.(row, row.id)}>Open thread</button></>
+  })
+  try {
+    await act(async () => {
+      render(<ChatView currentView="chat" onViewChange={() => {}} onThreadRoute={onThreadRoute} />)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Reply' }))
+    expect(screen.getByTestId('message-input')).toHaveAttribute('data-reply-id', 'pinned-1')
+    expect(onThreadRoute).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Open thread' }))
+    expect(onThreadRoute).toHaveBeenCalledWith('push-thread', 'pinned-1', 'pinned-1')
+  } finally {
+    list.mockRestore()
+  }
 })

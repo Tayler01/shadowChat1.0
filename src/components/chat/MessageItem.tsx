@@ -1,4 +1,8 @@
-import { PrivateMediaAudio } from '../ui/PrivateMediaPlayer'
+import { DesktopQuickReactions } from './DesktopQuickReactions'
+import { InlineReplyQuote } from './InlineReplyQuote'
+import type { InlineReplyQuoteModel } from './inlineReplyModel'
+import { VoiceNotePlayer } from './VoiceNotePlayer'
+import './everyday-chat.css'
 import { PrivateMediaImage } from '../ui/PrivateMediaImage'
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import {
@@ -7,7 +11,6 @@ import {
   Edit3,
   Trash2,
   Reply,
-  Plus,
   Copy,
   Check,
   RefreshCw,
@@ -22,7 +25,10 @@ import { Button } from '../ui/Button'
 import { FileAttachment } from './FileAttachment'
 import { VideoAttachment } from './VideoAttachment'
 import { MessageRichText } from './MessageRichText'
-import { ChatMessageActionsMenu, type ChatMessageAction } from './ChatMessageActionsMenu'
+import type { ChatMessageAction } from './ChatMessageActionsMenu'
+import { MessageFocus } from './MessageFocus'
+import { buildMessageFocusPreview, MESSAGE_FOCUS_QUICK_REACTIONS } from './messageFocusModel'
+import { useMessageFocusGestures } from './useMessageFocus'
 import { UserRoleBadge } from '../ui/UserRoleBadge'
 import { UserPresenceBadge } from '../ui/UserPresenceBadge'
 import { UserAchievementBadges } from '../ui/UserAchievementBadges'
@@ -31,19 +37,19 @@ import type { Message, User } from '../../lib/supabase'
 import { useAuth } from '../../hooks/useAuth'
 import { useAdminAccess } from '../../hooks/useAdminAccess'
 import toast from 'react-hot-toast'
-import type { EmojiClickData } from '../../types'
 import { useToneAnalysis } from '../../hooks/useToneAnalysis'
 import { useToneAnalysisEnabled } from '../../hooks/useToneAnalysisEnabled'
 import { getBlockedActionMessage, type ChannelBanScope } from '../../lib/moderation'
 import { showActionErrorToast } from '../../lib/toastNotifications'
-import { EmojiPickerOverlay } from './EmojiPickerOverlay'
-import { QuickReactionRail } from './QuickReactionRail'
 import { MessageReactions } from './MessageReactions'
+import { MessageSentStatus } from './MessageSentStatus'
 import { ChatImageRadialHeart } from './ChatImageRadialHeart'
+import { getImageHeartReaction } from './imageHeartReaction'
 import { useOptionalHype } from '../../hooks/useHype'
 import { getHypeTier } from '../../lib/hypePresentation'
 import { saveMessageToLibrary } from '../../lib/messageLibrary'
 import { MessageHypeBadge } from './MessageHypeBadge'
+import type { ConversationRunPosition } from '../../lib/conversationRun'
 import { useModerationReport } from '../../features/moderation/useModerationReport'
 import { MEMBER_REPORTING_FEATURE_ENABLED } from '../../config/featureFlags'
 import { ShareImageToShadowPinModal } from '../../features/shadow-pin/components/ShareImageToShadowPinModal'
@@ -62,6 +68,8 @@ interface MessageItemProps {
   message: Message
   previousMessage?: Message
   parentMessage?: Message
+  inlineQuote?: InlineReplyQuoteModel
+  onRetryQuote?: () => void
   onReply?: (message: Message) => void
   onOpenThread?: (message: Message) => void
   allowPin?: boolean
@@ -78,6 +86,14 @@ interface MessageItemProps {
   avatarFetchPriority?: 'high' | 'low' | 'auto'
   moderationScope?: ChannelBanScope
   messageActionsPortalClassName?: string
+  // Off by default: group Reply opens the Thread journey here. Surfaces whose
+  // Reply targets their own composer can keep the message lifted above it.
+  replyFocus?: boolean
+  // Set by the feed on the latest server-confirmed own message only.
+  showSentStatus?: boolean
+  // Set by the feed so a same-sender run reads as one cluster. Surfaces that
+  // do not pass it keep every bubble as its own frame.
+  runPosition?: ConversationRunPosition
 }
 
 const ImageModal = lazy(() => import('../ui/ImageModal').then(module => ({ default: module.ImageModal })))
@@ -105,7 +121,6 @@ const normalizeEmojiValue = (emoji: string) => {
 const shouldCollapseReplyPreview = (content: string) =>
   content.length > 160 || content.split(/\r?\n/).length > 3
 
-const HEART_REACTION = '\u2764\uFE0F'
 
 function ReplyContextPreview({
   parentMessage,
@@ -128,7 +143,8 @@ function ReplyContextPreview({
     <div className="mb-1 flex min-w-0 items-start gap-2 pl-1 text-xs text-[var(--text-muted)]">
       <span
         aria-hidden="true"
-        className="mt-0.5 h-5 w-4 shrink-0 rounded-bl-[0.45rem] border-b border-l border-[var(--theme-accent-border-soft)]"
+        className="mt-0.5 h-5 w-4 shrink-0 rounded-bl-[0.6rem] border-b-2 border-l-2 border-[var(--message-reply-connector-color,rgba(190,194,202,0.42))]"
+        data-testid="reply-connector"
       />
       <div
         className={cn(
@@ -160,7 +176,8 @@ function ReplyContextPreview({
               <PrivateMediaImage
                 src={previewImageSrc}
                 alt=""
-                loading="lazy"
+                width={48}
+                height={48}
                 decoding="async"
                 draggable={false}
                 className="h-12 w-12 rounded-[var(--radius-xs)] object-cover"
@@ -196,6 +213,8 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
   ({
     message,
     previousMessage,
+    inlineQuote,
+    onRetryQuote,
     parentMessage,
     onReply,
     onOpenThread,
@@ -208,11 +227,13 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
     onRetryFailed,
     onDiscardFailed,
     onJumpToMessage,
-    containerRef,
     avatarLoading = 'lazy',
     avatarFetchPriority,
     moderationScope = 'general_chat',
     messageActionsPortalClassName,
+    replyFocus = false,
+    showSentStatus = false,
+    runPosition = 'single',
   }) => {
     const { profile } = useAuth()
     const { isOperator } = useAdminAccess({ includeUsers: false })
@@ -220,15 +241,14 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
     const { openReport } = useModerationReport()
     const [isEditing, setIsEditing] = useState(false)
     const [editContent, setEditContent] = useState(message.content)
-    const [showReactionPicker, setShowReactionPicker] = useState(false)
     const [showImageModal, setShowImageModal] = useState(false)
     const [showShadowPinShare, setShowShadowPinShare] = useState(false)
     const [retryingFailedMessage, setRetryingFailedMessage] = useState(false)
-    const bubbleShellRef = useRef<HTMLDivElement>(null)
-    const [showQuickReactions, setShowQuickReactions] = useState(false)
+    const bubbleRef = useRef<HTMLDivElement>(null)
     const [profileUser, setProfileUser] = useState<User | null>(null)
     const [imageOrientation, setImageOrientation] = useState<ChatMediaOrientation>('portrait')
-    const reactionTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+    const focusKey = `${domIdPrefix}:${message.id}`
+    const focusGestures = useMessageFocusGestures(focusKey, { disabled: isEditing })
     const { enabled: toneEnabled } = useToneAnalysisEnabled()
     const analyzeTone = useToneAnalysis(toneEnabled)
 
@@ -254,11 +274,11 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
     const hypeUsers = message.hype_users ?? []
     const threadSummary = message.thread_summary
     const hasCurrentUserHyped = hypeUsers.some(user => user.user_id === profile?.id)
-    const imageHeartReaction = message.reactions?.[HEART_REACTION] || message.reactions?.['\u2764']
-    const imageHeartCount = Number(imageHeartReaction?.count ?? 0)
-    const currentUserImageHearted = Boolean(profile?.id && imageHeartReaction?.users?.includes(profile.id))
+    const imageHeart = getImageHeartReaction(message.reactions, profile?.id)
     const usesMediaHypeFrame = isFloatingMediaMessage && hypeTier > 0
     const usesBubbleHypeFrame = !isFloatingMediaMessage && hypeTier > 0
+    // Media, Hype and assistant bubbles keep their own complete frame.
+    const isFramedRunBubble = runPosition !== 'single' && !isFloatingMediaMessage && !usesBubbleHypeFrame && !isAIMessage
     const avatarSrc = isShadoAI
       ? message.user?.avatar_thumbnail_url || message.user?.avatar_url || '/icons/app-icon-192.png'
       : message.user?.avatar_thumbnail_url || message.user?.avatar_url
@@ -268,27 +288,6 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
       ? { backgroundColor: bubbleColor, color: getReadableTextColor(bubbleColor) }
       : undefined
     const { tone } = toneEnabled ? analyzeTone(message.content) : { tone: 'neutral' }
-
-    const handleMouseEnterReactions = () => {
-      if (reactionTimeoutRef.current) {
-        clearTimeout(reactionTimeoutRef.current)
-      }
-      setShowQuickReactions(true)
-    }
-
-    const handleMouseLeaveReactions = () => {
-      reactionTimeoutRef.current = setTimeout(() => {
-        setShowQuickReactions(false)
-      }, 300) // 300ms delay
-    }
-
-    useEffect(() => {
-      return () => {
-        if (reactionTimeoutRef.current) {
-          clearTimeout(reactionTimeoutRef.current)
-        }
-      }
-    }, [])
 
     useEffect(() => {
       setImageOrientation('portrait')
@@ -307,12 +306,6 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
         const notice = await getBlockedActionMessage(moderationScope, error, 'Failed to update reaction')
         showActionErrorToast(notice)
       }
-    }
-
-    const handleReactionSelect = (emojiData: EmojiClickData) => {
-      const emoji = emojiData.emoji
-      handleReaction(emoji)
-      setShowReactionPicker(false)
     }
 
     const handleCopyMessage = async () => {
@@ -343,7 +336,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
         <div id={`${domIdPrefix}-${message.id}`} className="hype-system-event" data-testid="hype-system-event">
           <span>{message.user?.display_name || message.user?.username || 'Someone'} hyped</span>
           <span className="ml-1" aria-hidden="true">{'\u{1F389}'}</span>
-          <span className="ml-2 text-xs font-normal text-[var(--text-muted)]">{formatTime(message.created_at)}</span>
+          <time dateTime={message.created_at} className="ml-2 text-xs font-normal text-[var(--text-muted)]">{formatTime(message.created_at)}</time>
         </div>
       )
     }
@@ -423,13 +416,6 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
         }),
       },
       {
-        id: 'reaction',
-        label: 'Add Reaction',
-        icon: Plus,
-        hidden: isLocalDelivery || isImageMessage,
-        onSelect: () => setShowReactionPicker(true),
-      },
-      {
         id: 'share-shadow-pin',
         label: 'Add to Shado Pin',
         icon: ImagePlus,
@@ -442,6 +428,13 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
         icon: Reply,
         hidden: !onReply || isLocalDelivery,
         onSelect: () => onReply?.(message),
+      },
+      {
+        id: 'thread',
+        label: 'Open thread',
+        icon: Reply,
+        hidden: !onOpenThread || isLocalDelivery,
+        onSelect: () => onOpenThread?.(message),
       },
       {
         id: 'hype',
@@ -477,11 +470,28 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
       },
     ]
 
+    // The full picker and quick reactions live on the Message Focus rail.
+    // Images keep hearts on their radial gesture, as before.
+    const canReact = !isLocalDelivery && !isImageMessage
+    const currentUserReactions = profile?.id
+      ? Object.entries(message.reactions ?? {})
+          .filter(([, data]) => data?.users?.includes(profile.id))
+          .map(([emoji]) => emoji)
+      : []
+    const focusPreview = buildMessageFocusPreview(message, {
+      imageSrc: isImageMessage ? imageMessageSrc : undefined,
+      caption: mediaCaption,
+    })
+
     return (
       <>
         <div
           id={`${domIdPrefix}-${message.id}`}
-          className="group relative ml-2 min-w-0 py-1"
+          className={cn(
+            'group relative ml-2 min-w-0',
+            runPosition === 'middle' || runPosition === 'end' ? 'conversation-run-row' : 'pt-1',
+            runPosition === 'start' || runPosition === 'middle' ? 'pb-0' : 'pb-1'
+          )}
         >
         {!isGrouped && (
           <div className="absolute left-0 top-1 z-10">
@@ -525,23 +535,23 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                 <UserAchievementBadges user={message.user} />
                 <UserPresenceBadge userId={message.user?.id} presenceVisibility={message.user?.presence_visibility} />
               </span>
-              <span className="text-xs text-[var(--text-muted)]">
+              <time dateTime={message.created_at} className="shrink-0 whitespace-nowrap text-xs text-[var(--text-muted)]">
                 {formatTime(message.created_at)}
-              </span>
+              </time>
               {message.edited_at && (
                 <span className="text-xs text-[var(--text-muted)]/80">
                   (edited)
                 </span>
               )}
-              {isOwner && message.delivery_status && message.delivery_status !== 'sent' && (
-                <span className={cn(
-                  'text-xs',
-                  message.delivery_status === 'failed' ? 'text-red-300' : 'text-[var(--text-muted)]/80'
-                )}>
-                  {message.delivery_status === 'failed' ? 'Failed to send' : 'Sending...'}
-                </span>
-              )}
             </div>
+          )}
+          {/* A continued bubble shares its run's header; its own exact time
+              stays available to assistive technology. */}
+          {isGrouped && (
+            <p className="sr-only" data-message-time="assistive">
+              <time dateTime={message.created_at}>{formatTime(message.created_at)}</time>
+              {message.edited_at && ' (edited)'}
+            </p>
           )}
 
           {isEditing ? (
@@ -553,7 +563,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                 rows={2}
               />
               <div className="flex space-x-2">
-                <Button size="sm" onClick={handleEditSave} type="button">
+                <Button size="sm" onClick={handleEditSave} type="button" className="everyday-target-touch">
                   <Check className="w-4 h-4 mr-1" />
                   Save
                 </Button>
@@ -562,6 +572,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                   variant="ghost"
                   onClick={() => setIsEditing(false)}
                   type="button"
+                  className="everyday-target-touch"
                 >
                   Cancel
                 </Button>
@@ -570,26 +581,34 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
           ) : (
             <>
               <div
-                ref={bubbleShellRef}
                 className={cn(
-                  'relative inline-block max-w-[calc(100%-3rem)] group/message md:max-w-full',
+                  'everyday-bubble-shell relative inline-block max-w-[calc(100%-3rem)] group/message md:max-w-full',
                   usesBubbleHypeFrame && 'hype-message-shell'
                 )}
                 data-hype-tier={hypeTier || undefined}
+                data-message-own={isOwner ? 'true' : undefined}
                 data-testid="message-bubble-shell"
-                onMouseEnter={handleMouseEnterReactions}
-                onMouseLeave={handleMouseLeaveReactions}
               >
-                {parentMessage && (
+                {inlineQuote ? <InlineReplyQuote quote={inlineQuote} onJump={onJumpToMessage} onRetry={onRetryQuote} /> : parentMessage && (
                   <ReplyContextPreview
                     parentMessage={parentMessage}
                     content={parentPreview}
                     onJumpToMessage={onJumpToMessage}
                   />
                 )}
+                {/* The line spans the shell so the actions control keeps one
+                    gutter while centring on the bubble, not on reply context
+                    or reactions. */}
+                <div className="everyday-bubble-line">
+                <div className="everyday-bubble relative">
                 <div
+                  ref={bubbleRef}
+                  {...focusGestures}
+                  data-run-position={isFramedRunBubble ? runPosition : undefined}
+                  data-run-side={isFramedRunBubble ? 'start' : undefined}
                   className={cn(
-                    'relative peer space-y-1 break-words rounded-[var(--radius-md)]',
+                    isFramedRunBubble && 'conversation-run-bubble',
+                    'message-focus-holdable relative peer space-y-1 break-words rounded-[var(--radius-md)]',
                     usesBubbleHypeFrame && 'hype-message-bubble',
                     isFloatingMediaMessage
                       ? 'bg-transparent px-0 py-0 text-[var(--text-primary)] shadow-none'
@@ -600,36 +619,35 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                       ? 'border border-[var(--border-glow)] bg-[var(--theme-accent-softer)] text-[var(--text-primary)]'
                       : bubbleStyle
                       ? ''
+                      : isOwner
+                      ? 'conversation-run-bubble--own border border-[rgb(var(--theme-accent-rgb)/0.42)] bg-[var(--bg-panel)] text-[var(--text-primary)]'
                       : 'border border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-primary)]'
                   )}
                   style={bubbleStyle}
                 >
                   {!isFloatingMediaMessage && (
-                    <>
-                      <MessageHypeBadge count={hypeCount} users={hypeUsers} className="float-right ml-2" />
-                      <MessageReactions
-                        message={message}
-                        currentUserId={profile?.id}
-                        onReact={handleReaction}
-                        className="text-[0.65rem]"
-                      />
-                    </>
+                    <MessageHypeBadge count={hypeCount} users={hypeUsers} className="float-right ml-2" />
                   )}
                   {message.message_type === 'audio' ? (
-                    <PrivateMediaAudio controls src={message.audio_url ?? undefined} className="mt-1 max-w-full" />
+                    <VoiceNotePlayer
+                      src={message.audio_url ?? undefined}
+                      label={`Voice message from ${message.user?.display_name || message.user?.username || 'Unknown User'}`}
+                      className="mt-1"
+                    />
                   ) : isImageMessage ? (
                     <ChatImageRadialHeart
                       data-chat-media-frame="true"
+                      data-message-focus-ignore="true"
                       data-hype-tier={usesMediaHypeFrame ? hypeTier : undefined}
                       className={cn(
                         'chat-media-frame relative mt-1 inline-block max-w-full rounded-[var(--radius-md)] align-top',
                         usesMediaHypeFrame && 'hype-message-shell chat-media-frame--hyped'
                       )}
-                      hearted={currentUserImageHearted}
-                      heartCount={imageHeartCount}
+                      hearted={imageHeart.hearted}
+                      heartCount={imageHeart.count}
                       disabled={isLocalDelivery}
                       tiltSide="left"
-                      onHeart={() => handleReaction(HEART_REACTION)}
+                      onHeart={() => handleReaction(imageHeart.key)}
                       onOpen={() => setShowImageModal(true)}
                       onShare={() => setShowShadowPinShare(true)}
                     >
@@ -661,6 +679,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                   ) : isVideoMessage ? (
                     <div
                       data-chat-media-frame="true"
+                      data-message-focus-ignore="true"
                       data-hype-tier={usesMediaHypeFrame ? hypeTier : undefined}
                       className={cn(
                         'chat-media-frame relative mt-1 inline-block max-w-full rounded-[var(--radius-md)] align-top',
@@ -671,12 +690,6 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                       <div className="chat-media-frame__hype pointer-events-none absolute left-1.5 right-1.5 top-1.5 z-10 flex justify-end">
                         <MessageHypeBadge count={hypeCount} users={hypeUsers} className="pointer-events-auto" />
                       </div>
-                      <MessageReactions
-                        message={message}
-                        currentUserId={profile?.id}
-                        onReact={handleReaction}
-                        className="chat-media-frame__reactions pointer-events-auto absolute bottom-1.5 right-1.5 z-10 w-auto max-w-[calc(100%-0.75rem)] justify-end text-[0.65rem]"
-                      />
                     </div>
                   ) : message.message_type === 'file' && message.file_url ? (
                     <FileAttachment url={message.file_url} meta={message.content} />
@@ -699,50 +712,37 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                     />
                   )}
                 </div>
-                {/* Actions */}
-                <ChatMessageActionsMenu
+                </div>
+                {/* One coordinated owner for actions, quick reactions and the
+                    full picker; see MessageFocus. Reply keeps its Thread journey. */}
+                {canReact && <DesktopQuickReactions anchorRef={bubbleRef} focusKey={focusKey} reactions={MESSAGE_FOCUS_QUICK_REACTIONS} onReact={handleReaction} normalizeEmoji={normalizeEmojiValue} />}
+                <MessageFocus
+                  focusKey={focusKey}
+                  anchorRef={bubbleRef}
+                  authorName={message.user?.display_name || message.user?.username || 'Unknown User'}
+                  preview={focusPreview}
                   actions={messageActions}
-                  containerRef={containerRef}
-                  className="absolute -right-12 -top-2"
+                  reactions={canReact ? MESSAGE_FOCUS_QUICK_REACTIONS : undefined}
+                  selectedReactions={currentUserReactions}
+                  onReact={emoji => void handleReaction(emoji)}
+                  normalizeEmoji={normalizeEmojiValue}
+                  replyFocus={replyFocus}
+                  className="absolute inset-y-0 left-full items-center"
                   buttonClassName="md:opacity-0 md:group-hover/message:opacity-70"
                   portalClassName={messageActionsPortalClassName}
                 />
-
-                {/* Invisible hover area to trigger reactions */}
+                </div>
                 {!isImageMessage && (
-                  <>
-                    <div
-                      className="absolute -top-12 -left-2 -right-2 h-16 group-hover/message:block hidden"
-                      onMouseEnter={handleMouseEnterReactions}
-                      onMouseLeave={handleMouseLeaveReactions}
-                      onPointerDown={event => {
-                        if (event.pointerType !== 'mouse') {
-                          handleMouseEnterReactions()
-                        }
-                      }}
-                    />
-                    <QuickReactionRail
-                      open={showQuickReactions && !showReactionPicker}
-                      anchorRef={bubbleShellRef}
-                      reactions={['\u{1F44D}', '\u2764\uFE0F', '\u{1F602}', '\u{1F389}', '\u{1F64F}']}
-                      onReact={handleReaction}
-                      onAddReaction={() => setShowReactionPicker(true)}
-                      onClose={() => setShowQuickReactions(false)}
-                      onPointerEnter={handleMouseEnterReactions}
-                      onPointerLeave={handleMouseLeaveReactions}
-                      normalizeEmoji={normalizeEmojiValue}
-                    />
-                  </>
+                  <MessageReactions
+                    message={message}
+                    currentUserId={profile?.id}
+                    onReact={handleReaction}
+                  />
                 )}
-                <EmojiPickerOverlay
-                  open={showReactionPicker}
-                  title="Add reaction"
-                  ariaLabel="Reaction emoji picker"
-                  onClose={() => setShowReactionPicker(false)}
-                  onEmojiClick={handleReactionSelect}
-                  desktopClassName="fixed left-1/2 top-16 z-[90] max-w-[calc(100vw-1rem)] -translate-x-1/2 overflow-hidden rounded-[var(--radius-md)] sm:absolute sm:bottom-full sm:left-1/2 sm:top-auto sm:mb-2"
-                />
               </div>
+              {showSentStatus && isOwner && !isLocalDelivery && (
+                <MessageSentStatus className="pl-1" />
+              )}
               {threadSummary && threadSummary.reply_count > 0 && onOpenThread && (
                 <button
                   type="button"
@@ -779,27 +779,31 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                 </button>
               )}
               {isFailedLocalMessage && (
-                <div className="mt-1.5 flex flex-wrap items-center gap-2 pl-1 text-xs text-red-300">
+                <div className="everyday-failed-row mt-0.5 pl-1 text-xs text-red-300">
                   <span>Failed to send</span>
                   {onRetryFailed && (
                     <button
                       type="button"
                       onClick={() => void handleRetryFailed()}
                       disabled={retryingFailedMessage}
-                      className="inline-flex items-center gap-1 rounded-full border border-red-300/30 px-2 py-0.5 font-semibold text-red-200 transition-colors hover:border-red-200/50 hover:text-red-100 disabled:cursor-wait disabled:opacity-60"
+                      className="everyday-failed-action text-red-200 hover:text-red-100 disabled:cursor-wait disabled:opacity-60"
                     >
-                      <RefreshCw className={cn('h-3 w-3', retryingFailedMessage && 'animate-spin')} />
-                      <span>{retryingFailedMessage ? 'Retrying' : 'Retry'}</span>
+                      <span className="everyday-failed-action__chip border-red-300/30">
+                        <RefreshCw className={cn('h-3 w-3', retryingFailedMessage && 'animate-spin')} aria-hidden="true" />
+                        {retryingFailedMessage ? 'Retrying' : 'Retry'}
+                      </span>
                     </button>
                   )}
                   {onDiscardFailed && (
                     <button
                       type="button"
                       onClick={handleDiscardFailed}
-                      className="inline-flex items-center gap-1 rounded-full border border-[rgba(255,255,255,0.12)] px-2 py-0.5 font-semibold text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+                      className="everyday-failed-action text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     >
-                      <XCircle className="h-3 w-3" />
-                      <span>Discard</span>
+                      <span className="everyday-failed-action__chip border-[rgba(255,255,255,0.12)]">
+                        <XCircle className="h-3 w-3" aria-hidden="true" />
+                        Discard
+                      </span>
                     </button>
                   )}
                 </div>

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useShadowPinLive } from './useShadowPinLive'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   createShadowPinImage,
   deleteShadowPinImage,
@@ -133,6 +134,8 @@ export function useShadowPinImages(categoryId: string | null) {
   const { user } = useAuth()
   const cacheUserId = user?.id ?? 'anonymous'
   const cacheKey = categoryId ? getImageCacheKey(cacheUserId, categoryId) : null
+  const activeKey = useRef(cacheKey)
+  activeKey.current = cacheKey
   const cached = getFreshImageCache(cacheKey)
   const [category, setCategory] = useState<ShadowPinCategory | null>(cached?.category ?? null)
   const [images, setImages] = useState<ShadowPinImage[]>(() => cached?.images ?? [])
@@ -160,6 +163,7 @@ export function useShadowPinImages(categoryId: string | null) {
     setLoading(!freshCache || force)
     try {
       const result = await loadImagePage(nextCacheKey, categoryId, targetPage, force)
+      if (activeKey.current !== nextCacheKey) return
       const previousEntry = imageCacheByCategoryId.get(nextCacheKey)
       const nextImages = append && previousEntry
         ? dedupeImages([...previousEntry.images, ...result.images])
@@ -176,12 +180,13 @@ export function useShadowPinImages(categoryId: string | null) {
       setPage(targetPage)
       setError(null)
     } catch (err) {
+      if (activeKey.current !== nextCacheKey) return
       const hasLoadedImages = (imageCacheByCategoryId.get(nextCacheKey)?.images.length ?? 0) > 0
       if (!append || !hasLoadedImages) {
         setError(err instanceof Error ? err.message : 'Unable to load images')
       }
     } finally {
-      setLoading(false)
+      if (activeKey.current === nextCacheKey) setLoading(false)
     }
   }, [cacheUserId, categoryId])
 
@@ -221,6 +226,30 @@ export function useShadowPinImages(categoryId: string | null) {
     setHasMore(false)
     void loadPage(0, false, false)
   }, [cacheUserId, categoryId, loadPage])
+
+  useShadowPinLive(categoryId ? user?.id ?? null : null, categoryId, async current => {
+    if (!cacheKey || !categoryId || loading || saving) return
+    const before = imageCacheByCategoryId.get(cacheKey)
+    const lastPage = before?.page ?? 0
+    const nextCategory = await fetchShadowPinCategory(categoryId)
+    const rows: ShadowPinImage[] = []
+    let hasNext = Boolean(nextCategory)
+    let loadedPage = 0
+    for (let index = 0; index <= lastPage && hasNext; index++) {
+      if (!current() || imageCacheByCategoryId.get(cacheKey) !== before) return
+      const result = await fetchShadowPinImages(categoryId, index)
+      rows.push(...result.images)
+      hasNext = result.hasMore
+      loadedPage = index
+    }
+    if (!current() || imageCacheByCategoryId.get(cacheKey) !== before) return
+    const entry = writeImageCache(cacheKey, { category: nextCategory, images: rows, page: loadedPage, hasMore: hasNext })
+    setCategory(entry.category)
+    setImages(entry.images)
+    setPage(entry.page)
+    setHasMore(entry.hasMore)
+    setError(null)
+  }, undefined, id => images.some(image => image.id === id))
 
   const createImage = useCallback(async (values: ShadowPinImageFormValues) => {
     if (!categoryId) throw new Error('Category is required.')

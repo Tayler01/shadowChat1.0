@@ -1,4 +1,5 @@
 import { isContentPolicyRejection, normalizeContentPolicyError, normalizeContentPolicyFunctionError } from '../../../lib/contentPolicy'
+import type { AuthChangeEvent, Session } from '@supabase/supabase-js'
 import { ensureSession, getSessionWithTimeout, getWorkingClient } from '../../../lib/supabase'
 import type { ShadowPinCreatorValues } from './creatorModel'
 import { inferCreatorSourceKind } from './creatorModel'
@@ -15,6 +16,27 @@ const DRAFT_BUCKET = 'shadow-pin-drafts'
 const NETLIFY_MEDIA_ENDPOINT = '/api/shadow-pin/media'
 const VIDEO_FUNCTION = 'shadow-pin-video'
 const NETLIFY_MEDIA_TIMEOUT_MS = 45_000
+
+/** Keep a detached cleanup attempt bound to its original sign-in, including
+ * while no creation UI is mounted. An in-flight request is left to the server. */
+export async function watchCreatorOwner(ownerId: string | null, onLost: () => void): Promise<() => void> {
+  if (!ownerId) { onLost(); return () => undefined }
+  const client = await getWorkingClient()
+  let active = true
+  const checkOwner = (id: string | undefined) => {
+    if (active && id !== ownerId) { active = false; onLost() }
+  }
+  const { data: { subscription } } = client.auth.onAuthStateChange((_event: AuthChangeEvent, session: Session | null) => {
+    checkOwner(session?.user.id)
+  })
+  try {
+    const { data, error } = await client.auth.getSession()
+    checkOwner(error ? undefined : data.session?.user.id)
+  } catch {
+    checkOwner(undefined)
+  }
+  return () => { active = false; subscription.unsubscribe() }
+}
 
 type UnknownRecord = Record<string, unknown>
 
@@ -35,6 +57,7 @@ export const normalizeCreatorDraft = (value: unknown): ShadowPinCreatorDraft => 
     categoryId: asString(pick(row, 'category_id', 'categoryId')),
     targetImageId: asOptionalString(pick(row, 'target_image_id', 'targetImageId')),
     targetImageUpdatedAt: asOptionalString(pick(row, 'target_image_updated_at', 'targetImageUpdatedAt')),
+    creationWorkflow: row.creation_workflow === 'transient-v1' ? 'transient-v1' : null,
     clientMutationId: asString(pick(row, 'client_mutation_id', 'clientMutationId')),
     sourceKind: asString(pick(row, 'source_kind', 'sourceKind')) as ShadowPinCreatorSourceKind,
     title: asString(row.title),
@@ -119,11 +142,12 @@ const draftRpcValues = (values: ShadowPinCreatorValues) => ({
 export async function createCreatorDraft(
   values: ShadowPinCreatorValues,
   targetImageId: string | null | undefined,
-  clientMutationId: string
+  clientMutationId: string,
+  workflow: 'persistent' | 'transient' = 'persistent'
 ) {
   if (!clientMutationId) throw new Error('Refresh Creator Studio before saving this draft.')
   const client = await getWorkingClient()
-  const { data, error } = await client.rpc('create_shadow_pin_creator_draft', {
+  const { data, error } = await client.rpc(workflow === 'transient' ? 'create_shadow_pin_transient_draft' : 'create_shadow_pin_creator_draft', {
     ...draftRpcValues(values),
     target_client_mutation_id: clientMutationId,
     target_image_id: targetImageId ?? null,
@@ -143,6 +167,25 @@ export async function updateCreatorDraft(draft: ShadowPinCreatorDraft, values: S
   return normalizeCreatorBundle(data)
 }
 
+/** Exact owner-scoped reconciliation, independent of legacy resume/list limits.
+ * Provide at least one immutable identity; both, when supplied, must match. */
+export async function findCreatorAttempt(
+  draftId: string | null,
+  clientMutationId: string | null,
+  signal?: AbortSignal
+): Promise<ShadowPinCreatorDraftBundle | null> {
+  if (!draftId && !clientMutationId) throw new Error('Exact attempt identity is required.')
+  throwIfCancelled(signal)
+  const client = await getWorkingClient()
+  throwIfCancelled(signal)
+  const { data, error } = await client.rpc('find_shadow_pin_transient_draft', {
+    target_draft_id: draftId, target_client_mutation_id: clientMutationId,
+  })
+  throwIfCancelled(signal)
+  if (error) throw error
+  return data ? withCreatorPrivatePreview(normalizeCreatorBundle(data), signal) : null
+}
+
 export async function listCreatorDrafts(): Promise<ShadowPinCreatorDraftBundle[]> {
   const client = await getWorkingClient()
   const { data, error } = await client.rpc('list_my_shadow_pin_creator_drafts', { target_limit: 25 })
@@ -160,13 +203,17 @@ export async function listCreatorDrafts(): Promise<ShadowPinCreatorDraftBundle[]
 
 export async function deleteCreatorDraft(
   draft: ShadowPinCreatorDraft,
-  asset: ShadowPinCreatorAsset | null = null
+  asset: ShadowPinCreatorAsset | null = null,
+  signal?: AbortSignal
 ) {
+  throwIfCancelled(signal)
   const client = await getWorkingClient()
+  throwIfCancelled(signal)
   const { data, error } = await client.rpc('delete_shadow_pin_creator_draft', {
     target_draft_id: draft.id,
     target_expected_revision: draft.revision,
   })
+  throwIfCancelled(signal)
   if (error) throw error
   const abandoned = normalizeCreatorDraft(data)
   const assetId = asset?.id || draft.activeAssetId
@@ -178,11 +225,12 @@ export async function deleteCreatorDraft(
         action: 'delete-draft-video-asset',
         draftId: draft.id,
         assetId,
-      }))
+      }, signal))
     }
 
-    return await cleanupCreatorImageAsset(draft, { id: assetId })
+    return await cleanupCreatorImageAsset(draft, { id: assetId }, signal)
   } catch {
+    throwIfCancelled(signal)
     // The revision-guarded RPC above is the authoritative discard. Provider or
     // Storage cleanup is best effort and must not resurrect the local draft or
     // leave the attention pill stuck after the server accepted the discard.
@@ -262,8 +310,10 @@ const accessToken = async (forceRefresh = false) => {
 }
 
 const callNetlifyMediaRaw = async (body: UnknownRecord, signal?: AbortSignal) => {
+  throwIfCancelled(signal)
   const requestBody = JSON.stringify(body)
   const call = async (token: string) => {
+    throwIfCancelled(signal)
     const controller = new AbortController()
     let timedOut = false
     const abortFromCaller = () => controller.abort(signal?.reason)
@@ -297,6 +347,7 @@ const callNetlifyMediaRaw = async (body: UnknownRecord, signal?: AbortSignal) =>
 
   let response = await call(await accessToken())
   if (response.status === 401) {
+    throwIfCancelled(signal)
     response = await call(await accessToken(true))
   }
   const data = await response.json().catch(() => null)
@@ -308,12 +359,15 @@ const callNetlifyMediaRaw = async (body: UnknownRecord, signal?: AbortSignal) =>
 }
 
 const callNetlifyMedia = async (body: UnknownRecord, signal?: AbortSignal) => {
-  return withCreatorPrivatePreview(normalizeCreatorBundle(await callNetlifyMediaRaw(body, signal)))
+  return withCreatorPrivatePreview(normalizeCreatorBundle(await callNetlifyMediaRaw(body, signal)), signal)
 }
 
-const callVideoFunction = async (body: UnknownRecord) => {
+const callVideoFunction = async (body: UnknownRecord, signal?: AbortSignal) => {
+  throwIfCancelled(signal)
   const client = await getWorkingClient()
+  throwIfCancelled(signal)
   const { data, error } = await client.functions.invoke(VIDEO_FUNCTION, { body })
+  throwIfCancelled(signal)
   if (error) throw await normalizeContentPolicyFunctionError(error)
   if (data?.error) {
     const failure = { code: data.code, message: data.error }
@@ -324,13 +378,14 @@ const callVideoFunction = async (body: UnknownRecord) => {
 
 async function cleanupCreatorImageAsset(
   draft: Pick<ShadowPinCreatorDraft, 'id'>,
-  asset: Pick<ShadowPinCreatorAsset, 'id'>
+  asset: Pick<ShadowPinCreatorAsset, 'id'>,
+  signal?: AbortSignal
 ) {
   return callNetlifyMedia({
     action: 'delete-draft-image-assets',
     draftId: draft.id,
     assetId: asset.id,
-  })
+  }, signal)
 }
 
 async function cleanupCreatorPublishedAssets(
@@ -358,19 +413,27 @@ async function cleanupCreatorPublishedAssets(
 }
 
 async function withCreatorPrivatePreview(
-  bundle: ShadowPinCreatorDraftBundle
+  bundle: ShadowPinCreatorDraftBundle,
+  signal?: AbortSignal
 ): Promise<ShadowPinCreatorDraftBundle> {
+  throwIfCancelled(signal)
   const { asset } = bundle
   if (!asset || asset.provider !== 'shadow_pin_storage' || asset.previewUrl) return bundle
   const path = asset.posterPath || asset.storagePath
   if (!path || asset.state === 'deleted') return bundle
   const client = await getWorkingClient()
+  throwIfCancelled(signal)
   const { data, error } = await client.storage.from(DRAFT_BUCKET).createSignedUrl(path, 600)
+  throwIfCancelled(signal)
   if (error) throw error
   return {
     ...bundle,
     asset: { ...asset, previewUrl: data?.signedUrl || null },
   }
+}
+
+const throwIfCancelled = (signal?: AbortSignal) => {
+  if (signal?.aborted) throw new DOMException('Upload cancelled.', 'AbortError')
 }
 
 const safeFileName = (name: string) => name.replace(/[^a-zA-Z0-9._-]+/g, '-').slice(-100) || 'media'
@@ -380,26 +443,27 @@ const isStorageObjectAlreadyPresent = (error: unknown) => {
 }
 
 async function uploadDraftImage(draft: ShadowPinCreatorDraft, file: File, signal?: AbortSignal) {
+  throwIfCancelled(signal)
+  // The server records all exact paths before the first byte can be uploaded.
+  const reservation = await callNetlifyMediaRaw({
+    action: 'reserve-draft-image', draftId: draft.id,
+    expectedRevision: draft.revision, contentType: file.type,
+    sizeBytes: file.size, fileName: safeFileName(file.name), cleanupWorkflow: 'transient-v1',
+  }, signal)
+  throwIfCancelled(signal)
+  const path = asString(asRecord(reservation.asset).original_path)
+  if (!path) throw new Error('Draft upload reservation is unavailable.')
   const client = await getWorkingClient()
-  const { data: { user } } = await client.auth.getUser()
-  if (!user) throw new Error('Sign in to upload draft media.')
-  if (signal?.aborted) throw new DOMException('Upload cancelled.', 'AbortError')
-  const fileToken = safeFileName(`${file.name}-${file.size}-${file.lastModified}-${file.type || 'unknown'}`)
-  const path = `${user.id}/${draft.id}/${fileToken}/source-${safeFileName(file.name)}`
+  throwIfCancelled(signal)
   const { error } = await client.storage.from(DRAFT_BUCKET).upload(path, file, {
-    cacheControl: '3600',
-    contentType: file.type,
-    upsert: false,
+    cacheControl: '3600', contentType: file.type, upsert: false,
   })
   if (error && !isStorageObjectAlreadyPresent(error)) throw error
-  if (signal?.aborted) throw new DOMException('Upload cancelled.', 'AbortError')
+  throwIfCancelled(signal)
   return callNetlifyMedia({
-    action: 'process-draft-image',
-    draftId: draft.id,
-    expectedRevision: draft.revision,
-    storagePath: path,
-    contentType: file.type,
-    sizeBytes: file.size,
+    action: 'process-draft-image', draftId: draft.id,
+    expectedRevision: normalizeCreatorDraft(reservation.draft).revision,
+    storagePath: path, contentType: file.type, sizeBytes: file.size,
   }, signal)
 }
 
@@ -414,7 +478,9 @@ type TusSession = {
   bunnyVideoId?: string
 }
 
-const readVideoMetadata = async (file: File) => {
+const readVideoMetadata = async (file: File, signal?: AbortSignal) => {
+  throwIfCancelled(signal)
+  let abortMetadata: (() => void) | undefined
   const url = URL.createObjectURL(file)
   const video = document.createElement('video')
   try {
@@ -422,6 +488,9 @@ const readVideoMetadata = async (file: File) => {
     video.muted = true
     video.playsInline = true
     const result = await new Promise<{ durationSeconds: number; width: number | null; height: number | null }>((resolve, reject) => {
+      abortMetadata = () => reject(new DOMException('Upload cancelled.', 'AbortError'))
+      signal?.addEventListener('abort', abortMetadata, { once: true })
+      if (signal?.aborted) { abortMetadata(); return }
       video.onloadedmetadata = () => resolve({
         durationSeconds: Math.ceil(Number.isFinite(video.duration) ? video.duration : 0),
         width: video.videoWidth || null,
@@ -433,6 +502,7 @@ const readVideoMetadata = async (file: File) => {
     if (!result.durationSeconds || result.durationSeconds > 60) throw new Error('Videos can be up to 60 seconds.')
     return result
   } finally {
+    if (abortMetadata) signal?.removeEventListener('abort', abortMetadata)
     video.removeAttribute('src')
     video.load()
     URL.revokeObjectURL(url)
@@ -447,9 +517,12 @@ async function uploadDraftVideo(
   onProgress?: (progress: number) => void,
   signal?: AbortSignal
 ) {
-  const metadata = await readVideoMetadata(file)
+  throwIfCancelled(signal)
+  const metadata = await readVideoMetadata(file, signal)
+  throwIfCancelled(signal)
   const rawSession = await callVideoFunction({
     action: 'create-draft-upload',
+    cleanupWorkflow: 'transient-v1',
     draftId: draft.id,
     expectedRevision: draft.revision,
     fileName: file.name,
@@ -458,17 +531,49 @@ async function uploadDraftVideo(
     durationSeconds: metadata.durationSeconds,
     mediaWidth: metadata.width,
     mediaHeight: metadata.height,
-  })
+  }, signal)
+  throwIfCancelled(signal)
+  const serverOwned = draft.creationWorkflow === 'transient-v1'
+  if (serverOwned && ['processing', 'ready', 'publish_ready'].includes(asString(asRecord(rawSession.asset).state))) {
+    return normalizeCreatorBundle(rawSession)
+  }
   const session = {
     ...asRecord(rawSession.upload),
     ...rawSession,
   } as TusSession
+  let uploadUrl = session.uploadUrl
+  if (serverOwned) {
+    try {
+      const resource = new URL(uploadUrl || '')
+      if (resource.origin !== 'https://video.bunnycdn.com' || resource.username || resource.password || resource.search || resource.hash
+        || !/^\/tusupload\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(resource.pathname)) throw new Error('Invalid resource')
+      uploadUrl = resource.href
+    } catch {
+      throw new Error('This upload session could not be confirmed. Start over to try again.')
+    }
+  }
   const endpoint = session.endpoint || 'https://video.bunnycdn.com/tusupload'
   const { Upload } = await import('tus-js-client')
+  throwIfCancelled(signal)
   await new Promise<void>((resolve, reject) => {
+    let settled = false
+    let abort = () => {}
+    const finish = (error?: unknown) => {
+      if (settled) return
+      settled = true
+      signal?.removeEventListener('abort', abort)
+      if (error) reject(error)
+      else resolve()
+    }
     const upload = new Upload(file, {
-      endpoint,
-      uploadUrl: session.uploadUrl,
+      // A failed HEAD must not let tus-js-client POST an unrecorded resource.
+      ...(serverOwned ? { uploadUrl } : { endpoint, uploadUrl }),
+      onBeforeRequest: serverOwned ? request => {
+        throwIfCancelled(signal)
+        if (!['HEAD', 'PATCH'].includes(request.getMethod()) || request.getURL() !== uploadUrl) {
+          throw new Error('Upload session changed. Start over to try again.')
+        }
+      } : undefined,
       retryDelays: [0, 1000, 3000, 5000],
       removeFingerprintOnSuccess: true,
       metadata: { filetype: file.type || 'video/mp4', title: file.name, collection: 'shadow-pin-drafts' },
@@ -478,19 +583,27 @@ async function uploadDraftVideo(
         VideoId: String(session.bunnyVideoId || ''),
         LibraryId: String(session.libraryId || ''),
       } : undefined,
-      onError: reject,
-      onProgress: (uploaded, total) => onProgress?.(total ? Math.round((uploaded / total) * 100) : 0),
-      onSuccess: () => resolve(),
+      onError: error => finish(error),
+      onProgress: (uploaded, total) => !settled && !signal?.aborted && onProgress?.(total ? Math.round((uploaded / total) * 100) : 0),
+      onSuccess: () => finish(),
     })
-    const abort = () => { void upload.abort(false).finally(() => reject(new DOMException('Upload paused.', 'AbortError'))) }
+    abort = () => {
+      finish(new DOMException('Upload cancelled.', 'AbortError'))
+      // Local transport cancellation is not a provider-deletion receipt.
+      void upload.abort(false).catch(() => undefined)
+    }
     signal?.addEventListener('abort', abort, { once: true })
     // The Edge Function creates a fresh Bunny VideoId for this exact draft
     // asset. tus-js-client fingerprints are file-based, so resuming an
     // arbitrary prior fingerprint can upload into an older VideoId and leave
     // the newly-created asset permanently empty. Retry within this Upload
     // instance; only use a server-bound uploadUrl when one is supplied.
-    upload.start()
+    if (signal?.aborted) abort()
+    else {
+      try { upload.start() } catch (error) { finish(error) }
+    }
   })
+  throwIfCancelled(signal)
   const assetId = normalizeCreatorAsset(session.asset)?.id
   const complete = await callVideoFunction({
     action: 'complete-draft-upload',
@@ -498,7 +611,8 @@ async function uploadDraftVideo(
     expectedRevision: normalizeCreatorDraft(session.draft).revision || draft.revision,
     ...(assetId ? { assetId } : {}),
     bunnyVideoId: session.bunnyVideoId,
-  })
+  }, signal)
+  throwIfCancelled(signal)
   return normalizeCreatorBundle(complete)
 }
 
@@ -519,6 +633,7 @@ export async function stageCreatorDraftMedia(
   if (sourceKind === 'image_url') {
     return callNetlifyMedia({
       action: 'stage-draft-image-from-url',
+      cleanupWorkflow: 'transient-v1',
       draftId: draft.id,
       expectedRevision: draft.revision,
       url: values.sourceUrl.trim(),
@@ -526,11 +641,13 @@ export async function stageCreatorDraftMedia(
   }
   const result = await callVideoFunction({
     action: 'create-draft-upload',
+    cleanupWorkflow: 'transient-v1',
     draftId: draft.id,
     expectedRevision: draft.revision,
     sourceKind,
     sourceUrl: values.sourceUrl.trim(),
-  })
+  }, options.signal)
+  throwIfCancelled(options.signal)
   return normalizeCreatorBundle(result)
 }
 

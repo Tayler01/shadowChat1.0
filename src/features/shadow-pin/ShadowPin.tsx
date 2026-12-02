@@ -7,6 +7,9 @@ import { PrivateMediaLink } from '../../components/ui/PrivateMediaLink'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import './shadow-pin-actions.css'
+import './components/shadow-pin-viewing.css'
+// Create Category shares the Create Pin composer's bar, fields and picker.
+import './creator/create-pin.css'
 import type {
   CSSProperties,
   FormEvent,
@@ -19,13 +22,16 @@ import { createPortal } from 'react-dom'
 import {
   ArrowLeft,
   ArrowRight,
+  ChevronDown,
   Copy,
   Edit3,
   ExternalLink,
   Film,
   Flag,
+  FolderPlus,
   Heart,
   Image as ImageIcon,
+  ImagePlus,
   Link as LinkIcon,
   Loader2,
   Maximize2,
@@ -34,8 +40,8 @@ import {
   Pin,
   Play,
   Plus,
-  Search,
   Save,
+  Search,
   Share2,
   Trash2,
   Upload,
@@ -56,6 +62,7 @@ import { ZoomableImageFrame } from '../../components/ui/ZoomableImageFrame'
 import { useAuth } from '../../hooks/useAuth'
 import { useAdminAccess } from '../../hooks/useAdminAccess'
 import { useComfortPreferences } from '../../hooks/useComfortPreferences'
+import { useDialogAccessibility } from '../../hooks/useDialogAccessibility'
 import { useAppBadgeState } from '../../hooks/useAppBadgeState'
 import { useOptionalMessages } from '../../hooks/MessagesContext'
 import type { ShadowPinBadgeDestination } from '../../lib/appBadge'
@@ -66,6 +73,7 @@ import { cn } from '../../lib/utils'
 import type { AppView } from '../../types/navigation'
 import type { PinRouteAction } from '../../lib/appRouting'
 import { useShadowPinCategories } from './hooks/useShadowPinCategories'
+import { useShadowPinLive } from './hooks/useShadowPinLive'
 import { useShadowPinImages } from './hooks/useShadowPinImages'
 import {
   deleteShadowPinImage,
@@ -83,6 +91,9 @@ import { MEMBER_REPORTING_FEATURE_ENABLED } from '../../config/featureFlags'
 import { markNotificationDestinationRead } from '../notifications/notificationApi'
 import { rankShadowPinCategories } from './categorySearch'
 import { ShadowPinFeedModeTabs } from './components/ShadowPinFeedModeTabs'
+import { ShadowPinHeartButton } from './components/ShadowPinHeartButton'
+import { ShadowPinMediaControls } from './components/ShadowPinMediaControls'
+import { formatShadowPinMediaTime } from './mediaTime'
 import { useShadowPinConnectionFeed } from './hooks/useShadowPinConnectionFeed'
 import { useShadowPinFeedMode } from './hooks/useShadowPinFeedMode'
 import { CONNECTIONS_CHANGED_EVENT } from '../connections/connectionModel'
@@ -90,8 +101,8 @@ import { ShadowPinCircleFilterSheet } from '../inner-circles/components'
 import { getMyShadowPinCircleFeedWindow } from '../inner-circles/innerCirclesApi'
 import { useInnerCircleFeed } from '../inner-circles/useInnerCircleFeed'
 import { useInnerCircles } from '../inner-circles/useInnerCircles'
-import { hasCreatorStudioQuery } from './creator/creatorHistory'
 import { hasCreatorDraftsNeedingAttention } from './creator/creatorAttention'
+import { hasCreatorStudioQuery } from './creator/creatorHistory'
 import { getBunnyStreamThumbnailUrl, isShadowPinFallbackVideoPosterUrl, SHADOW_PIN_VIDEO_FALLBACK_POSTER_URL } from './videoPoster'
 import {
   useShadowPinActivityTracker,
@@ -106,6 +117,7 @@ import type {
   ShadowPinFeedMode,
 } from './types'
 
+const LazyNewPinComposer = lazy(() => import('./creator/NewPinComposer').then(module => ({ default: module.ShadowPinCreatorStudio })))
 const LazyShadowPinCreatorStudio = lazy(() => import('./creator').then(module => ({
   default: module.ShadowPinCreatorStudio,
 })))
@@ -306,6 +318,21 @@ const getPinProviderLabel = (image: ShadowPinImage) => {
   if (image.provider === 'pinterest') return 'Pinterest'
   if (image.provider === 'bunny_stream') return 'Shado video'
   return 'the external provider'
+}
+
+// Tile video info: where an external video comes from, and its length only when known.
+const getPinVideoSourceLabel = (image: ShadowPinImage) => {
+  if (image.media_type !== 'external_video') return ''
+  if (image.provider === 'youtube') return 'YouTube'
+  if (image.provider === 'x') return 'X'
+  if (image.provider === 'instagram') return 'Instagram'
+  if (image.provider === 'pinterest') return 'Pinterest'
+  return 'External'
+}
+
+const getPinVideoDurationLabel = (image: ShadowPinImage) => {
+  const durationSeconds = Number(image.duration_seconds)
+  return Number.isFinite(durationSeconds) && durationSeconds > 0 ? formatShadowPinMediaTime(durationSeconds) : ''
 }
 
 const isExternalNativeVideoPin = (image: ShadowPinImage) =>
@@ -1043,140 +1070,6 @@ function useShadowPinMasonryColumnCount() {
   return columnCount
 }
 
-function HeartButton({
-  active,
-  count,
-  onClick,
-  className,
-  variant = 'pill',
-  showCount = true,
-}: {
-  active?: boolean
-  count: number
-  onClick: () => void | Promise<void>
-  className?: string
-  variant?: 'pill' | 'bare'
-  showCount?: boolean
-}) {
-  const [burstKey, setBurstKey] = useState(0)
-  const burstTimeoutRef = useRef<number | null>(null)
-
-  useEffect(() => () => {
-    if (burstTimeoutRef.current) {
-      window.clearTimeout(burstTimeoutRef.current)
-    }
-  }, [])
-
-  const triggerBurst = () => {
-    if (burstTimeoutRef.current) {
-      window.clearTimeout(burstTimeoutRef.current)
-    }
-
-    setBurstKey(key => key + 1)
-    burstTimeoutRef.current = window.setTimeout(() => {
-      setBurstKey(0)
-      burstTimeoutRef.current = null
-    }, 900)
-  }
-
-  return (
-    <button
-      type="button"
-      onClick={event => {
-        event.stopPropagation()
-        if (!active) {
-          triggerBurst()
-        }
-        void onClick()
-      }}
-      className={cn(
-        'shadow-pin-heart-button relative inline-flex items-center justify-center gap-1.5 overflow-visible text-xs font-semibold text-[var(--text-primary)]',
-        burstKey > 0 && 'shadow-pin-heart-button--bursting',
-        variant === 'pill' && 'rounded-full border border-[rgba(255,255,255,0.14)] bg-[rgba(4,5,6,0.72)] px-2.5 py-1.5 shadow-[0_8px_20px_rgba(0,0,0,0.22)] backdrop-blur-md',
-        variant === 'bare' && 'h-9 w-9 rounded-full bg-transparent p-0 drop-shadow-[0_2px_5px_rgba(0,0,0,0.9)]',
-        active && (variant === 'pill' ? 'border-[#ff4d5f]/75 bg-[rgba(255,77,95,0.12)] text-[#ff4d5f]' : 'text-[#ff4d5f]'),
-        className
-      )}
-      aria-pressed={Boolean(active)}
-      aria-label={active ? 'Unlike ShadowPin item' : 'Like ShadowPin item'}
-    >
-      {burstKey > 0 && (
-        <span key={burstKey} className="shadow-pin-heart-burst" data-testid="shadow-pin-heart-burst" aria-hidden="true">
-          <span className="shadow-pin-heart-burst-ring" />
-          <span className="shadow-pin-heart-burst-core">{'\u2764\uFE0F'}</span>
-          {HEART_BURST_PARTICLES.map((particle, index) => (
-            <span
-              key={`${particle.x}-${particle.y}-${index}`}
-              className="shadow-pin-heart-burst-particle"
-              style={getHeartBurstParticleStyle(particle)}
-            >
-              {'\u2764\uFE0F'}
-            </span>
-          ))}
-        </span>
-      )}
-      {variant === 'bare' ? (
-        <span className="relative inline-flex h-5 w-5 items-center justify-center">
-          <Heart className="absolute h-5 w-5 fill-black text-black opacity-95 [stroke-width:5]" aria-hidden="true" />
-          {active ? (
-            <span className="relative text-[1.05rem] leading-none" aria-hidden="true">{'\u2764\uFE0F'}</span>
-          ) : (
-            <Heart className="relative h-5 w-5 stroke-[2.4]" />
-          )}
-        </span>
-      ) : (
-        active ? (
-          <span className="text-[0.95rem] leading-none" aria-hidden="true">{'\u2764\uFE0F'}</span>
-        ) : (
-          <Heart className="h-4 w-4" />
-        )
-      )}
-      {showCount && formatCount(count)}
-    </button>
-  )
-}
-
-function ImageLikeCount({
-  count,
-  active,
-  className,
-}: {
-  count: number
-  active?: boolean
-  className?: string
-}) {
-  if (count <= 0) return null
-
-  return (
-    <span
-      className={cn(
-        'shadow-pin-image-like-count inline-flex shrink-0 items-center gap-1 rounded-full border border-[rgba(255,255,255,0.16)] bg-[rgba(4,5,6,0.62)] px-2 py-1 text-xs font-semibold text-[var(--text-primary)] backdrop-blur-md',
-        active && 'border-[#ff4d5f]/70 bg-[rgba(255,77,95,0.16)] text-[#ff6a7a]',
-        className
-      )}
-      data-testid="shadow-pin-image-like-count"
-      aria-label={`${formatCount(count)} hearts`}
-    >
-      <Heart className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-      <span>{formatCount(count)}</span>
-    </span>
-  )
-}
-
-function ImageLikedBadge({ active }: { active?: boolean }) {
-  if (!active) return null
-
-  return (
-    <span
-      className="shadow-pin-image-liked-badge"
-      data-testid="shadow-pin-image-liked-badge"
-      aria-label="You liked this image"
-    >
-      <Heart className="shadow-pin-image-liked-badge-icon" aria-hidden="true" />
-    </span>
-  )
-}
-
 function useLongPress(action: () => void) {
   const timerRef = useRef<number | null>(null)
   const firedRef = useRef(false)
@@ -1217,7 +1110,9 @@ function useLongPress(action: () => void) {
   return {
     onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
       const target = event.target
-      if (target instanceof Element && target.closest('button,a,input,textarea,select')) {
+      const control = target instanceof Element ? target.closest('button,a,input,textarea,select') : null
+      // The collection opener covers the cover image, so it keeps the card's long-press.
+      if (control && !control.hasAttribute('data-shadow-pin-collection-opener')) {
         return
       }
       clearPress()
@@ -1304,29 +1199,25 @@ function CategoryCard({
 
   return (
     <article
-      className="shadow-pin-category-card group overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-panel)] bg-[rgba(5,6,8,0.58)] shadow-[var(--shadow-panel)] backdrop-blur-md transition-transform active:scale-[0.99]"
+      className="shadow-pin-category-card sp-collection-card group overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-panel)] transition-transform active:scale-[0.99]"
       onClick={() => {
         if (!didLongPress()) onOpen()
       }}
       onContextMenu={event => event.preventDefault()}
       {...longPressHandlers}
     >
-      <div className="space-y-2 p-3">
-        <div className="flex items-start justify-between gap-2">
-          <h3 className="min-w-0 text-base font-semibold leading-tight text-[var(--text-primary)]">{category.title}</h3>
-          <HeartButton active={category.viewer_has_hearted} count={category.heart_count} onClick={onHeart} />
-        </div>
-        {category.description && (
-          <p className="line-clamp-2 whitespace-pre-line text-sm leading-snug text-[var(--text-secondary)]">
-            {category.description}
-          </p>
-        )}
-      </div>
-      <div className="relative aspect-[4/3] overflow-hidden bg-[rgba(255,255,255,0.05)]">
+      <div className="relative aspect-[4/5] overflow-hidden bg-[rgba(255,255,255,0.05)]">
         <ShadowPinUnreadBadge
           count={unreadCount}
           label={`${category.title} Pin`}
           className="absolute right-2 top-2 z-20"
+        />
+        {/* The click bubbles to the card, which owns open and long-press. */}
+        <button
+          type="button"
+          data-shadow-pin-collection-opener="true"
+          className="absolute inset-0 z-10 h-full w-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--theme-accent)]"
+          aria-label={`Open ${category.title} collection${category.visible_pin_count === undefined ? '' : `, ${category.visible_pin_count} ${category.visible_pin_count === 1 ? 'Pin' : 'Pins'}`}`}
         />
         <PrivateMediaImage
           src={getCategoryImageUrl(category)}
@@ -1339,15 +1230,36 @@ function CategoryCard({
           onDragStart={event => event.preventDefault()}
         />
         {isProcessingMedia(category.processing_status) && (
-          <div className="absolute inset-x-2 bottom-2 inline-flex items-center justify-center gap-2 rounded-full border border-[rgba(255,255,255,0.16)] bg-[rgba(4,5,6,0.78)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] backdrop-blur-md">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--theme-accent-readable)]" />
+          <div className="sp-on-media pointer-events-none absolute inset-x-2 top-11 z-[15] inline-flex items-center justify-center gap-2 rounded-full px-3 py-2 text-xs font-semibold">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--sp-media-gold)]" />
             Processing cover
           </div>
         )}
         {category.processing_status === 'failed' && (
-          <div className="absolute inset-x-2 bottom-2 rounded-full border border-amber-300/30 bg-amber-500/15 px-3 py-2 text-center text-xs font-semibold text-amber-100 backdrop-blur-md">
+          <div className="pointer-events-none absolute inset-x-2 top-11 z-[15] rounded-full border border-amber-300/30 bg-[rgb(38,28,8)] px-3 py-2 text-center text-xs font-semibold text-amber-100">
             Using original image
           </div>
+        )}
+      </div>
+      <div className="px-3 py-2.5">
+        <div className="flex items-start justify-between gap-2">
+          <h3 className="sp-collection-card__title min-w-0 text-sm font-semibold leading-tight text-[var(--text-primary)]">{category.title}</h3>
+          <ShadowPinHeartButton
+            active={category.viewer_has_hearted}
+            count={category.heart_count}
+            itemLabel={category.title}
+            onToggle={onHeart}
+            tone="page"
+            className="sp-collection-card__heart"
+          />
+        </div>
+        <p className="sp-collection-card__meta mt-1">
+          {category.visible_pin_count === undefined ? 'Collection' : `${formatCount(category.visible_pin_count)} ${category.visible_pin_count === 1 ? 'Pin' : 'Pins'}`}
+        </p>
+        {category.description && (
+          <p className="mt-1 truncate text-xs leading-snug text-[var(--text-secondary)]">
+            {category.description}
+          </p>
         )}
       </div>
     </article>
@@ -1455,6 +1367,40 @@ function CategoryFormModal({
   const [file, setFile] = useState<File | null>(null)
   const [url, setUrl] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [filePreviewUrl, setFilePreviewUrl] = useState('')
+  const dialogRef = useDialogAccessibility<HTMLFormElement>({ open: true, onClose, dismissible: !saving })
+  const linkMode = sourceMode === 'url'
+  const currentCoverUrl = mode === 'edit' && category ? getCategoryImageUrl(category, 'medium') : ''
+
+  // A chosen cover previews from its own object URL, released when it changes.
+  useEffect(() => {
+    if (!file || typeof URL.createObjectURL !== 'function') {
+      setFilePreviewUrl('')
+      return
+    }
+    const objectUrl = URL.createObjectURL(file)
+    setFilePreviewUrl(objectUrl)
+    return () => URL.revokeObjectURL(objectUrl)
+  }, [file])
+
+  const chooseFile = (nextFile: File | null) => {
+    if (!nextFile) return
+    setFile(nextFile)
+    setSourceMode('file')
+    setUrl('')
+  }
+
+  const fileInput = (
+    <input
+      type="file"
+      accept="image/jpeg,image/png,image/webp,image/gif"
+      className="sr-only"
+      onChange={event => {
+        chooseFile(event.target.files?.[0] ?? null)
+        event.target.value = ''
+      }}
+    />
+  )
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -1472,63 +1418,119 @@ function CategoryFormModal({
     }
   }
 
+  // The same bar, picker, fields and footer as Create Pin, sized as a sheet.
   return (
-    <div className="fixed inset-0 z-[96] flex items-end justify-center bg-black/68 p-3 backdrop-blur-sm sm:items-center">
-      <form onSubmit={submit} className="popup-surface max-h-[calc(100dvh-1.5rem)] w-full max-w-xl overflow-y-auto rounded-[var(--radius-lg)] p-4">
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <div>
-            <h2 className="text-xl font-semibold text-[var(--text-primary)]">{mode === 'create' ? 'Create Category' : 'Edit Category'}</h2>
-            <p className="text-sm text-[var(--text-muted)]">{mode === 'create' ? 'Add a public visual category.' : 'Update the title, description, or cover image.'}</p>
-          </div>
-          <button type="button" onClick={onClose} className="rounded-full p-2 text-[var(--text-secondary)]">
-            <X className="h-5 w-5" />
+    <div className="cp-sheet-backdrop">
+      <form
+        ref={dialogRef}
+        onSubmit={submit}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="shadow-pin-category-form-title"
+        className="cp-sheet"
+        data-testid="shadow-pin-category-form"
+      >
+        <header className="cp-bar flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
+          <button type="button" onClick={onClose} disabled={saving} className="cp-touch inline-flex h-12 w-12 items-center justify-center rounded-full text-[var(--text-secondary)]" aria-label="Close">
+            <X className="h-5 w-5" aria-hidden="true" />
           </button>
-        </div>
-        <div className="space-y-4">
-          <Input label="Title" maxLength={60} value={title} onChange={event => setTitle(event.target.value)} required />
-          <label className="block space-y-1">
-            <span className="text-sm font-medium text-[var(--text-secondary)]">Description</span>
+          <div className="min-w-0 flex-1">
+            <p className="text-[0.62rem] font-semibold uppercase tracking-[0.18em] text-[var(--theme-accent-readable)]">ShadowPin</p>
+            <h2 id="shadow-pin-category-form-title" className="truncate text-lg font-semibold">{mode === 'create' ? 'New Category' : 'Edit Category'}</h2>
+          </div>
+        </header>
+        <fieldset disabled={saving} className="cp-sheet__body block min-w-0 space-y-5 border-0">
+          <section aria-label="Cover image">
+            {!linkMode && file && (
+              filePreviewUrl
+                ? <img src={filePreviewUrl} alt="" className="cp-cover-preview" />
+                : <p className="cp-preview__note">{file.name}</p>
+            )}
+            {!linkMode && !file && currentCoverUrl && (
+              <PrivateMediaImage src={currentCoverUrl} alt="" decoding="async" draggable={false} className="cp-cover-preview" />
+            )}
+            {!linkMode && !file && !currentCoverUrl && (
+              <>
+                <label className="cp-picker cp-picker--compact">
+                  <span className="cp-picker__icon" aria-hidden="true"><ImagePlus className="h-6 w-6" /></span>
+                  <span className="cp-picker__title">Add a cover image</span>
+                  <span className="cp-picker__hint">JPEG, PNG, WebP or GIF, up to 15 MB.</span>
+                  <span className="cp-picker__cta"><Upload className="h-4 w-4" aria-hidden="true" /> Choose from device</span>
+                  {fileInput}
+                </label>
+                <div className="mt-1 flex justify-center">
+                  <button type="button" className="cp-link" onClick={() => setSourceMode('url')}><LinkIcon className="h-4 w-4" aria-hidden="true" /> Use a link instead</button>
+                </div>
+              </>
+            )}
+            {!linkMode && (file || currentCoverUrl) && (
+              <>
+                <div className="cp-media-actions">
+                  <label className="cp-chip"><ImagePlus className="h-4 w-4" aria-hidden="true" /> {file ? 'Choose different' : 'Replace cover'}{fileInput}</label>
+                  <button type="button" className="cp-chip" onClick={() => { setSourceMode('url'); setFile(null) }}><LinkIcon className="h-4 w-4" aria-hidden="true" /> Use a link</button>
+                  {file && (
+                    <button type="button" className="cp-chip cp-chip--quiet" onClick={() => setFile(null)}><X className="h-4 w-4" aria-hidden="true" /> {currentCoverUrl ? 'Keep current' : 'Remove'}</button>
+                  )}
+                </div>
+                {!file && <p className="cp-field__help">The current cover stays until you save a new one.</p>}
+              </>
+            )}
+            {linkMode && (
+              <>
+                <label className="cp-field">
+                  <span className="cp-field__label">Link to a cover image</span>
+                  <input
+                    value={url}
+                    onChange={event => setUrl(event.target.value)}
+                    className="obsidian-input cp-input"
+                    placeholder="https://"
+                    inputMode="url"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                  />
+                </label>
+                <div className="cp-media-actions">
+                  <label className="cp-chip"><ImagePlus className="h-4 w-4" aria-hidden="true" /> Choose a file instead{fileInput}</label>
+                  <button type="button" className="cp-chip cp-chip--quiet" onClick={() => { setSourceMode('file'); setUrl('') }}><X className="h-4 w-4" aria-hidden="true" /> {currentCoverUrl ? 'Keep current' : 'Remove link'}</button>
+                </div>
+              </>
+            )}
+          </section>
+          <label className="cp-field">
+            <span className="cp-field__label">Title</span>
+            <input value={title} maxLength={60} onChange={event => setTitle(event.target.value)} className="obsidian-input cp-input" required />
+          </label>
+          <label className="cp-field">
+            <span className="cp-field__label">Description</span>
             <textarea
               value={description}
               maxLength={300}
               onChange={event => setDescription(event.target.value)}
-              className="obsidian-input min-h-24 w-full resize-none rounded-[var(--radius-sm)] px-3.5 py-2.5 text-sm"
+              className="obsidian-input cp-input"
+              placeholder="Optional"
             />
           </label>
-          <SourceInput
-            sourceMode={sourceMode}
-            setSourceMode={setSourceMode}
-            file={file}
-            setFile={setFile}
-            url={url}
-            setUrl={setUrl}
-            allowUrl
-          />
-          {mode === 'edit' && sourceMode === 'file' && !file && (
-            <p className="text-xs text-[var(--text-muted)]">Leave the image empty to keep the current cover.</p>
-          )}
-          {error && <p className="rounded-[var(--radius-sm)] border border-red-400/30 bg-red-500/10 p-3 text-sm text-red-200">{error}</p>}
-          <div className="space-y-3 border-t border-[var(--border-panel)] pt-4">
-            <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
-              <Button type="button" variant="secondary" className="w-full sm:w-auto" onClick={onClose} disabled={saving}>Cancel</Button>
-              <Button type="submit" className="w-full sm:w-auto" loading={saving}>{saving ? 'Processing image...' : mode === 'create' ? 'Create' : 'Save'}</Button>
+          {error && <p className="cp-alert" role="alert">{error}</p>}
+          {onDelete && (
+            <div className="flex justify-end border-t border-[var(--border-panel)] pt-2">
+              <button
+                type="button"
+                onClick={onDelete}
+                disabled={saving}
+                aria-label="Delete ShadowPin category"
+                className="inline-flex min-h-11 items-center justify-center rounded-[var(--radius-sm)] px-2.5 py-1.5 text-xs font-medium text-red-300/65 transition-colors hover:bg-red-500/10 hover:text-red-200 focus:outline-none focus:ring-2 focus:ring-red-300/30 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                Delete category
+              </button>
             </div>
-            {onDelete && (
-              <div className="flex justify-end border-t border-[var(--border-panel)] pt-2">
-                <button
-                  type="button"
-                  onClick={onDelete}
-                  disabled={saving}
-                  aria-label="Delete ShadowPin category"
-                  className="inline-flex min-h-8 items-center justify-center rounded-[var(--radius-sm)] px-2.5 py-1.5 text-xs font-medium text-red-300/65 transition-colors hover:bg-red-500/10 hover:text-red-200 focus:outline-none focus:ring-2 focus:ring-red-300/30 disabled:cursor-not-allowed disabled:opacity-45"
-                >
-                  <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-                  Delete category
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
+          )}
+        </fieldset>
+        <footer className="cp-bar cp-sheet__footer shrink-0 border-t">
+          <Button type="button" variant="ghost" className="cp-sheet__cancel" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button type="submit" className="cp-post cp-sheet__submit" data-ready={Boolean(title.trim())} loading={saving}>{saving ? 'Processing image...' : mode === 'create' ? 'Create' : 'Save'}</Button>
+        </footer>
       </form>
     </div>
   )
@@ -1672,12 +1674,12 @@ function CategoryDetailsModal({
                 </span>
               </div>
             </div>
-            <button type="button" onClick={onClose} className="rounded-full p-2 text-[var(--text-secondary)]">
+            <button type="button" onClick={onClose} className="sp-touch inline-flex shrink-0 items-center justify-center rounded-full text-[var(--text-secondary)]" aria-label="Close collection details">
               <X className="h-5 w-5" />
             </button>
           </div>
           {category.description && <p className="whitespace-pre-line text-sm leading-relaxed text-[var(--text-secondary)]">{category.description}</p>}
-          <HeartButton active={category.viewer_has_hearted} count={category.heart_count} onClick={onHeart} />
+          <ShadowPinHeartButton active={category.viewer_has_hearted} count={category.heart_count} itemLabel={category.title} onToggle={onHeart} tone="page" className="-ml-1.5" />
         </div>
       </div>
     </div>
@@ -1851,14 +1853,14 @@ function PinActionFeedback({ feedback }: { feedback: PinActionFeedbackState | nu
       <span className="shadow-pin-action-wash" data-testid="shadow-pin-action-wash" />
       {feedback.action === 'heart' && (
         <span className="shadow-pin-action-heart-burst" data-testid="shadow-pin-action-heart-burst">
-          <span className="shadow-pin-action-heart-core">{'\u2764\uFE0F'}</span>
+          <span className="shadow-pin-action-heart-core"><Heart /></span>
           {HEART_BURST_PARTICLES.slice(0, 6).map((particle, index) => (
             <span
               key={`${particle.x}-${particle.y}-${index}`}
               className="shadow-pin-action-heart-particle"
               style={getHeartBurstParticleStyle(particle)}
             >
-              {'\u2764\uFE0F'}
+              <Heart />
             </span>
           ))}
         </span>
@@ -1965,6 +1967,9 @@ function ImageCard({
   const controlSide = getPinControlSide(columnSide)
   const canReportImage = MEMBER_REPORTING_FEATURE_ENABLED && Boolean(user && image.creator_id && image.creator_id !== user.id)
   const videoPin = isVideoPin(image)
+  const videoSourceLabel = videoPin ? getPinVideoSourceLabel(image) : ''
+  const videoDurationLabel = videoPin ? getPinVideoDurationLabel(image) : ''
+  const videoChipLabel = [videoSourceLabel, videoDurationLabel].filter(Boolean).join(' · ')
   const hasVideoPoster = videoPin && !imageLoadFailed && Boolean(imageSrc) && !isShadowPinFallbackVideoPosterUrl(imageSrc)
   const activeVideo = activeVideoId === image.id && image.processing_status !== 'failed'
   const nativeVideoSrc = getVideoPreviewUrl(image)
@@ -2658,9 +2663,10 @@ function ImageCard({
         <button
           type="button"
           data-shadow-pin-media-opener="true"
+          data-shadow-pin-media-id={image.id}
           onClick={handleClick}
           className="absolute inset-0 z-10 h-full w-full cursor-pointer rounded-[var(--radius-lg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--theme-accent)]"
-          aria-label={`Open “${image.title}” by ${getDisplayName(image)}, ${videoPin ? 'video' : 'image'}, ${image.heart_count} hearts, ${image.comment_count ?? 0} comments`}
+          aria-label={`Open “${image.title}” by ${getDisplayName(image)}, ${videoPin ? `${videoSourceLabel ? `${videoSourceLabel} video` : 'video'}${videoDurationLabel ? ` ${videoDurationLabel}` : ''}` : 'image'}, ${image.heart_count} hearts, ${image.comment_count ?? 0} comments`}
         />
         {shouldRenderIframeVideo ? (
           <PrivateMediaFrame
@@ -2736,20 +2742,22 @@ function ImageCard({
         {!imageLoadFailed && ((shouldRenderNativeVideo || shouldRenderIframeVideo) ? videoLoading : imageLoading && (!videoPin || hasVideoPoster)) && (
           <progress className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-1 w-full accent-[var(--theme-accent)]" aria-label={`Loading ${image.title} media`} />
         )}
-        {videoPin && overlayOpen && (
-          <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full border border-[rgba(255,255,255,0.16)] bg-[rgba(4,5,6,0.68)] px-2 py-1 text-[0.68rem] font-semibold uppercase tracking-[0.08em] text-[var(--text-primary)] backdrop-blur-md">
-            <Play className="h-3 w-3 fill-current" aria-hidden="true" />
-            Video
+        {videoPin && !overlayOpen && !isProcessingMedia(image.processing_status) && image.processing_status !== 'failed' && (
+          <span className="sp-video-chip" data-testid="shadow-pin-video-chip" aria-hidden="true">
+            {videoSourceLabel ? <ExternalLink /> : <Play className="fill-current" />}
+            {videoChipLabel && <span>{videoChipLabel}</span>}
           </span>
         )}
-        <ImageLikedBadge active={image.viewer_has_hearted} />
+        {!overlayOpen && !isProcessingMedia(image.processing_status) && image.processing_status !== 'failed' && (
+          image.heart_count > 0 && <ShadowPinHeartButton placement="tile" count={image.heart_count} active={image.viewer_has_hearted} itemLabel={image.title} onToggle={onHeart} />
+        )}
         <button
           type="button"
           onClick={event => {
             event.stopPropagation()
             onToggleOverlay()
           }}
-          className="absolute left-0 top-0 z-30 inline-flex h-12 w-12 items-center justify-center text-[var(--text-gold)] [filter:drop-shadow(0_2px_3px_rgba(0,0,0,0.95))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]"
+          className="sp-tile-menu absolute left-0 top-0 z-30 h-12 w-12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]"
           aria-label={`${overlayOpen ? 'Hide' : 'Show'} details for ${image.title}`}
           aria-expanded={overlayOpen}
         >
@@ -2758,8 +2766,8 @@ function ImageCard({
         <PinActionFeedback feedback={feedback} />
         <PinActionRadialMenu state={radialState} hearted={image.viewer_has_hearted} />
         {isProcessingMedia(image.processing_status) && (
-          <div className="absolute inset-x-2 bottom-2 inline-flex items-center justify-center gap-2 rounded-full border border-[rgba(255,255,255,0.16)] bg-[rgba(4,5,6,0.78)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] backdrop-blur-md">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--theme-accent-readable)]" />
+          <div className="sp-on-media absolute inset-x-2 bottom-2 inline-flex items-center justify-center gap-2 rounded-full px-3 py-2 text-xs font-semibold">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--sp-media-gold)]" />
             Processing {videoPin ? 'video' : 'image'}
           </div>
         )}
@@ -2769,17 +2777,17 @@ function ImageCard({
           </div>
         )}
         {overlayOpen && (
-          <div className="absolute inset-x-0 bottom-0 z-20 space-y-2 bg-[linear-gradient(180deg,rgba(4,5,6,0),rgba(4,5,6,0.9)_20%,rgba(4,5,6,0.96))] p-3 text-[var(--text-primary)]">
-            <div className="flex items-start justify-between gap-2">
-              <h3 className="min-w-0 text-sm font-semibold leading-tight">{image.title}</h3>
-              <div className="flex shrink-0 items-center gap-1.5">
+          <div className="absolute inset-x-0 bottom-0 z-20 space-y-1.5 bg-[linear-gradient(180deg,rgba(4,5,6,0),rgba(4,5,6,0.94)_18%,rgb(4,5,6))] px-3 pb-2 pt-6 text-white">
+            <div className="space-y-1">
+              <h3 className="sp-tile-title min-w-0 text-sm font-semibold leading-tight">{image.title}</h3>
+              <div className="-mx-1 flex flex-wrap items-center gap-1">
                 <button
                   type="button"
                   onClick={event => {
                     event.stopPropagation()
                     onComments()
                   }}
-                  className="inline-flex min-h-8 items-center gap-1 rounded-full border border-[rgba(255,255,255,0.16)] bg-[rgba(4,5,6,0.62)] px-2 text-xs text-[var(--text-primary)] backdrop-blur-md"
+                  className="sp-touch sp-on-media inline-flex items-center justify-center gap-1 rounded-full px-2.5 text-xs font-semibold"
                   aria-label={`${image.comment_count ?? 0} comments. Open comments.`}
                 >
                   <MessageSquare className="h-3.5 w-3.5" />
@@ -2792,18 +2800,18 @@ function ImageCard({
                       event.stopPropagation()
                       onToggleSound()
                     }}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[rgba(255,255,255,0.16)] bg-[rgba(4,5,6,0.62)] text-[var(--text-primary)] backdrop-blur-md"
+                    className="sp-touch sp-on-media inline-flex items-center justify-center rounded-full"
                     aria-pressed={soundEnabled}
                     aria-label={soundEnabled ? 'Mute video' : 'Unmute video'}
                   >
                     {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
                   </button>
                 )}
-                <ImageLikeCount count={image.heart_count} active={image.viewer_has_hearted} />
+                {image.heart_count > 0 && <ShadowPinHeartButton placement="inline" count={image.heart_count} active={image.viewer_has_hearted} itemLabel={image.title} onToggle={onHeart} />}
               </div>
             </div>
-            {image.description && <p className="line-clamp-4 whitespace-pre-line text-xs leading-snug text-[var(--text-secondary)]">{image.description}</p>}
-            <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+            {image.description && <p className="line-clamp-4 whitespace-pre-line text-xs leading-snug text-white/80">{image.description}</p>}
+            <div className="flex items-center gap-2 text-xs text-white/70">
               <Avatar src={image.creator?.avatar_url} alt={getDisplayName(image)} size="sm" />
               <span className="inline-flex min-w-0 items-center gap-1.5">
                 <span className="truncate">{getDisplayName(image)}</span>
@@ -3063,7 +3071,7 @@ function ShadowPinMasonryGrid({
     <div
       role="list"
       aria-label={label}
-      className="grid items-start gap-3"
+      className="mx-auto grid w-full max-w-6xl items-start gap-3"
       style={{ gridTemplateColumns: `repeat(${masonryColumnCount}, minmax(0, 1fr))` }}
       data-testid={testId}
     >
@@ -3121,15 +3129,23 @@ function ImageViewerMedia({
   autoplayMedia,
   onMutedChange,
   onZoomChange,
+  onSwipeDown,
+  onAudioControlOwnedChange,
 }: {
   image: ShadowPinImage
   muted: boolean
   reducedMotion: boolean
   autoplayMedia: boolean
   onMutedChange: (muted: boolean) => void
+  onSwipeDown: () => void
   onZoomChange: (zoomed: boolean) => void
+  onAudioControlOwnedChange?: (owned: boolean) => void
 }) {
   const [nativeVideoFailed, setNativeVideoFailed] = useState(false)
+  const [nativeControlsFallback, setNativeControlsFallback] = useState(false)
+  const videoShellRef = useRef<HTMLDivElement | null>(null)
+  const audioControlOwnedChangeRef = useRef(onAudioControlOwnedChange)
+  audioControlOwnedChangeRef.current = onAudioControlOwnedChange
   const imageSources = useMemo(() => getPinImageSources(image, 'full'), [image])
   const imageSourcesKey = imageSources.join('\n')
   const [imageSourceIndex, setImageSourceIndex] = useState(0)
@@ -3145,8 +3161,18 @@ function ImageViewerMedia({
   const sourceUrl = image.source_url || image.video_embed_url
   const shouldRenderNativeVideo = videoPin && Boolean(nativeVideoSrc) && !nativeVideoFailed
 
+  // A native video always carries its own mute control, in the branded bar or
+  // in the browser's controls once the bar has failed, so the Theater hides its
+  // own. Ownership ends when the video gives way to an iframe, a link or unmounts.
+  useEffect(() => {
+    if (!shouldRenderNativeVideo) return
+    audioControlOwnedChangeRef.current?.(true)
+    return () => audioControlOwnedChangeRef.current?.(false)
+  }, [shouldRenderNativeVideo])
+
   useEffect(() => {
     setNativeVideoFailed(false)
+    setNativeControlsFallback(false)
     setImageSourceIndex(0)
     setImageFailed(imageSources.length === 0)
     setMediaLoading(true)
@@ -3172,12 +3198,13 @@ function ImageViewerMedia({
   return (
     <div className="relative h-full w-full overflow-hidden bg-black/40" data-viewer-active-media="true">
         {shouldRenderNativeVideo && nativeVideoSrc ? (
+          <div ref={videoShellRef} className="sp-video-shell">
           <PrivateMediaVideo
             ref={videoRef}
             src={nativeVideoSrc}
             poster={getPinImageUrl(image, 'medium')}
-            className="h-full w-full object-contain"
-            controls
+            className="sp-video-shell__video"
+            controls={nativeControlsFallback}
             autoPlay={autoplayMedia && !reducedMotion}
             loop={autoplayMedia && !reducedMotion}
             playsInline
@@ -3193,6 +3220,19 @@ function ImageViewerMedia({
               setMediaLoading(true)
             }}
           />
+          {!nativeControlsFallback && (
+            <ShadowPinMediaControls
+              videoRef={videoRef}
+              fullscreenTargetRef={videoShellRef}
+              sourceKey={`${image.id}:${nativeVideoSrc}`}
+              title={image.title}
+              muted={muted}
+              onMutedChange={onMutedChange}
+              knownDurationSeconds={image.duration_seconds}
+              onControlFailure={() => setNativeControlsFallback(true)}
+            />
+          )}
+          </div>
         ) : videoPin && iframeSrc ? (
           <PrivateMediaFrame
             ref={iframeRef}
@@ -3272,7 +3312,7 @@ function ImageViewerMedia({
               <button type="button" onClick={() => { setImageSourceIndex(0); setImageFailed(false); setMediaLoading(true) }} className="min-h-11 rounded-full border border-white/15 bg-white/5 px-4 text-sm font-semibold text-white">Retry</button>
             </div>
           ) : (
-            <ZoomableImageFrame resetKey={image.id} className="h-full w-full" controlsPosition="top" controlsVariant="minimal" onZoomChange={onZoomChange}>
+            <ZoomableImageFrame animateSwipeDismiss resetKey={image.id} className="h-full w-full" controlsPosition="top" controlsVariant="minimal" onSwipeDown={onSwipeDown} onZoomChange={onZoomChange}>
               <PrivateMediaImage
                 src={imageSources[imageSourceIndex] || getPinImageUrl(image, 'medium')}
                 alt={image.title}
@@ -3356,37 +3396,12 @@ function ShadowPinHome({
   )
   const activeConnectionsState = initialCircleId ? circleFeedState : connectionsState
   const [modal, setModal] = useState<ModalMode>(null)
+  const [manageDrafts, setManageDrafts] = useState(initialCreatorOpen)
   const [creatorOpen, setCreatorOpen] = useState(initialCreatorOpen)
   const [creatorTargetImage, setCreatorTargetImage] = useState<ShadowPinImage | null>(null)
+  const CreatorSurface = manageDrafts || creatorTargetImage ? LazyShadowPinCreatorStudio : LazyNewPinComposer
   const [creatorAttentionVisible, setCreatorAttentionVisible] = useState(false)
   const creatorAttentionRequestRef = useRef(0)
-  const [commentsImage, setCommentsImage] = useState<ShadowPinImage | null>(null)
-  const [viewerSessionImages, setViewerSessionImages] = useState<ShadowPinImage[]>([])
-  const openedInitialTargetRef = useRef<string | null>(null)
-  const viewerEligibilityGenerationRef = useRef(0)
-  const [categorySearchVisible, setCategorySearchVisible] = useState(false)
-  const [categorySearchQuery, setCategorySearchQuery] = useState('')
-  const [pinSearchResults, setPinSearchResults] = useState<ShadowPinImage[]>([])
-  const [pinSearchLoading, setPinSearchLoading] = useState(false)
-  const [pinSearchError, setPinSearchError] = useState<string | null>(null)
-  const [categorySearchPullDistance, setCategorySearchPullDistance] = useState(0)
-  const [circleFilterOpen, setCircleFilterOpen] = useState(false)
-  const categoryScrollRef = useRef<HTMLElement | null>(null)
-  const categorySearchInputRef = useRef<HTMLInputElement | null>(null)
-  const categoryPullRef = useRef<{
-    pointerId: number
-    startClientX: number
-    topAnchorY: number | null
-    pullDistance: number
-  } | null>(null)
-  const categorySearchPendingFocusRef = useRef(false)
-  const categoryPullClickBlockRef = useRef(false)
-  const categoryPullClickBlockTimerRef = useRef<number | null>(null)
-
-  const detailsCategory = modal?.type === 'category-details'
-    ? categoriesState.categories.find(category => category.id === modal.category.id) ?? modal.category
-    : null
-
   const refreshCreatorAttention = useCallback(async () => {
     const requestId = ++creatorAttentionRequestRef.current
     if (!user?.id) {
@@ -3417,6 +3432,32 @@ function ShadowPinHome({
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
   }, [refreshCreatorAttention])
+  const [commentsImage, setCommentsImage] = useState<ShadowPinImage | null>(null)
+  const [viewerSessionImages, setViewerSessionImages] = useState<ShadowPinImage[]>([])
+  const openedInitialTargetRef = useRef<string | null>(null)
+  const viewerEligibilityGenerationRef = useRef(0)
+  const [categorySearchVisible, setCategorySearchVisible] = useState(false)
+  const [categorySearchQuery, setCategorySearchQuery] = useState('')
+  const [pinSearchResults, setPinSearchResults] = useState<ShadowPinImage[]>([])
+  const [pinSearchLoading, setPinSearchLoading] = useState(false)
+  const [pinSearchError, setPinSearchError] = useState<string | null>(null)
+  const [categorySearchPullDistance, setCategorySearchPullDistance] = useState(0)
+  const [circleFilterOpen, setCircleFilterOpen] = useState(false)
+  const categoryScrollRef = useRef<HTMLElement | null>(null)
+  const categorySearchInputRef = useRef<HTMLInputElement | null>(null)
+  const categoryPullRef = useRef<{
+    pointerId: number
+    startClientX: number
+    topAnchorY: number | null
+    pullDistance: number
+  } | null>(null)
+  const categorySearchPendingFocusRef = useRef(false)
+  const categoryPullClickBlockRef = useRef(false)
+  const categoryPullClickBlockTimerRef = useRef<number | null>(null)
+
+  const detailsCategory = modal?.type === 'category-details'
+    ? categoriesState.categories.find(category => category.id === modal.category.id) ?? modal.category
+    : null
 
   useEffect(() => {
     if (modal || creatorOpen || circleFilterOpen) dismissShadowPinRadials()
@@ -3455,17 +3496,20 @@ function ShadowPinHome({
   }
 
   const connectionsViewerImage = modal?.type === 'image-viewer'
-    ? activeConnectionsState.images.find(image => image.id === modal.image.id) ?? modal.image
+    ? activeConnectionsState.images.find(image => image.id === modal.image.id) ?? (initialImage?.id === modal.image.id ? initialImage : modal.image)
     : null
   const connectionsViewerImages = useMemo(
     () => buildViewerSequence(
-      [...activeConnectionsState.images, ...(initialNeighbors ?? []), ...viewerSessionImages],
+      [...viewerSessionImages, ...(initialNeighbors ?? []), ...activeConnectionsState.images],
       connectionsViewerImage ?? initialImage
     ),
     [activeConnectionsState.images, connectionsViewerImage, initialImage, initialNeighbors, viewerSessionImages]
   )
 
+  const pendingImageHearts = useRef(new Set<string>())
   const toggleConnectionImageHeart = (image: ShadowPinImage) => {
+    if (pendingImageHearts.current.has(image.id)) return
+    pendingImageHearts.current.add(image.id)
     const added = !image.viewer_has_hearted
     const optimisticImage = {
       ...image,
@@ -3494,6 +3538,7 @@ function ShadowPinHome({
         setViewerSessionImages(current => current.map(item => item.id === image.id ? image : item))
         toast.error(error instanceof Error ? error.message : 'Heart failed')
       })
+      .finally(() => pendingImageHearts.current.delete(image.id))
   }
 
   const removeConnectionImage = async (image: ShadowPinImage) => {
@@ -3756,7 +3801,9 @@ function ShadowPinHome({
     if (event.isPrimary === false) return
     if (typeof event.button === 'number' && event.button !== 0) return
     const target = event.target
-    if (target instanceof Element && target.closest('.shadow-pin-action-card')) {
+    // Capturing a control's pointer here retargets its release/click to the
+    // scroller. The card owns its opener hold; hearts and inputs own their taps.
+    if (target instanceof Element && target.closest('.shadow-pin-action-card, button, a, input, textarea, select, [role="button"]')) {
       categoryPullRef.current = null
       return
     }
@@ -3891,6 +3938,18 @@ function ShadowPinHome({
       window.clearTimeout(timerId)
     }
   }, [categorySearchQuery, categorySearchVisible])
+  const liveSearchQuery = categorySearchVisible ? categorySearchQuery.trim() : ''
+  const liveSearchRef = useRef(liveSearchQuery)
+  liveSearchRef.current = liveSearchQuery
+  useShadowPinLive(liveSearchQuery ? user?.id ?? null : null, null, async current => {
+    const query = liveSearchRef.current
+    if (!query || pinSearchLoading) return
+    const results = await searchShadowPinImages(query, 8)
+    if (current() && liveSearchRef.current === query) {
+      setPinSearchResults(results)
+      setPinSearchError(null)
+    }
+  })
   const categorySearchRevealProgress = categorySearchVisible
     ? 1
     : Math.min(1, categorySearchPullDistance / CATEGORY_SEARCH_PULL_DISTANCE_PX)
@@ -3986,22 +4045,34 @@ function ShadowPinHome({
         logo
         className="hidden md:flex"
       />
-      <div className="absolute right-3 top-[calc(env(safe-area-inset-top)_+_0.5rem)] z-40 flex items-center gap-1.5 md:right-4 md:top-[calc(env(safe-area-inset-top)_+_3.85rem)]">
-        <button type="button" onClick={() => setCreatorOpen(true)} className="theme-floating-action inline-flex h-11 items-center justify-center gap-1.5 rounded-full px-3" aria-label="Create Pin"><Plus className="h-4 w-4" /><span className="text-xs font-semibold">Create</span></button>
-        <button type="button" onClick={() => setModal({ type: 'create-category' })} className="theme-floating-action inline-flex h-11 w-11 items-center justify-center rounded-full" aria-label="Create category"><ImageIcon className="h-4 w-4" /></button>
+      {/* One row: where you are on the left, search and the two ways to add on
+          the right. It stays put while the feed scrolls under it. */}
+      <div className="sp-home-bar" data-testid="shadow-pin-home-bar">
+        <ShadowPinFeedModeTabs
+          mode={feedModeState.mode}
+          onChange={selectFeedMode}
+          disabled={feedModeState.loading}
+          discoverUnreadCount={unreadDestinations.reduce(
+            (total, destination) => total + destination.unreadCount,
+            0
+          )}
+        />
+        <div className="sp-home-bar__actions">
+          {shouldShowCategorySearchTrigger && (
+            <button
+              type="button"
+              onClick={showCategorySearchFromTrigger}
+              className="sp-home-bar__icon"
+              aria-label="Open category search"
+              data-testid="shadow-pin-category-search-trigger"
+            >
+              <Search className="h-5 w-5" aria-hidden="true" />
+            </button>
+          )}
+          <button type="button" onClick={() => setModal({ type: 'create-category' })} className="sp-home-bar__add" aria-label="Create category"><FolderPlus className="h-4 w-4" aria-hidden="true" /><span>Category</span></button>
+          <button type="button" onClick={() => setCreatorOpen(true)} className="sp-home-bar__add sp-home-bar__add--primary" aria-label="Create Pin"><Plus className="h-4 w-4" aria-hidden="true" /><span>Pin</span></button>
+        </div>
       </div>
-      {shouldShowCategorySearchTrigger && (
-        <button
-          type="button"
-          onClick={showCategorySearchFromTrigger}
-          className="theme-floating-action absolute left-3 top-[calc(env(safe-area-inset-top)_+_0.5rem)] z-40 inline-flex h-11 min-w-11 items-center justify-center gap-2 rounded-full px-3 md:left-4 md:top-[calc(env(safe-area-inset-top)_+_3.85rem)]"
-          aria-label="Open category search"
-          data-testid="shadow-pin-category-search-trigger"
-        >
-          <Search className="h-5 w-5" aria-hidden="true" />
-          <span className="text-sm font-semibold">Search</span>
-        </button>
-      )}
       <main
         ref={categoryScrollRef}
         data-testid="shadow-pin-category-list"
@@ -4011,19 +4082,8 @@ function ShadowPinHome({
         onPointerUp={handleCategoryPointerEnd}
         onPointerCancel={handleCategoryPointerEnd}
         onClickCapture={handleCategoryClickCapture}
-        className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-3 pb-[calc(env(safe-area-inset-bottom)_+_5.4rem)] pt-16 md:pb-6"
+        className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-3 pb-[calc(env(safe-area-inset-bottom)_+_5.4rem)] pt-2 md:pb-6"
       >
-        <div className="mb-3">
-          <ShadowPinFeedModeTabs
-            mode={feedModeState.mode}
-            onChange={selectFeedMode}
-            disabled={feedModeState.loading}
-            discoverUnreadCount={unreadDestinations.reduce(
-              (total, destination) => total + destination.unreadCount,
-              0
-            )}
-          />
-        </div>
         {feedModeState.mode === 'connections' && (
           <button
             type="button"
@@ -4031,20 +4091,18 @@ function ShadowPinHome({
               setCircleFilterOpen(true)
               if (!circlesState.loading) circlesState.refresh()
             }}
-            className="mb-3 flex min-h-12 w-full items-center gap-3 rounded-[var(--radius-lg)] border border-[var(--theme-accent-border-soft)] bg-[rgba(5,6,8,0.72)] px-4 text-left shadow-[var(--shadow-panel)] focus:outline-none focus:ring-2 focus:ring-[var(--theme-focus-ring)]"
+            className="sp-home-filter mb-2"
             aria-haspopup="dialog"
             data-testid="shadow-pin-circle-filter-trigger"
           >
             <UsersRound className="h-4 w-4 shrink-0 text-[var(--theme-accent-readable)]" aria-hidden="true" />
-            <span className="min-w-0 flex-1">
-              <span className="block text-xs font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">Connections filter</span>
-              <span className="block truncate text-sm font-semibold text-[var(--text-primary)]">
-                {initialCircleId
-                  ? selectedCircle?.name || (circlesState.loading ? 'Loading Circle' : 'Circle unavailable')
-                  : 'All Connections'}
-              </span>
+            <span className="sr-only">Connections filter: </span>
+            <span className="min-w-0 truncate">
+              {initialCircleId
+                ? selectedCircle?.name || (circlesState.loading ? 'Loading Circle' : 'Circle unavailable')
+                : 'All Connections'}
             </span>
-            <ArrowRight className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
+            <ChevronDown className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
           </button>
         )}
         {feedModeState.saveError && (
@@ -4056,7 +4114,7 @@ function ShadowPinHome({
         {creatorAttentionVisible && (
           <button
             type="button"
-            onClick={() => setCreatorOpen(true)}
+            onClick={() => { setManageDrafts(true); setCreatorOpen(true) }}
             className="mb-3 flex min-h-12 w-full items-center gap-3 rounded-[var(--radius-lg)] border border-[var(--theme-accent-border-soft)] bg-[var(--theme-accent-softer)] px-4 text-left shadow-[var(--shadow-panel)]"
             aria-label="Open ShadowPin drafts and items needing attention"
           >
@@ -4198,10 +4256,10 @@ function ShadowPinHome({
           <div className="mx-auto max-w-md rounded-[var(--radius-lg)] border border-[var(--border-panel)] bg-[rgba(5,6,8,0.58)] p-5 text-center">
             <Pin className="mx-auto mb-3 h-8 w-8 text-[var(--theme-accent-readable)]" />
             <h2 className="text-lg font-semibold text-[var(--text-primary)]">No categories yet</h2>
-            <p className="mt-1 text-sm text-[var(--text-secondary)]">Tap + to create the first ShadowPin category.</p>
+            <p className="mt-1 text-sm text-[var(--text-secondary)]">Use Category above to start the first ShadowPin collection.</p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="mx-auto grid w-full max-w-6xl grid-cols-2 gap-x-3 gap-y-6 pt-3 md:grid-cols-3 xl:grid-cols-4">
             {categoriesState.categories.map(category => {
               const manage = canManage(category, user?.id, adminRole)
               return (
@@ -4342,17 +4400,20 @@ function ShadowPinHome({
       </main>
       {creatorOpen && (
         <Suspense fallback={<div className="fixed inset-0 z-[138] flex items-center justify-center bg-[var(--bg-app)]"><LoadingSpinner /></div>}>
-          <LazyShadowPinCreatorStudio
+          <CreatorSurface
             open
             targetImage={creatorTargetImage}
             onClose={() => {
               setCreatorOpen(false)
+              setManageDrafts(false)
               setCreatorTargetImage(null)
               void refreshCreatorAttention()
             }}
-            onPublished={async image => {
+            onPublished={async (image, session) => {
               await categoriesState.refresh()
               if (feedModeState.mode === 'connections') await activeConnectionsState.refresh()
+              // The Pin is published either way; only the session that posted it routes here.
+              if (!session.isCurrent()) return
               tracker.recordPinMutation(image, 'pin_created', null)
               if (feedModeState.mode === 'connections') {
                 toast.success('Published to Discover')
@@ -4431,7 +4492,9 @@ function ShadowPinHome({
               reducedMotion={controls.reducedMotion}
               autoplayMedia={controls.autoplayMedia}
               onMutedChange={controls.onMutedChange}
+              onSwipeDown={closeConnectionImageViewer}
               onZoomChange={controls.onZoomChange}
+              onAudioControlOwnedChange={controls.onAudioControlOwnedChange}
             />
           )}
           onActiveImageChange={image => {
@@ -4461,7 +4524,7 @@ function ShadowPinHome({
       )}
       {commentsImage && feedModeState.mode === 'connections' && (
         <ShadowPinCommentsDialog
-          image={commentsImage}
+          image={activeConnectionsState.images.find(row => row.id === commentsImage.id) ?? commentsImage}
           initialCommentId={initialCommentId}
           open
 
@@ -4524,6 +4587,7 @@ function ShadowPinCategoryScreen({
   const [modal, setModal] = useState<ModalMode>(null)
   const [creatorOpen, setCreatorOpen] = useState(false)
   const [creatorTargetImage, setCreatorTargetImage] = useState<ShadowPinImage | null>(null)
+  const CreatorSurface = creatorTargetImage ? LazyShadowPinCreatorStudio : LazyNewPinComposer
   const [commentsImage, setCommentsImage] = useState<ShadowPinImage | null>(null)
   const [viewerSessionImages, setViewerSessionImages] = useState<ShadowPinImage[]>([])
   const openedInitialTargetRef = useRef<string | null>(null)
@@ -4548,7 +4612,10 @@ function ShadowPinCategoryScreen({
     showShadowPinDeletionNotice(removedImage)
   }
 
+  const pendingImageHearts = useRef(new Set<string>())
   const toggleImageHeart = (image: ShadowPinImage) => {
+    if (pendingImageHearts.current.has(image.id)) return
+    pendingImageHearts.current.add(image.id)
     const added = !image.viewer_has_hearted
     const optimisticImage = {
       ...image,
@@ -4577,6 +4644,7 @@ function ShadowPinCategoryScreen({
         setViewerSessionImages(current => current.map(item => item.id === image.id ? image : item))
         toast.error(err instanceof Error ? err.message : 'Heart failed')
       })
+      .finally(() => pendingImageHearts.current.delete(image.id))
   }
 
   const openImageViewer = (image: ShadowPinImage, pushRoute = true) => {
@@ -4655,14 +4723,14 @@ function ShadowPinCategoryScreen({
     }
   }
   const viewerImage = modal?.type === 'image-viewer'
-    ? imagesState.images.find(image => image.id === modal.image.id) ?? modal.image
+    ? imagesState.images.find(image => image.id === modal.image.id) ?? (initialImage?.id === modal.image.id ? initialImage : modal.image)
     : null
   const coldExactViewer = Boolean(initialImage && !imagesState.images.some(image => image.id === initialImage.id))
   const viewerImages = useMemo(
     () => buildViewerSequence(
       coldExactViewer
         ? [...(initialNeighbors ?? []), ...viewerSessionImages]
-        : [...imagesState.images, ...(initialNeighbors ?? []), ...viewerSessionImages],
+        : [...viewerSessionImages, ...(initialNeighbors ?? []), ...imagesState.images],
       viewerImage ?? initialImage
     ),
     [coldExactViewer, imagesState.images, initialImage, initialNeighbors, viewerImage, viewerSessionImages]
@@ -4707,7 +4775,6 @@ function ShadowPinCategoryScreen({
         currentView={currentView}
         onViewChange={onViewChange}
         title="Shado Pin"
-        eyebrow={title}
         onBack={onBack}
         backLabel="Back to Shado Pin"
         className="hidden md:flex"
@@ -4729,6 +4796,10 @@ function ShadowPinCategoryScreen({
         <Plus className="h-5 w-5" />
       </button>
       <main className="min-h-0 flex-1 overflow-y-auto px-3 pb-[calc(env(safe-area-inset-bottom)_+_5.4rem)] pt-16 md:pb-6">
+        {/* One title for phone and desktop, in the row between the floating back and add controls. */}
+        <div className="mx-14 -mt-14 mb-3 flex h-11 min-w-0 items-center justify-center" data-testid="shadow-pin-category-identity">
+          <h2 className="min-w-0 truncate text-base font-semibold text-[var(--text-primary)]">{title}</h2>
+        </div>
         {imagesState.loading && imagesState.images.length === 0 ? (
           <div className="flex h-full items-center justify-center"><LoadingSpinner /></div>
         ) : imagesState.error ? (
@@ -4774,13 +4845,15 @@ function ShadowPinCategoryScreen({
       </main>
       {creatorOpen && (
         <Suspense fallback={<div className="fixed inset-0 z-[138] flex items-center justify-center bg-[var(--bg-app)]"><LoadingSpinner /></div>}>
-          <LazyShadowPinCreatorStudio
+          <CreatorSurface
             open
             initialCategoryId={categoryId}
             targetImage={creatorTargetImage}
             onClose={() => { setCreatorOpen(false); setCreatorTargetImage(null) }}
-            onPublished={async image => {
+            onPublished={async (image, session) => {
               await imagesState.refresh()
+              // The Pin is published either way; only the session that posted it routes here.
+              if (!session.isCurrent()) return
               tracker.recordPinMutation(image, 'pin_created', imagesState.category)
               toast.success('Pin published')
               setViewerSessionImages([image])
@@ -4824,7 +4897,9 @@ function ShadowPinCategoryScreen({
               reducedMotion={controls.reducedMotion}
               autoplayMedia={controls.autoplayMedia}
               onMutedChange={controls.onMutedChange}
+              onSwipeDown={closeImageViewer}
               onZoomChange={controls.onZoomChange}
+              onAudioControlOwnedChange={controls.onAudioControlOwnedChange}
             />
           )}
           onActiveImageChange={image => {
@@ -4854,7 +4929,7 @@ function ShadowPinCategoryScreen({
       )}
       {commentsImage && (
         <ShadowPinCommentsDialog
-          image={commentsImage}
+          image={imagesState.images.find(row => row.id === commentsImage.id) ?? commentsImage}
           initialCommentId={initialCommentId}
           open
 
@@ -4892,6 +4967,7 @@ export function ShadowPin({
   onCircleChange = NOOP_SHADOW_PIN_CIRCLE_CHANGE,
 }: ShadowPinProps) {
   const badgeState = useAppBadgeState()
+  const { user } = useAuth()
   const [activeCategoryId, setActiveCategoryId] = useState<string | null>(null)
   const [returnHomeAfterViewerClose, setReturnHomeAfterViewerClose] = useState(false)
   const [initialImage, setInitialImage] = useState<ShadowPinImage | null>(null)
@@ -5039,6 +5115,28 @@ export function ShadowPin({
       cancelled = true
     }
   }, [initialCircleId, initialFeedMode, initialImageId, onCircleChange, onFeedModeChange])
+
+  useShadowPinLive(initialImageId && initialImage ? user?.id ?? null : null, null, async current => {
+    if (!initialImageId) return
+    const window = initialFeedMode === 'connections'
+      ? await (initialCircleId ? getMyShadowPinCircleFeedWindow(initialCircleId, initialImageId)
+        : fetchMyShadowPinConnectionFeedWindow(initialImageId))
+      : null
+    const target = window ? window.target : await fetchShadowPinImage(initialImageId)
+    if (!current()) return
+    if (!target) {
+      routedViewerImagesRef.current.delete(initialImageId)
+      setInitialImage(null)
+      setInitialNeighbors([])
+      setActiveCategoryId(null)
+      setInitialImageStatus('unavailable')
+      return
+    }
+    routedViewerImagesRef.current.set(target.id, target)
+    setInitialImage(target)
+    if (window) setInitialNeighbors(window.images.filter(row => row.id !== target.id))
+    else setActiveCategoryId(target.category_id ?? null)
+  }, initialImageId ?? undefined)
 
   if (initialImageId && !activeCategoryId && initialImageStatus !== 'idle') {
     return (

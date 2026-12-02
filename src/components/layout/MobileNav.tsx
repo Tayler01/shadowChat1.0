@@ -1,3 +1,4 @@
+import { playNativeHaptic } from '../../lib/nativeHaptics'
 import {
   lazy,
   Suspense,
@@ -5,7 +6,9 @@ import {
   useMemo,
   useRef,
   useState,
+  type FocusEvent as ReactFocusEvent,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react'
 import { Bell, ChevronLeft, ChevronRight, Gamepad2, Images, ListChecks, MessageSquare, Newspaper, Settings, Users } from 'lucide-react'
@@ -16,6 +19,7 @@ import { useOptionalActivity } from '../../features/activity/ActivityContext'
 import { ACTIVITY_FEATURE_ENABLED, CATCH_UP_FEATURE_ENABLED } from '../../config/featureFlags'
 import { openSettingsMain } from '../../lib/settingsNavigation'
 import type { AppView } from '../../types/navigation'
+import './mobile-nav.css'
 
 const LazyActiveUsersButton = lazy(() => import('../chat/ActiveUsersButton').then(module => ({
   default: module.ActiveUsersButton,
@@ -39,6 +43,7 @@ interface MobileNavProps {
 
 const formatBadge = (count: number) => count > 99 ? '99+' : String(count)
 
+const TAB_SELECTOR = 'li[data-tab]'
 export function MobileNav({
   currentView,
   onViewChange,
@@ -53,6 +58,8 @@ export function MobileNav({
   const { status: resetStatus } = useOptionalClientReset()
   const [page, setPage] = useState<0 | 1>(() => currentView === 'games' || currentView === 'weather' || currentView === 'discover' ? 1 : 0)
   const [toolsMounted, setToolsMounted] = useState(() => currentView === 'games' || currentView === 'weather' || currentView === 'discover')
+  const [pressedTab, setPressedTab] = useState<string | null>(null)
+  const [tabInput, setTabInput] = useState<'keyboard' | 'pointer'>('keyboard')
   const primaryPageRef = useRef<HTMLUListElement>(null)
   const toolsPageRef = useRef<HTMLUListElement>(null)
   const totalUnread = conversations.reduce((sum, conversation) => sum + (conversation.unread_count || 0), 0)
@@ -155,6 +162,41 @@ export function MobileNav({
     onViewChange('discover')
   }
 
+  const tabFromEvent = (target: EventTarget) => (
+    target instanceof Element ? target.closest<HTMLLIElement>(TAB_SELECTOR)?.dataset.tab ?? null : null
+  )
+
+  const handleTabPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    setTabInput('pointer')
+    setPressedTab(tabFromEvent(event.target))
+  }
+
+  const clearPressedTab = () => setPressedTab(null)
+
+  const handleTabKeyDown = () => {
+    setTabInput('keyboard')
+    setPressedTab(null)
+  }
+
+  const handleTabClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    setPressedTab(null)
+    // Keyboard activation reports detail 0; only a real tap gets the light tick.
+    if (event.detail !== 0 && tabFromEvent(event.target)) playNativeHaptic('selection')
+  }
+
+  const handleNavBlur = (event: ReactFocusEvent<HTMLElement>) => {
+    const next = event.relatedTarget
+    if (next instanceof Node && event.currentTarget.contains(next)) return
+    setTabInput('keyboard')
+  }
+
+  const toolsViewOpen = currentView === 'games' || currentView === 'weather' || currentView === 'discover' || currentView === 'settings'
+  const tabState = (id: string, selected = false) => ({
+    'data-tab': id,
+    'data-tab-selected': selected ? 'true' : undefined,
+    'data-tab-pressed': pressedTab === id ? 'true' : undefined,
+  })
+
   const navSurface = embedded
     ? 'shadowchat-mobile-nav shadowchat-mobile-nav--embedded border-t border-[var(--border-panel)] bg-transparent'
     : 'shadowchat-mobile-nav shadowchat-mobile-nav--standalone glass-panel-strong border-t border-[var(--border-panel)]'
@@ -165,8 +207,17 @@ export function MobileNav({
     <nav
       className={`${navSurface} overflow-hidden md:hidden ${className || 'fixed bottom-0 inset-x-0 z-50'}`}
       aria-label="Primary and utility navigation"
+      data-mobile-nav-feedback="true"
+      data-tab-input={tabInput}
+      onBlur={handleNavBlur}
     >
       <div
+        onPointerDown={handleTabPointerDown}
+        onPointerUp={clearPressedTab}
+        onPointerCancel={clearPressedTab}
+        onPointerLeave={clearPressedTab}
+        onKeyDown={handleTabKeyDown}
+        onClick={handleTabClick}
         className={`flex w-[200%] transition-transform duration-300 ease-out motion-reduce:transition-none ${page === 1 ? '-translate-x-1/2' : 'translate-x-0'}`}
         data-testid="mobile-nav-pages"
       >
@@ -178,7 +229,7 @@ export function MobileNav({
           aria-hidden={page === 1}
         >
           {primaryItems.map(item => (
-            <li key={item.id} className="relative min-w-0">
+            <li key={item.id} className="mobile-nav-tab" {...tabState(item.id, currentView === item.id)}>
               {item.id === 'active-users' ? (
                 <Suspense fallback={<span className="block h-full w-full" aria-hidden="true" />}>
                   <LazyActiveUsersButton
@@ -209,7 +260,11 @@ export function MobileNav({
               )}
             </li>
           ))}
-          <li className="min-w-0">
+          <li
+            className="mobile-nav-tab"
+            {...tabState('more')}
+            data-tab-contains-current={toolsViewOpen ? 'true' : undefined}
+          >
             <button
               type="button"
               onClick={showMore}
@@ -235,7 +290,7 @@ export function MobileNav({
           aria-label="More navigation"
           aria-hidden={page === 0}
         >
-          <li className="min-w-0">
+          <li className="mobile-nav-tab" {...tabState('weather', currentView === 'weather')}>
             {toolsMounted ? (
               <Suspense fallback={<span className="block h-full w-full" aria-hidden="true" />}>
                 <LazyWeatherWidget
@@ -246,7 +301,7 @@ export function MobileNav({
               </Suspense>
             ) : null}
           </li>
-          <li className="min-w-0">
+          <li className="mobile-nav-tab" {...tabState('games', currentView === 'games')}>
             <button type="button" onClick={openGames} className={`${pageButtonClass} ${currentView === 'games' ? 'bg-[var(--nav-active-bg)] text-[var(--theme-accent-readable)] shadow-[var(--shadow-accent-soft)]' : ''}`} aria-label={`Open Play${badgeState.games ? `, ${badgeState.games} unread` : ''}`} aria-current={currentView === 'games' ? 'page' : undefined}>
               <span className="relative mb-1 flex h-8 w-8 items-center justify-center rounded-full bg-[var(--nav-icon-bg)]">
                 <Gamepad2 className="h-[1.15rem] w-[1.15rem]" />
@@ -259,7 +314,7 @@ export function MobileNav({
               <span>Play</span>
             </button>
           </li>
-          <li className="min-w-0">
+          <li className="mobile-nav-tab" {...tabState('discover', currentView === 'discover')}>
             {toolsMounted ? (
               <Suspense fallback={<span className="block h-full w-full" aria-hidden="true" />}>
                 <LazyGlobalSearchButton
@@ -270,13 +325,13 @@ export function MobileNav({
               </Suspense>
             ) : null}
           </li>
-          <li className="min-w-0">
+          <li className="mobile-nav-tab" {...tabState('settings', currentView === 'settings')}>
             <button type="button" onClick={() => openSettingsMain(changeView)} className={pageButtonClass} aria-label="Open app preferences" aria-current={currentView === 'settings' ? 'page' : undefined}>
               <span className="mb-1 flex h-8 w-8 items-center justify-center rounded-full bg-[var(--nav-icon-bg)]"><Settings className="h-[1.15rem] w-[1.15rem]" /></span>
               <span>Settings</span>
             </button>
           </li>
-          <li className="min-w-0">
+          <li className="mobile-nav-tab" {...tabState('back')}>
             <button type="button" onClick={showPrimary} className={pageButtonClass} aria-label="Return to main navigation">
               <span className="mb-1 flex h-8 w-8 items-center justify-center rounded-full bg-[var(--nav-icon-bg)]"><ChevronLeft className="h-[1.15rem] w-[1.15rem]" /></span>
               <span>Back</span>

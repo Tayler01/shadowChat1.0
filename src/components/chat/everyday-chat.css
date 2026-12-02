@@ -1,0 +1,715 @@
+/* Everyday chat and navigation polish. Every surface here is opaque on
+   purpose: these controls sit over moving message content. Class names are
+   kept distinct from the theme/Halo recipes so neither cascade is disturbed. */
+
+/* ---- Bottom navigation ---- */
+.everyday-nav {
+  background: var(--bg-shell);
+}
+
+/* One hairline above the tabs is enough; drop the doubled home-spacer rule. */
+.everyday-nav .shadowchat-mobile-nav-home-spacer {
+  border-top: 0;
+}
+
+.everyday-nav .shadowchat-mobile-nav-home-spacer::before {
+  content: none;
+}
+
+/* Presence total: information, not an unread alert. */
+.everyday-nav-count {
+  position: absolute;
+  right: -0.375rem;
+  top: -0.25rem;
+  min-width: 1rem;
+  border: 1px solid var(--border-panel);
+  border-radius: 999px;
+  background: var(--theme-elevated);
+  padding: 0.125rem 0.25rem;
+  color: var(--text-secondary);
+  font-size: 0.625rem;
+  font-weight: 600;
+  line-height: 1;
+  text-align: center;
+}
+
+.everyday-nav-status {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  border-radius: 999px;
+  background: var(--bg-shell);
+  padding: 0.125rem;
+}
+
+.everyday-nav-status > div {
+  margin-left: 0;
+}
+
+/* ---- Opaque menus and sheets ---- */
+.everyday-menu {
+  border: 1px solid var(--border-strong);
+  background: var(--theme-elevated);
+  box-shadow: var(--shadow-panel-strong);
+  color: var(--text-primary);
+}
+
+.everyday-opaque,
+.glass-panel.everyday-opaque,
+.glass-panel-strong.everyday-opaque {
+  background: var(--theme-elevated);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Row height only: 44px, or the Large-controls size when Comfort asks for it.
+   Layout and colour stay with each row's own utilities (and Halo's). */
+.everyday-menu-row {
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+}
+
+.everyday-menu-row:focus-visible {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: -2px;
+}
+
+.everyday-menu-icon {
+  width: 1.125rem;
+  height: 1.125rem;
+  flex: none;
+  color: var(--text-muted);
+}
+
+/* ---- Composer ---- */
+.everyday-composer-input::placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Attachment and hide-keyboard controls: a quiet 2.25rem disc drawn inside
+   the full-height hit area, so two neighbours never read as one control. */
+button.composer-tool.composer-tool {
+  position: relative;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-secondary);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.composer-tool::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 50%;
+  background: var(--bg-input);
+  transform: translate(-50%, -50%);
+  transition:
+    background-color var(--dur-fast) var(--ease-press),
+    border-color var(--dur-fast) var(--ease-press),
+    transform var(--dur-fast) var(--ease-press);
+}
+
+.composer-tool > * {
+  position: relative;
+}
+
+.composer-tool:active:not(:disabled)::before,
+.composer-tool[data-open='true']::before {
+  border-color: rgb(var(--theme-accent-rgb) / 0.24);
+  background: rgb(var(--theme-accent-rgb) / 0.13);
+}
+
+.composer-tool:active:not(:disabled)::before {
+  transform: translate(-50%, -50%) scale(0.92);
+}
+
+.composer-tool[data-open='true'] {
+  color: var(--theme-accent-readable);
+}
+
+.composer-tools {
+  gap: 0.125rem;
+}
+
+/* Keyboard open on a phone: Add attachment and Hide keyboard each keep a full
+   2.75rem target and sit flush, their discs still 0.5rem apart. The row gives
+   the width back from its own gaps, so the entry keeps its room and Send
+   keeps its size and its distance from the entry. */
+@media (max-width: 767px) {
+  .composer-row[data-keyboard-open='true'] {
+    gap: 0.25rem;
+  }
+
+  .composer-row[data-keyboard-open='true'] .composer-tools {
+    gap: 0;
+  }
+
+  .composer-row[data-keyboard-open='true'] .composer-send {
+    margin-inline-start: 0.25rem;
+  }
+}
+
+/* Send. Empty is a neutral plate with an outline glyph; ready is the accent
+   plate with a solid glyph; pressed sinks. Touch never leaves a ring behind:
+   keyboard focus keeps the shared :focus-visible outline. The 3rem rounded
+   box is fixed because the Halo charge ring is drawn to it. Accent colours
+   are written as rgb(var(--…-rgb) / a): the triples are space separated. */
+button.composer-send.composer-send {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  box-shadow: none;
+  color: var(--text-muted);
+  transform: none;
+  transition:
+    background-color var(--dur-fast) var(--ease-press),
+    border-color var(--dur-fast) var(--ease-press),
+    box-shadow var(--dur-med) var(--ease-premium),
+    color var(--dur-fast) var(--ease-press),
+    opacity var(--dur-fast) var(--ease-press),
+    transform var(--dur-fast) var(--ease-press);
+}
+
+button.composer-send.composer-send:disabled {
+  opacity: 0.55;
+}
+
+/* Hype available with nothing typed: the pips carry it, the rim only hints. */
+button.composer-send.composer-send[data-halo-charge='ready'][data-send-state='empty'] {
+  border-color: rgb(var(--theme-accent-rgb) / 0.26);
+  color: var(--text-secondary);
+}
+
+button.composer-send.composer-send[data-send-state='ready'] {
+  border-color: rgb(var(--theme-accent-strong-rgb) / 0.46);
+  background:
+    linear-gradient(180deg, rgb(var(--theme-accent-strong-rgb) / 0.26), rgb(var(--theme-accent-rgb) / 0.34)),
+    var(--bg-input);
+  box-shadow: 0 0.25rem 0.875rem rgb(var(--theme-accent-rgb) / 0.16);
+  color: var(--theme-accent-readable);
+}
+
+button.composer-send.composer-send:active:not(:disabled) {
+  transform: scale(0.94);
+  box-shadow: none;
+}
+
+button.composer-send.composer-send[data-send-state='empty']:active:not(:disabled) {
+  background: var(--bg-input-focus);
+}
+
+button.composer-send.composer-send[data-send-state='ready']:active:not(:disabled) {
+  background: rgb(var(--theme-accent-rgb) / 0.2);
+}
+
+/* Holding for Hype: the charge ring draws the edge, so the rim steps back. */
+button.composer-send.composer-send:is([data-halo-charge='charging'], [data-halo-charge='pending']) {
+  border-color: transparent;
+  background: rgb(var(--theme-accent-rgb) / 0.14);
+  box-shadow: 0 0 1.25rem rgb(var(--theme-accent-rgb) / 0.2);
+  color: var(--theme-accent-readable);
+  transform: none;
+}
+
+.everyday-send-icon {
+  transition: opacity var(--dur-fast) var(--ease-press);
+}
+
+.everyday-send-icon[data-send-state='empty'] {
+  opacity: 0.8;
+}
+
+.everyday-send-icon[data-send-state='ready'] {
+  fill: currentColor;
+}
+
+/* Touch: the focused entry warms its own edge instead of drawing the full
+   keyboard-navigation outline around the box. Fine pointers, High contrast
+   and forced colours keep the shared outline. */
+@media (hover: none) and (pointer: coarse) {
+  html:not([data-comfort-contrast='high']) .theme-composer-surface [data-composer-entry='true']:has(textarea:focus-visible) {
+    outline: none !important;
+    border-color: rgb(var(--theme-accent-rgb) / 0.42);
+    background: var(--bg-input-focus);
+    box-shadow: 0 0 0 3px rgb(var(--theme-accent-rgb) / 0.1);
+  }
+
+  /* A tapped tool or send keeps focus; show it on the control itself. */
+  html:not([data-comfort-contrast='high']) :is(.composer-tool, .composer-send):focus-visible {
+    outline: none !important;
+  }
+
+  html:not([data-comfort-contrast='high']) .composer-tool:focus-visible::before {
+    border-color: rgb(var(--theme-accent-rgb) / 0.6);
+  }
+
+  html:not([data-comfort-contrast='high']) button.composer-send.composer-send:focus-visible {
+    border-color: rgb(var(--theme-accent-strong-rgb) / 0.7);
+  }
+}
+
+@media (forced-colors: active) {
+  :is(.composer-tool, .composer-send):focus-visible {
+    outline: var(--comfort-focus-width) solid Highlight !important;
+  }
+
+  .theme-composer-surface [data-composer-entry='true']:has(textarea:focus-visible) {
+    outline: var(--comfort-focus-width) solid Highlight !important;
+  }
+}
+
+/* Reduced motion and Calm: states change colour only, nothing sinks. */
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) button.composer-send.composer-send:active {
+  transform: none;
+}
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .composer-tool:active::before {
+  transform: translate(-50%, -50%);
+}
+
+@media (forced-colors: active) {
+  button.composer-send.composer-send[data-send-state='ready'] {
+    border-color: Highlight;
+    color: Highlight;
+  }
+}
+
+/* ---- General chat bubble line ---- */
+.everyday-bubble-line {
+  position: relative;
+}
+
+@media (max-width: 767px) {
+  /* A fixed-width shell keeps every actions control in one right-hand gutter;
+     the bubble, quote and reactions still shrink to their content. */
+  .everyday-bubble-shell {
+    width: calc(100% - 3rem);
+  }
+
+  .everyday-bubble-shell > :not(.everyday-bubble-line),
+  .everyday-bubble-line > .everyday-bubble {
+    width: fit-content;
+    max-width: 100%;
+  }
+}
+
+/* ---- Conversation runs ---- */
+/* Consecutive bubbles from one sender read as a single cluster: the corners
+   facing a neighbour tighten, only the first bubble keeps its lift and full
+   accent, and the rows close up. Media, Hype and assistant frames opt out. */
+.conversation-run-bubble {
+  --conversation-run-joint: 0.375rem;
+}
+
+.conversation-run-bubble[data-run-side='start']:is([data-run-position='middle'], [data-run-position='end']) {
+  border-start-start-radius: var(--conversation-run-joint);
+}
+
+.conversation-run-bubble[data-run-side='start']:is([data-run-position='start'], [data-run-position='middle']) {
+  border-end-start-radius: var(--conversation-run-joint);
+}
+
+.conversation-run-bubble[data-run-side='end']:is([data-run-position='middle'], [data-run-position='end']) {
+  border-start-end-radius: var(--conversation-run-joint);
+}
+
+.conversation-run-bubble[data-run-side='end']:is([data-run-position='start'], [data-run-position='middle']) {
+  border-end-end-radius: var(--conversation-run-joint);
+}
+
+.conversation-run-bubble:is([data-run-position='middle'], [data-run-position='end']) {
+  box-shadow: none;
+}
+
+/* High contrast keeps every own frame at full strength. */
+html:not([data-comfort-contrast='high']) .conversation-run-bubble--own:is([data-run-position='middle'], [data-run-position='end']) {
+  border-color: rgb(var(--theme-accent-rgb) / 0.24);
+}
+
+/* Closing a run up must never let neighbouring Message actions targets
+   overlap: a continued row keeps one touch target of pitch above the shortest
+   (single-line, 2.375rem) bubble, counting the Comfort row padding. */
+.conversation-run-row {
+  padding-top: max(
+    0px,
+    max(2.75rem, var(--comfort-control-min-size, 0px)) - 2.375rem - var(--comfort-message-row-grouped-start, 0.25rem) -
+      var(--comfort-message-row-end, 0.25rem)
+  );
+}
+
+/* The DM stack spaces every row alike; a continued row uses the same Comfort
+   density step as a grouped general-chat row. */
+.comfort-message-stack > [data-dm-message-row='true']:is([data-message-run='middle'], [data-message-run='end']):not([hidden]) {
+  margin-top: calc(var(--comfort-message-row-grouped-start) + 0.25rem) !important;
+}
+
+/* ---- Jump to latest ---- */
+/* Centred above the composer on a phone, clear of the right-hand actions
+   gutter. The target is a full touch size; only the opaque disc shows, so the
+   arrow never reads as part of the bubble behind it. */
+.everyday-jump-latest {
+  position: fixed;
+  left: 50%;
+  bottom: calc(
+    env(safe-area-inset-bottom, 0px) + var(--shadowchat-mobile-chat-footer-height, 9.5rem) +
+      var(--shadowchat-keyboard-inset, 0px) + 0.25rem
+  );
+  z-index: 50;
+  display: inline-flex;
+  width: max(2.75rem, var(--comfort-control-min-size, 0px));
+  height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  transform: translateX(-50%);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.everyday-jump-latest__disc {
+  display: inline-flex;
+  width: 2.25rem;
+  height: 2.25rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 1px solid rgb(var(--theme-accent-rgb) / 0.42);
+  background:
+    linear-gradient(180deg, rgb(var(--theme-accent-strong-rgb) / 0.16), rgb(var(--theme-accent-rgb) / 0.26)),
+    var(--theme-elevated);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  color: var(--theme-accent-readable);
+  transition: transform var(--dur-fast) var(--ease-press);
+}
+
+.everyday-jump-latest:active .everyday-jump-latest__disc {
+  transform: scale(0.94);
+}
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .everyday-jump-latest:active .everyday-jump-latest__disc {
+  transform: none;
+}
+
+/* With "Back to where you were" showing, the arrow rides above that pill. */
+.everyday-return-anchor + .everyday-jump-latest {
+  bottom: calc(
+    env(safe-area-inset-bottom, 0px) + var(--shadowchat-mobile-chat-footer-height, 9.5rem) +
+      var(--shadowchat-keyboard-inset, 0px) + 3.25rem
+  );
+}
+
+@media (min-width: 768px) {
+  .everyday-jump-latest,
+  .everyday-return-anchor + .everyday-jump-latest {
+    left: auto;
+    right: 1rem;
+    bottom: 8rem;
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .everyday-jump-latest__disc {
+    border: 1px solid ButtonText;
+    background: Canvas;
+  }
+}
+
+/* A Hype edge pill pointing down shares the centre above the composer. The
+   arrow rides above it, as it does above "Back to where you were", so neither
+   covers the other's target. */
+@media (max-width: 767px) {
+  html:has(.halo-pill-slot[data-halo-edge='below']) .everyday-jump-latest {
+    bottom: calc(
+      env(safe-area-inset-bottom, 0px) + var(--shadowchat-mobile-chat-footer-height, 9.5rem) +
+        var(--shadowchat-keyboard-inset, 0px) + 3.5rem
+    );
+  }
+}
+
+/* ---- Shared touch size ---- */
+/* Height only, for controls that keep their own look: 44px, or the Comfort
+   large-controls size. The -touch form applies on phones and touch pointers
+   and leaves the desktop size alone. */
+:is(button, a).everyday-target {
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  :is(button, a).everyday-target-touch {
+    min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  }
+}
+
+/* ---- Failed send: Retry and Discard ---- */
+/* Each action is a full touch target; the small chip inside is all that
+   shows, so the row stays one line and the two never share a tap. */
+.everyday-failed-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.25rem;
+}
+
+.everyday-failed-action {
+  display: inline-flex;
+  min-width: max(2.75rem, var(--comfort-control-min-size, 0px));
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  font-weight: 600;
+  transition: color var(--dur-fast) var(--ease-press);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.everyday-failed-action__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 999px;
+  padding: 0.125rem 0.5rem;
+}
+
+.everyday-failed-action:active:not(:disabled) .everyday-failed-action__chip {
+  background: rgb(255 255 255 / 0.08);
+}
+
+/* ---- Group search entry ---- */
+/* The room keeps its full height: this only clears the status bar where the
+   edition has not already padded for it. */
+.everyday-search-slot {
+  flex-shrink: 0;
+  height: env(safe-area-inset-top, 0px);
+}
+
+/* One floating control in the top-right corner, over the actions gutter rather
+   than the bubbles. The 44px target is invisible; only the small dot shows. */
+.everyday-search-entry {
+  position: absolute;
+  right: 0.25rem;
+  top: calc(var(--streamlined-top-safe-area, env(safe-area-inset-top, 0px)) + 0.25rem);
+  z-index: 10;
+  display: inline-flex;
+  width: max(2.75rem, var(--comfort-control-min-size, 0px));
+  height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  color: var(--text-secondary);
+}
+
+.everyday-search-entry__dot {
+  display: inline-flex;
+  width: 2rem;
+  height: 2rem;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-panel);
+  border-radius: 999px;
+  background: var(--theme-elevated);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+}
+
+.everyday-search-entry:focus-visible {
+  outline: none;
+}
+
+.everyday-search-entry:focus-visible .everyday-search-entry__dot {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: 2px;
+}
+
+/* Opened search floats as its own card. The layer around it takes no taps, so
+   messages beside and below it stay reachable. */
+.everyday-search-layer {
+  pointer-events: none;
+  padding: 0.375rem 0.5rem 0;
+}
+
+.everyday-search-card {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 28rem;
+  margin-left: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--theme-elevated);
+  box-shadow: var(--shadow-panel-strong);
+  padding: 0.375rem 0.375rem 0 0.5rem;
+}
+
+.everyday-search-control {
+  display: inline-flex;
+  width: max(2.75rem, var(--comfort-control-min-size, 0px));
+  height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  color: var(--text-secondary);
+}
+
+.everyday-search-control--accent {
+  color: var(--theme-accent-readable);
+}
+
+.everyday-search-control:focus-visible {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: -2px;
+}
+
+/* ---- Direct message identity ---- */
+.everyday-dm-identity {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  align-items: center;
+  gap: 0.5rem;
+  border: 1px solid var(--border-panel);
+  border-radius: 999px;
+  background: var(--theme-elevated);
+  box-shadow: var(--shadow-panel);
+  padding: 0.25rem 0.375rem 0.25rem 0.375rem;
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+}
+
+.everyday-dm-identity__chevron {
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+  margin-left: -0.25rem;
+  color: var(--text-muted);
+}
+
+.everyday-dm-identity:focus-visible {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: 2px;
+}
+
+/* ---- Voice notes ---- */
+.everyday-voice {
+  container-type: inline-size;
+  display: flex;
+  width: 15rem;
+  max-width: 100%;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+.everyday-voice__row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.everyday-voice__toggle {
+  display: inline-flex;
+  width: max(2.75rem, var(--comfort-control-min-size, 0px));
+  height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  color: var(--theme-accent-readable);
+}
+
+.everyday-voice__toggle-dot {
+  display: inline-flex;
+  width: 2.25rem;
+  height: 2.25rem;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgb(var(--theme-accent-rgb) / 0.45);
+  border-radius: 999px;
+  background: rgb(var(--theme-accent-rgb) / 0.12);
+}
+
+.everyday-voice__toggle:focus-visible {
+  outline: none;
+}
+
+.everyday-voice__toggle:focus-visible .everyday-voice__toggle-dot {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: 2px;
+}
+
+.everyday-voice__progress {
+  min-width: 3rem;
+  height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  flex: 1 1 auto;
+  margin: 0;
+  accent-color: var(--theme-accent);
+  background: transparent;
+  cursor: pointer;
+}
+
+.everyday-voice__progress:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.everyday-voice__time {
+  flex: none;
+  color: inherit;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1rem;
+  opacity: 0.8;
+}
+
+.everyday-voice__status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
+.everyday-voice__retry {
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  border-radius: 999px;
+  padding-inline: 0.75rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.everyday-voice__spin {
+  animation: everyday-voice-spin 0.9s linear infinite;
+}
+
+@keyframes everyday-voice-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Screen-reader-only audio element until the native fallback is needed. */
+.everyday-voice__audio:not([controls]) {
+  display: none;
+}
+
+.everyday-voice__audio[controls] {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+}
+
+/* Keep elapsed time inside narrow voice bubbles at large text sizes. */
+@container (max-width: 14rem) {
+  .everyday-voice__row { flex-wrap: wrap; }
+  .everyday-voice__time { flex-basis: 100%; padding-inline-start: 0.5rem; }
+}

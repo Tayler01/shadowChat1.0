@@ -1,9 +1,13 @@
+import { useInlineReplyParents } from './useInlineReplyParents'
+import { HISTORY_EDGE_PX, isApproachingHistory, type HistoryScrollSample } from '../../lib/historyPrefetch'
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useCallback, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { ArrowDown } from 'lucide-react'
+import { ArrowDown, MessageSquare, WifiOff } from 'lucide-react'
 import { useOptionalMessages, type MessagesContextValue } from '../../hooks/MessagesContext'
 import { useTyping } from '../../hooks/useTyping'
 import { groupMessagesByDate, shouldGroupMessage } from '../../lib/utils'
+import { describeConversationRun } from '../../lib/conversationRun'
+import { selectLatestSentGroupMessageId } from '../../lib/messageDeliveryPresentation'
 import { MessageItem } from './MessageItem'
 import type { FailedMessage } from '../../hooks/useFailedMessages'
 import { FailedMessageItem } from './FailedMessageItem'
@@ -18,6 +22,13 @@ import { showActionErrorToast } from '../../lib/toastNotifications'
 import { useReadCursor } from '../../hooks/useReadCursor'
 import { useUnreadScroll, type UnreadScrollFeedState } from '../../hooks/useUnreadScroll'
 import { UnreadDivider } from './UnreadDivider'
+import {
+  ConversationEmpty,
+  ConversationNotice,
+  ConversationRecoveryStatus,
+  ConversationSkeleton,
+  ConversationStatusRail,
+} from './ConversationStatus'
 import { compareMessageKey, isMessageAfterCursor, type ReadSurface } from '../../lib/readCursors'
 import { useBlockedUsers } from '../../hooks/useBlockedUsers'
 import { clearGroupNotifications, requestAppBadgeRefresh } from '../../lib/appBadge'
@@ -26,7 +37,7 @@ import { getSavedMessageScrollAnchor, saveMessageScrollAnchor, scrollMessageWith
 interface MessageListProps {
   messagesApi?: MessagesContextValue
   onReply?: (message: Message) => void
-  onOpenThread?: (message: Message) => void
+  onOpenThread?: (message: Message, threadId?: string) => void
   failedMessages?: FailedMessage[]
   onResend?: (msg: FailedMessage) => void
   onRetryFailed?: (messageId: string) => Promise<Message | null>
@@ -49,7 +60,6 @@ const DEFAULT_RENDER_WINDOW_SIZE = 90
 const RENDER_WINDOW_INCREMENT = 60
 const RENDER_WINDOW_FORWARD_OVERSCAN = 0
 const HISTORY_LOAD_ROOT_MARGIN = '180px 0px 0px 0px'
-const HISTORY_LOAD_SCROLL_THRESHOLD = 180
 const HISTORY_LOAD_COOLDOWN_MS = 1800
 const TARGET_SCROLL_SETTLE_MS = 260
 
@@ -70,7 +80,9 @@ type WindowModeOverride = Extract<UnreadScrollFeedState, 'historyPrepend' | 'new
 type VisibleMessageAnchor = {
   id: string
   top: number
+  awaitingOlderThan?: string
   scrollHeight: number
+  scrollTop: number
 }
 
 const findMessageRowById = (container: HTMLElement, id: string) => {
@@ -156,6 +168,8 @@ export const MessageList: React.FC<MessageListProps> = ({
     anchorStatus: dataAnchorStatus = 'not_requested',
     hasNewer = false,
     setFollowingLatest,
+    recoveryState,
+    retryRecovery,
   } = messagesApi
   const hasMore = dataHasOlder || legacyHasMore
   const { typingUsers } = useTyping(typingChannel)
@@ -179,7 +193,11 @@ export const MessageList: React.FC<MessageListProps> = ({
   const pendingJumpMessageIdRef = useRef<string | null>(null)
   const olderLoadInFlightRef = useRef(false)
   const lastHistoryRequestAtRef = useRef(0)
+  const lastHistoryBoundaryRef = useRef<string | null>(null)
+  const scrollSampleRef = useRef<HistoryScrollSample | null>(null)
+  const retryOlderRef = useRef<() => void>(() => {})
   const historyRetryTimerRef = useRef<number | null>(null)
+  const [historyLoadError, setHistoryLoadError] = useState(false)
   const scrollFrameRef = useRef<number | null>(null)
   const initialTargetJumpDoneRef = useRef<string | null>(null)
   const historyIntentRef = useRef(false)
@@ -220,6 +238,14 @@ export const MessageList: React.FC<MessageListProps> = ({
       .filter(message => message.user_id === profile?.id || !blockedUserIds.has(message.user_id))
       .sort(compareMessagesByStableKey)
   }, [blockedUserIds, messages, profile?.id])
+  const inlineReplies = useInlineReplyParents({
+    messages: combinedMessages, loadedById: messageMap, blockedUserIds, selfId: profile?.id,
+    enabled: active && surfaceKey === 'general_chat:main',
+  })
+  const latestSentMessageId = useMemo(
+    () => selectLatestSentGroupMessageId(combinedMessages, { currentUserId: profile?.id, hasOlder: hasMore, hasNewer }),
+    [combinedMessages, hasMore, hasNewer, profile?.id]
+  )
   const combinedMessagesRef = useRef(combinedMessages)
   combinedMessagesRef.current = combinedMessages
 
@@ -317,7 +343,9 @@ export const MessageList: React.FC<MessageListProps> = ({
     onMarkReadToLatest: markGeneralChatRead,
     onFollowingChange: setFollowingLatest,
   })
-  const hasActiveScrollTarget = Boolean(initialMessageId || targetMessageId || firstUnreadMessageId)
+  const hasActiveScrollTarget = Boolean(targetMessageId || !initialPositionReady || (
+    initialMessageId && deepLinkStatus !== 'settled' && deepLinkStatus !== 'targetUnavailable'
+  ))
 
   const captureVisibleAnchor = useCallback((): VisibleMessageAnchor | null => {
     const container = containerRef.current
@@ -337,6 +365,7 @@ export const MessageList: React.FC<MessageListProps> = ({
       id,
       top: visibleRow.getBoundingClientRect().top - containerRect.top,
       scrollHeight: container.scrollHeight,
+      scrollTop: container.scrollTop,
     }
   }, [])
 
@@ -381,48 +410,61 @@ export const MessageList: React.FC<MessageListProps> = ({
   }, [clearWindowModeTimer, firstUnreadMessageId, targetMessageId])
 
   const requestOlderMessages = useCallback((force = false) => {
-    if (hasActiveScrollTarget) return
+    // A failed earlier page waits for the member's Retry instead of looping.
+    if (hasActiveScrollTarget || (historyLoadError && !force)) return
     if ((!historyLoadArmed && !force) || !historyIntentRef.current) return
     if (loading || loadingMore || olderLoadInFlightRef.current) return
 
     const canRevealLoadedHistory = renderWindowStart > 0
     if (!canRevealLoadedHistory && !hasMore) return
 
+    const boundary = JSON.stringify([surfaceKey, combinedMessages[renderWindowStart]?.id, renderWindowStart])
     const now = Date.now()
     if (
+      lastHistoryBoundaryRef.current === boundary &&
       lastHistoryRequestAtRef.current > 0 &&
       now - lastHistoryRequestAtRef.current < HISTORY_LOAD_COOLDOWN_MS
     ) {
       const retryDelay = Math.max(80, HISTORY_LOAD_COOLDOWN_MS - (now - lastHistoryRequestAtRef.current) + 24)
       if (historyRetryTimerRef.current === null) {
-          historyRetryTimerRef.current = window.setTimeout(() => {
+        historyRetryTimerRef.current = window.setTimeout(() => {
           historyRetryTimerRef.current = null
           const el = containerRef.current
-          if (!el || el.scrollTop > HISTORY_LOAD_SCROLL_THRESHOLD) return
-          requestOlderMessages(true)
+          if (!el || el.scrollTop > HISTORY_EDGE_PX) return
+          retryOlderRef.current()
         }, retryDelay)
       }
       return
     }
     clearHistoryRetry()
+    lastHistoryBoundaryRef.current = boundary
     lastHistoryRequestAtRef.current = now
 
+    setHistoryLoadError(false)
     capturePendingAnchor()
     setAutoScroll(false)
     setTemporaryWindowMode('historyPrepend', 600)
 
     if (canRevealLoadedHistory) {
-      setRenderWindowStart(current => Math.max(0, current - RENDER_WINDOW_INCREMENT))
+      setRenderWindowStart(Math.max(0, renderWindowStart - RENDER_WINDOW_INCREMENT))
       return
     }
 
     olderLoadInFlightRef.current = true
-    void loadOlderMessages().finally(() => {
+    const anchor = pendingAnchorRef.current
+    if (anchor) anchor.awaitingOlderThan = combinedMessages[0]?.id
+    void loadOlderMessages().catch(() => {
+      if (pendingAnchorRef.current === anchor) pendingAnchorRef.current = null
+      setHistoryLoadError(true)
+    }).finally(() => {
       olderLoadInFlightRef.current = false
     })
   }, [
     capturePendingAnchor,
+    combinedMessages,
+    surfaceKey,
     hasMore,
+    historyLoadError,
     historyLoadArmed,
     hasActiveScrollTarget,
     loadOlderMessages,
@@ -433,6 +475,15 @@ export const MessageList: React.FC<MessageListProps> = ({
     setAutoScroll,
     setTemporaryWindowMode,
   ])
+
+  useLayoutEffect(() => {
+    retryOlderRef.current = () => requestOlderMessages(true)
+  }, [requestOlderMessages])
+
+  useLayoutEffect(() => {
+    scrollSampleRef.current = null
+    return clearHistoryRetry
+  }, [clearHistoryRetry, surfaceKey])
 
   const revealNewerLoadedMessages = useCallback(() => {
     if (hiddenAfterCountRef.current <= 0) return false
@@ -456,14 +507,24 @@ export const MessageList: React.FC<MessageListProps> = ({
       if (!el) return
 
       const atBottom = handleUnreadScroll()
+      const anchor = pendingAnchorRef.current
+      if (atBottom) pendingAnchorRef.current = null
+      else if (anchor && olderLoadInFlightRef.current) {
+        // Preserve movement the reader made while the network request was pending.
+        anchor.top -= el.scrollTop - anchor.scrollTop
+        anchor.scrollTop = el.scrollTop
+      }
+      const now = performance.now()
+      const approachingHistory = isApproachingHistory(el.scrollTop, el.clientHeight, now, scrollSampleRef.current)
+      scrollSampleRef.current = { top: el.scrollTop, time: now }
 
-      if (!hasActiveScrollTarget && el.scrollTop <= HISTORY_LOAD_SCROLL_THRESHOLD) {
+      if (!atBottom && !hasActiveScrollTarget && approachingHistory) {
         historyIntentRef.current = true
         requestOlderMessages(true)
         return
       }
 
-      if (atBottom && el.scrollHeight - el.scrollTop - el.clientHeight <= HISTORY_LOAD_SCROLL_THRESHOLD) {
+      if (atBottom && el.scrollHeight - el.scrollTop - el.clientHeight <= HISTORY_EDGE_PX) {
         revealNewerLoadedMessages()
       }
     })
@@ -558,7 +619,7 @@ export const MessageList: React.FC<MessageListProps> = ({
 
   useLayoutEffect(() => {
     const anchor = pendingAnchorRef.current
-    if (!anchor) return
+    if (!anchor || (anchor.awaitingOlderThan && combinedMessages[0]?.id === anchor.awaitingOlderThan)) return
 
     const container = containerRef.current
     const anchorEl = container ? findMessageRowById(container, anchor.id) : null
@@ -573,14 +634,14 @@ export const MessageList: React.FC<MessageListProps> = ({
     const measuredDelta = nextTop - anchor.top
     const delta = Math.abs(measuredDelta) > 0.5
       ? measuredDelta
-      : container.scrollTop <= HISTORY_LOAD_SCROLL_THRESHOLD
+      : (anchor.awaitingOlderThan || container.scrollTop <= HISTORY_EDGE_PX) && Math.abs(container.scrollTop - anchor.scrollTop) <= 0.5
       ? heightDelta
       : 0
     if (Math.abs(delta) > 0.5) {
       setTemporaryWindowMode('layoutSettling')
       container.scrollTop += delta
     }
-  }, [combinedMessages.length, renderWindowStart, setTemporaryWindowMode])
+  }, [combinedMessages, renderWindowStart, setTemporaryWindowMode])
 
   useEffect(() => {
     const sentinel = topSentinelRef.current
@@ -630,7 +691,7 @@ export const MessageList: React.FC<MessageListProps> = ({
 
     const latestWindowStart = Math.max(0, combinedMessages.length - DEFAULT_RENDER_WINDOW_SIZE)
 
-    if (initialMessageId) {
+    if (initialMessageId && initialTargetJumpDoneRef.current !== initialMessageId) {
       const targetIndex = combinedMessages.findIndex(message => message.id === initialMessageId)
       if (targetIndex >= 0) {
         renderWindowInitializedRef.current = true
@@ -639,7 +700,7 @@ export const MessageList: React.FC<MessageListProps> = ({
       }
     }
 
-    if (firstUnreadMessageId) {
+    if (firstUnreadMessageId && !initialPositionReady) {
       const unreadIndex = combinedMessages.findIndex(message => message.id === firstUnreadMessageId)
       if (unreadIndex >= 0) {
         renderWindowInitializedRef.current = true
@@ -657,7 +718,7 @@ export const MessageList: React.FC<MessageListProps> = ({
     if (autoScroll) {
       setRenderWindowStart(latestWindowStart)
     }
-  }, [autoScroll, combinedMessages, firstUnreadMessageId, initialMessageId])
+  }, [autoScroll, combinedMessages, firstUnreadMessageId, initialMessageId, initialPositionReady])
 
   useLayoutEffect(() => {
     const maxStart = Math.max(0, combinedMessages.length - 1)
@@ -775,6 +836,13 @@ export const MessageList: React.FC<MessageListProps> = ({
   const jumpToMessage = useCallback(
     (id: string) => {
       const targetIndex = combinedMessagesRef.current.findIndex(message => message.id === id)
+      if (targetIndex < 0 && ensureMessageWindow) {
+        pendingJumpMessageIdRef.current = id
+        void ensureMessageWindow(id).catch(() => {
+          if (pendingJumpMessageIdRef.current === id) pendingJumpMessageIdRef.current = null
+        })
+        return
+      }
       if (targetIndex >= 0 && (targetIndex < renderWindowStartRef.current || targetIndex >= renderWindowStartRef.current + DEFAULT_RENDER_WINDOW_SIZE)) {
         pendingJumpMessageIdRef.current = id
         capturePendingAnchor()
@@ -784,7 +852,7 @@ export const MessageList: React.FC<MessageListProps> = ({
 
       scrollAndHighlightMessage(id)
     },
-    [capturePendingAnchor, scrollAndHighlightMessage]
+    [capturePendingAnchor, ensureMessageWindow, scrollAndHighlightMessage]
   )
 
   useLayoutEffect(() => {
@@ -947,8 +1015,14 @@ export const MessageList: React.FC<MessageListProps> = ({
     setTemporaryWindowMode,
   ])
 
-  const showInitialLoading = loading && combinedMessages.length === 0
-  const refreshingCachedMessages = loading && combinedMessages.length > 0
+  // Loaded messages stay put through a refresh or reconnect. With nothing
+  // loaded, the hook's recovery state separates "still arriving" from "cannot
+  // be reached" from "really empty".
+  const listEmpty = combinedMessages.length === 0
+  const showUnavailable = listEmpty && !loading && recoveryState === 'offline'
+  const showInitialLoading = listEmpty && (loading || recoveryState === 'recovering')
+  const refreshingCachedMessages = loading && !listEmpty
+  const historyState = historyLoadError ? 'error' : loadingMore ? 'loading' : 'idle'
 
   return (
     <div
@@ -977,44 +1051,65 @@ export const MessageList: React.FC<MessageListProps> = ({
       data-read-cursor-id={cursor?.last_read_message_id ?? ''}
       className="mobile-chat-message-viewport relative flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden overscroll-y-contain px-4 pb-[calc(env(safe-area-inset-bottom)_+_var(--shadowchat-mobile-chat-footer-height,9.5rem)_+_var(--shadowchat-mobile-scroll-keyboard-inset,0px)_+_0.75rem)] pt-4 md:px-3 md:pb-[calc(env(safe-area-inset-bottom)_+_6rem)]"
     >
-      {deepLinkStatus === 'targetUnavailable' && <div role="status" className="glass-panel p-4 text-center">
-        <p>That message is no longer available.</p>
-        <button type="button" className="min-h-11 px-4" onClick={() => void handleJumpToLatest()}>Jump to latest</button>
-      </div>}
-      {cursorWindowError && <div role="status" className="glass-panel p-4 text-center">
-        <p>Could not restore your reading position.</p>
-        <button type="button" className="min-h-11 px-4" onClick={() => { cursorWindowFetchRef.current = null; setCursorWindowError(false) }}>Retry</button>
-        <button type="button" className="min-h-11 px-4" onClick={() => { setCursorWindowError(false); void loadLatestMessages().then(() => scrollToBottom('auto')) }}>Jump to latest</button>
-      </div>}
+      <ConversationStatusRail surface="chat">
+        <ConversationRecoveryStatus state={recoveryState} onRetry={retryRecovery} />
+        {deepLinkStatus === 'targetUnavailable' && <ConversationNotice
+          floating
+          message="That message is no longer available."
+          actions={[{ label: 'Jump to latest', onClick: () => void handleJumpToLatest() }]}
+        />}
+        {cursorWindowError && <ConversationNotice
+          floating
+          message="Could not restore your reading position."
+          actions={[
+            { label: 'Retry', onClick: () => { cursorWindowFetchRef.current = null; setCursorWindowError(false) } },
+            { label: 'Jump to latest', onClick: () => { setCursorWindowError(false); void loadLatestMessages().then(() => scrollToBottom('auto')) } },
+          ]}
+        />}
+      </ConversationStatusRail>
       <div
         data-testid="message-stack"
         data-initial-position-pending={hideMessageStackForInitialPosition ? 'true' : 'false'}
         className={`mx-auto flex min-h-full w-full max-w-6xl flex-col justify-end ${hideMessageStackForInitialPosition ? 'invisible' : ''}`}
       >
       <div ref={topSentinelRef} aria-hidden="true" className="h-px w-full shrink-0" />
+      {hasOlderMessages && !showInitialLoading && (
+        <div className="conversation-history-slot" data-history-state={historyState} data-testid="conversation-history-slot">
+          {historyLoadError && <p role="status">Couldn’t load earlier messages.</p>}
+          <button type="button"
+            aria-label={historyLoadError ? 'Retry loading earlier messages' : undefined}
+            disabled={loading || loadingMore || hasActiveScrollTarget}
+            onClick={() => { historyIntentRef.current = true; requestOlderMessages(true) }}>
+            {historyLoadError
+              ? 'Retry'
+              : loadingMore ? 'Loading earlier messages…' : 'Load earlier messages'}
+          </button>
+        </div>
+      )}
 
       {showInitialLoading ? (
-        <div className="flex min-h-full items-center justify-center">
-          <div className="glass-panel rounded-[var(--radius-xl)] px-8 py-6 text-center">
-            <div className="text-[var(--text-secondary)]">Loading the conversation...</div>
-            <div className="mt-2 text-xs text-[var(--text-muted)]">Pulling in the latest messages and thread state.</div>
-          </div>
-        </div>
+        <ConversationSkeleton shape="bubbles" label="Loading messages" />
       ) : (
         <>
-      {!refreshingCachedMessages && combinedMessages.length === 0 && emptyState}
+      {showUnavailable ? (
+        <ConversationEmpty
+          testId="conversation-unavailable"
+          role="status"
+          icon={<WifiOff className="h-8 w-8" />}
+          title="Messages aren’t available right now"
+          body="They’ll appear here when the connection is back."
+          action={retryRecovery && { label: 'Retry', onClick: retryRecovery }}
+        />
+      ) : listEmpty && (emptyState ?? (
+        <ConversationEmpty
+          icon={<MessageSquare className="h-8 w-8" />}
+          title="No messages yet"
+          body="Say something to start the conversation."
+        />
+      ))}
 
-      {refreshingCachedMessages && (
-        <div className="flex justify-center py-2 text-sm text-[var(--text-muted)]" data-testid="message-refreshing">
-          <LoadingSpinner size="sm" /> Refreshing...
-        </div>
-      )}
-
-      {loadingMore && (
-        <div className="flex justify-center py-2 text-sm text-[var(--text-muted)]">
-          <LoadingSpinner size="sm" /> Loading more...
-        </div>
-      )}
+      {/* Cached messages stay in place while they refresh; only the state is announced. */}
+      {refreshingCachedMessages && <span className="sr-only" role="status" data-testid="message-refreshing">Refreshing messages</span>}
 
 
       {groupedMessages.map(group => (
@@ -1028,6 +1123,13 @@ export const MessageList: React.FC<MessageListProps> = ({
             const message = groupMessage as Message
             const prev = group.messages[idx - 1] as Message | undefined
             const isGrouped = shouldGroupMessage(message, prev)
+            // A run stops at the unread boundary as well as the day separator.
+            const following = group.messages[idx + 1] as Message | undefined
+            const run = describeConversationRun(
+              message,
+              firstUnreadMessageId === message.id ? undefined : prev,
+              following && following.id !== firstUnreadMessageId ? following : undefined
+            )
             return (
               <React.Fragment key={message.id}>
                 {firstUnreadMessageId === message.id && (
@@ -1043,8 +1145,11 @@ export const MessageList: React.FC<MessageListProps> = ({
                     message={message}
                     previousMessage={prev}
                     parentMessage={messageMap.get(message.reply_to ?? '')}
+                    inlineQuote={inlineReplies.quotes.get(message.id)}
+                    onRetryQuote={inlineReplies.retryFailedParents}
+                    replyFocus
                     onReply={onReply}
-                    onOpenThread={onOpenThread}
+                    onOpenThread={onOpenThread && (row => onOpenThread(row, inlineReplies.threadIdOf(row) ?? row.id))}
                     onEdit={handleEdit}
                     onDelete={handleDelete}
                     onTogglePin={togglePin}
@@ -1056,6 +1161,8 @@ export const MessageList: React.FC<MessageListProps> = ({
                     avatarLoading={eagerAvatarMessageIds.has(message.id) ? 'eager' : 'lazy'}
                     avatarFetchPriority={eagerAvatarMessageIds.has(message.id) ? 'high' : undefined}
                     moderationScope={moderationScope}
+                    showSentStatus={message.id === latestSentMessageId}
+                    runPosition={run.position}
                   />
                 </div>
               </React.Fragment>
@@ -1120,9 +1227,9 @@ export const MessageList: React.FC<MessageListProps> = ({
             void handleJumpToLatest()
           }}
           aria-label="Jump to latest"
-          className="theme-floating-action fixed right-4 bottom-[calc(env(safe-area-inset-bottom)_+_var(--shadowchat-mobile-chat-footer-height,9.5rem)_+_var(--shadowchat-keyboard-inset,0px)_+_0.5rem)] z-50 rounded-full p-2 transition-transform hover:-translate-y-0.5 md:bottom-32"
+          className="everyday-jump-latest"
         >
-          <ArrowDown className="w-5 h-5" />
+          <span className="everyday-jump-latest__disc"><ArrowDown className="h-5 w-5" aria-hidden="true" /></span>
         </button>
       )}
       </div>

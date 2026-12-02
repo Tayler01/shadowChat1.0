@@ -103,10 +103,10 @@ export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, 
   const submitted = useRef<string | null>(null)
   const latest = useRef(props)
   latest.current = props
-  const snapshot = useMemo(() => makeUnitySnapshot(props, String(++sequence.current), isReducedMotion, effectivePreferences.contrast === 'high', props.masterSoundEnabled !== false && effectivePreferences.gameSfx, props.masterSoundEnabled !== false && (effectivePreferences.gameMusic || effectivePreferences.gameSfx)),
+  const snapshot = useMemo(() => makeUnitySnapshot(props, String(++sequence.current), isReducedMotion, effectivePreferences.contrast === 'high', props.masterSoundEnabled !== false && effectivePreferences.gameSfx, props.masterSoundEnabled !== false && (effectivePreferences.gameMusic || effectivePreferences.gameSfx), effectivePreferences.soundVolume),
     // Callback identities are kept in latest; snapshot changes track rendered state only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [props.state, props.viewerSlot, props.selectedPieceId, props.legalMoves, props.helperMoves, props.highlightedMove, props.disabled, props.showHints, props.boardSkin, props.masterSoundEnabled, isReducedMotion, effectivePreferences.contrast, effectivePreferences.gameMusic, effectivePreferences.gameSfx])
+    [props.state, props.viewerSlot, props.selectedPieceId, props.legalMoves, props.helperMoves, props.highlightedMove, props.disabled, props.showHints, props.boardSkin, props.masterSoundEnabled, isReducedMotion, effectivePreferences.contrast, effectivePreferences.gameMusic, effectivePreferences.gameSfx, effectivePreferences.soundVolume])
   const latestSnapshot = useRef(snapshot)
   latestSnapshot.current = snapshot
 

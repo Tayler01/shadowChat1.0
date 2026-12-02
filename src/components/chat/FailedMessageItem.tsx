@@ -45,7 +45,7 @@ export const FailedMessageItem: React.FC<Props> = ({ message, onResend }) => {
           <PrivateMediaAudio controls src={message.dataUrl} className="max-w-xs" />
         )}
         <div className="text-xs text-red-500 mt-1">Failed to send</div>
-        <Button size="sm" variant="ghost" onClick={() => onResend(message)} className="mt-1">
+        <Button size="sm" variant="ghost" onClick={() => onResend(message)} className="everyday-target-touch mt-1">
           Resend
         </Button>
       </div>

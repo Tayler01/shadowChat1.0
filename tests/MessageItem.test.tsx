@@ -1299,10 +1299,11 @@ test('opens the message actions menu upward near the mobile viewport bottom', as
 
     await waitFor(() => {
       const menu = screen.getByRole('menu', { name: /message options/i })
-      expect(menu).toHaveClass('fixed')
-      expect(Number.parseFloat(menu.style.top)).toBeCloseTo(250, 0)
-      expect(Number.parseFloat(menu.style.top)).toBeLessThan(522)
-      expect(Number.parseFloat(menu.style.left)).toBeCloseTo(180, 0)
+      const panel = screen.getByTestId('message-focus-panel')
+      expect(panel).toContainElement(menu)
+      expect(Number.parseFloat(panel.style.top)).toBeGreaterThanOrEqual(0)
+      expect(Number.parseFloat(panel.style.top)).toBeLessThan(522)
+      expect(Number.parseFloat(panel.style.left)).toBeGreaterThanOrEqual(0)
     })
     act(() => { fireEvent.keyDown(document, { key: 'Escape' }) })
   } finally {
@@ -1428,10 +1429,11 @@ test('keeps the mobile message actions menu above the fixed composer footer', as
 
     await waitFor(() => {
       const menu = screen.getByRole('menu', { name: /message options/i })
-      expect(menu).toHaveClass('fixed')
-      expect(Number.parseFloat(menu.style.top)).toBeCloseTo(296, 0)
-      expect(Number.parseFloat(menu.style.top)).toBeLessThan(568)
-      expect(Number.parseFloat(menu.style.left)).toBeCloseTo(180, 0)
+      const panel = screen.getByTestId('message-focus-panel')
+      expect(panel).toContainElement(menu)
+      expect(Number.parseFloat(panel.style.top)).toBeGreaterThanOrEqual(0)
+      expect(Number.parseFloat(panel.style.top)).toBeLessThan(520)
+      expect(Number.parseFloat(panel.style.left)).toBeGreaterThanOrEqual(0)
     })
     act(() => { fireEvent.keyDown(document, { key: 'Escape' }) })
   } finally {

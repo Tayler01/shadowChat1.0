@@ -1,3 +1,4 @@
+import { NOTIFICATION_SOUND_IDS, type NotificationSoundId } from './notificationSoundIds'
 import type {
   NotificationEventRecord,
   NotificationPresentation,
@@ -24,24 +25,7 @@ export const NOTIFICATION_PRESENTATION_CATEGORIES = [
 export type NotificationPresentationCategory =
   typeof NOTIFICATION_PRESENTATION_CATEGORIES[number]
 
-export const NOTIFICATION_SOUND_IDS = [
-  'shadow_whisper',
-  'low_glass',
-  'gold_signal',
-  'hype_burst',
-  'pin_shutter',
-  'connection_chime',
-  'presence_pulse',
-  'live_beacon',
-  'checkers_move',
-  'war_drum',
-  'weather_glass',
-  'security_signal',
-  'system_default',
-  'silent',
-] as const
-
-export type NotificationSoundId = typeof NOTIFICATION_SOUND_IDS[number]
+export { NOTIFICATION_SOUND_IDS, type NotificationSoundId } from './notificationSoundIds'
 
 export const NOTIFICATION_PRIVACY_MODES = ['full', 'sender_only', 'private'] as const
 export const NOTIFICATION_PRIORITIES = ['ambient', 'normal', 'high', 'urgent'] as const
@@ -112,6 +96,7 @@ export interface NotificationEnvelopeV2 {
 export interface NotificationPresentationPolicyV2 {
   previewMode?: NotificationPrivacyMode
   mediaEnabled?: boolean
+  quickActionsEnabled?: boolean
   soundId?: NotificationSoundId | null
   mediaUrlPolicy?: NotificationMediaUrlPolicy
 }
@@ -282,6 +267,9 @@ interface NotificationTypePolicy {
 const entityGroup = (prefix: string) => (event: NotificationEventRecord) =>
   `${prefix}:${event.entity_id}`
 
+const chatGroup = (event: NotificationEventRecord) =>
+  event.conversation_id ? `dm:${event.conversation_id}` : 'group:general'
+
 const typePolicies: Record<string, NotificationTypePolicy> = {
   dm_message: {
     category: 'dm',
@@ -296,7 +284,7 @@ const typePolicies: Record<string, NotificationTypePolicy> = {
   group_message: {
     category: 'general_chat',
     eyebrow: 'General Chat',
-    groupKey: (event, payload) => `group:${asString(payload.thread_id) ?? event.message_id ?? 'general'}`,
+    groupKey: chatGroup,
     priority: 'normal',
     soundId: 'low_glass',
     channel: 'messages_v1',
@@ -306,7 +294,7 @@ const typePolicies: Record<string, NotificationTypePolicy> = {
   mention: {
     category: 'mentions_replies',
     eyebrow: 'Mention',
-    groupKey: entityGroup('mention'),
+    groupKey: chatGroup,
     priority: 'high',
     soundId: 'gold_signal',
     channel: 'mentions_v1',
@@ -316,7 +304,7 @@ const typePolicies: Record<string, NotificationTypePolicy> = {
   reply: {
     category: 'mentions_replies',
     eyebrow: 'Reply',
-    groupKey: entityGroup('reply'),
+    groupKey: chatGroup,
     priority: 'high',
     soundId: 'gold_signal',
     channel: 'mentions_v1',
@@ -532,6 +520,12 @@ export const getNotificationTypePolicyV2 = (type: string) =>
 export const isNotificationSoundId = (value: unknown): value is NotificationSoundId =>
   typeof value === 'string' && NOTIFICATION_SOUND_IDS.includes(value as NotificationSoundId)
 
+const privateTitle = 'New ShadoChat notification'
+const privateBody = 'Open ShadoChat to view it.'
+const markReadCategories: ReadonlySet<NotificationPresentationCategory> = new Set([
+  'dm', 'general_chat', 'mentions_replies', 'reactions_hype', 'shadow_pin', 'connections',
+])
+
 export const buildNotificationEnvelopeV2 = (
   event: NotificationEventRecord,
   presentation: NotificationPresentation,
@@ -540,16 +534,19 @@ export const buildNotificationEnvelopeV2 = (
   const payload = asRecord(event.payload)
   const typePolicy = getNotificationTypePolicyV2(event.type)
   const actorPayload = asRecord(payload.actor ?? payload.sender ?? payload.profile)
-  const actorLabel = presentation.actorLabel
+  const actorLabel = bounded(asString(presentation.actorLabel), 80)
   const actorId = event.actor_id ?? asString(actorPayload.id)
-  const previewMode = policy.previewMode ?? 'full'
-  const thumbnailUrl = normalizeNotificationMediaUrl(
+  const previewMode = policy.previewMode === 'full' || policy.previewMode === 'sender_only'
+    ? policy.previewMode
+    : 'private'
+  const showMedia = previewMode === 'full' && policy.mediaEnabled === true
+  const thumbnailUrl = showMedia ? normalizeNotificationMediaUrl(
     payload.thumbnail_url ??
     payload.thumbnailUrl ??
     payload.image_thumbnail_url ??
     payload.media_thumbnail_url,
     policy.mediaUrlPolicy,
-  )
+  ) : null
   const mediaKind = asString(payload.media_kind ?? payload.mediaKind) === 'video'
     ? 'video'
     : 'image'
@@ -564,6 +561,18 @@ export const buildNotificationEnvelopeV2 = (
     ? rawGroupKey
     : `system:${eventId}`
   const eventIds = [eventId]
+  const actor = previewMode !== 'private' && actorId && actorLabel
+    ? {
+        id: actorId,
+        label: actorLabel,
+        avatarUrl: showMedia
+          ? normalizeNotificationMediaUrl(presentation.avatarUrl, policy.mediaUrlPolicy)
+          : null,
+      }
+    : null
+  const showMarkRead = previewMode !== 'private' &&
+    policy.quickActionsEnabled === true &&
+    markReadCategories.has(typePolicy.category)
 
   return {
     schemaVersion: NOTIFICATION_ENVELOPE_VERSION,
@@ -576,32 +585,24 @@ export const buildNotificationEnvelopeV2 = (
     groupKey,
     priority: typePolicy.priority,
     privacy: previewMode,
-    actor: previewMode === 'private' || !actorId || !actorLabel
-      ? null
-      : {
-          id: actorId,
-          label: bounded(actorLabel, 80) ?? 'ShadowChat member',
-          avatarUrl: normalizeNotificationMediaUrl(presentation.avatarUrl, policy.mediaUrlPolicy),
-        },
+    actor,
     content: {
-      eyebrow: typePolicy.eyebrow,
-      title: bounded(presentation.title, 120) ?? 'New ShadowChat update',
-      body: bounded(presentation.body, 240),
-      privateTitle: 'New ShadowChat notification',
-      privateBody: 'Open ShadowChat to view it.',
+      eyebrow: previewMode === 'private' ? 'ShadoChat' : typePolicy.eyebrow,
+      title: previewMode === 'full'
+        ? bounded(presentation.title, 120) ?? privateTitle
+        : actor?.label ?? privateTitle,
+      body: previewMode === 'full' ? bounded(presentation.body, 240) : privateBody,
+      privateTitle,
+      privateBody,
     },
-    media: (
-      previewMode === 'full' &&
-      policy.mediaEnabled !== false &&
-      thumbnailUrl
-    )
+    media: thumbnailUrl
       ? {
           kind: mediaKind,
           thumbnailUrl,
           alt: bounded(asString(payload.media_alt ?? payload.title), 120) ?? '',
         }
       : null,
-    actions: ['open', 'mark_read'],
+    actions: showMarkRead ? ['open', 'mark_read'] : ['open'],
     soundId: policy.soundId && isNotificationSoundId(policy.soundId)
       ? policy.soundId
       : typePolicy.soundId,
@@ -616,17 +617,17 @@ export const buildNotificationEnvelopeV2 = (
 export const getEnvelopeVisibleContent = (envelope: NotificationEnvelopeV2) => {
   if (envelope.privacy === 'private') {
     return {
-      title: envelope.content.privateTitle,
-      body: envelope.content.privateBody,
+      title: privateTitle,
+      body: privateBody,
       actor: null,
       media: null,
     }
   }
   if (envelope.privacy === 'sender_only') {
     return {
-      title: envelope.content.title,
-      body: 'Open ShadowChat to view it.',
-      actor: envelope.actor,
+      title: envelope.actor?.label ?? privateTitle,
+      body: privateBody,
+      actor: envelope.actor ? { ...envelope.actor, avatarUrl: null } : null,
       media: null,
     }
   }

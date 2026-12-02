@@ -7,6 +7,7 @@ import { shouldShowLegacyAchievementBadges } from '../../../lib/achievementBadge
 import { cn } from '../../../lib/utils'
 import type { GameSession, GameSessionPresence, ShadowWarStats } from '../../../lib/supabase'
 import { useShadowWar } from './hooks/useShadowWar'
+import { useSoundEffects } from '../../../hooks/useSoundEffects'
 import { ShadowWarMatch } from './components/ShadowWarMatch'
 import { SHADOW_WAR_ASSETS } from './assets/manifest'
 import { useShadowWarIdentity } from './hooks/useShadowWarIdentity'
@@ -94,6 +95,7 @@ export function ShadowWarScreen({
   audioBlocked = false,
   onToggleMusic,
 }: ShadowWarScreenProps) {
+  const { playGameClash } = useSoundEffects()
   const { user } = useAuth()
   const [instructionsOpen, setInstructionsOpen] = React.useState(false)
   const [identityDialog, setIdentityDialog] = React.useState<IdentityDialogState | null>(null)
@@ -709,6 +711,7 @@ export function ShadowWarScreen({
 
       {selectedHasPlayableMatch && activeSession && match ? (
         <ShadowWarMatch
+          playRoundClash={audioBlocked ? undefined : playGameClash}
           session={activeSession}
           match={match}
           playerStateRow={playerState}

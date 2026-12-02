@@ -78,6 +78,7 @@ jest.mock('../src/components/chat/WeatherWidget', () => ({
 }))
 
 jest.mock('../src/hooks/useComfortPreferences', () => ({
+  useOptionalComfortPreferences: () => ({ isReducedMotion: mockMotionPreference !== 'full' }),
   useComfortPreferences: () => ({
     shouldAutoplayMedia: mockShouldAutoplayMedia,
     isReducedMotion: mockMotionPreference !== 'full',
@@ -644,10 +645,14 @@ test('shows an exploding heart burst when liking a ShadowPin category', async ()
     await Promise.resolve()
   })
 
-  fireEvent.click(screen.getByRole('button', { name: /like shadowpin item/i }))
+  const heart = screen.getByRole('button', { name: 'Heart Fam & Friends, 1 heart' })
+  expect(heart).toHaveAttribute('aria-pressed', 'false')
+  fireEvent.click(heart)
 
   expect(mockToggleCategoryHeart).toHaveBeenCalledWith(category.id)
   expect(screen.getByTestId('shadow-pin-heart-burst')).toBeInTheDocument()
+  // The heart never opens the collection it sits on.
+  expect(screen.queryByRole('list', { name: /shadowpin pin masonry grid/i })).not.toBeInTheDocument()
 })
 
 test('renders the Shadow Pin top scorer badge only when active', () => {
@@ -2510,7 +2515,7 @@ test('category list scroll cancels pending category edit', () => {
   }
 })
 
-test('ShadowPin image single tap opens Theater with accessible engagement controls', () => {
+test('ShadowPin image single tap opens Theater with accessible engagement controls', async () => {
   jest.useFakeTimers()
   mockUseShadowPinImages.mockReturnValue({
     category,
@@ -2535,8 +2540,15 @@ test('ShadowPin image single tap opens Theater with accessible engagement contro
 
     fireEvent.click(screen.getByText('Fam & Friends'))
 
-    expect(screen.queryByTestId('shadow-pin-image-like-count')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /like shadowpin item/i })).not.toBeInTheDocument()
+    // The count is a separate tap target from the image opener.
+    const tileHeartCounts = screen.getAllByTestId('shadow-pin-image-like-count')
+    expect(tileHeartCounts).toHaveLength(1)
+    expect(tileHeartCounts[0]).toHaveTextContent('4')
+    expect(tileHeartCounts[0]).toHaveAttribute('aria-label', 'Heart Pin one, 4 hearts')
+    expect(tileHeartCounts[0]).toHaveAttribute('data-hearted', 'false')
+    await act(async () => { fireEvent.click(tileHeartCounts[0]) })
+    expect(mockToggleImageHeart).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('shadow-pin-theater')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /edit image/i })).not.toBeInTheDocument()
 
     const likedImageCard = screen.getByAltText('Pin one').closest('article')
@@ -2687,12 +2699,13 @@ test('ShadowPin image opener launches the fullscreen Theater immediately', () =>
   }
 })
 
-test('ShadowPin liked images show a passive top-right heart badge only when liked', () => {
+test('ShadowPin image single tap opens Theater with accessible engagement controls', async () => {
+  jest.useFakeTimers()
   mockUseShadowPinImages.mockReturnValue({
     category,
     images: [
-      { ...image('one', 1200, 900), heart_count: 4, viewer_has_hearted: true },
-      { ...image('two', 900, 1200), heart_count: 0, viewer_has_hearted: false },
+      { ...image('one', 1200, 900), heart_count: 4, viewer_has_hearted: false },
+      image('two', 900, 1200),
     ],
     loading: false,
     saving: false,
@@ -2706,18 +2719,49 @@ test('ShadowPin liked images show a passive top-right heart badge only when like
     toggleHeart: mockToggleImageHeart,
   })
 
-  render(<ShadowPin onBack={() => {}} />)
+  try {
+    render(<ShadowPin onBack={() => {}} />)
 
-  fireEvent.click(screen.getByText('Fam & Friends'))
+    fireEvent.click(screen.getByText('Fam & Friends'))
 
-  const likedImageCard = screen.getByAltText('Pin one').closest('article')
-  const unlikedImageCard = screen.getByAltText('Pin two').closest('article')
-  expect(likedImageCard).not.toBeNull()
-  expect(unlikedImageCard).not.toBeNull()
+    // The count is a separate tap target from the image opener.
+    const tileHeartCounts = screen.getAllByTestId('shadow-pin-image-like-count')
+    expect(tileHeartCounts).toHaveLength(1)
+    expect(tileHeartCounts[0]).toHaveTextContent('4')
+    expect(tileHeartCounts[0]).toHaveAttribute('aria-label', 'Heart Pin one, 4 hearts')
+    expect(tileHeartCounts[0]).toHaveAttribute('data-hearted', 'false')
+    await act(async () => { fireEvent.click(tileHeartCounts[0]) })
+    expect(mockToggleImageHeart).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('shadow-pin-theater')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /edit image/i })).not.toBeInTheDocument()
 
-  expect(within(likedImageCard!).getByTestId('shadow-pin-image-liked-badge').querySelector('svg')).toBeInTheDocument()
-  expect(within(likedImageCard!).queryByRole('button', { name: /like shadowpin item/i })).not.toBeInTheDocument()
-  expect(within(unlikedImageCard!).queryByTestId('shadow-pin-image-liked-badge')).not.toBeInTheDocument()
+    const likedImageCard = screen.getByAltText('Pin one').closest('article')
+    expect(likedImageCard).not.toBeNull()
+    openPinFromCard(likedImageCard!)
+    act(() => {
+      jest.advanceTimersByTime(230)
+    })
+
+    const theater = screen.getByTestId('shadow-pin-theater')
+    expect(theater).toHaveAttribute('role', 'dialog')
+    expect(within(theater).getByRole('button', { name: /heart pin one, 4 hearts/i })).toHaveAttribute('aria-pressed', 'false')
+    const nextPin = within(theater).getByLabelText('Next Pin')
+    fireEvent.click(within(theater).getByRole('button', { name: /zoom in/i }))
+    expect(nextPin).toBeDisabled()
+    fireEvent.click(within(theater).getByRole('button', { name: /reset image zoom/i }))
+    fireEvent.click(within(theater).getByLabelText('Close ShadowPin Theater'))
+
+    const emptyImageCard = screen.getByAltText('Pin two').closest('article')
+    expect(emptyImageCard).not.toBeNull()
+    openPinFromCard(emptyImageCard!)
+    act(() => {
+      jest.advanceTimersByTime(230)
+    })
+
+    expect(within(screen.getByTestId('shadow-pin-theater')).getByRole('button', { name: /heart pin two, 0 hearts/i })).toHaveAttribute('aria-pressed', 'false')
+  } finally {
+    jest.useRealTimers()
+  }
 })
 
 test('ShadowPin image long-press opens a radial thumb menu and slide-heart triggers feedback', () => {
@@ -3520,10 +3564,17 @@ test('ShadowPin edit category makes save and cancel primary while delete is deli
     fireEvent.pointerUp(categoryCard!)
 
     expect(screen.getByRole('heading', { name: /edit category/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^cancel$/i })).toHaveClass('w-full')
-    expect(screen.getByRole('button', { name: /^save$/i })).toHaveClass('w-full')
+    const footer = screen.getByTestId('shadow-pin-category-form').querySelector('footer')
+    const cancelButton = screen.getByRole('button', { name: /^cancel$/i })
+    const saveButton = screen.getByRole('button', { name: /^save$/i })
+    expect(footer).toContainElement(cancelButton)
+    expect(footer).toContainElement(saveButton)
+    expect(cancelButton).toHaveAttribute('type', 'button')
+    expect(saveButton).toHaveAttribute('type', 'submit')
+    expect(saveButton).toHaveAttribute('data-ready', 'true')
 
     const deleteButton = screen.getByRole('button', { name: /delete shadowpin category/i })
+    expect(footer).not.toContainElement(deleteButton)
     expect(deleteButton).toHaveTextContent(/delete category/i)
     expect(deleteButton).toHaveClass('text-red-300/65')
     expect(deleteButton).not.toHaveClass('w-full')
@@ -3559,10 +3610,10 @@ test('ShadowPin edit category supports URL cover replacement', async () => {
     })
     fireEvent.pointerUp(categoryCard!)
 
-    const urlButton = screen.getByRole('button', { name: /^url$/i })
-    expect(urlButton).not.toBeDisabled()
-    fireEvent.click(urlButton)
-    fireEvent.change(screen.getByLabelText(/image url/i), {
+    const linkButton = within(screen.getByRole('dialog', { name: /edit category/i })).getByRole('button', { name: /use a link/i })
+    expect(linkButton).not.toBeDisabled()
+    fireEvent.click(linkButton)
+    fireEvent.change(screen.getByLabelText(/link to a cover image/i), {
       target: { value: 'https://images.example/new-cover.jpg' },
     })
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }))

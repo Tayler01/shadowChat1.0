@@ -1,3 +1,5 @@
+import type { HapticCue, HapticStyle } from './nativeHaptics'
+
 export const NATIVE_APP_MESSAGE_EVENT = 'shadowchat:native-message'
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -32,8 +34,22 @@ export type NativeNotificationState = {
 }
 
 type NativeAppOutboundMessage =
+  | { version: 1; type: 'haptic_preferences'; enabled: boolean; style: HapticStyle }
+  | { version: 1; type: 'play_haptic'; cue: HapticCue; style: HapticStyle }
+  | {version:1;type:'notifications_foreground_authorize';userId:string;eventId:string;requestId:string;generation:number}
   | { version: 1; type: 'community_choose' }
   | { version: 1; type: 'notifications_badge_refresh' }
+  | {
+      version: 1
+      type: 'notification_preferences_changed'
+      userId: string
+      previewMode: 'full' | 'sender_only' | 'private'
+      mediaEnabled: boolean
+      quickActionsEnabled: boolean
+      pending: boolean
+    }
+  | { version: 1; type: 'notifications_foreground_displayed'; eventIds: string[] }
+  | { version: 1; type: 'notifications_clear_events'; eventIds: string[] }
   | { version: 1; type: 'bridge_ready' }
   | {
       version: 1
@@ -66,6 +82,9 @@ declare global {
     ReactNativeWebView?: {
       postMessage: (message: string) => void
     }
+    __SHADOWCHAT_NATIVE_HAPTICS__?: boolean
+    __SHADOWCHAT_NATIVE_FOREGROUND_ARBITRATION__?:boolean
+    __SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__?: {active:boolean;generation:number;activeSince:number}
     __SHADOWCHAT_NATIVE_APP__?: boolean
   }
 }
@@ -83,6 +102,25 @@ export const postNativeAppMessage = (message: NativeAppOutboundMessage) => {
 
   window.ReactNativeWebView.postMessage(JSON.stringify(message))
   return true
+}
+
+const confirmedReadIds = new Set<string>()
+let clearEventsTimer: number | null = null
+
+export function clearNativeReadNotification(eventId: string) {
+  if (!isNativeAppWebView() || !UUID_PATTERN.test(eventId)) return
+  confirmedReadIds.add(eventId)
+  if (clearEventsTimer !== null) return
+  // A grouped read can complete as several RPCs/realtime updates. Dismiss
+  // matching notifications once per batch without clearing any other tray.
+  clearEventsTimer = window.setTimeout(() => {
+    clearEventsTimer = null
+    const ids = [...confirmedReadIds]
+    confirmedReadIds.clear()
+    for (let offset = 0; offset < ids.length; offset += 32) {
+      postNativeAppMessage({ version: 1, type: 'notifications_clear_events', eventIds: ids.slice(offset, offset + 32) })
+    }
+  }, 50)
 }
 
 const waitForNativeNotificationState = (
@@ -294,4 +332,30 @@ export const subscribeToNativeNotificationState = (
 
   window.addEventListener(NATIVE_APP_MESSAGE_EVENT, handleMessage)
   return () => window.removeEventListener(NATIVE_APP_MESSAGE_EVENT, handleMessage)
+}
+
+export type NativeForegroundDecision = 'granted' | 'system' | 'wait' | 'unmanaged'
+
+export function isNativeForegroundPresentationManaged() {
+  return (
+    typeof window !== 'undefined' && window.__SHADOWCHAT_NATIVE_FOREGROUND_ARBITRATION__ === true
+  )
+}
+export function getNativeForegroundLifecycle() {
+  if (!isNativeForegroundPresentationManaged()) return null
+  const state = window.__SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__
+  return state &&
+    typeof state.active === 'boolean' &&
+    Number.isSafeInteger(state.generation) &&
+    Number.isFinite(state.activeSince)
+    ? state
+    : null
+}
+export async function requestNativeForegroundPresentation(
+  userId: string,
+  eventId: string
+): Promise<NativeForegroundDecision> {
+  if (!isNativeForegroundPresentationManaged()) return 'unmanaged'
+  if (!UUID_PATTERN.test(userId) || !UUID_PATTERN.test(eventId)) return 'wait'
+  return (await import('./nativeForegroundPresentationRequest')).request(userId, eventId)
 }

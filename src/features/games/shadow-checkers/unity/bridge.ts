@@ -18,9 +18,9 @@ export function positionPly(state: ShadowCheckersBoardProps['state']): { ply: nu
   return { ply: plyKnown ? ply : 0, plyKnown }
 }
 
-export function makeUnitySnapshot(props: ShadowCheckersBoardProps, revision: string, reducedMotion: boolean, highContrast: boolean, soundEnabled = false, ambienceEnabled = false) {
+export function makeUnitySnapshot(props: ShadowCheckersBoardProps, revision: string, reducedMotion: boolean, highContrast: boolean, soundEnabled = false, ambienceEnabled = false, soundVolume = 0.8) {
   return {
-    version: UNITY_BRIDGE_VERSION, revision, pieces: props.state.pieces, soundEnabled, ambienceEnabled,
+    version: UNITY_BRIDGE_VERSION, revision, pieces: props.state.pieces, soundEnabled, ambienceEnabled, soundVolume,
     ...positionPly(props.state),
     viewerSlot: props.viewerSlot ?? 'spectator', selectedPieceId: props.selectedPieceId ?? '',
     // One marker per landing square, however many routes end on it.

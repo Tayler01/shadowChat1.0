@@ -78,7 +78,7 @@ export type ShadowPinCreatorStudioProps = {
   initialTitle?: string
   targetImage?: ShadowPinImage | null
   onClose: () => void
-  onPublished: (image: ShadowPinImage) => void | Promise<void>
+  onPublished: (image: ShadowPinImage, session: { isCurrent: () => boolean }) => void | Promise<void>
 }
 
 const STEP_LABELS: Record<ShadowPinCreatorStep, string> = {
@@ -826,6 +826,8 @@ export function ShadowPinCreatorStudio({
   }
 
   const publish = async () => {
+    const contextToken = saveContextTokenRef.current
+    const isCurrent = () => contextToken === saveContextTokenRef.current
     const errors = validateCreatorStep('publish', state.values)
     if (errors.length || !state.publishConfirmed) {
       dispatch({ type: 'operation', operation: 'failed', error: errors[0] || 'Confirm that this Pin is ready to publish.' })
@@ -849,7 +851,8 @@ export function ShadowPinCreatorStudio({
       dispatch({ type: 'operation', operation: 'published', progress: 100 })
       if (user?.id) clearCreatorLocalDraft(user.id)
       replaceCreatorStudioHistory()
-      await onPublished(result.image)
+      if (!isCurrent()) return
+      await onPublished(result.image, { isCurrent })
       onClose()
     } catch (error) {
       dispatch({ type: 'operation', operation: 'failed', error: error instanceof Error ? error.message : 'Unable to publish this Pin.' })

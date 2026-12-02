@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from 'react'
 import { MotionConfig } from 'framer-motion'
+import { setNativeHapticPreferences } from '../lib/nativeHaptics'
 import {
   COMFORT_MEDIA_QUERIES,
   COMFORT_PRESETS,
@@ -65,6 +66,10 @@ export function ComfortPreferencesProvider({ children }: ComfortPreferencesProvi
     readInitialSystemPreferences
   )
   const skipNextPersistenceRef = useRef(false)
+
+  useEffect(() => {
+    setNativeHapticPreferences({ enabled: preferences.haptics, style: preferences.hapticStyle })
+  }, [preferences.haptics, preferences.hapticStyle])
 
   const effectivePreferences = useMemo(
     () => resolveComfortPreferences(preferences, systemPreferences),
@@ -181,6 +186,11 @@ export function ComfortPreferencesProvider({ children }: ComfortPreferencesProvi
 }
 
 export const ComfortProvider = ComfortPreferencesProvider
+
+/** For chrome that also renders outside the provider; absent means no optional feedback. */
+export function useOptionalComfortPreferences() {
+  return useContext(ComfortPreferencesContext)
+}
 
 export function useComfortPreferences() {
   const context = useContext(ComfortPreferencesContext)

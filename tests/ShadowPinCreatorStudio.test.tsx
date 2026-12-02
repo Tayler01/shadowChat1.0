@@ -337,7 +337,7 @@ test('moves through Preview and requires explicit confirmation before publishing
   await act(async () => {
     fireEvent.click(publishButton)
   })
-  await waitFor(() => expect(onPublished).toHaveBeenCalledWith(publishedImage))
+  await waitFor(() => expect(onPublished).toHaveBeenCalledWith(publishedImage, { isCurrent: expect.any(Function) }))
   expect(mockPublishCreatorDraft).toHaveBeenCalledWith(expect.objectContaining({ id: 'draft-1' }), readyAsset)
   expect(mockClearCreatorLocalDraft).toHaveBeenCalledWith('user-1')
   expect(onClose).toHaveBeenCalledTimes(1)

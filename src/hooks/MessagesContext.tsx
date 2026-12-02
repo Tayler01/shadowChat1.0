@@ -19,6 +19,8 @@ export interface EnsureMessageWindowOptions {
 
 export interface MessagesContextValue {
   messages: Message[]
+  recoveryState?: import('../lib/groupRecovery').GroupRecoveryState
+  retryRecovery?: () => void
   loading: boolean
   sending: boolean
   loadingMore: boolean

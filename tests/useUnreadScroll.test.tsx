@@ -1403,6 +1403,40 @@ describe.each([['full', useFullUnreadScroll], ['streamlined', useStreamlinedUnre
     })
   })
 
+  if (_edition === 'full') it('retries a failed read while stationary and never advances to a hidden row', async () => {
+    useFakeTimersWithImmediateRaf()
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    setScrollMetrics(container, 1000)
+    setRect(container, 0, 400)
+    const messages = [makeMessage('visible', 1), makeMessage('hidden', 2)]
+    for (const [index, message] of messages.entries()) {
+      const row = document.createElement('div')
+      row.id = 'message-' + message.id
+      setRect(row, 600 + index * 100, 660 + index * 100)
+      container.appendChild(row)
+    }
+    const mark = jest.fn().mockRejectedValueOnce(new Error('read temporarily unavailable')).mockResolvedValue(undefined)
+    const options = {
+      containerRef: { current: container }, messages, surfaceKey: 'test-read-retry', cursor: null,
+      getMessageId: (m: TestMessage) => m.id, getMessageCreatedAt: (m: TestMessage) => m.created_at,
+      getElementId: (id: string) => 'message-' + id, onMarkReadToLatest: mark,
+    }
+    const { unmount } = renderHook(() => useUnreadScroll<TestMessage>(options))
+    try {
+      await act(async () => { await jest.advanceTimersByTimeAsync(3000) })
+      expect(mark).not.toHaveBeenCalled()
+      setRect(container.firstElementChild as HTMLElement, 100, 200)
+      await act(async () => { window.dispatchEvent(new Event('pagehide')); })
+      expect(mark.mock.calls.map(([m]) => m.id)).toEqual(['visible'])
+      await act(async () => { await jest.advanceTimersByTimeAsync(2000); })
+      expect(mark.mock.calls.map(([m]) => m.id)).toEqual(['visible', 'visible'])
+    } finally {
+      unmount()
+      container.remove()
+    }
+  })
+
   it('flushes page visibility changes to the last visible message candidate only after initial position resolves', async () => {
     const originalVisibilityState = document.visibilityState
     Object.defineProperty(document, 'visibilityState', {

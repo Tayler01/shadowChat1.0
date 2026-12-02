@@ -2,7 +2,6 @@ import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { Toaster } from 'react-hot-toast'
 import { AuthGuard } from './components/auth/AuthGuard'
 import { Sidebar } from './components/layout/Sidebar'
-import { ChatView } from './components/chat/ChatView'
 import { MessagesProvider } from './hooks/useMessages'
 import { DirectMessagesProvider } from './hooks/useDirectMessages'
 import { HypeProvider } from './hooks/useHype'
@@ -69,6 +68,9 @@ const ShadowCheckersInviteHost = lazy(() =>
   }))
 )
 
+const ChatView = lazy(() =>
+  import('./components/chat/ChatView').then(module => ({ default: module.ChatView }))
+)
 const DirectMessagesView = lazy(() =>
   import('./components/dms/DirectMessagesView').then(module => ({
     default: module.DirectMessagesView,

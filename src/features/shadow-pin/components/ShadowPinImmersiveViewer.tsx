@@ -9,7 +9,6 @@ import {
   ChevronRight,
   Edit3,
   ExternalLink,
-  Heart,
   Info,
   Loader2,
   MessageSquare,
@@ -35,7 +34,6 @@ import { Avatar } from '../../../components/ui/Avatar'
 import { UserAchievementBadges } from '../../../components/ui/UserAchievementBadges'
 import { useDialogAccessibility } from '../../../hooks/useDialogAccessibility'
 import { useComfortPreferences } from '../../../hooks/useComfortPreferences'
-import { cn } from '../../../lib/utils'
 import {
   canStartViewerSwipe,
   getViewerIndex,
@@ -45,6 +43,8 @@ import {
   type ViewerDirection,
 } from '../immersiveViewerModel'
 import type { ShadowPinImage } from '../types'
+import { ShadowPinHeartButton } from './ShadowPinHeartButton'
+import './shadow-pin-viewing.css'
 
 type ViewerNavigationReason = 'swipe' | 'button' | 'keyboard'
 type ViewerMotionPhase = 'idle' | 'settling-navigation' | 'settling-return' | 'rebasing'
@@ -55,6 +55,8 @@ type ActiveMediaControls = {
   autoplayMedia: boolean
   onMutedChange: (muted: boolean) => void
   onZoomChange: (zoomed: boolean) => void
+  // Active media reports when it shows its own mute control, so Theater never shows a second one.
+  onAudioControlOwnedChange: (owned: boolean) => void
 }
 
 type GestureSnapshot = {
@@ -66,8 +68,29 @@ type GestureSnapshot = {
   queued: boolean
 }
 
+type FullscreenDocument = Document & {
+  webkitFullscreenElement?: Element | null
+  webkitExitFullscreen?: () => Promise<void> | void
+}
+
+type FullscreenVideo = HTMLVideoElement & {
+  webkitDisplayingFullscreen?: boolean
+  webkitExitFullscreen?: () => void
+}
+
 const NAVIGATION_FALLBACK_MS = 320
 const MAX_QUEUED_SWIPES = 3
+const FULLSCREEN_ESCAPE_GRACE_MS = 400
+
+const getOwnedFullscreenElement = (theater: HTMLElement) => {
+  const fullscreenDocument = document as FullscreenDocument
+  const element = fullscreenDocument.fullscreenElement ?? fullscreenDocument.webkitFullscreenElement ?? null
+  return element && theater.contains(element) ? element : null
+}
+
+// iPhone WebKit hands the video to the system player instead of using element fullscreen.
+const getOwnedFullscreenVideo = (theater: HTMLElement) =>
+  Array.from(theater.querySelectorAll<FullscreenVideo>('video')).find(video => video.webkitDisplayingFullscreen === true) ?? null
 
 type ShadowPinImmersiveViewerProps = {
   images: readonly ShadowPinImage[]
@@ -141,13 +164,48 @@ export function ShadowPinImmersiveViewer({
   onClose,
 }: ShadowPinImmersiveViewerProps) {
   const closeRef = useRef<HTMLButtonElement>(null)
+  const initialImageIdRef = useRef(activeImageId)
   const mediaStageRef = useRef<HTMLDivElement>(null)
+  const chromeRef = useRef<HTMLElement>(null)
+  const theaterRefBox = useRef<{ readonly current: HTMLElement | null } | null>(null)
+  const ownedFullscreenRef = useRef(false)
+  const fullscreenExitedAtRef = useRef(Number.NEGATIVE_INFINITY)
+  // Escape belongs to this Theater's fullscreen video first: it leaves
+  // fullscreen and Theater stays open. Only an ordinary Escape closes Theater.
+  const handleEscapeDismiss = useCallback(() => {
+    const theater = theaterRefBox.current?.current
+    if (theater) {
+      if (getOwnedFullscreenElement(theater)) {
+        const fullscreenDocument = document as FullscreenDocument
+        try {
+          const exit = fullscreenDocument.exitFullscreen ?? fullscreenDocument.webkitExitFullscreen
+          void Promise.resolve(exit?.call(fullscreenDocument)).catch(() => undefined)
+        } catch {
+          // The browser leaves fullscreen on Escape by itself where this is refused.
+        }
+        return
+      }
+      const fullscreenVideo = getOwnedFullscreenVideo(theater)
+      if (fullscreenVideo) {
+        try {
+          fullscreenVideo.webkitExitFullscreen?.()
+        } catch {
+          // The system player owns its own dismissal.
+        }
+        return
+      }
+    }
+    // Some browsers leave fullscreen themselves and still deliver the same key press.
+    if (performance.now() - fullscreenExitedAtRef.current < FULLSCREEN_ESCAPE_GRACE_MS) return
+    onClose()
+  }, [onClose])
   const dialogRef = useDialogAccessibility({
     open: !commentsOpen,
-    onClose,
+    onClose: handleEscapeDismiss,
     initialFocusRef: closeRef,
     restoreFocus: false,
   })
+  theaterRefBox.current = dialogRef
   const { isReducedMotion: reducedMotion, shouldAutoplayMedia } = useComfortPreferences()
   const activeIndex = getViewerIndex(images, activeImageId)
   const activeImage = activeIndex >= 0 ? images[activeIndex] : null
@@ -156,6 +214,7 @@ export function ShadowPinImmersiveViewer({
   const nextImage = getViewerNeighbor(images, activeImageId, 1)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [muted, setMuted] = useState(true)
+  const [audioControlOwnerId, setAudioControlOwnerId] = useState<string | null>(null)
   const [zoomed, setZoomed] = useState(false)
   const [dragX, setDragX] = useState(0)
   const [motionPhase, setMotionPhase] = useState<ViewerMotionPhase>('idle')
@@ -238,9 +297,33 @@ export function ShadowPinImmersiveViewer({
     const origin = document.activeElement instanceof HTMLElement
       ? document.activeElement
       : null
+    const theater = theaterRefBox.current?.current
+    const initialPinId = initialImageIdRef.current
     return () => {
-      if (!origin?.isConnected) return
-      window.requestAnimationFrame(() => origin.focus({ preventScroll: true }))
+      window.requestAnimationFrame(() => {
+        // A route change can replace Theater or open another modal in the
+        // same closing render. Its focus manager owns focus now.
+        const successorModal = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]')).some(dialog => (
+          !dialog.closest('[hidden], [aria-hidden="true"]') && dialog.getClientRects().length > 0 &&
+          window.getComputedStyle(dialog).visibility !== 'hidden'
+        ))
+        if (successorModal) return
+        if (origin?.isConnected && origin !== document.body && origin !== document.documentElement && !theater?.contains(origin) &&
+          !origin.matches(':disabled, [aria-disabled="true"]') && !origin.closest('[hidden], [inert], [aria-hidden="true"]')) {
+          origin.focus({ preventScroll: true })
+          if (document.activeElement === origin) return
+        }
+        // Masonry can replace the opener while Theater is open. Resolve the
+        // original Pin's current button after the closing render has settled.
+        const replacement = Array.from(document.querySelectorAll<HTMLButtonElement>('button[data-shadow-pin-media-opener]')).find(button => (
+          button.dataset.shadowPinMediaId === initialPinId &&
+          !button.disabled &&
+          !button.closest('[hidden], [inert], [aria-hidden="true"]') &&
+          button.getClientRects().length > 0 &&
+          window.getComputedStyle(button).visibility !== 'hidden'
+        ))
+        replacement?.focus({ preventScroll: true })
+      })
     }
   }, [])
 
@@ -248,6 +331,42 @@ export function ShadowPinImmersiveViewer({
     if (!dialogRef.current) return
     dialogRef.current.inert = commentsOpen
   }, [commentsOpen, dialogRef])
+
+  useEffect(() => {
+    const syncOwnedFullscreen = () => {
+      const theater = theaterRefBox.current?.current
+      const owned = Boolean(theater && (getOwnedFullscreenElement(theater) || getOwnedFullscreenVideo(theater)))
+      if (ownedFullscreenRef.current && !owned) fullscreenExitedAtRef.current = performance.now()
+      ownedFullscreenRef.current = owned
+    }
+    const fullscreenEvents = ['fullscreenchange', 'webkitfullscreenchange', 'webkitbeginfullscreen', 'webkitendfullscreen']
+    fullscreenEvents.forEach(type => document.addEventListener(type, syncOwnedFullscreen, true))
+    return () => {
+      fullscreenEvents.forEach(type => document.removeEventListener(type, syncOwnedFullscreen, true))
+    }
+  }, [])
+
+  // Wrapped action rows make the bottom panel taller, so the media stage ends
+  // where the panel really begins. Open details still slide over the media.
+  const detailsOpenRef = useRef(detailsOpen)
+  detailsOpenRef.current = detailsOpen
+  const hasActiveImage = Boolean(activeImage)
+  useLayoutEffect(() => {
+    const chrome = chromeRef.current
+    const theater = dialogRef.current
+    if (!hasActiveImage || !chrome || !theater || typeof ResizeObserver === 'undefined') return
+    const syncChromeHeight = () => {
+      if (detailsOpenRef.current) return
+      theater.style.setProperty('--sp-theater-chrome-height', `${chrome.offsetHeight}px`)
+    }
+    syncChromeHeight()
+    const observer = new ResizeObserver(syncChromeHeight)
+    observer.observe(chrome)
+    return () => {
+      observer.disconnect()
+      theater.style.removeProperty('--sp-theater-chrome-height')
+    }
+  }, [dialogRef, hasActiveImage])
 
   useEffect(() => {
     const appRoot = document.getElementById('root')
@@ -582,8 +701,9 @@ export function ShadowPinImmersiveViewer({
       aria-modal={commentsOpen ? undefined : true}
       aria-hidden={commentsOpen ? true : undefined}
       aria-labelledby="shadow-pin-theater-title"
-      className="fixed inset-0 z-[105] h-[100dvh] overflow-hidden bg-[#020305] text-[var(--text-primary)]"
+      className="sp-theater fixed inset-0 z-[105] h-[100dvh] overflow-hidden bg-[#020305] text-white"
       data-testid="shadow-pin-theater"
+      data-comments-open={commentsOpen ? 'true' : undefined}
       onKeyDown={handleKeyDown}
     >
       <div
@@ -595,7 +715,7 @@ export function ShadowPinImmersiveViewer({
       >
         <div
           ref={mediaStageRef}
-          className="absolute inset-x-0 bottom-36 top-20 overflow-hidden [contain:layout_paint] md:bottom-28"
+          className="sp-theater-stage absolute inset-x-0 bottom-36 top-20 overflow-hidden [contain:layout_paint] md:bottom-28"
           data-testid="shadow-pin-theater-media-stage"
         >
           {previousImage && (
@@ -632,7 +752,7 @@ export function ShadowPinImmersiveViewer({
           >
           {targetLoading ? (
             <div className="flex flex-col items-center gap-3 text-white/70" role="status">
-              <Loader2 className="h-8 w-8 animate-spin text-[var(--theme-accent-readable)]" />
+              <Loader2 className="h-8 w-8 animate-spin text-[var(--sp-media-gold)]" />
               <p className="text-sm font-semibold">Loading Pin…</p>
             </div>
           ) : activeImage ? (
@@ -654,16 +774,16 @@ export function ShadowPinImmersiveViewer({
                     draggable={false}
                   />
                 )}
-                <div className="relative mx-5 max-w-sm rounded-[var(--radius-xl)] border border-[var(--theme-accent-border-soft)] bg-[rgba(4,5,8,0.90)] p-5 text-center shadow-[var(--shadow-panel)] backdrop-blur-xl">
-                  <ShieldCheck className="mx-auto h-8 w-8 text-[var(--theme-accent-readable)]" />
+                <div className="sp-theater-panel relative mx-5 max-w-sm rounded-[var(--radius-xl)] p-5 text-center">
+                  <ShieldCheck className="mx-auto h-8 w-8 text-[var(--sp-media-gold)]" />
                   <h2 className="mt-3 text-lg font-semibold">Load from {getProviderLabel(activeImage)}?</h2>
-                  <p className="mt-2 text-sm leading-6 text-[var(--text-secondary)]">
+                  <p className="mt-2 text-sm leading-6 text-[var(--sp-media-text-soft)]">
                     Loading this interactive media connects your browser to {getProviderLabel(activeImage)} for this Theater session.
                   </p>
                   <button
                     type="button"
                     onClick={grantExternalConsent}
-                    className="mt-4 inline-flex min-h-12 items-center justify-center rounded-full border border-[var(--theme-accent-border-soft)] bg-[var(--theme-accent-soft)] px-5 text-sm font-semibold text-[var(--theme-accent-readable)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]"
+                    className="mt-4 inline-flex min-h-12 items-center justify-center rounded-full border border-[var(--sp-media-gold-border)] bg-[var(--sp-media-gold-surface)] px-5 text-sm font-semibold text-[var(--sp-media-gold)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sp-media-gold)]"
                   >
                     Load {getProviderLabel(activeImage)}
                   </button>
@@ -681,14 +801,18 @@ export function ShadowPinImmersiveViewer({
                   autoplayMedia: shouldAutoplayMedia,
                   onMutedChange: setMuted,
                   onZoomChange: handleZoomChange,
+                  onAudioControlOwnedChange: owned => {
+                    const ownerId = activeImage.id
+                    setAudioControlOwnerId(current => owned ? ownerId : current === ownerId ? null : current)
+                  },
                 })}
               </div>
             )
           ) : (
-            <div className="mx-6 rounded-[var(--radius-xl)] border border-[var(--border-panel)] bg-[rgba(8,9,12,0.92)] p-6 text-center">
-              <Info className="mx-auto h-8 w-8 text-[var(--theme-accent-readable)]" />
+            <div className="sp-theater-panel mx-6 rounded-[var(--radius-xl)] p-6 text-center">
+              <Info className="mx-auto h-8 w-8 text-[var(--sp-media-gold)]" />
               <h2 className="mt-3 text-lg font-semibold">This Pin is no longer available</h2>
-              <p className="mt-2 text-sm text-[var(--text-secondary)]">It may have been removed or is not visible to your account.</p>
+              <p className="mt-2 text-sm text-[var(--sp-media-text-soft)]">It may have been removed or is not visible to your account.</p>
             </div>
           )}
           </div>
@@ -705,23 +829,23 @@ export function ShadowPinImmersiveViewer({
         </div>
       </div>
 
-      <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center gap-3 bg-gradient-to-b from-black/90 via-black/50 to-transparent px-3 pb-8 pt-[calc(env(safe-area-inset-top)+0.5rem)]">
+      <header className="sp-theater-chrome pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center gap-3 bg-gradient-to-b from-black via-black/70 to-transparent pb-6 pl-[calc(env(safe-area-inset-left)+0.75rem)] pr-[calc(env(safe-area-inset-right)+0.75rem)] pt-[calc(env(safe-area-inset-top)+0.5rem)]">
         <button
           ref={closeRef}
           type="button"
           onClick={onClose}
-          className="pointer-events-auto inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-white/15 bg-black/55 text-white shadow-lg backdrop-blur-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]"
+          className="sp-theater-surface pointer-events-auto inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]"
           aria-label="Close ShadowPin Theater"
         >
           <X className="h-5 w-5" />
         </button>
         <div className="min-w-0 flex-1 text-center">
-          <p className="truncate text-[0.68rem] uppercase tracking-[0.18em] text-white/65">{categoryTitle}</p>
+          <p className="truncate text-[0.68rem] uppercase tracking-[0.18em] text-white/75">{categoryTitle}</p>
           <h1 id="shadow-pin-theater-title" className="truncate text-sm font-semibold text-white">
             {targetLoading ? 'Loading Pin' : activeImage?.title || 'Pin unavailable'}
           </h1>
         </div>
-        <div className="flex h-12 min-w-12 items-center justify-center rounded-full border border-white/12 bg-black/45 px-3 text-xs font-semibold text-white/85 backdrop-blur-md" aria-label={activeImage ? `Pin ${activeIndex + 1} of ${images.length}` : undefined}>
+        <div className="sp-theater-surface flex h-12 min-w-12 items-center justify-center rounded-full px-3 text-xs font-semibold tabular-nums text-white/85" aria-label={activeImage ? `Pin ${activeIndex + 1} of ${images.length}` : undefined}>
           {activeImage ? `${activeIndex + 1} / ${images.length}` : '—'}
         </div>
       </header>
@@ -730,37 +854,38 @@ export function ShadowPinImmersiveViewer({
         type="button"
         onClick={() => navigate(-1, 'button')}
         disabled={!previousImage || motionPhase !== 'idle' || zoomed}
-        className="absolute left-3 top-1/2 z-20 inline-flex h-12 w-12 -translate-y-1/2 items-center justify-center text-white [filter:drop-shadow(0_2px_3px_rgba(0,0,0,0.95))] disabled:pointer-events-none disabled:opacity-25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]"
+        className="sp-theater-chrome absolute left-[calc(env(safe-area-inset-left)+0.5rem)] top-1/2 z-20 inline-flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full text-white disabled:pointer-events-none disabled:opacity-25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]"
         aria-label="Previous Pin"
       >
-        <ChevronLeft className="h-6 w-6" />
+        <span className="sp-theater-nav__disc"><ChevronLeft className="h-6 w-6" /></span>
       </button>
       <button
         type="button"
         onClick={() => navigate(1, 'button')}
         disabled={(!nextImage && !hasMore) || motionPhase !== 'idle' || zoomed}
-        className="absolute right-3 top-1/2 z-20 inline-flex h-12 w-12 -translate-y-1/2 items-center justify-center text-white [filter:drop-shadow(0_2px_3px_rgba(0,0,0,0.95))] disabled:pointer-events-none disabled:opacity-25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]"
+        className="sp-theater-chrome absolute right-[calc(env(safe-area-inset-right)+0.5rem)] top-1/2 z-20 inline-flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full text-white disabled:pointer-events-none disabled:opacity-25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]"
         aria-label={loadingMore && !nextImage ? 'Loading next Pin' : 'Next Pin'}
       >
-        {loadingMore && !nextImage ? <Loader2 className="h-5 w-5 animate-spin" /> : <ChevronRight className="h-6 w-6" />}
+        <span className="sp-theater-nav__disc">
+          {loadingMore && !nextImage ? <Loader2 className="h-5 w-5 animate-spin" /> : <ChevronRight className="h-6 w-6" />}
+        </span>
       </button>
 
       {activeImage && (
-        <section className="absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black via-black/92 to-transparent px-3 pb-[calc(env(safe-area-inset-bottom)+0.65rem)] pt-12">
-          <div className="mx-auto max-w-3xl rounded-[var(--radius-xl)] border border-white/10 bg-[rgba(5,6,8,0.72)] p-3 shadow-[var(--shadow-panel)] backdrop-blur-xl">
-            <div className="flex items-center gap-3">
+        <section ref={chromeRef} className="sp-theater-chrome absolute inset-x-0 bottom-0 z-20 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] pl-[calc(env(safe-area-inset-left)+0.75rem)] pr-[calc(env(safe-area-inset-right)+0.75rem)]">
+          <div className="sp-theater-panel mx-auto max-w-3xl rounded-[var(--radius-xl)] px-3 py-2">
+            <div className="flex min-h-10 items-center gap-3">
               <Avatar src={activeImage.creator?.avatar_thumbnail_url || activeImage.creator?.avatar_url} alt={getDisplayName(activeImage)} size="sm" />
               <div className="min-w-0 flex-1">
                 <p className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-white">
                   <span className="truncate">{getDisplayName(activeImage)}</span>
                   <UserAchievementBadges user={activeImage.creator} />
                 </p>
-                <p className="truncate text-xs text-white/55">{categoryTitle}</p>
               </div>
-              {(activeImage.media_type === 'video' || activeImage.media_type === 'external_video') && <button
+              {(activeImage.media_type === 'video' || activeImage.media_type === 'external_video') && audioControlOwnerId !== activeImage.id && <button
                 type="button"
                 onClick={() => setMuted(value => !value)}
-                className="inline-flex h-12 w-12 items-center justify-center rounded-full text-white/75 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]"
+                className="inline-flex h-12 w-12 items-center justify-center rounded-full text-white/80 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]"
                 aria-label={muted ? 'Unmute viewer media' : 'Mute viewer media'}
                 aria-pressed={!muted}
               >
@@ -768,24 +893,19 @@ export function ShadowPinImmersiveViewer({
               </button>}
             </div>
 
-            <div className="mt-2 grid grid-cols-4 gap-1 sm:grid-cols-6">
-              <button
-                type="button"
-                onClick={() => onHeart(activeImage)}
-                aria-pressed={Boolean(activeImage.viewer_has_hearted)}
-                aria-label={`${activeImage.viewer_has_hearted ? 'Remove heart from' : 'Heart'} ${activeImage.title}, ${activeImage.heart_count} ${activeImage.heart_count === 1 ? 'heart' : 'hearts'}`}
-                className={cn(
-                  'inline-flex min-h-12 items-center justify-center gap-1.5 rounded-full text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]',
-                  activeImage.viewer_has_hearted ? 'bg-[var(--theme-accent-soft)] text-[var(--theme-accent-readable)]' : 'text-white/80 hover:bg-white/10'
-                )}
-              >
-                <Heart className={cn('h-5 w-5', activeImage.viewer_has_hearted && 'fill-current')} />
-                {formatCount(activeImage.heart_count)}
-              </button>
+            {/* Every action stays visible: the row wraps instead of clipping, and the stage follows the panel height. */}
+            <div className="sp-theater-actions mt-1" data-testid="shadow-pin-theater-actions">
+              <ShadowPinHeartButton
+                variant="action"
+                active={activeImage.viewer_has_hearted}
+                count={activeImage.heart_count}
+                itemLabel={activeImage.title}
+                onToggle={() => onHeart(activeImage)}
+              />
               <button
                 type="button"
                 onClick={() => onComments(activeImage)}
-                className="inline-flex min-h-12 items-center justify-center gap-1.5 rounded-full text-xs font-semibold text-white/80 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]"
+                className="sp-theater-action"
                 aria-label={`${activeImage.comment_count ?? 0} comments. Open comments.`}
               >
                 <MessageSquare className="h-5 w-5" />
@@ -794,7 +914,7 @@ export function ShadowPinImmersiveViewer({
               <button
                 type="button"
                 onClick={() => onShare(activeImage)}
-                className="inline-flex min-h-12 items-center justify-center gap-1.5 rounded-full text-xs font-semibold text-white/80 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]"
+                className="sp-theater-action"
               >
                 <Share2 className="h-5 w-5" />
                 Share
@@ -804,7 +924,7 @@ export function ShadowPinImmersiveViewer({
                 onClick={() => setDetailsOpen(value => !value)}
                 aria-expanded={detailsOpen}
                 aria-controls="shadow-pin-theater-details"
-                className="inline-flex min-h-12 items-center justify-center gap-1.5 rounded-full text-xs font-semibold text-white/80 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]"
+                className="sp-theater-action"
               >
                 {detailsOpen ? <ChevronDown className="h-5 w-5" /> : <Info className="h-5 w-5" />}
                 Details
@@ -814,7 +934,7 @@ export function ShadowPinImmersiveViewer({
                   <button
                     type="button"
                     onClick={() => onEdit(activeImage)}
-                    className="col-span-2 inline-flex min-h-12 items-center justify-center gap-1.5 rounded-full text-xs font-semibold text-white/80 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)] sm:col-span-1"
+                    className="sp-theater-action"
                   >
                     <Edit3 className="h-5 w-5" />
                     Edit
@@ -822,7 +942,7 @@ export function ShadowPinImmersiveViewer({
                   <button
                     type="button"
                     onClick={() => onDelete(activeImage)}
-                    className="col-span-2 inline-flex min-h-12 items-center justify-center gap-1.5 rounded-full text-xs font-semibold text-red-200/85 hover:bg-red-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300/50 sm:col-span-1"
+                    className="sp-theater-action sp-theater-action--danger"
                     aria-label={`Delete ${activeImage.title}`}
                   >
                     <Trash2 className="h-5 w-5" />
@@ -834,12 +954,12 @@ export function ShadowPinImmersiveViewer({
 
             {detailsOpen && <div id="shadow-pin-theater-details" className="grid grid-rows-[1fr] opacity-100 transition-[grid-template-rows,opacity] duration-200">
               <div className="overflow-hidden">
-                <div className="max-h-[32dvh] overflow-y-auto border-t border-white/10 pt-3">
+                <div className="mt-2 max-h-[32dvh] overflow-y-auto border-t border-white/10 pt-3">
                   <h2 className="text-base font-semibold text-white">{activeImage.title}</h2>
                   {activeImage.description && <p className="mt-2 whitespace-pre-line text-sm leading-6 text-white/70">{activeImage.description}</p>}
                   {Boolean(activeImage.tags?.length) && (
                     <div className="mt-3 flex flex-wrap gap-1.5" aria-label="Pin tags">
-                      {activeImage.tags?.map(tag => <span key={tag} className="rounded-full border border-[var(--theme-accent-border-soft)] bg-[var(--theme-accent-soft)] px-2.5 py-1 text-xs text-[var(--theme-accent-readable)]">#{tag}</span>)}
+                      {activeImage.tags?.map(tag => <span key={tag} className="rounded-full border border-[var(--sp-media-gold-border)] bg-[var(--sp-media-gold-surface)] px-2.5 py-1 text-xs text-[var(--sp-media-gold)]">#{tag}</span>)}
                     </div>
                   )}
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-white/45">

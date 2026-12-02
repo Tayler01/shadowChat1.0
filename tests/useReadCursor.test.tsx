@@ -93,6 +93,46 @@ describe('useReadCursor', () => {
     expect(result.current.loading).toBe(false)
   })
 
+  it('recovers a failed initial cursor while the same room stays open', async () => {
+    jest.useFakeTimers()
+    const cursor = makeCursor('last-read', '2026-12-01T12:00:00Z', 'stay-open')
+    workingClient.rpc.mockResolvedValueOnce({ data: null, error: { message: 'network' } })
+      .mockResolvedValueOnce({ data: [cursor], error: null })
+    const hook = renderHook(() => useReadCursor('general_chat', 'stay-open'))
+    try {
+      await act(async () => {})
+      expect(hook.result.current.loading).toBe(true)
+      await act(async () => { await jest.advanceTimersByTimeAsync(500) })
+      expect(hook.result.current.loading).toBe(false)
+      expect(hook.result.current.cursor).toEqual(cursor)
+      expect(hook.result.current.error).toBeNull()
+    } finally {
+      hook.unmount()
+      jest.useRealTimers()
+    }
+  })
+
+  it('bounds automatic attempts and only recovers the active account and room on reconnect', async () => {
+    jest.useFakeTimers()
+    workingClient.rpc.mockResolvedValue({ data: null, error: { message: 'offline' } })
+    const hook = renderHook(({ room }) => useReadCursor('general_chat', room), { initialProps: { room: 'old-room' } })
+    try {
+      await act(async () => { await jest.advanceTimersByTimeAsync(30000) })
+      expect(workingClient.rpc).toHaveBeenCalledTimes(4)
+      ;(useAuth as jest.Mock).mockReturnValue({ user: { id: 'next-account' } })
+      await act(async () => { hook.rerender({ room: 'active-room' }) })
+      workingClient.rpc.mockClear().mockResolvedValue({ data: [], error: null })
+      await act(async () => { window.dispatchEvent(new Event('online')) })
+      await act(async () => { await jest.advanceTimersByTimeAsync(30000) })
+      expect(workingClient.rpc).toHaveBeenCalledTimes(1)
+      expect(workingClient.rpc.mock.calls[0][1].target_scope_id).toBe('active-room')
+      expect(hook.result.current.loading).toBe(false)
+    } finally {
+      hook.unmount()
+      jest.useRealTimers()
+    }
+  })
+
   it('keeps cursor loading conservative when the first fetch fails without cache', async () => {
     const readError = { message: 'initial fetch failed' }
     workingClient.rpc.mockResolvedValueOnce({ data: null, error: readError })

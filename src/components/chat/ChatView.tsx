@@ -1,4 +1,9 @@
-import React, { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react'
+import React, { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from 'react'
+import { useReplyDraft } from '../../hooks/useReplyDraft'
+import { useBlockedUsers } from '../../hooks/useBlockedUsers'
+import { subscribeInlineReplyParentChanges } from './inlineReplyModel'
+import { fetchInlineReplyParent } from './useInlineReplyParents'
+import { focusMessageComposer } from './useMessageFocus'
 import { useAuth } from '../../hooks/useAuth'
 import { useMessages } from '../../hooks/useMessages'
 import { MessageList } from './MessageList'
@@ -23,6 +28,9 @@ const LazyGeneralChatThreadSheet = lazy(() => import('../../features/general-cha
   default: module.GeneralChatThreadSheet,
 })))
 
+const subscribeGeneralParentChanges = (onChange: (parentId?: string) => void) =>
+  subscribeInlineReplyParentChanges('general', onChange)
+
 interface ChatViewProps {
   currentView: AppView
   onViewChange: (view: AppView) => void
@@ -42,6 +50,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const { profile } = useAuth()
   const {
     messages,
+    loading,
     sendMessage,
     sending,
     retryFailedMessage,
@@ -49,6 +58,19 @@ export const ChatView: React.FC<ChatViewProps> = ({
     refreshThreadSummaries = async () => {},
   } = useMessages()
 
+  const rootRef = useRef<HTMLDivElement>(null)
+  const { blockedUserIds } = useBlockedUsers()
+  const messagesById = useMemo(() => new Map(messages.map(message => [message.id, message])), [messages])
+  const replyDraft = useReplyDraft<Message>({
+    scopeKey: 'general',
+    identityKey: profile?.id ?? null,
+    findLoadedParent: id => messagesById.get(id),
+    loadedReady: !loading,
+    fetchParent: fetchInlineReplyParent,
+    isParentHidden: parent => parent.user_id !== profile?.id && blockedUserIds.has(parent.user_id),
+    subscribeParentChanges: subscribeGeneralParentChanges,
+  })
+  const { setReply } = replyDraft
   const [uploading, setUploading] = useState(false)
   const [localThreadId, setLocalThreadId] = useState<string | null>(initialThreadId ?? null)
   const activeThreadId = initialThreadId ?? localThreadId
@@ -76,15 +98,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
   }, [activeThreadId, restoreLoungeScroll])
 
-  const openThread = useCallback((message: Message, targetMessageId = message.id) => {
+  const openThread = useCallback((message: Message, threadId = message.id) => {
     captureLoungeScroll()
-    setLocalThreadId(message.id)
-    onThreadRoute?.('push-thread', message.id, targetMessageId)
+    setLocalThreadId(threadId)
+    onThreadRoute?.('push-thread', threadId, message.id)
   }, [captureLoungeScroll, onThreadRoute])
 
   const handleReply = useCallback((message: Message) => {
-    openThread(message)
-  }, [openThread])
+    setReply(message)
+    focusMessageComposer('general', rootRef.current ?? document)
+  }, [setReply])
 
   useEffect(() => {
     if (!initialMessageId || initialThreadId) return
@@ -127,7 +150,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   }
 
   return (
-    <div className="theme-app-surface flex h-full min-h-0 flex-col text-sm">
+    <div ref={rootRef} className="theme-app-surface flex h-full min-h-0 flex-col text-sm">
       <MobileAppHeader
         currentView={currentView}
         onViewChange={onViewChange}
@@ -156,13 +179,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
       />
 
       {/* Desktop Message Input */}
-      <div
+      {isDesktop && <div
         className={`hidden md:block ${activeThreadId ? 'invisible pointer-events-none' : ''}`}
         aria-hidden={activeThreadId ? 'true' : undefined}
       >
         <div className="mx-auto w-full max-w-6xl">
           <MessageInput
-              identityKey={profile?.id ?? null}
+            identityKey={profile?.id ?? null}
+            replyingTo={replyDraft.replyTarget || undefined}
+            replyNotice={replyDraft.notice}
+            onRetryReply={replyDraft.retry}
+            onCancelReply={replyDraft.cancel}
             onSendMessage={handleSendMessage}
             placeholder='Try "@ai" to ask AI anything'
             disabled={uploading}
@@ -172,16 +199,20 @@ export const ChatView: React.FC<ChatViewProps> = ({
             enableGifPicker
           />
         </div>
-      </div>
+      </div>}
 
       {/* Mobile Message Input with Navigation */}
-      {!activeThreadId && <div>
+      {!isDesktop && !activeThreadId && <div>
         <MobileChatFooter
           currentView={currentView}
           onViewChange={onViewChange}
         >
           <MessageInput
-              identityKey={profile?.id ?? null}
+            identityKey={profile?.id ?? null}
+            replyingTo={replyDraft.replyTarget || undefined}
+            replyNotice={replyDraft.notice}
+            onRetryReply={replyDraft.retry}
+            onCancelReply={replyDraft.cancel}
             onSendMessage={handleSendMessage}
             placeholder='Try "@ai" to ask AI anything'
             disabled={uploading}

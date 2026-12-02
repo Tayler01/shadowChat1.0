@@ -13,6 +13,7 @@ import { runRealtimeRecovery } from '../lib/realtimeRecovery'
 import { createRealtimeChannelName } from '../lib/realtimeChannelName'
 import { useAuth } from './useAuth'
 import { useRealtimeRecovery } from './useRealtimeRecovery'
+import { useRoomReadRetry } from './useRoomReadRetry'
 
 const normalizeScopeId = (scopeId?: string | null) => scopeId?.trim() || 'main'
 
@@ -63,6 +64,7 @@ export function useReadCursor(
   const cacheKey = enabled && user?.id
     ? getReadCursorCacheKey(user.id, surface, normalizedScopeId)
     : null
+  const cursorRetry = useRoomReadRetry(cacheKey ?? '', Boolean(cacheKey))
   const cachedCursor = cacheKey ? readCursorCache.get(cacheKey) : undefined
   const [cursor, setCursor] = useState<UserReadCursor | null>(() => cachedCursor ?? null)
   const [loading, setLoading] = useState(() => Boolean(cacheKey && cachedCursor === undefined))
@@ -88,7 +90,7 @@ export function useReadCursor(
     setCursor(nextCursor)
   }, [])
 
-  const refresh = useCallback(async (options: RefreshOptions = {}) => {
+  const refresh = useCallback(async function refreshCursor(options: RefreshOptions = {}): Promise<UserReadCursor | null> {
     const requestVersion = ++requestVersionRef.current
     if (!enabled || !user || !cacheKey) {
       setCursorState(null)
@@ -106,6 +108,7 @@ export function useReadCursor(
     try {
       const nextCursor = await fetchUserReadCursor(surface, normalizedScopeId)
       if (activeKeyRef.current !== cacheKey || requestVersion !== requestVersionRef.current) return nextCursor
+      cursorRetry.clear()
       const resolvedCursor = keepLatestCursor(cursorRef.current, nextCursor)
       readCursorCache.set(cacheKey, resolvedCursor)
       setCursorState(resolvedCursor)
@@ -115,6 +118,11 @@ export function useReadCursor(
     } catch (readCursorError) {
       if (activeKeyRef.current !== cacheKey || requestVersion !== requestVersionRef.current) return null
       setError(readCursorError)
+      if (!readCursorCache.has(cacheKey)) {
+        cursorRetry.failed(cacheKey, () => {
+          if (activeKeyRef.current === cacheKey) void refreshCursor({ silent: true })
+        })
+      }
       return cursorRef.current
     } finally {
       if (activeKeyRef.current === cacheKey && requestVersion === requestVersionRef.current) {
@@ -123,7 +131,7 @@ export function useReadCursor(
         setLoading(false)
       }
     }
-  }, [cacheKey, enabled, normalizedScopeId, setCursorState, surface, user])
+  }, [cacheKey, cursorRetry, enabled, normalizedScopeId, setCursorState, surface, user])
 
   useEffect(() => {
     setPublishedKey(cacheKey)
