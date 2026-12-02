@@ -141,7 +141,7 @@ export default function ShadowChatAppScreen() {
     requestId: nativeNotifications.requestId,
     stage: nativeNotifications.stage,
     ...(appRuntime.streamlined ? { badgeDiagnostics: nativeNotifications.badgeDiagnostics } : {}),
-    ...(appRuntime.streamlined ? { routeDiagnostics: nativeNotifications.routeDiagnostics } : {}),
+    ...(appRuntime.streamlined ? { routeDiagnostics: nativeNotifications.routeDiagnostics, iosAllowsPreviews: nativeNotifications.iosAllowsPreviews } : {}),
   }), [
     nativeNotifications.busy,
     nativeNotifications.enabled,
@@ -151,6 +151,7 @@ export default function ShadowChatAppScreen() {
     nativeNotifications.stage,
     nativeNotifications.badgeDiagnostics,
     nativeNotifications.routeDiagnostics,
+    nativeNotifications.iosAllowsPreviews,
   ]);
 
   const publishTrackedNotificationState = useCallback((

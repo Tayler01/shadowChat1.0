@@ -62,6 +62,7 @@ type NativeNotificationsContextValue = {
   authorizeForeground: (request:ForegroundAuthRequest)=>Promise<PresentationDecision>;
   clearEvents: (eventIds: string[], userId: string) => Promise<void>;
   routeDiagnostics: RouteDiagnostics | null;
+  iosAllowsPreviews: Notifications.IosAllowsPreviews | null;
   enabled: boolean;
   permission: Notifications.PermissionStatus | 'unknown';
   busy: boolean;
@@ -179,6 +180,7 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
       scopedProjectRef: appRuntime.streamlined ? context.community.projectRef : undefined,
     });
   },[context,valid]);
+  const [iosAllowsPreviews, setIosAllowsPreviews] = useState<Notifications.IosAllowsPreviews | null>(null);
   const [routeDiagnostics, setRouteDiagnostics] = useState<RouteDiagnostics | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [enabled, setEnabled] = useState(false);
@@ -829,6 +831,7 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
         ]);
         if (!active || !valid()) return;
         setPermission(nextPermissions.status);
+        setIosAllowsPreviews(nextPermissions.ios?.allowsPreviews ?? null);
         const locallyEnabled =
           nextPermissions.status === 'granted' &&
           !optedOut &&
@@ -934,6 +937,7 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
       ]);
       if(!valid())return;
       setPermission(nextPermissions.status);
+      setIosAllowsPreviews(nextPermissions.ios?.allowsPreviews ?? null);
       const locallyEnabled =
         nextPermissions.status === 'granted' &&
         !optedOut &&
@@ -1064,6 +1068,7 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
   const value = useMemo<NativeNotificationsContextValue>(
     () => ({
       routeDiagnostics,
+      iosAllowsPreviews,
       enabled,
       permission,
       busy,
@@ -1094,6 +1099,7 @@ export function NativeNotificationsProvider({ children }: { children: ReactNode 
       dismissEnvelopeNotifications,
       valid,
       routeDiagnostics,
+      iosAllowsPreviews,
       busy,
       disableThisDevice,
       enable,

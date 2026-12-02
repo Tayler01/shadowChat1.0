@@ -23,6 +23,7 @@ export type NativeNotificationBridgeState = {
   requestId: string | null;
   stage: NativeNotificationStage;
   badgeDiagnostics?: BadgeDiagnostics | null;
+  iosAllowsPreviews?: import('expo-notifications').IosAllowsPreviews | null;
   routeDiagnostics?: RouteDiagnostics | null;
 };
 

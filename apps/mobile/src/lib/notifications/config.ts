@@ -184,7 +184,7 @@ export const getNativeCategoryIdentifier = (
   return 'shadowchat_open';
 };
 
-export const configureNativeNotifications = async () => {
+const configure = async () => {
   // Scoped iOS uses its launch-time native delegate as the sole foreground owner.
   Notifications.setNotificationHandler(managesForegroundPresentation() ? null : {
     handleNotification: async () => ({
@@ -195,73 +195,72 @@ export const configureNativeNotifications = async () => {
     }),
   });
 
-  await Promise.all([
-    ...(['view', 'read', 'reply_read'] as const).map((kind) =>
-      Notifications.setNotificationCategoryAsync('shadowchat_scoped_' + kind + '_v1', [
-        ...(kind === 'reply_read'
-          ? [
-              {
-                identifier: 'reply',
-                buttonTitle: 'Reply',
-                textInput: { submitButtonTitle: 'Send', placeholder: 'Message' },
-                options: { isAuthenticationRequired: true, opensAppToForeground: true },
-              },
-            ]
-          : []),
-        ...(kind !== 'view'
-          ? [
-              {
-                identifier: 'mark_read',
-                buttonTitle: 'Mark Read',
-                options: { isAuthenticationRequired: true, opensAppToForeground: false },
-              },
-            ]
-          : []),
-        {
-          identifier: 'open',
-          buttonTitle: 'View',
-          options: { opensAppToForeground: true, isAuthenticationRequired: true },
-        },
-      ])
-    ),
-    Notifications.setNotificationCategoryAsync('shadowchat_message', [
+  // Expo replaces the entire iOS category set on each registration.
+  for (const kind of ['view', 'read', 'reply_read'] as const) {
+    await Notifications.setNotificationCategoryAsync('shadowchat_scoped_' + kind + '_v1', [
+      ...(kind === 'reply_read'
+        ? [
+            {
+              identifier: 'reply',
+              buttonTitle: 'Reply',
+              textInput: { submitButtonTitle: 'Send', placeholder: 'Message' },
+              options: { isAuthenticationRequired: true, opensAppToForeground: true },
+            },
+          ]
+        : []),
+      ...(kind !== 'view'
+        ? [
+            {
+              identifier: 'mark_read',
+              buttonTitle: 'Mark Read',
+              options: { isAuthenticationRequired: true, opensAppToForeground: false },
+            },
+          ]
+        : []),
       {
         identifier: 'open',
-        buttonTitle: 'Open',
-        options: { opensAppToForeground: true },
+        buttonTitle: 'View',
+        options: { opensAppToForeground: true, isAuthenticationRequired: true },
       },
-      {
-        identifier: 'mark_read',
-        buttonTitle: 'Mark Read',
-        options: { opensAppToForeground: true },
-      },
-    ]),
-    Notifications.setNotificationCategoryAsync('shadowchat_social', [
-      {
-        identifier: 'open',
-        buttonTitle: 'Open',
-        options: { opensAppToForeground: true },
-      },
-      {
-        identifier: 'mark_read',
-        buttonTitle: 'Mark Read',
-        options: { opensAppToForeground: true },
-      },
-    ]),
-    Notifications.setNotificationCategoryAsync('shadowchat_game_turn', [
-      {
-        identifier: 'open',
-        buttonTitle: 'Play',
-        options: { opensAppToForeground: true },
-      },
-    ]),
-    Notifications.setNotificationCategoryAsync('shadowchat_open', [
-      {
-        identifier: 'open',
-        buttonTitle: 'Open',
-        options: { opensAppToForeground: true },
-      },
-    ]),
+    ]);
+  }
+  await Notifications.setNotificationCategoryAsync('shadowchat_message', [
+    {
+      identifier: 'open',
+      buttonTitle: 'Open',
+      options: { opensAppToForeground: true },
+    },
+    {
+      identifier: 'mark_read',
+      buttonTitle: 'Mark Read',
+      options: { opensAppToForeground: true },
+    },
+  ]);
+  await Notifications.setNotificationCategoryAsync('shadowchat_social', [
+    {
+      identifier: 'open',
+      buttonTitle: 'Open',
+      options: { opensAppToForeground: true },
+    },
+    {
+      identifier: 'mark_read',
+      buttonTitle: 'Mark Read',
+      options: { opensAppToForeground: true },
+    },
+  ]);
+  await Notifications.setNotificationCategoryAsync('shadowchat_game_turn', [
+    {
+      identifier: 'open',
+      buttonTitle: 'Play',
+      options: { opensAppToForeground: true },
+    },
+  ]);
+  await Notifications.setNotificationCategoryAsync('shadowchat_open', [
+    {
+      identifier: 'open',
+      buttonTitle: 'Open',
+      options: { opensAppToForeground: true },
+    },
   ]);
 
   if (Platform.OS === 'android') {
@@ -288,4 +287,10 @@ export const configureNativeNotifications = async () => {
       ...soundIds.map(createBaseSoundChannel),
     ]);
   }
+};
+
+let configuring: Promise<void> | null = null;
+export const configureNativeNotifications = () => {
+  configuring ??= configure().finally(() => { configuring = null; });
+  return configuring;
 };

@@ -333,3 +333,26 @@ test('the streamlined APNs host is the sole willPresent completion owner for bot
     'generic scoped alerts share the same arbitration without optional media'
   );
 });
+
+test('cold iOS category registration preserves all seven categories across concurrent startup calls', async () => {
+  let categories = new Set(['preexisting-category']);
+  let writes = 0;
+  const config = load('src/lib/notifications/config.ts', {
+    expo: { requireOptionalNativeModule: () => null },
+    './foregroundArbitration': { managesForegroundPresentation: () => true },
+    'expo-notifications': {
+      AndroidImportance: {}, setNotificationHandler() {},
+      async setNotificationCategoryAsync(id) {
+        const snapshot = new Set(categories);
+        await Promise.resolve();
+        categories = snapshot.add(id);
+        writes++;
+      },
+    },
+    'react-native': { Platform: { OS: 'ios' } },
+  });
+  await Promise.all([config.configureNativeNotifications(), config.configureNativeNotifications()]);
+  assert.deepEqual([...categories].sort(), ['preexisting-category', 'shadowchat_game_turn', 'shadowchat_message',
+    'shadowchat_open', 'shadowchat_scoped_read_v1','shadowchat_scoped_reply_read_v1','shadowchat_scoped_view_v1','shadowchat_social']);
+  assert.equal(writes, 7);
+});

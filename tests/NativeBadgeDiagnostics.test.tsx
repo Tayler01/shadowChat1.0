@@ -24,3 +24,13 @@ test('notification route diagnostic contains only allowlisted status/source/time
   expect(screen.getByText(/Notification belongs to another sign-in or community/)).toBeInTheDocument()
   expect(screen.queryByText(/private|secret/)).not.toBeInTheDocument()
 })
+
+test('device status shows only recognized iPhone Show Previews values', () => {
+  render(<NativeBadgeDiagnostics />)
+  for (const [value, label] of [[0, 'Never'], [1, 'Always'], [2, 'When unlocked']] as const) {
+    act(() => window.dispatchEvent(new CustomEvent(NATIVE_APP_MESSAGE_EVENT, { detail: { version: 1, type: 'notifications_state', iosAllowsPreviews: value } })))
+    expect(screen.getByText(/iPhone Show Previews/)).toHaveTextContent(label)
+  }
+  act(() => window.dispatchEvent(new CustomEvent(NATIVE_APP_MESSAGE_EVENT, { detail: { version: 1, type: 'notifications_state', iosAllowsPreviews: 'untrusted' } })))
+  expect(screen.queryByText(/iPhone Show Previews|untrusted/)).not.toBeInTheDocument()
+})
