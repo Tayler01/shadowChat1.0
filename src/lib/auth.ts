@@ -5,7 +5,7 @@ import {
   pickPublicProfile,
   PUBLIC_PROFILE_SELECT,
 } from '../../supabase/functions/_shared/public-profile'
-import { optimizeImageFile } from './imageOptimization'
+import { optimizeImageFile } from './lazyImageOptimization'
 import { createStoredImageAsset } from './mediaAssets'
 import {
   AVATAR_UPLOAD_RULE,
