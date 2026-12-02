@@ -1,3 +1,4 @@
+import { issueMessagePreviewCapability } from '../_shared/notification-message-preview-capability.ts'
 import { getPrivateNotificationPinMedia, NotificationMediaAccessDeniedError, shouldIncludeNotificationMedia } from '../_shared/notification-private-media.ts'
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4'
@@ -426,7 +427,7 @@ export const toExpoMessage = (
   entityId: string,
   badge: number | undefined,
   recipientUserId?: string,
-  presentation?: { enabled: boolean; quickActions: boolean; canReply: boolean; vibrationEnabled?: boolean },
+  presentation?: { enabled: boolean; quickActions: boolean; canReply: boolean; vibrationEnabled?: boolean; expandedToken?: string | null },
 ) => {
   const communityScope = buildNotificationCommunityScope(
     installation, recipientUserId, Deno.env.get('SUPABASE_URL') || '',
@@ -459,6 +460,8 @@ export const toExpoMessage = (
   }
   const scopeFields = {
     ...(communityScope ? { communityScope } : {}),
+    ...(richScoped && envelope.privacy === 'full' && presentation?.expandedToken
+      ? { expandedMessage: { version: 1, eventId: envelope.eventId, token: presentation.expandedToken } } : {}),
     ...(richScoped ? { richNotificationVersion: 1, richActions } : {}),
   }
   const deliveryEnvelope = {
@@ -647,9 +650,7 @@ const processClaim = async (
       .maybeSingle(),
     supabase
       .from('notification_installations')
-      .select(richPresentationEnabled || testInstall
-        ? 'id, user_id, installation_key, build_number, community_scope_version, rich_notification_version, platform, environment, foreground_until, channel_schema_version'
-        : 'id, user_id, installation_key, build_number, community_scope_version, platform, environment, foreground_until, channel_schema_version')
+      .select('id, user_id, installation_key, build_number, community_scope_version, rich_notification_version, platform, environment, foreground_until, channel_schema_version')
       .eq('user_id', claim.user_id)
       .eq('environment', deliveryEnvironment)
       .is('revoked_at', null)
@@ -1008,18 +1009,51 @@ const processClaim = async (
     scopedRead = !grant.error && grant.data === true
   }
 
-  const preparedMessages = new Map(attemptTokens.map(token => {
+  const preparedMessages = new Map<string, Record<string, unknown>>()
+  const messageEvent = ['dm_message', 'group_message', 'mention', 'reply'].includes(event.type)
+  await Promise.all(attemptTokens.map(async token => {
     const installation = installationById.get(token.installation_id)!
-    return [token.installation_id, toExpoMessage(
+    const iosPreview = messageEvent && installation.platform === 'ios' && previewMode !== 'private'
+    let content = deliveryEnvelope
+    let expandedToken: string | null = null
+    if (iosPreview) {
+      const binding = { target_recipient: claim.user_id, target_installation_id: installation.id,
+        target_installation_key: installation.installation_key, target_event_id: claim.event_id }
+      const access = previewMode === 'full'
+        ? await supabase.rpc('get_ios_notification_message_text_v1', { ...binding, for_expansion: false })
+        : await supabase.rpc('ios_notification_sender_visible_v1', binding)
+      if (access.error) throw access.error
+      if (previewMode === 'full' ? typeof access.data !== 'string' : access.data !== true) {
+        const target = targetByInstallation.get(installation.id)!
+        const { error } = await supabase.from('notification_delivery_targets_v2')
+          .update({status:'cancelled',completed_at:new Date().toISOString(),last_error:'Message no longer visible'})
+          .eq('id',target.id).eq('status','pending').eq('attempt_count',target.attempt_count)
+        if (error) throw error
+        target.status = 'cancelled'
+        return
+      }
+      if (previewMode === 'full') {
+        const chars = Array.from(access.data as string)
+        const body = chars.length > 240 ? chars.slice(0,239).join('') + '…' : chars.join('')
+        content = {...deliveryEnvelope, content:{...deliveryEnvelope.content, body}}
+        if (installation.rich_notification_version === 1 && Number(installation.build_number) >= 44) {
+          const scope = buildNotificationCommunityScope(installation, claim.user_id, Deno.env.get('SUPABASE_URL') || '')
+          if (scope) expandedToken = await issueMessagePreviewCapability({projectRef:scope.projectRef, recipientId:claim.user_id,
+            installationId:installation.id, installationKey:scope.installationKey, eventId:claim.event_id})
+        }
+      }
+    }
+    preparedMessages.set(token.installation_id, toExpoMessage(
       token,
       installation,
-      deliveryEnvelope,
+      content,
       event.type,
       event.entity_id,
       badge,
       claim.user_id,
       {
-        enabled: richPresentationEnabled || Boolean(testInstall &&
+        expandedToken,
+        enabled: (iosPreview && installation.environment === deliveryEnvironment) || richPresentationEnabled || Boolean(testInstall &&
           installation.platform === 'ios' && installation.build_number === '43' &&
           installation.environment === 'production' && installation.user_id === claim.user_id &&
           installation.id === installId && installation.installation_key === installKey && Date.parse(expiresAt) > Date.now()),
@@ -1030,15 +1064,17 @@ const processClaim = async (
           ((event.type === 'dm_message' && event.dm_message_id && event.conversation_id) ||
           (['group_message', 'mention', 'reply'].includes(event.type) && event.message_id))),
       },
-    )] as const
+    ))
   }))
+  const authorizedTokens = attemptTokens.filter(token => preparedMessages.has(token.installation_id))
+  if (!authorizedTokens.length) return completeFromCurrentTargets()
   const controller = new AbortController()
   const providerTimeout = getNativeProviderTimeout(budget.deadlineMs)
   if (providerTimeout < 500 || budget.signal.aborted) throw new Error('Native canary time budget exhausted')
   const { data: decisions, error: decisionError } = await supabase.rpc('begin_native_notification_submissions_v1', {
     target_outbox_id: claim.outbox_id,
     target_lease_token: claim.lease_token,
-    target_targets: attemptTokens.map(token => {
+    target_targets: authorizedTokens.map(token => {
       const target = targetByInstallation.get(token.installation_id)!
       return { id: target.id, attempt: target.attempt_count }
     }),
@@ -1047,7 +1083,7 @@ const processClaim = async (
   const byTarget = new Map((decisions || []).map((entry: { target_id: string; disposition: string }) =>
     [entry.target_id, entry.disposition] as const))
   const managedTargets = new Set<string>()
-  const submittedTokens = attemptTokens.filter(token => {
+  const submittedTokens = authorizedTokens.filter(token => {
     const target = targetByInstallation.get(token.installation_id)!
     const decision = byTarget.get(target.id)
     if (decision === 'submit' || decision === 'submit_managed') {
