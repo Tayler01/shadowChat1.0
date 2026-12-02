@@ -12,6 +12,7 @@ import {
   MessageSquare,
   Plus,
   ArrowLeft,
+  ChevronRight,
   ArrowDown,
   X,
   Check,
@@ -1667,6 +1668,29 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
                 aria-label="Back to direct messages"
               >
                 <ArrowLeft className="h-5 w-5" />
+              </button>
+              {/* The name is the person: it opens their profile. The overflow owns
+                  conversation tools, so each control has one destination. */}
+              <button
+                type="button"
+                onClick={() => setProfileUser(currentConv.other_user ?? null)}
+                aria-label={`Conversation with ${currentConv.other_user?.display_name || 'this member'}. View profile`}
+                aria-haspopup="dialog"
+                data-dm-identity="true"
+                className="everyday-dm-identity pointer-events-auto"
+              >
+                <Avatar
+                  src={currentConv.other_user?.avatar_thumbnail_url || currentConv.other_user?.avatar_url || undefined}
+                  alt={currentConv.other_user?.display_name || 'Unknown User'}
+                  size="sm"
+                  color={currentConv.other_user?.color || undefined}
+                  userId={currentConv.other_user?.id}
+                  presenceVisibility={currentConv.other_user?.presence_visibility}
+                  showStatus
+                  className="shrink-0"
+                />
+                <span className="truncate">{currentConv.other_user?.display_name || 'Direct Message'}</span>
+                <ChevronRight className="everyday-dm-identity__chevron" aria-hidden="true" />
               </button>
               <button
                 type="button"
