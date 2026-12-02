@@ -18,6 +18,7 @@
         <string>shadowchat_scoped_view_v1</string><string>shadowchat_scoped_read_v1</string><string>shadowchat_scoped_reply_read_v1</string>
       </array>
       <key>UNNotificationExtensionInitialContentSizeRatio</key><real>0.42</real>
+      <key>UNNotificationExtensionUserInteractionEnabled</key><true/>
       <key>UNNotificationExtensionDefaultContentHidden</key><true/>
     </dict>
   </dict>

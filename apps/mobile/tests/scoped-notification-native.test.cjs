@@ -259,7 +259,13 @@ test('a fresh iOS project embeds both extensions, dependencies, source membershi
         const attachmentCommit = controller.slice(controller.indexOf('DispatchQueue.main.async'), controller.indexOf('// MARK: - Rendering'));
         assert.match(attachmentCommit, /renderGeneration == generation[\s\S]*canExpand\(notification\)[\s\S]*self\.show\(media:/,
           'permissions and delivery identity must still match when decoded images commit');
-        assert.doesNotMatch(controller, /\.userInfo|URLSession/, 'the controller renders only sanitized system content and local attachments');
+        assert.ok(controller.includes('session.bytes(for: request)'));
+        assert.ok(controller.includes('completionHandler(nil)'));
+        assert.ok(controller.includes('ScopedNotificationPresentation.binding() == binding'));
+        assert.ok(controller.includes('UUID(uuidString: grantEvent) == id'));
+        assert.ok(controller.includes('self.apply(reply.body, to: self.bodyLabel)'));
+        assert.ok(controller.includes('scrollView.frameLayoutGuide.widthAnchor'));
+        assert.equal(plist.NSExtensionAttributes.UNNotificationExtensionUserInteractionEnabled, true);
         for (const id of ['shadowchat-actor', 'shadowchat-media'])
           assert.ok(controller.includes(id));
       }

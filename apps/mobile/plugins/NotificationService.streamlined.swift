@@ -7,6 +7,7 @@ final class NotificationService: UNNotificationServiceExtension, URLSessionTaskD
   private let lock = NSLock()
   private var handler: ((UNNotificationContent) -> Void)?
   private var fallback: UNNotificationContent?
+  private var textBeforeMedia: (UNNotificationContent, ScopedNotificationPresentation.Binding)?
   private var work: Task<Void, Never>?
 
   override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
@@ -22,6 +23,7 @@ final class NotificationService: UNNotificationServiceExtension, URLSessionTaskD
     }
     lock.lock()
     fallback = safe
+    textBeforeMedia = nil
     handler = contentHandler
     lock.unlock()
     work = Task { [weak self] in await self?.present(safe) }
@@ -29,13 +31,17 @@ final class NotificationService: UNNotificationServiceExtension, URLSessionTaskD
 
   override func serviceExtensionTimeWillExpire() {
     work?.cancel()
-    finish(nil, binding: nil)
+    lock.lock()
+    let available = textBeforeMedia
+    lock.unlock()
+    finish(available?.0, binding: available?.1)
   }
 
   private func finish(_ rich: UNNotificationContent?, binding: ScopedNotificationPresentation.Binding?) {
     lock.lock()
     let callback = handler
     handler = nil
+    textBeforeMedia = nil
     var result = binding != nil && ScopedNotificationPresentation.binding() == binding ? rich ?? fallback : fallback
     if let safe = fallback, ScopedNotificationPresentation.validated(safe.userInfo) == nil,
       let redacted = safe.mutableCopy() as? UNMutableNotificationContent {
@@ -46,6 +52,14 @@ final class NotificationService: UNNotificationServiceExtension, URLSessionTaskD
     }
     lock.unlock()
     if let callback, let result { callback(result) }
+  }
+
+  private func retainTextBeforeMedia(_ content: UNNotificationContent, binding: ScopedNotificationPresentation.Binding) {
+    lock.lock()
+    defer { lock.unlock() }
+    if handler != nil, let snapshot = content.copy() as? UNNotificationContent {
+      textBeforeMedia = (snapshot, binding)
+    }
   }
 
   private func present(_ safe: UNMutableNotificationContent) async {
@@ -75,6 +89,7 @@ final class NotificationService: UNNotificationServiceExtension, URLSessionTaskD
     content.threadIdentifier = thread
     content.categoryIdentifier = reply ? "shadowchat_scoped_reply_read_v1" : markRead ? "shadowchat_scoped_read_v1" : "shadowchat_scoped_view_v1"
     content.userInfo["shadochatPresentation"] = ["previewMode":mode, "mediaEnabled":showMedia, "quickActionsEnabled":markRead]
+    retainTextBeforeMedia(content, binding: binding)
     let avatar = showMedia && actorID != nil ? ScopedNotificationPresentation.assetURL(actor?["avatarUrl"], binding: binding, actorId: actorID) : nil
     let media = showMedia ? ScopedNotificationPresentation.assetURL((envelope["media"] as? [String: Any])?["thumbnailUrl"], binding: binding) : nil
     if Task.isCancelled || ScopedNotificationPresentation.binding() != binding { finish(nil, binding: nil); return }

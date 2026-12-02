@@ -143,6 +143,8 @@ test('streamlined extension fails closed and keeps its shared group separate fro
   const plugin = fs.readFileSync(path.resolve(__dirname, '../plugins/with-shadowchat-notification-service-extension.js'), 'utf8');
   assert.ok(plugin.includes("config.extra?.appEdition === 'streamlined'"));
   const scoped = fs.readFileSync(path.resolve(__dirname, '../plugins/NotificationService.streamlined.swift'), 'utf8');
+  assert.ok(scoped.indexOf('retainTextBeforeMedia(content, binding: binding)') < scoped.indexOf('async let avatarFile'));
+  assert.ok(scoped.includes('finish(available?.0, binding: available?.1)'));
   const intentResult = scoped.slice(scoped.indexOf('let result = updated.mutableCopy()'), scoped.indexOf('finish(result, binding:binding)'));
   for (const field of ['title', 'subtitle', 'body', 'categoryIdentifier', 'attachments', 'userInfo']) {
     assert.ok(intentResult.includes('result.' + field + ' = content.' + field), field);

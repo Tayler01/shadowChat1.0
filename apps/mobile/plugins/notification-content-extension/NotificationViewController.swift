@@ -6,10 +6,10 @@ import UserNotificationsUI
 
 /// Expanded (long-press) presentation for ShadoChat notifications.
 ///
-/// This view draws only what the system already holds for the notification:
+/// This view immediately draws the system-filtered notification:
 /// the final title, subtitle and body of `UNNotificationContent`, plus an image
-/// the service extension attached locally. It never reads the raw payload,
-/// never touches the network and never draws action buttons; iOS owns the
+/// the service extension attached locally. Full-mode messages may redeem their
+/// own scoped expansion grant. The view never draws action buttons; iOS owns the
 /// compact banner, the header and the category actions (View, Mark Read, Reply).
 ///
 /// Each delivery is checked with `ScopedNotificationPresentation.canExpand`.
@@ -38,6 +38,7 @@ public final class NotificationViewController: UIViewController, UNNotificationC
       : UIColor(red: 0.42, green: 0.30, blue: 0.04, alpha: 1)
   }
 
+  private let scrollView = UIScrollView()
   private let contentStack = UIStackView()
   private let headerStack = UIStackView()
   private let textStack = UIStackView()
@@ -47,6 +48,7 @@ public final class NotificationViewController: UIViewController, UNNotificationC
   private let bodyLabel = UILabel()
   private let mediaView = UIImageView()
   private var mediaAspectConstraint: NSLayoutConstraint?
+  private var expandedMessageTask: Task<Void, Never>?
   private var renderGeneration = 0
   private var displayedNotification: UNNotification?
 
@@ -80,6 +82,8 @@ public final class NotificationViewController: UIViewController, UNNotificationC
 
   public override func viewDidDisappear(_ animated: Bool) {
     super.viewDidDisappear(animated)
+    expandedMessageTask?.cancel()
+    expandedMessageTask = nil
     renderGeneration += 1
     displayedNotification = nil
     renderGeneric()
@@ -103,9 +107,12 @@ public final class NotificationViewController: UIViewController, UNNotificationC
 
   public func didReceive(_ notification: UNNotification) {
     loadViewIfNeeded()
+    expandedMessageTask?.cancel()
+    expandedMessageTask = nil
     renderGeneration += 1
     let generation = renderGeneration
     displayedNotification = nil
+    scrollView.setContentOffset(.zero, animated: false)
 
     guard ScopedNotificationPresentation.canExpand(notification) else {
       renderGeneric()
@@ -123,6 +130,7 @@ public final class NotificationViewController: UIViewController, UNNotificationC
 
     displayedNotification = notification
     render(title: title, subtitle: subtitle, body: body)
+    loadFullMessage(notification, generation: generation)
 
     let media = content.attachments.first { $0.identifier == Self.mediaAttachmentIdentifier }
     let actor = content.attachments.first { $0.identifier == Self.actorAttachmentIdentifier }
@@ -145,6 +153,74 @@ public final class NotificationViewController: UIViewController, UNNotificationC
           return
         }
         self.show(media: mediaImage, portrait: portraitImage)
+      }
+    }
+  }
+
+  private func loadFullMessage(_ notification: UNNotification, generation: Int) {
+    guard ScopedNotificationPresentation.canExpand(notification),
+          let (binding, data, envelope) = ScopedNotificationPresentation.validated(notification.request.content.userInfo),
+          ScopedNotificationPresentation.effectiveMode(binding.previewMode, envelope["privacy"]) == "full",
+          let messageType = envelope["type"] as? String,
+          ["dm_message", "group_message", "mention", "reply"].contains(messageType),
+          let grant = ScopedNotificationPresentation.dictionary(data["expandedMessage"]),
+          grant["version"] as? Int == 1, let token = grant["token"] as? String,
+          (16...2048).contains(token.utf8.count),
+          let event = envelope["eventId"] as? String, let id = UUID(uuidString: event),
+          let grantEvent = grant["eventId"] as? String, UUID(uuidString: grantEvent) == id,
+          binding.projectRef.range(of: "^[a-z]{20}$", options: .regularExpression) != nil,
+          let endpoint = URL(string: "https://" + binding.projectRef + ".supabase.co/functions/v1/notification-message-preview") else { return }
+
+    var request = URLRequest(url: endpoint)
+    request.httpMethod = "POST"
+    request.cachePolicy = .reloadIgnoringLocalCacheData
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.httpBody = try? JSONSerialization.data(withJSONObject: [
+      "eventId": event, "installationKey": binding.installationKey.uuidString, "token": token,
+    ])
+    guard request.httpBody != nil else { return }
+    expandedMessageTask = Task { [weak self] in
+      let configuration = URLSessionConfiguration.ephemeral
+      configuration.httpShouldSetCookies = false
+      configuration.urlCache = nil
+      configuration.urlCredentialStorage = nil
+      configuration.timeoutIntervalForRequest = 8
+      configuration.timeoutIntervalForResource = 12
+      let session = URLSession(configuration: configuration, delegate: NoPreviewRedirects(), delegateQueue: nil)
+      defer { session.invalidateAndCancel() }
+      do {
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse, http.url == endpoint else { return }
+        if [401, 403, 404, 410].contains(http.statusCode) {
+          guard let self, !Task.isCancelled, self.renderGeneration == generation else { return }
+          self.renderGeneration += 1
+          self.displayedNotification = nil
+          self.renderGeneric()
+          return
+        }
+        let maxBytes = 1_048_576
+        guard http.statusCode == 200, http.mimeType == "application/json",
+              http.expectedContentLength <= maxBytes else { return }
+        var buffer = Data()
+        for try await byte in bytes {
+          guard !Task.isCancelled, buffer.count < maxBytes else { return }
+          buffer.append(byte)
+        }
+        let reply = try JSONDecoder().decode(ExpandedMessage.self, from: buffer)
+        guard !reply.body.isEmpty, let self, !Task.isCancelled, self.renderGeneration == generation else { return }
+        guard ScopedNotificationPresentation.binding() == binding,
+              ScopedNotificationPresentation.canExpand(notification) else {
+          self.renderGeneration += 1
+          self.displayedNotification = nil
+          self.renderGeneric()
+          return
+        }
+        self.apply(reply.body, to: self.bodyLabel)
+        self.view.setNeedsLayout()
+        self.view.layoutIfNeeded()
+        self.updatePreferredContentSize()
+      } catch {
+        // The already filtered system preview remains readable while offline.
       }
     }
   }
@@ -215,13 +291,22 @@ public final class NotificationViewController: UIViewController, UNNotificationC
     contentStack.addArrangedSubview(bodyLabel)
     contentStack.addArrangedSubview(mediaView)
     contentStack.setCustomSpacing(12, after: bodyLabel)
-    view.addSubview(contentStack)
+    scrollView.translatesAutoresizingMaskIntoConstraints = false
+    scrollView.alwaysBounceVertical = false
+    view.addSubview(scrollView)
+    scrollView.addSubview(contentStack)
 
     let margins = view.layoutMarginsGuide
     NSLayoutConstraint.activate([
-      contentStack.topAnchor.constraint(equalTo: margins.topAnchor),
-      contentStack.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
-      contentStack.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
+      scrollView.topAnchor.constraint(equalTo: margins.topAnchor),
+      scrollView.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
+      scrollView.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
+      scrollView.bottomAnchor.constraint(equalTo: margins.bottomAnchor),
+      contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+      contentStack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
+      contentStack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+      contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
+      contentStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
       portraitView.widthAnchor.constraint(equalToConstant: Self.portraitPointSize),
       portraitView.heightAnchor.constraint(equalToConstant: Self.portraitPointSize),
     ])
@@ -307,7 +392,8 @@ public final class NotificationViewController: UIViewController, UNNotificationC
       withHorizontalFittingPriority: .required,
       verticalFittingPriority: .fittingSizeLevel
     )
-    let height = max(72, ceil(fitting.height + margins.top + margins.bottom))
+    let maximumHeight = max(180, (view.window?.screen.bounds.height ?? 800) * 0.65)
+    let height = min(maximumHeight, max(72, ceil(fitting.height + margins.top + margins.bottom)))
     guard height > 0, abs(preferredContentSize.height - height) > 0.5 || preferredContentSize.width != width else {
       return
     }
@@ -381,5 +467,14 @@ public final class NotificationViewController: UIViewController, UNNotificationC
       return nil
     }
     return UIImage(cgImage: image)
+  }
+}
+
+private struct ExpandedMessage: Decodable { let body: String }
+
+private final class NoPreviewRedirects: NSObject, URLSessionTaskDelegate {
+  func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                  newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+    completionHandler(nil)
   }
 }
