@@ -1,19 +1,26 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
   Accessibility,
   Activity,
+  AlertTriangle,
   ArrowLeft,
   Bell,
+  BellOff,
+  BellRing,
   Clock3,
   BookOpen,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   Check,
   Film,
   BarChart3,
   KeyRound,
   LayoutGrid,
   ListChecks,
+  Loader2,
+  LogOut,
   Menu,
   MessageSquarePlus,
   Palette,
@@ -56,26 +63,29 @@ import {
   SHADO_LIVE_REAL_ENABLED,
 } from '../../config/featureFlags'
 import type { AppView } from '../../types/navigation'
-import { getBrowserTimeZone } from '../../lib/push'
+import { getBrowserTimeZone, type NotificationPreferences } from '../../lib/push'
 import { COMFORT_RESET_EVENT } from '../../lib/comfortPreferences'
 import { requestAppBadgeRefresh } from '../../lib/appBadge'
-import { NotificationBannerV2 } from '../../features/notifications/NotificationBannerV2'
+import { CURRENT_APP_BUILD_ID } from '../../lib/appReleases'
+import {
+  NOTIFICATION_PREFERENCE_ERROR_TOAST_ID,
+  NotificationPreviewChoices,
+  getNotificationMediaDescription,
+  getNotificationPreferenceHookError,
+  getNotificationPreferenceSaveFailureMessage,
+  getNotificationQuickActionsControl,
+  toNotificationQuickActionsUpdate,
+} from './NotificationPreviewChoices'
 import {
   NOTIFICATION_EVENT_PRESENTATION_OPTIONS,
-  fetchNotificationCategoryPresentationPreferences,
-  fetchNotificationEventPresentationPreferences,
-  getDefaultNotificationEventSoundMap,
   getNotificationSoundLabel,
-  updateNotificationEventSound,
 } from '../../features/notifications/notificationPresentationPreferences'
 import type {
   ActiveNotificationEventType,
   NotificationSoundSection,
 } from '../../features/notifications/notificationPresentationPreferences'
-import type {
-  NotificationEnvelopeV2,
-  NotificationSoundId,
-} from '../../features/notifications/notificationEnvelopeV2'
+import type { NotificationSoundId } from '../../features/notifications/notificationEnvelopeV2'
+import { useNotificationTonePreferences } from '../../hooks/useNotificationTonePreferences'
 
 const ShadowPinActivityAdmin = React.lazy(() =>
   import('./ShadowPinActivityAdmin').then(module => ({ default: module.ShadowPinActivityAdmin }))
@@ -111,6 +121,25 @@ const nativeNotificationStageText: Record<string, string> = {
   requesting_device_token: 'Connecting this iPhone to Apple Push Notification service',
   requesting_expo_token: 'Securing the ShadoChat push token',
   registering_token: 'Finishing notification registration',
+}
+
+type DeviceNotificationState = 'checking' | 'updating' | 'on' | 'off' | 'blocked-native' | 'blocked-web' | 'unsupported'
+
+// How the "This device" status line reads. It is drawn from this browser's or
+// app's own permission and subscription only, never from the saved account row.
+const deviceNotificationNotices: Record<DeviceNotificationState, {
+  icon: React.ComponentType<{ className?: string }>
+  tone: 'default' | 'muted' | 'warning'
+  text: string
+  detail?: string
+}> = {
+  checking: { icon: Loader2, tone: 'muted', text: 'Checking notifications on this device…' },
+  updating: { icon: Loader2, tone: 'muted', text: 'Updating this device…' },
+  on: { icon: BellRing, tone: 'default', text: 'On for this device.', detail: 'Alerts reach this device while ShadoChat is in the background or closed.' },
+  off: { icon: BellOff, tone: 'muted', text: 'Off for this device.', detail: 'Turn on Push notifications to get alerts while ShadoChat is in the background.' },
+  'blocked-native': { icon: AlertTriangle, tone: 'warning', text: 'Blocked in device settings.', detail: 'Allow notifications for ShadoChat there, then come back.' },
+  'blocked-web': { icon: AlertTriangle, tone: 'warning', text: 'Blocked in this browser.', detail: 'Notification setup shows how to allow them again.' },
+  unsupported: { icon: BellOff, tone: 'muted', text: 'Not available in this browser.' },
 }
 
 const notificationSoundSections: NotificationSoundSection[] = [
@@ -338,7 +367,8 @@ function ToggleRow({
   description: string
   enabled: boolean
   disabled?: boolean
-  onChange: (enabled: boolean) => void | Promise<void>
+  /** Handlers own their failures; nothing returned here is awaited. */
+  onChange: (enabled: boolean) => unknown
 }) {
   return (
     <div className="flex items-center justify-between gap-4 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] px-4 py-3">
@@ -420,9 +450,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [showPhoneInstallGuide, setShowPhoneInstallGuide] = useState(false)
   const [showFeedbackSubmission, setShowFeedbackSubmission] = useState(false)
   const [adminUserSearch, setAdminUserSearch] = useState('')
-  const [notificationSoundMap, setNotificationSoundMap] = useState(
-    getDefaultNotificationEventSoundMap,
-  )
   const [activeNotificationSoundEvent, setActiveNotificationSoundEvent] =
     useState<ActiveNotificationEventType | null>(null)
   const { scheme, setScheme } = useTheme()
@@ -430,6 +457,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const { signOut, deleteAccount, user: currentUser } = useAuth()
   const shouldLoadAdminUsers = activeSection === 'admin' && activeAdminSection === 'access'
   const shouldLoadPushSettings = activeSection === 'notifications-audio'
+  const tones = useNotificationTonePreferences(shouldLoadPushSettings ? currentUser?.id : null)
+  const notificationSoundMap = tones.sounds
   const {
     role: adminRole,
     isAdmin: isFullAdmin,
@@ -461,14 +490,59 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     openDeviceNotificationSettings,
     updatePreference,
     updatePreferences,
+    preferencesLoadFailed,
+    refreshState,
   } = usePushNotifications({ enabled: shouldLoadPushSettings })
 
+  // The hook's own text for the last failed preference save. That failure is
+  // reported once, by name, in a toast; this keeps it out of the status panel.
+  const [preferenceSaveFailure, setPreferenceSaveFailure] = useState<string | null>(null)
+
+  // Every notification preference write on this page goes through one of the
+  // three helpers below, so a refused save can never be an unhandled
+  // rejection. The hook has already returned the control to its saved value.
+  const reportPreferenceSaveFailure = useCallback((label: string, error: unknown) => {
+    setPreferenceSaveFailure(getNotificationPreferenceHookError(error))
+    toast.error(getNotificationPreferenceSaveFailureMessage(label), {
+      id: NOTIFICATION_PREFERENCE_ERROR_TOAST_ID,
+    })
+  }, [])
+
+  const savePreference = useCallback(async <K extends keyof Omit<NotificationPreferences, 'user_id'>>(
+    label: string,
+    key: K,
+    value: NotificationPreferences[K],
+  ) => {
+    setPreferenceSaveFailure(null)
+    try {
+      await updatePreference(key, value)
+      return true
+    } catch (error) {
+      reportPreferenceSaveFailure(label, error)
+      return false
+    }
+  }, [reportPreferenceSaveFailure, updatePreference])
+
+  const savePreferenceGroup = useCallback(async (
+    label: string,
+    updates: Partial<Omit<NotificationPreferences, 'user_id'>>,
+  ) => {
+    setPreferenceSaveFailure(null)
+    try {
+      await updatePreferences(updates)
+      return true
+    } catch (error) {
+      reportPreferenceSaveFailure(label, error)
+      return false
+    }
+  }, [reportPreferenceSaveFailure, updatePreferences])
+
   const updateBadgePreference = async (
+    label: string,
     key: 'badge_dm_enabled' | 'badge_group_enabled' | 'badge_interactions_enabled' | 'badge_connections_enabled' | 'badge_shadow_pin_enabled' | 'badge_games_enabled',
     enabled: boolean
   ) => {
-    await updatePreference(key, enabled)
-    requestAppBadgeRefresh()
+    if (await savePreference(`${label} badge`, key, enabled)) requestAppBadgeRefresh()
   }
 
   const devicePushEnabled = subscribed
@@ -476,49 +550,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const snoozedUntil = preferences?.mute_until && new Date(preferences.mute_until).getTime() > Date.now()
     ? new Date(preferences.mute_until)
     : null
-  const notificationPreviewEnvelope = useMemo<NotificationEnvelopeV2>(() => ({
-    schemaVersion: 2,
-    eventId: 'settings-preview',
-    eventIds: ['settings-preview'],
-    type: 'shadow_pin_comment',
-    category: 'shadow_pin',
-    entityId: 'settings-preview',
-    route: '/?view=pins',
-    groupKey: 'settings:preview',
-    priority: 'normal',
-    privacy: preferences?.notification_preview_mode ?? 'full',
-    actor: {
-      id: currentUser?.id ?? 'shadowchat-preview',
-      label: 'JJ',
-      avatarUrl: null,
-    },
-    content: {
-      eyebrow: 'ShadowPin conversation',
-      title: 'JJ commented on your ShadowPin',
-      body: 'This is how a rich foreground notification will look.',
-      privateTitle: 'New ShadowChat notification',
-      privateBody: 'Open ShadowChat to view it.',
-    },
-    media: preferences?.notification_media_enabled === false
-      ? null
-      : {
-          kind: 'image',
-          thumbnailUrl: '/icons/app-icon-192.png',
-          alt: 'ShadowPin preview',
-        },
-    actions: ['open', 'mark_read'],
-    soundId: notificationSoundMap.shadow_pin_comment,
-    androidChannelKey: 'social_v1',
-    badgeCategory: 'shadow_pin',
-    autoRead: false,
-    createdAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + 90_000).toISOString(),
-  }), [
-    currentUser?.id,
-    notificationSoundMap.shadow_pin_comment,
-    preferences?.notification_media_enabled,
-    preferences?.notification_preview_mode,
-  ])
+  // Offered wherever the saved row can hold the opt-in, including web-only
+  // members: it also drives the in-app Mark read button, which needs no push
+  // permission. The wording follows what this surface can really do.
+  const notificationQuickActions = getNotificationQuickActionsControl(preferences)
+  const deviceStatusError = pushError && pushError !== preferenceSaveFailure ? pushError : null
+  const deviceNotificationState: DeviceNotificationState = pushSaving
+    ? 'updating'
+    : pushLoading
+      ? 'checking'
+      : devicePushEnabled
+        ? 'on'
+        : nativeApp
+          ? (permission === 'denied' ? 'blocked-native' : 'off')
+          : permission === 'denied'
+            ? 'blocked-web'
+            : !supported
+              ? 'unsupported'
+              : 'off'
+  const deviceNotice = deviceNotificationNotices[deviceNotificationState]
+  const deviceNoticeDetail = pushSaving || nativeBusy
+    ? nativeNotificationStageText[nativeStage] ?? deviceNotice.detail
+    : supportReason && (!supported || !canPrompt) && !devicePushEnabled
+      ? supportReason
+      : deviceNotice.detail
+  const preferencesUnavailable = Boolean(preferencesLoadFailed) && !preferences
+  const deleteAccountInputRef = useRef<HTMLInputElement | null>(null)
+  const accountEmail = currentUser?.email || null
   const visibleSections = useMemo(
     () => sections.filter(section => section.id !== 'admin' || isAdminOperator),
     [isAdminOperator]
@@ -559,37 +617,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   label: 'Direct Messages',
                   description: 'Notify when you get a new direct message.',
                   enabled: preferences.dm_enabled,
-                  onChange: (enabled: boolean) => updatePreference('dm_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('Direct Messages', 'dm_enabled', enabled),
                 },
                 {
                   label: 'Group Chat',
                   description: 'Notify for every General Chat message, not only targeted activity.',
                   enabled: preferences.group_enabled,
-                  onChange: (enabled: boolean) => updatePreference('group_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('Group Chat', 'group_enabled', enabled),
                 },
                 {
                   label: 'Mentions',
                   description: 'Notify when someone @mentions you in General Chat.',
                   enabled: preferences.mention_enabled,
-                  onChange: (enabled: boolean) => updatePreference('mention_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('Mentions', 'mention_enabled', enabled),
                 },
                 {
                   label: 'Replies',
                   description: 'Notify when someone replies to your General Chat message.',
                   enabled: preferences.reply_enabled,
-                  onChange: (enabled: boolean) => updatePreference('reply_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('Replies', 'reply_enabled', enabled),
                 },
                 {
                   label: 'Reactions',
                   description: 'Notify when someone reacts to your General Chat or DM messages.',
                   enabled: preferences.reaction_enabled,
-                  onChange: (enabled: boolean) => updatePreference('reaction_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('Reactions', 'reaction_enabled', enabled),
                 },
                 {
                   label: 'Hype',
                   description: 'Notify when the room starts celebrating.',
                   enabled: preferences.hype_enabled,
-                  onChange: (enabled: boolean) => updatePreference('hype_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('Hype', 'hype_enabled', enabled),
                 },
               ],
             },
@@ -601,25 +659,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   label: 'New ShadowPin Posts',
                   description: 'Notify when another member publishes a new pin.',
                   enabled: preferences.shadow_pin_new_post_enabled,
-                  onChange: (enabled: boolean) => updatePreference('shadow_pin_new_post_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('New ShadowPin Posts', 'shadow_pin_new_post_enabled', enabled),
                 },
                 {
                   label: 'ShadowPin Comments',
                   description: 'Notify when someone comments on one of your pins.',
                   enabled: preferences.shadow_pin_comment_enabled,
-                  onChange: (enabled: boolean) => updatePreference('shadow_pin_comment_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('ShadowPin Comments', 'shadow_pin_comment_enabled', enabled),
                 },
                 {
                   label: 'ShadowPin Replies',
                   description: 'Notify when someone replies to your ShadowPin comment.',
                   enabled: preferences.shadow_pin_reply_enabled,
-                  onChange: (enabled: boolean) => updatePreference('shadow_pin_reply_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('ShadowPin Replies', 'shadow_pin_reply_enabled', enabled),
                 },
                 {
                   label: 'Connections',
                   description: 'Notify when someone sends or accepts a connection request.',
                   enabled: preferences.connection_notifications_enabled,
-                  onChange: (enabled: boolean) => updatePreference('connection_notifications_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('Connections', 'connection_notifications_enabled', enabled),
                 },
               ],
             },
@@ -631,13 +689,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   label: 'Shado Live',
                   description: 'Notify for eligible room starts, stage changes, and room endings.',
                   enabled: preferences.shado_live_in_app_enabled,
-                  onChange: (enabled: boolean) => updatePreference('shado_live_in_app_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('Shado Live', 'shado_live_in_app_enabled', enabled),
                 }] : []),
                 {
                   label: 'Shadow Checkers Turns',
                   description: 'Notify when an active match is waiting for your move.',
                   enabled: preferences.checkers_turn_enabled,
-                  onChange: (enabled: boolean) => updatePreference('checkers_turn_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('Shadow Checkers Turns', 'checkers_turn_enabled', enabled),
                 },
               ],
             },
@@ -647,22 +705,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               settings: [
                 {
                   label: 'In-app alerts',
-                  description: 'Show a banner while ShadowChat is in the foreground.',
+                  description: 'Show a banner while ShadoChat is in the foreground.',
                   enabled: preferences.presence_in_app_enabled,
-                  onChange: (enabled: boolean) => updatePreference('presence_in_app_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('Active Users in-app alerts', 'presence_in_app_enabled', enabled),
                 },
                 {
                   label: 'Phone alerts',
-                  description: 'Send a push while ShadowChat is in the background or closed.',
+                  description: 'Send a push while ShadoChat is in the background or closed.',
                   enabled: preferences.presence_push_enabled,
-                  onChange: (enabled: boolean) => updatePreference('presence_push_enabled', enabled),
+                  onChange: (enabled: boolean) => savePreference('Active Users phone alerts', 'presence_push_enabled', enabled),
                 },
               ],
             },
           ]
         : []
     ),
-    [preferences, updatePreference]
+    [preferences, savePreference]
   )
 
   useEffect(() => {
@@ -685,29 +743,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }, [activeSection])
 
   useEffect(() => {
-    if (
-      activeSection !== 'notifications-audio' ||
-      !currentUser?.id
-    ) return
-
-    let active = true
-    void fetchNotificationCategoryPresentationPreferences(currentUser.id)
-      .then(categoryMap => fetchNotificationEventPresentationPreferences(
-        currentUser.id,
-        categoryMap,
-      ))
-      .then(eventMap => {
-        if (active) setNotificationSoundMap(eventMap)
-      })
-      .catch(() => {
-        if (active) setNotificationSoundMap(getDefaultNotificationEventSoundMap())
-      })
-    return () => {
-      active = false
-    }
-  }, [activeSection, currentUser?.id])
-
-  useEffect(() => {
     const scrollContainer = scrollContainerRef.current
     if (!scrollContainer) return
 
@@ -725,8 +760,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   ) => {
     if (!currentUser?.id) return false
     try {
-      await updateNotificationEventSound(currentUser.id, eventType, soundId)
-      setNotificationSoundMap(current => ({ ...current, [eventType]: soundId }))
+      await tones.save(eventType, soundId)
       toast.success('Notification sound updated')
       return true
     } catch (error) {
@@ -812,32 +846,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }
 
   const handleQuietHoursToggle = async (enabled: boolean) => {
-    try {
-      await updatePreferences(enabled
-        ? {
-            quiet_hours_start: '22:00',
-            quiet_hours_end: '07:00',
-            quiet_hours_timezone: getBrowserTimeZone(),
-          }
-        : {
-            quiet_hours_start: null,
-            quiet_hours_end: null,
-          })
-      toast.success(enabled ? 'Quiet hours enabled' : 'Quiet hours disabled')
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to update quiet hours')
-    }
+    const saved = await savePreferenceGroup('Quiet Hours', enabled
+      ? {
+          quiet_hours_start: '22:00',
+          quiet_hours_end: '07:00',
+          quiet_hours_timezone: getBrowserTimeZone(),
+        }
+      : {
+          quiet_hours_start: null,
+          quiet_hours_end: null,
+        })
+    if (saved) toast.success(enabled ? 'Quiet hours enabled' : 'Quiet hours disabled')
   }
 
   const handleNotificationSnooze = async (hours: number | null) => {
-    try {
-      await updatePreference(
-        'mute_until',
-        hours === null ? null : new Date(Date.now() + (hours * 60 * 60 * 1000)).toISOString()
-      )
+    const saved = await savePreference(
+      hours === null ? 'Resume now' : `Snooze ${hours} hour${hours === 1 ? '' : 's'}`,
+      'mute_until',
+      hours === null ? null : new Date(Date.now() + (hours * 60 * 60 * 1000)).toISOString()
+    )
+    if (saved) {
       toast.success(hours === null ? 'Notification snooze cleared' : `Notifications snoozed for ${hours} hour${hours === 1 ? '' : 's'}`)
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to update notification snooze')
     }
   }
 
@@ -854,11 +883,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       return
     }
 
-    try {
-      await updatePreference(key, value)
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to update quiet hours')
-    }
+    await savePreference(key === 'quiet_hours_start' ? 'Quiet hours start' : 'Quiet hours end', key, value)
   }
 
   const handleInstallApp = async (): Promise<'accepted' | 'dismissed' | null> => {
@@ -930,57 +955,101 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const renderNotificationsAudio = () => (
     <div className="space-y-5">
-      <div className="glass-panel rounded-[var(--radius-lg)] p-4 sm:p-5">
-        <div className="mb-4 flex items-center gap-3">
-          <Bell className="h-5 w-5 text-[var(--text-muted)]" />
-          <div>
-            <h2 className="text-lg font-semibold text-[var(--text-primary)]">Delivery on this device</h2>
-            <p className="mt-1 text-sm leading-5 text-[var(--text-muted)]">
-              While you are using ShadowChat, alerts stay in the app. When it is in the background or closed, eligible alerts use phone push - never both for the same event.
-            </p>
+      <section className="glass-panel rounded-[var(--radius-lg)] p-4 sm:p-5" aria-labelledby="notification-device-heading">
+        <p className="text-[0.6875rem] font-semibold uppercase leading-[1.4] tracking-[0.14em] text-[var(--theme-accent-readable)]">This device</p>
+        <h2 id="notification-device-heading" className="mt-1 text-lg font-semibold text-[var(--text-primary)]">Delivery on this device</h2>
+        <p className="mt-1 text-sm leading-5 text-[var(--text-muted)]">
+          While you are using ShadoChat, alerts stay in the app. When it is in the background or closed, eligible alerts use phone push - never both for the same event.
+        </p>
+
+        {/* Status first, then its action directly beneath the words, so the
+            pair stays aligned at any text size instead of competing for a line. */}
+        <div className="mt-4 flex items-start gap-3 border-t border-[var(--border-subtle)] pt-4" role="status">
+          <deviceNotice.icon
+            className={`mt-0.5 h-5 w-5 shrink-0 ${
+              deviceNotice.tone === 'warning'
+                ? 'text-[var(--gold-4)]'
+                : deviceNotice.tone === 'default'
+                  ? 'text-[var(--theme-accent-readable)]'
+                  : 'text-[var(--text-muted)]'
+            } ${deviceNotice.icon === Loader2 ? 'motion-safe:animate-spin' : ''}`}
+            aria-hidden="true"
+          />
+          <div className="min-w-0 flex-1">
+            <p className="break-words font-medium text-[var(--text-primary)]">{deviceNotice.text}</p>
+            {deviceNoticeDetail && (
+              <p className="mt-1 break-words text-sm leading-5 text-[var(--text-muted)]">{deviceNoticeDetail}</p>
+            )}
+            <div className="mt-3 flex flex-wrap gap-2">
+              {deviceNotificationState === 'blocked-native' && (
+                <Button
+                  type="button"
+                  onClick={() => {
+                    if (!openDeviceNotificationSettings()) toast.error('Could not open this device notification settings.')
+                  }}
+                  variant="secondary"
+                  size="sm"
+                  className="justify-center"
+                >
+                  Open Settings
+                </Button>
+              )}
+              <Button type="button" onClick={() => setShowNotificationSetup(true)} variant="secondary" size="sm" className="justify-center">
+                Notification setup
+              </Button>
+            </div>
           </div>
         </div>
-        <div className="space-y-4">
+
+        <div className="mt-4">
           <ToggleRow
-            label="Phone Push Notifications"
+            label="Push notifications"
             description={
-              pushSaving
-                ? `${nativeNotificationStageText[nativeStage] ?? 'Updating notification access on this device'}...`
-                : nativeBusy
-                  ? `${nativeNotificationStageText[nativeStage] ?? 'The native setup is still working'}. You can retry if this does not finish.`
-                  : 'Allow background alerts on this browser or installed app.'
+              nativeBusy && !pushSaving
+                ? 'Setup is still working. You can retry if this does not finish.'
+                : devicePushEnabled
+                  ? 'Alerts reach this device while the app is in the background.'
+                  : 'Get alerts while the app is in the background.'
             }
             enabled={devicePushEnabled}
             disabled={pushSaving || pushLoading}
             onChange={handlePushToggle}
           />
-          <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4 text-sm">
-            <p className="text-[var(--text-primary)]">
-              Status: {
-                pushSaving
-                  ? nativeNotificationStageText[nativeStage] ?? 'Updating this device...'
-                  : pushLoading
-                    ? 'Checking this device...'
-                    : nativeBusy
-                      ? 'Native setup is still working; the switch is available to retry'
-                      : devicePushEnabled
-                        ? 'Enabled on this device'
-                        : 'Not enabled on this device'
-              }
-            </p>
-            <p className="mt-1 text-[var(--text-muted)]">Permission: {permission === 'unsupported' ? 'Unsupported' : permission}</p>
-            {supportReason && (!supported || !canPrompt) && (
-              <p className="mt-2 text-[var(--gold-4)]">{supportReason}</p>
-            )}
-            {pushError && <p className="mt-2 text-red-200/90">{pushError}</p>}
-            <div className="mt-4">
-              <Button onClick={() => setShowNotificationSetup(true)} variant="secondary" size="sm" className="justify-center">
-                Notification Setup
-              </Button>
-            </div>
-          </div>
         </div>
-      </div>
+        {deviceStatusError && !preferencesUnavailable && (
+          <p className="mt-3 break-words text-sm leading-5 text-red-200/90" role="alert">{deviceStatusError}</p>
+        )}
+        {deviceNotificationState !== 'checking' && (
+          <p className="mt-3 text-xs leading-5 text-[var(--text-muted)]">
+            Permission and this switch belong to this device only.
+          </p>
+        )}
+      </section>
+
+      {preferencesUnavailable && (
+        <section className="glass-panel rounded-[var(--radius-lg)] p-4 sm:p-5" role="alert">
+          <h2 className="text-lg font-semibold text-[var(--text-primary)]">Couldn’t load your notification choices</h2>
+          <p className="mt-1 break-words text-sm leading-5 text-[var(--text-muted)]">
+            Nothing has been changed.{pushError ? ` ${pushError}` : ''}
+          </p>
+          <div className="mt-3">
+            <Button type="button" variant="secondary" size="sm" disabled={pushLoading} onClick={() => void refreshState(true)}>
+              Try again
+            </Button>
+          </div>
+        </section>
+      )}
+
+      {preferences && (
+        <div className="border-l-2 border-[var(--theme-accent-border-soft)] px-3 py-1">
+          <p className="text-[0.6875rem] font-semibold uppercase leading-[1.4] tracking-[0.14em] text-[var(--theme-accent-readable)]">Your account</p>
+          <p className="mt-1 text-sm leading-5 text-[var(--text-muted)]">
+            {deviceNotificationState === 'on' || deviceNotificationState === 'checking' || deviceNotificationState === 'updating'
+              ? 'Saved choices. Everything below applies on every signed-in device.'
+              : 'Saved choices, kept while push is off here. Everything below applies on every signed-in device.'}
+          </p>
+        </div>
+      )}
 
       {preferences && (
         <section className="glass-panel rounded-[var(--radius-lg)] p-4 sm:p-5" aria-labelledby="notification-presentation-heading">
@@ -989,71 +1058,61 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               Presentation & Privacy
             </h2>
             <p className="mt-1 text-sm leading-5 text-[var(--text-muted)]">
-              Control what appears in rich notifications. Your phone's lock-screen privacy, silent mode, Focus, and Do Not Disturb still have final control.
+              Choose what a notification shows, both in banners inside the app and on your lock screen. Your device's own preview, silent mode and Focus settings still apply.
             </p>
           </div>
 
-          <div className="space-y-3">
-            <ToggleRow
-              label="Foreground Obsidian Sounds"
-              description="Play the selected branded cue while ShadowChat is open. Background PWA sound is controlled by your phone."
-              enabled={preferences.notification_foreground_sounds_enabled}
+          <h3 id="notification-preview-mode-heading" className="text-sm font-semibold text-[var(--text-primary)]">
+            What notifications show
+          </h3>
+          <div className="mt-2">
+            <NotificationPreviewChoices
+              variant="panel"
+              labelledBy="notification-preview-mode-heading"
+              mode={preferences.notification_preview_mode}
+              mediaEnabled={preferences.notification_media_enabled !== false}
               disabled={pushSaving}
-              onChange={enabled => updatePreference('notification_foreground_sounds_enabled', enabled)}
+              onModeChange={mode => void savePreference('What notifications show', 'notification_preview_mode', mode)}
             />
+          </div>
+
+          <div className="mt-4 space-y-3">
             <ToggleRow
               label="Media Previews"
-              description="Show eligible public ShadowPin and event thumbnails in rich notifications."
+              description={getNotificationMediaDescription(preferences.notification_preview_mode)}
               enabled={preferences.notification_media_enabled}
               disabled={pushSaving}
-              onChange={enabled => updatePreference('notification_media_enabled', enabled)}
+              onChange={enabled => savePreference('Media Previews', 'notification_media_enabled', enabled)}
             />
-          </div>
-
-          <fieldset className="mt-4">
-            <legend className="text-sm font-semibold text-[var(--text-primary)]">Preview privacy</legend>
-            <div className="mt-2 grid gap-2 sm:grid-cols-3">
-              {([
-                ['full', 'Full', 'Member, message, and media'],
-                ['sender_only', 'Sender only', 'Member with private content'],
-                ['private', 'Private', 'Generic lock-screen copy'],
-              ] as const).map(([value, label, description]) => {
-                const selected = preferences.notification_preview_mode === value
-                return (
-                  <button
-                    key={value}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    disabled={pushSaving}
-                    onClick={() => void updatePreference('notification_preview_mode', value)}
-                    className={`min-h-12 rounded-[var(--radius-sm)] border px-3 py-2 text-left transition-[background-color,border-color,color] ${
-                      selected
-                        ? 'border-[var(--border-glow)] bg-[var(--theme-accent-soft)] text-[var(--theme-accent-readable)]'
-                        : 'border-[var(--border-subtle)] bg-[rgba(0,0,0,0.18)] text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    <span className="block text-sm font-semibold">{label}</span>
-                    <span className="mt-0.5 block text-[0.6875rem] leading-4 opacity-80">{description}</span>
-                  </button>
-                )
-              })}
-            </div>
-          </fieldset>
-
-          <div className="mt-5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(0,0,0,0.18)] p-3">
-            <p className="mb-3 text-[0.6875rem] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">
-              Live preview
-            </p>
-            <NotificationBannerV2
-              envelope={notificationPreviewEnvelope}
-              desktop={false}
-              queuedCount={2}
-              autoDismiss={false}
-              onDismiss={() => toast.success('Foreground dismiss keeps the source unread')}
-              onOpen={() => toast.success('The real banner opens its exact source')}
-              onOpenProfile={() => toast.success('The real PFP opens the member profile')}
+            {notificationQuickActions && (
+              <ToggleRow
+                label={notificationQuickActions.label}
+                description={notificationQuickActions.description}
+                enabled={notificationQuickActions.enabled}
+                disabled={pushSaving}
+                onChange={enabled => savePreferenceGroup(
+                  notificationQuickActions.label,
+                  toNotificationQuickActionsUpdate(enabled),
+                )}
+              />
+            )}
+            <ToggleRow
+              label="In-app alert sounds for this account"
+              description="Allow alerts to play on your signed-in devices. Comfort can mute this device."
+              enabled={preferences.notification_foreground_sounds_enabled}
+              disabled={pushSaving}
+              onChange={enabled => savePreference('In-app alert sounds', 'notification_foreground_sounds_enabled', enabled)}
             />
+            {typeof preferences.notification_push_sounds_enabled === 'boolean' && <ToggleRow
+              label="Push sounds" description="Play a tone for background alerts. Your device controls the volume and Focus settings."
+              enabled={preferences.notification_push_sounds_enabled} disabled={pushSaving}
+              onChange={enabled => savePreference('Push sounds', 'notification_push_sounds_enabled', enabled)}
+            />}
+            {typeof preferences.notification_push_vibration_enabled === 'boolean' && <ToggleRow
+              label="Android push vibration" description="Let background alerts vibrate on Android. On iPhone, use system Haptics settings."
+              enabled={preferences.notification_push_vibration_enabled} disabled={pushSaving}
+              onChange={enabled => savePreference('Android push vibration', 'notification_push_vibration_enabled', enabled)}
+            />}
           </div>
         </section>
       )}
@@ -1103,7 +1162,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     role="radio"
                     aria-checked={selected}
                     disabled={pushSaving}
-                    onClick={() => void updatePreference('presence_notification_scope', value)}
+                    onClick={() => void savePreference('Active User notification audience', 'presence_notification_scope', value)}
                     className={`min-h-11 rounded-[var(--radius-sm)] border px-3 py-2 text-sm font-semibold transition-[background-color,border-color,color] ${
                       selected
                         ? 'border-[var(--border-glow)] bg-[var(--theme-accent-soft)] text-[var(--theme-accent-readable)]'
@@ -1133,42 +1192,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               description="Count unread messages in your DM conversations."
               enabled={preferences.badge_dm_enabled}
               disabled={pushSaving}
-              onChange={enabled => updateBadgePreference('badge_dm_enabled', enabled)}
+              onChange={enabled => updateBadgePreference('Direct Messages', 'badge_dm_enabled', enabled)}
             />
             <ToggleRow
               label="General Chat"
               description="Count unread General Chat messages when Group Chat notifications are enabled."
               enabled={preferences.badge_group_enabled}
               disabled={pushSaving}
-              onChange={enabled => updateBadgePreference('badge_group_enabled', enabled)}
+              onChange={enabled => updateBadgePreference('General Chat', 'badge_group_enabled', enabled)}
             />
             <ToggleRow
               label="Mentions & Interactions"
               description="Count unread mentions, replies, reactions, and Hype activity."
               enabled={preferences.badge_interactions_enabled}
               disabled={pushSaving}
-              onChange={enabled => updateBadgePreference('badge_interactions_enabled', enabled)}
+              onChange={enabled => updateBadgePreference('Mentions & Interactions', 'badge_interactions_enabled', enabled)}
             />
             <ToggleRow
               label="Connections"
               description="Count unread connection requests and accepted connections."
               enabled={preferences.badge_connections_enabled}
               disabled={pushSaving}
-              onChange={enabled => updateBadgePreference('badge_connections_enabled', enabled)}
+              onChange={enabled => updateBadgePreference('Connections', 'badge_connections_enabled', enabled)}
             />
             <ToggleRow
               label="ShadowPin"
               description="Count unread ShadowPin posts, comments, and replies."
               enabled={preferences.badge_shadow_pin_enabled}
               disabled={pushSaving}
-              onChange={enabled => updateBadgePreference('badge_shadow_pin_enabled', enabled)}
+              onChange={enabled => updateBadgePreference('ShadowPin', 'badge_shadow_pin_enabled', enabled)}
             />
             <ToggleRow
               label="Games"
               description="Count active Shadow Checkers matches waiting for your move."
               enabled={preferences.badge_games_enabled}
               disabled={pushSaving}
-              onChange={enabled => updateBadgePreference('badge_games_enabled', enabled)}
+              onChange={enabled => updateBadgePreference('Games', 'badge_games_enabled', enabled)}
             />
           </div>
         </div>
@@ -1187,17 +1246,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="grid gap-3 sm:grid-cols-2">
             <ToggleRow
               label="Mute All Notifications"
-              description="Stop every push alert across ShadowChat until you turn this off."
+              description="Stop every push alert across ShadoChat until you turn this off."
               enabled={!preferences.notifications_enabled}
               disabled={pushSaving}
-              onChange={muted => updatePreference('notifications_enabled', !muted)}
+              onChange={muted => savePreference('Mute All Notifications', 'notifications_enabled', !muted)}
             />
             <ToggleRow
               label="Mute General Chat"
               description="Suppress General Chat messages, mentions, replies, reactions, and Hype."
               enabled={preferences.general_chat_muted}
               disabled={pushSaving}
-              onChange={muted => updatePreference('general_chat_muted', muted)}
+              onChange={muted => savePreference('Mute General Chat', 'general_chat_muted', muted)}
             />
             <ToggleRow
               label="Quiet Hours"
@@ -1266,7 +1325,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="space-y-3">
           <ToggleRow
             label="In-app sound effects"
-            description="Play interface feedback and foreground notification cues while ShadoChat is open."
+            description="Play feedback for messages and reactions on this device."
             enabled={sounds}
             onChange={setSounds}
           />
@@ -1278,7 +1337,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           />
         </div>
 
-        {preferences && (
+        {preferences && !notificationSoundMap && <div className="mt-4" role="status">
+          {tones.failed ? <>Couldn’t load your notification tones. <Button type="button" size="sm" variant="secondary" onClick={tones.retry}>Try again</Button></> : 'Loading notification tones…'}
+        </div>}
+        {preferences && notificationSoundMap && (
           <div className="mt-5 border-t border-[var(--border-subtle)] pt-4">
             <h3 className="text-sm font-semibold text-[var(--text-primary)]">Sound for each notification</h3>
             <p className="mt-1 text-xs leading-5 text-[var(--text-muted)]">
@@ -1778,62 +1840,84 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <ProfileView onToggleSidebar={onToggleSidebar} embedded />
       <WeatherLocationSettings />
       <BlockedUsersSettings />
-      <div className="glass-panel rounded-[var(--radius-lg)] p-5">
+      <section className="glass-panel rounded-[var(--radius-lg)] p-5" aria-labelledby="account-session-heading">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-lg font-semibold text-[var(--text-primary)]">Session</h2>
-            <p className="mt-1 text-sm text-[var(--text-muted)]">End your current session on this device.</p>
+          <div className="min-w-0">
+            <h2 id="account-session-heading" className="text-lg font-semibold text-[var(--text-primary)]">Sign out</h2>
+            <p className="mt-1 text-sm leading-5 text-[var(--text-muted)]">
+              Ends your session on this device. Your account and messages stay as they are.
+            </p>
+            {accountEmail && (
+              <p className="mt-2 text-sm leading-5 text-[var(--text-muted)]">
+                Signed in as{' '}
+                <span className="break-all text-[var(--text-secondary)]">{accountEmail}</span>
+              </p>
+            )}
           </div>
-          <Button onClick={handleSignOut} variant="secondary" className="w-full justify-center sm:w-auto">
+          <Button onClick={handleSignOut} variant="secondary" className="w-full shrink-0 justify-center sm:w-auto">
+            <LogOut className="mr-3 h-4 w-4" aria-hidden="true" />
             Sign Out
           </Button>
         </div>
-      </div>
+      </section>
 
-      <div className="glass-panel rounded-[var(--radius-lg)] border border-[rgba(190,52,85,0.24)] p-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <h2 className="text-lg font-semibold text-red-100">Delete Account</h2>
-            <p className="mt-1 text-sm leading-6 text-red-200/80">
-              Permanently removes your login and profile data from Shadow Chat. This cannot be undone.
-            </p>
-          </div>
-          <Button
+      {/* Quiet at rest: a plain disclosure row. Red appears only inside the confirmation step. */}
+      <section className="glass-panel rounded-[var(--radius-lg)]" aria-labelledby="account-delete-heading">
+        <h2 id="account-delete-heading">
+          <button
+            type="button"
+            aria-expanded={deleteAccountOpen}
+            aria-controls="account-delete-confirmation"
+            disabled={deleteAccountSaving}
             onClick={() => {
               setDeleteAccountOpen(open => !open)
               setDeleteAccountConfirmText('')
             }}
-            variant="danger"
-            className="w-full justify-center sm:w-auto"
+            className="flex min-h-[var(--comfort-control-min-size)] w-full items-center gap-3 rounded-[var(--radius-lg)] p-5 text-left transition-colors hover:bg-[rgba(255,255,255,0.03)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-focus-ring)] disabled:cursor-not-allowed disabled:opacity-60"
           >
-            <Trash2 className="mr-3 h-4 w-4" />
-            {deleteAccountOpen ? 'Cancel Delete' : 'Delete Account'}
-          </Button>
-        </div>
+            <Trash2 className="h-5 w-5 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-base font-semibold text-[var(--text-primary)]">Delete account</span>
+              <span className="mt-1 block text-sm font-normal leading-5 text-[var(--text-muted)]">
+                Permanently removes your login and profile data from Shadow Chat. This cannot be undone.
+              </span>
+            </span>
+            {deleteAccountOpen
+              ? <ChevronUp className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
+              : <ChevronDown className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />}
+          </button>
+        </h2>
 
         {deleteAccountOpen && (
           <motion.div
+            id="account-delete-confirmation"
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}
-            className="mt-4 rounded-[var(--radius-md)] border border-[rgba(190,52,85,0.36)] bg-[rgba(87,14,28,0.18)] p-4"
+            onAnimationComplete={() => deleteAccountInputRef.current?.scrollIntoView?.({ block: 'nearest' })}
+            className="mx-5 mb-5 rounded-[var(--radius-md)] border border-[rgba(190,52,85,0.36)] bg-[rgba(87,14,28,0.18)] p-4"
           >
             <label className="block">
               <span className="mb-2 block text-sm font-medium text-red-100">
                 Type DELETE to confirm
               </span>
               <input
+                ref={deleteAccountInputRef}
                 value={deleteAccountConfirmText}
                 onChange={event => setDeleteAccountConfirmText(event.target.value)}
                 autoCapitalize="characters"
+                autoCorrect="off"
+                autoComplete="off"
+                enterKeyHint="done"
                 spellCheck={false}
-                className="obsidian-input w-full rounded-[var(--radius-md)] px-3.5 py-3 font-mono text-sm uppercase tracking-[0.18em]"
+                disabled={deleteAccountSaving}
+                className="obsidian-input w-full rounded-[var(--radius-md)] px-3.5 py-3 font-mono text-base uppercase tracking-[0.18em]"
                 placeholder="DELETE"
               />
             </label>
-            <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-xs leading-5 text-red-200/75">
-                You will see one final browser confirmation before the account is deleted.
-              </p>
+            <p className="mt-3 text-xs leading-5 text-red-200/75">
+              You will see one final browser confirmation before the account is deleted.
+            </p>
+            <div className="mt-4 flex flex-col gap-3 sm:flex-row-reverse sm:justify-start">
               <Button
                 onClick={() => void handleDeleteAccount()}
                 variant="danger"
@@ -1841,13 +1925,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 loading={deleteAccountSaving}
                 className="w-full justify-center sm:w-auto"
               >
-                <Trash2 className="mr-2 h-4 w-4" />
-                Permanently Delete
+                Permanently delete account
+              </Button>
+              <Button
+                onClick={() => {
+                  setDeleteAccountOpen(false)
+                  setDeleteAccountConfirmText('')
+                }}
+                variant="ghost"
+                disabled={deleteAccountSaving}
+                className="w-full justify-center sm:w-auto"
+              >
+                Keep my account
               </Button>
             </div>
           </motion.div>
         )}
-      </div>
+      </section>
+
+      {CURRENT_APP_BUILD_ID && (
+        <p className="px-1 text-center text-xs leading-5 text-[var(--text-muted)]">Build {CURRENT_APP_BUILD_ID}</p>
+      )}
     </div>
   )
 
@@ -1967,7 +2065,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           open={showFeedbackSubmission}
           onClose={() => setShowFeedbackSubmission(false)}
         />
-        {activeNotificationSoundOption && (
+        {activeNotificationSoundOption && notificationSoundMap && (
           <NotificationSoundPicker
             open
             title={activeNotificationSoundOption.label}
