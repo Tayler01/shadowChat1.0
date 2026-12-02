@@ -5,6 +5,7 @@ import { Avatar } from '../ui/Avatar'
 import { cn } from '../../lib/utils'
 import type { PresenceVisibility } from '../../types'
 import type { AppView } from '../../types/navigation'
+import './mobile-nav.css'
 import { openSettingsMain } from '../../lib/settingsNavigation'
 
 const LazyGlobalSearchButton = lazy(() => import('../search/GlobalSearchButton').then(module => ({
@@ -79,7 +80,7 @@ export function MobileAppHeader({
               ref={backButtonRef}
               type="button"
               onClick={onBack}
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--text-primary)] transition-colors hover:bg-[rgba(215,170,70,0.08)] hover:text-[var(--theme-accent-readable)]"
+              className="mobile-app-header-control inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--text-primary)] transition-colors hover:bg-[rgba(215,170,70,0.08)] hover:text-[var(--theme-accent-readable)]"
               aria-label={backLabel}
             >
               <ArrowLeft className="h-4 w-4" />
@@ -139,12 +140,13 @@ export function MobileAppHeader({
               type="button"
               onClick={openSettings}
               className={cn(
-                'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border text-[var(--text-secondary)] transition-colors hover:text-[var(--theme-accent-readable)]',
+                'mobile-app-header-control inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border text-[var(--text-secondary)] transition-colors hover:text-[var(--theme-accent-readable)]',
                 currentView === 'settings'
                   ? 'border-[var(--border-glow)] bg-[var(--theme-accent-soft)] text-[var(--theme-accent-readable)]'
                   : 'border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] hover:border-[rgba(215,170,70,0.28)] hover:bg-[rgba(215,170,70,0.08)]'
               )}
               aria-label="Open app preferences"
+              data-header-control="settings"
               aria-current={currentView === 'settings' ? 'page' : undefined}
             >
               <Settings className="h-4 w-4" />

@@ -1,0 +1,268 @@
+/* Bottom tabs and header controls: immediate, restrained feedback.
+   Presentation only. Every colour comes from the active theme's tokens. */
+
+/* ---- Bottom tabs ---- */
+.shadowchat-mobile-nav[data-mobile-nav-feedback='true'] {
+  /* Built from the space-separated accent channels so the tints paint in every scheme. */
+  --mobile-tab-press-bg: rgb(var(--theme-accent-rgb) / 0.13);
+  --mobile-tab-selected-bg: rgb(var(--theme-accent-rgb) / 0.1);
+  /* One opaque skin whether the tabs stand alone or sit under a composer. */
+  background: var(--bg-shell);
+}
+
+/* One hairline above the tabs is enough; drop the doubled home-spacer rule. */
+[data-mobile-nav-feedback='true'] .shadowchat-mobile-nav-home-spacer {
+  border-top: 0;
+}
+
+[data-mobile-nav-feedback='true'] .shadowchat-mobile-nav-home-spacer::before {
+  content: none;
+}
+
+[data-mobile-nav-feedback='true'] .mobile-nav-tab {
+  position: relative;
+  min-width: 0;
+}
+
+[data-mobile-nav-feedback='true'] .mobile-nav-tab > .shadowchat-mobile-nav-button {
+  position: relative;
+  gap: 0.25rem;
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  font-weight: 500;
+  line-height: 1.15;
+  /* The press state below is the only touch feedback: no tap flash, no outline. */
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+  transition: background-color 80ms linear, color 80ms linear;
+}
+
+/* Icon well: the first child of every tab button, including the lazily loaded
+   Active, Weather and Search tabs. */
+[data-mobile-nav-feedback='true'] .mobile-nav-tab > .shadowchat-mobile-nav-button > span:first-child {
+  flex: none;
+  margin-bottom: 0;
+  border: 1px solid transparent;
+  transition: transform 80ms var(--ease-premium), background-color 80ms linear, border-color 80ms linear;
+}
+
+[data-mobile-nav-feedback='true'] .mobile-nav-tab > .shadowchat-mobile-nav-button > span:first-child > svg {
+  stroke-width: 1.75;
+}
+
+[data-mobile-nav-feedback='true'] .mobile-nav-tab > .shadowchat-mobile-nav-button > span:last-child {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Unread counts sit on an opaque pill so they stay legible over the selected ring. */
+[data-mobile-nav-feedback='true'] .mobile-nav-tab .theme-unread-badge {
+  z-index: 1;
+  top: -0.3rem;
+  right: -0.45rem;
+  min-width: 1rem;
+  padding: 0.125rem 0.25rem;
+  border-color: rgb(var(--theme-accent-rgb) / 0.45);
+  background: var(--theme-elevated);
+  font-weight: 600;
+  text-align: center;
+}
+
+/* Presence total: information, not an unread alert. */
+[data-mobile-nav-feedback='true'] .mobile-nav-tab[data-tab='active-users'] .theme-unread-badge {
+  border-color: var(--border-panel);
+  color: var(--text-secondary);
+}
+
+/* Pressed: answers the finger before any view work starts. */
+[data-mobile-nav-feedback='true'] .mobile-nav-tab[data-tab-pressed='true'] > .shadowchat-mobile-nav-button,
+[data-mobile-nav-feedback='true'] .mobile-nav-tab > .shadowchat-mobile-nav-button:active {
+  background: var(--mobile-tab-press-bg);
+  color: var(--text-primary);
+}
+
+[data-mobile-nav-feedback='true'] .mobile-nav-tab[data-tab-pressed='true'] > .shadowchat-mobile-nav-button > span:first-child,
+[data-mobile-nav-feedback='true'] .mobile-nav-tab > .shadowchat-mobile-nav-button:active > span:first-child {
+  transform: scale(0.94);
+}
+
+/* Selected: a top marker, a ringed icon, a heavier stroke and a bolder label,
+   so the current tab reads without relying on the accent hue. */
+[data-mobile-nav-feedback='true'] .mobile-nav-tab::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 50%;
+  width: 1.5rem;
+  margin-left: -0.75rem;
+  border-top: 3px solid var(--theme-accent-readable);
+  border-radius: 0 0 3px 3px;
+  opacity: 0;
+  transform: scaleX(0.35);
+  pointer-events: none;
+  transition: opacity 80ms linear, transform var(--dur-fast) var(--ease-premium);
+}
+
+[data-mobile-nav-feedback='true'] .mobile-nav-tab[data-tab-selected='true']::before {
+  opacity: 1;
+  transform: none;
+}
+
+[data-mobile-nav-feedback='true'] .mobile-nav-tab[data-tab-selected='true'] > .shadowchat-mobile-nav-button {
+  background: var(--mobile-tab-selected-bg);
+  color: var(--theme-accent-readable);
+  font-weight: 700;
+  box-shadow: var(--shadow-accent-soft);
+}
+
+[data-mobile-nav-feedback='true'] .mobile-nav-tab[data-tab-selected='true'] > .shadowchat-mobile-nav-button > span:first-child {
+  border-color: currentColor;
+  background: var(--mobile-tab-press-bg);
+}
+
+[data-mobile-nav-feedback='true'] .mobile-nav-tab[data-tab-selected='true'] > .shadowchat-mobile-nav-button > span:first-child > svg {
+  stroke-width: 2.5;
+}
+
+/* The More tab while the open view lives on the second page: a quieter cue
+   that never claims to be the current page itself. */
+[data-mobile-nav-feedback='true'] .mobile-nav-tab[data-tab-contains-current='true']::before {
+  opacity: 1;
+  transform: scaleX(0.5);
+}
+
+[data-mobile-nav-feedback='true'] .mobile-nav-tab[data-tab-contains-current='true'] > .shadowchat-mobile-nav-button {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* Keyboard focus stays visible; a touch or mouse press never draws it. */
+[data-mobile-nav-feedback='true'] .mobile-nav-tab > .shadowchat-mobile-nav-button:focus {
+  outline: none;
+}
+
+[data-mobile-nav-feedback='true'] .mobile-nav-tab > .shadowchat-mobile-nav-button:focus-visible {
+  outline: max(2px, var(--comfort-focus-width, 2px)) solid var(--theme-accent-readable) !important;
+  outline-offset: -3px !important;
+  box-shadow: none;
+}
+
+[data-mobile-nav-feedback='true'][data-tab-input='pointer'] .mobile-nav-tab > .shadowchat-mobile-nav-button:focus-visible {
+  outline: none !important;
+}
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) [data-mobile-nav-feedback='true'] .mobile-nav-tab > .shadowchat-mobile-nav-button > span:first-child,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) [data-mobile-nav-feedback='true'] .mobile-nav-tab::before {
+  transition-property: opacity, background-color, border-color !important;
+}
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) [data-mobile-nav-feedback='true'] .mobile-nav-tab > .shadowchat-mobile-nav-button > span:first-child {
+  transform: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-mobile-nav-feedback='true'] .mobile-nav-tab > .shadowchat-mobile-nav-button > span:first-child {
+    transform: none !important;
+  }
+}
+
+@media (max-width: 21.5rem) {
+  [data-mobile-nav-feedback='true'] ul {
+    padding-inline: 0.125rem;
+  }
+
+  [data-mobile-nav-feedback='true'] .mobile-nav-tab > .shadowchat-mobile-nav-button {
+    padding-inline: 0;
+    border-radius: 0.75rem;
+    letter-spacing: -0.01em;
+  }
+}
+
+/* Large text scales the root size; the first page carries up to six tabs, so
+   labels step down to stay inside their columns instead of truncating. */
+html[data-comfort-text-scale='115'] [data-mobile-nav-feedback='true'] .mobile-nav-tab > .shadowchat-mobile-nav-button {
+  font-size: 0.57rem;
+}
+
+html[data-comfort-text-scale='130'] [data-mobile-nav-feedback='true'] .mobile-nav-tab > .shadowchat-mobile-nav-button {
+  font-size: 0.52rem;
+}
+
+@media (forced-colors: active) {
+  [data-mobile-nav-feedback='true'] .mobile-nav-tab > .shadowchat-mobile-nav-button > span:first-child {
+    border-color: transparent;
+    forced-color-adjust: none;
+    background: Canvas;
+    color: ButtonText;
+  }
+
+  [data-mobile-nav-feedback='true'] .mobile-nav-tab::before {
+    border-top-color: Highlight;
+  }
+
+  [data-mobile-nav-feedback='true'] .mobile-nav-tab[data-tab-selected='true'] > .shadowchat-mobile-nav-button > span:first-child {
+    border: 2px solid Highlight;
+    color: Highlight;
+  }
+
+  [data-mobile-nav-feedback='true'] .mobile-nav-tab[data-tab-pressed='true'] > .shadowchat-mobile-nav-button,
+  [data-mobile-nav-feedback='true'] .mobile-nav-tab > .shadowchat-mobile-nav-button:active {
+    outline: 1px solid ButtonText;
+    outline-offset: -2px;
+  }
+
+  [data-mobile-nav-feedback='true'] .mobile-nav-tab > .shadowchat-mobile-nav-button:focus-visible {
+    outline-color: Highlight !important;
+  }
+}
+
+/* ---- Header back and Settings controls ---- */
+.mobile-app-header-control {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: background-color 80ms linear, color 80ms linear, border-color 80ms linear;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .mobile-app-header-control:hover {
+    background: rgb(var(--theme-accent-rgb) / 0.08);
+    color: var(--theme-accent-readable);
+  }
+
+  .mobile-app-header-control[data-header-control='settings']:hover {
+    border-color: rgb(var(--theme-accent-rgb) / 0.28);
+  }
+}
+
+.mobile-app-header-control:active {
+  background: rgb(var(--theme-accent-rgb) / 0.13);
+  color: var(--text-primary);
+}
+
+/* Current: ringed and heavier, so it reads without the accent hue. */
+.mobile-app-header-control[aria-current='page'] {
+  border-color: currentColor;
+  background: rgb(var(--theme-accent-rgb) / 0.13);
+  color: var(--theme-accent-readable);
+}
+
+.mobile-app-header-control[aria-current='page'] > svg {
+  stroke-width: 2.5;
+}
+
+@media (forced-colors: active) {
+  .mobile-app-header-control[aria-current='page'] {
+    border: 2px solid Highlight;
+    color: Highlight;
+  }
+
+  .mobile-app-header-control:active {
+    outline: 1px solid ButtonText;
+    outline-offset: -2px;
+  }
+}
