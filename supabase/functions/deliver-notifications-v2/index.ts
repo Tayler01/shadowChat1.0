@@ -432,6 +432,7 @@ export const toExpoMessage = (
   const communityScope = buildNotificationCommunityScope(
     installation, recipientUserId, Deno.env.get('SUPABASE_URL') || '',
   )
+  const privateMessage = envelope.privacy === 'private' && ['dm_message','group_message','mention','reply'].includes(eventType)
   const sound = envelope.soundId === 'silent'
     ? null
     : envelope.soundId === 'system_default'
@@ -499,7 +500,7 @@ export const toExpoMessage = (
     to: token.token,
     title: richScoped ? 'ShadoChat' : communityScope ? 'ShadowChat' : envelope.content.title,
     subtitle: communityScope || envelope.category === 'dm' ? undefined : envelope.content.eyebrow,
-    body: richScoped ? 'Open ShadoChat to view your notification.' : communityScope ? 'Open ShadowChat to view your notification.' : envelope.content.body || undefined,
+    body: privateMessage ? 'Notification' : richScoped ? 'Open ShadoChat to view your notification.' : communityScope ? 'Open ShadowChat to view your notification.' : envelope.content.body || undefined,
     data: {
       envelopeV2: deliveryEnvelope,
       ...scopeFields,
@@ -535,7 +536,7 @@ export const toExpoMessage = (
     }
   }
   if (payloadBytes() > 3_800) {
-    if (installation.platform === 'ios' && !communityScope) message.body = undefined
+    if (installation.platform === 'ios' && !communityScope && !privateMessage) message.body = undefined
     deliveryEnvelope.content = {
       ...deliveryEnvelope.content,
       body: null,

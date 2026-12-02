@@ -1199,6 +1199,7 @@ Deno.test('Build 44 full text uses an event capability while keeping multibyte t
       })
       const packet = backend.providerMessages[0][0]
       const data = packet.data as {expandedMessage?:{version:number;eventId:string;token:string};envelopeV2:{eventId:string}}
+      if (mode === 'private') assert.equal(packet.body,'Notification')
       assert.equal(Boolean(data.expandedMessage),mode === 'full')
       if (data.expandedMessage) {
         assert.equal(data.expandedMessage.version,1)
@@ -1210,5 +1211,23 @@ Deno.test('Build 44 full text uses an event capability while keeping multibyte t
   } finally {
     if (previousKey === undefined) Deno.env.delete('IOS_MESSAGE_PREVIEW_HMAC_KEY')
     else Deno.env.set('IOS_MESSAGE_PREVIEW_HMAC_KEY',previousKey)
+  }
+})
+
+Deno.test('OFF shows only Notification on small and large group and DM alerts without the extension',async () => {
+  for (const [type,source] of [['group_message','Hi'],['dm_message','敏'.repeat(12000)]]) {
+    for (const scoped of [false,true]) {
+      const backend = createDeliveryFaultBackend(accepted,false,{
+        event:{type},preferences:{notification_preview_mode:'private'},messageText:source,
+        installation:scoped ? {...scopedInstallation,build_number:'44',rich_notification_version:1} : {},
+      })
+      await withWorkerMock(backend.fetchMock,async () => {
+        Deno.env.set('SUPABASE_URL','https://abcdefghijklmnopqrst.supabase.co')
+        await handleNotificationDeliveryRequest(canaryRequest())
+      })
+      const packet = backend.providerMessages[0][0]
+      assert.equal(packet.body,'Notification')
+      assert.ok(!JSON.stringify(packet).includes(source))
+    }
   }
 })
