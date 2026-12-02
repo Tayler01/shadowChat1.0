@@ -147,6 +147,8 @@ const createDeliveryFaultBackend = (provider: () => Promise<Response>, receipt =
   attempt?: number
   quickActions?: boolean
   badge?: number | null
+  envelope?: Record<string, unknown>
+  actorProfile?: Record<string, unknown>
   messageText?: string | null
   senderVisible?: boolean
   policyChanged?: boolean
@@ -185,12 +187,12 @@ const createDeliveryFaultBackend = (provider: () => Promise<Response>, receipt =
     if (name === 'claim_notification_outbox_v2') return Response.json([{ outbox_id: 'outbox', lease_token: 'lease', event_id: eventId, user_id: userId, expires_at: new Date(Date.now() + 90_000).toISOString(), ...overrides.claim }])
     if (name === 'notification_outbox_v2') return Response.json([{ attempt_count: overrides.attempt ?? 1, max_attempts: 3 }])
     if (name === 'notification_events') return Response.json([{ id: eventId, type: 'dm_message', entity_id: eventId, actor_id: null, conversation_id: null, read_at: null, resolved_at: null, ...overrides.event }])
-    if (name === 'notification_envelopes_v2') return Response.json([{ event_id: eventId, user_id: userId, category_key: 'dm', title: 'Message', body: 'Canary', private_title: 'Notification', private_body: null, actor_id: null, route: '/?view=dms', group_key: `dm:${eventId}`, priority: 'high', action_keys: overrides.quickActions ? ['open','mark_read'] : ['open'], sound_id: overrides.defaultTone ?? 'system_default', android_channel_key: 'messages_v1', badge_category: 'dm', media_ref: null, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 90_000).toISOString() }])
+    if (name === 'notification_envelopes_v2') return Response.json([{ event_id: eventId, user_id: userId, category_key: 'dm', title: 'Message', body: 'Canary', private_title: 'Notification', private_body: null, actor_id: null, route: '/?view=dms', group_key: `dm:${eventId}`, priority: 'high', action_keys: overrides.quickActions ? ['open','mark_read'] : ['open'], sound_id: overrides.defaultTone ?? 'system_default', android_channel_key: 'messages_v1', badge_category: 'dm', media_ref: null, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 90_000).toISOString(), ...overrides.envelope }])
     if (name === 'notification_presentation_receipts_v2') return Response.json((overrides.confirmedInstallations || []).map(installation_id => ({ installation_id })))
     if (name === 'notification_conversation_mutes') return Response.json([])
     if (name === 'users') {
       const id = url.searchParams.get('id')?.slice(3)
-      return Response.json([{ id, username: 'fixture', display_name: 'Kai', avatar_url: 'https://abcdefghijklmnopqrst.supabase.co/storage/v1/object/public/avatars/' + id + '/avatar.jpg' }])
+      return Response.json([{ id, username: 'fixture', display_name: 'Kai', avatar_url: 'https://abcdefghijklmnopqrst.supabase.co/storage/v1/object/public/avatars/' + id + '/avatar.jpg', ...overrides.actorProfile }])
     }
     if (name === 'notification_preferences' && overrides.policyChanged && url.searchParams.has('updated_at')) return Response.json([])
     if (name === 'notification_preferences') return Response.json([{ notifications_enabled: true, notification_preview_mode: 'full', ...overrides.preferences }])
@@ -1254,5 +1256,51 @@ Deno.test('optional expanded message capability honors the saved rich registrati
   } finally {
     if (prior === undefined) Deno.env.delete('IOS_MESSAGE_PREVIEW_HMAC_KEY')
     else Deno.env.set('IOS_MESSAGE_PREVIEW_HMAC_KEY', prior)
+  }
+})
+
+Deno.test('scoped iOS keeps the largest fitting private preview prefix and its expansion grant', async () => {
+  const previousKey = Deno.env.get('IOS_MESSAGE_PREVIEW_HMAC_KEY')
+  try {
+    Deno.env.set('IOS_MESSAGE_PREVIEW_HMAC_KEY', 'a'.repeat(64))
+    const id = '55555555-5555-4555-8555-555555555555'
+    const projectUrl = 'https://abcdefghijklmnopqrst.supabase.co'
+    const prefix = projectUrl + '/storage/v1/object/public/avatars/' + id + '/'
+    const source = '🌺'.repeat(2500)
+    const backend = createDeliveryFaultBackend(accepted, false, {
+      installation: { ...scopedInstallation, build_number: '44', rich_notification_version: 1 },
+      event: { type: 'dm_message', actor_id: id, conversation_id: id, dm_message_id: id },
+      preferences: { notification_preview_mode: 'full', notification_media_enabled: true },
+      quickActions: true,
+      messageText: source,
+      actorProfile: { display_name: '界'.repeat(80), avatar_url: prefix + 'x'.repeat(2044 - prefix.length) + '.jpg' },
+      envelope: { title: '界'.repeat(120), route: ('/?view=dms&conversation=' + id + '&message=' + id + '&context=').padEnd(1024, 'x') },
+    })
+    await withWorkerMock(backend.fetchMock, async () => {
+      Deno.env.set('SUPABASE_URL', projectUrl)
+      await handleNotificationDeliveryRequest(canaryRequest())
+    })
+    const packet = backend.providerMessages[0][0]
+    const data = packet.data as {
+      envelopeV2: { eventId: string; content: { body: string }; actor: { avatarUrl: string | null } }
+      communityScope: { userId: string }
+      expandedMessage: { eventId: string; token: string }
+    }
+    const body = data.envelopeV2.content.body
+    assert.ok(/^🌺+…$/u.test(body))
+    assert.ok(Array.from(body).length < 240)
+    assert.equal(data.envelopeV2.actor.avatarUrl, null)
+    assert.equal(data.communityScope.userId, scopedInstallation.user_id)
+    assert.equal(data.expandedMessage.eventId, data.envelopeV2.eventId)
+    assert.ok(data.expandedMessage.token.length > 32)
+    assert.equal(packet.title, 'ShadoChat')
+    assert.equal(packet.body, 'Open ShadoChat to view your notification.')
+    const encodedSize = () => new TextEncoder().encode(JSON.stringify(packet)).length
+    assert.ok(encodedSize() <= 3800)
+    data.envelopeV2.content.body = body.replace(/…$/u, '🌺…')
+    assert.ok(encodedSize() > 3800)
+  } finally {
+    if (previousKey === undefined) Deno.env.delete('IOS_MESSAGE_PREVIEW_HMAC_KEY')
+    else Deno.env.set('IOS_MESSAGE_PREVIEW_HMAC_KEY', previousKey)
   }
 })
