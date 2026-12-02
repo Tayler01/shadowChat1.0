@@ -147,6 +147,8 @@ const createDeliveryFaultBackend = (provider: () => Promise<Response>, receipt =
   attempt?: number
   quickActions?: boolean
   badge?: number | null
+  messageText?: string | null
+  senderVisible?: boolean
   policyChanged?: boolean
   scopedReadGrant?: boolean
   androidSibling?: boolean
@@ -174,6 +176,8 @@ const createDeliveryFaultBackend = (provider: () => Promise<Response>, receipt =
       return await provider()
     }
     const name = url.pathname.split('/').at(-1)
+    if (name === 'get_ios_notification_message_text_v1') return Response.json(overrides.messageText === undefined ? 'Canary' : overrides.messageText)
+    if (name === 'ios_notification_sender_visible_v1') return Response.json(overrides.senderVisible !== false)
     if (name === 'ios43_notification_read_granted') return Response.json(overrides.scopedReadGrant === true)
     if (name === 'notification_v2_runtime_config') return Response.json([overrides.runtime || canaryRuntime])
     if (name === 'acquire_native_notification_worker_v2') return Response.json('worker-lease')
@@ -434,7 +438,7 @@ Deno.test('a settings change after enrichment but before provider submit defers 
 Deno.test('scope capability, rollout, privacy, source and opt-in gate provider enrichment', async () => {
   const actor = '99999999-9999-4999-8999-999999999999'
   for (const [flag, capability, mode, media, opted, expectedActions] of [
-    [false,1,'full',true,true,null], [true,null,'full',true,true,null],
+    [false,1,'full',true,true,[]], [true,null,'full',true,true,null],
     [true,1,'full',true,true,['mark_read','reply']], [true,1,'full',false,false,[]],
     [true,1,'sender_only',true,true,['mark_read']], [true,1,'private',true,true,[]],
   ] as const) {
@@ -451,13 +455,14 @@ Deno.test('scope capability, rollout, privacy, source and opt-in gate provider e
     })
     const packet = backend.providerMessages[0][0]
     const data = packet.data as {richActions?: string[]; richNotificationVersion?:number; envelopeV2:{actor?:{avatarUrl?:string;label:string};content:{title:string};media:unknown}}
-    assert.equal(packet.title, flag && capability ? 'ShadoChat' : 'ShadowChat')
+    const enriched = Boolean(capability && (flag || String(mode) !== 'private'))
+    assert.equal(packet.title, enriched ? 'ShadoChat' : 'ShadowChat')
     assert.equal(packet.badge, undefined)
-    assert.equal(data.richNotificationVersion, flag && capability ? 1 : undefined)
+    assert.equal(data.richNotificationVersion, enriched ? 1 : undefined)
     assert.deepEqual(data.richActions ?? null, expectedActions)
-    assert.equal(packet.mutableContent, Boolean(flag && capability))
-    if (flag && capability) assert.equal(packet.categoryId, undefined)
-    assert.equal(Boolean(data.envelopeV2.actor?.avatarUrl), Boolean(flag && capability && mode==='full' && media))
+    assert.equal(packet.mutableContent, enriched)
+    if (enriched) assert.equal(packet.categoryId, undefined)
+    assert.equal(Boolean(data.envelopeV2.actor?.avatarUrl), Boolean(enriched && mode==='full' && media))
     if (mode === 'sender_only') assert.equal(data.envelopeV2.content.title, 'Kai')
   }
 })
@@ -491,9 +496,9 @@ Deno.test('iOS TestFlight rich preview grant is scoped to one project, recipient
       })
       const packet = backend.providerMessages[0][0]
       const data = packet.data as { richNotificationVersion?: number; richActions?: string[]; envelopeV2: { privacy: string; actor?: {avatarUrl?:string}; content: { title: string } } }
-      const allowed = ['none', 'sender_only', 'media_off', 'private', 'read_grant'].includes(mismatch)
+      const allowed = !['android','capability','environment'].includes(mismatch)
       assert.equal(data.richNotificationVersion === 1, allowed, mismatch)
-      assert.equal(Boolean(data.envelopeV2.actor?.avatarUrl), ['none', 'read_grant'].includes(mismatch), mismatch)
+      assert.equal(Boolean(data.envelopeV2.actor?.avatarUrl), allowed && !['private','sender_only','media_off'].includes(mismatch), mismatch)
       if (mismatch === 'private') assert.equal(data.envelopeV2.actor, null)
       if (mismatch === 'sender_only') assert.equal(data.envelopeV2.content.title, 'Kai')
       assert.deepEqual(data.richActions ?? [], mismatch === 'read_grant' ? ['mark_read'] : [])
@@ -1144,4 +1149,66 @@ Deno.test('rich image provenance is bound separately to the sender and community
   assert.equal(isScopedPinThumbnail(pin, projectRef), true)
   for (const bad of [pin.replace('shadow-pin','avatars'),pin.replace('/sign/','/public/'),pin.replace(projectRef,'otherproject'),
     pin.replace('?token=fixture',''),pin.replace('pin.jpg','%2Fsecret')]) assert.equal(isScopedPinThumbnail(bad,projectRef), false)
+})
+
+Deno.test('automatic group and DM previews use the current authorized text and never grant actions', async () => {
+  for (const type of ['dm_message','group_message','mention','reply']) {
+    const backend = createDeliveryFaultBackend(accepted, false, {
+      messageText:'Canonical edited text',
+      installation:{...scopedInstallation,build_number:'43',rich_notification_version:1},
+      event:{type}, preferences:{notification_quick_actions_enabled:true}, quickActions:true,
+    })
+    await withWorkerMock(backend.fetchMock, async () => {
+      Deno.env.set('SUPABASE_URL','https://abcdefghijklmnopqrst.supabase.co')
+      await handleNotificationDeliveryRequest(canaryRequest())
+    })
+    const packet = backend.providerMessages[0][0]
+    const data = packet.data as {richActions:string[]; expandedMessage?:unknown; envelopeV2:{content:{body:string}}}
+    assert.equal(data.envelopeV2.content.body,'Canonical edited text')
+    assert.equal(packet.mutableContent,true)
+    assert.deepEqual(data.richActions,[])
+    assert.equal(data.expandedMessage,undefined)
+  }
+})
+
+Deno.test('denied full and sender-only message sources never reach the provider', async () => {
+  for (const mode of ['full','sender_only']) {
+    const backend = createDeliveryFaultBackend(accepted,false,{
+      messageText:null,senderVisible:false,preferences:{notification_preview_mode:mode},
+    })
+    await withWorkerMock(backend.fetchMock,async () => {
+      await handleNotificationDeliveryRequest(canaryRequest())
+    })
+    assert.equal(backend.calls(),0)
+    assert.equal(backend.target.status,'cancelled')
+  }
+})
+
+Deno.test('Build 44 full text uses an event capability while keeping multibyte transport within budget',async () => {
+  const previousKey = Deno.env.get('IOS_MESSAGE_PREVIEW_HMAC_KEY')
+  try {
+    Deno.env.set('IOS_MESSAGE_PREVIEW_HMAC_KEY','a'.repeat(64))
+    for (const mode of ['full','sender_only','private']) {
+      const backend = createDeliveryFaultBackend(accepted,false,{
+        installation:{...scopedInstallation,build_number:'44',rich_notification_version:1},
+        preferences:{notification_preview_mode:mode},messageText:'🌺'.repeat(2500),
+      })
+      await withWorkerMock(backend.fetchMock, async () => {
+        Deno.env.set('SUPABASE_URL','https://abcdefghijklmnopqrst.supabase.co')
+        await handleNotificationDeliveryRequest(canaryRequest())
+      })
+      const packet = backend.providerMessages[0][0]
+      const data = packet.data as {expandedMessage?:{version:number;eventId:string;token:string};envelopeV2:{eventId:string}}
+      assert.equal(Boolean(data.expandedMessage),mode === 'full')
+      if (data.expandedMessage) {
+        assert.equal(data.expandedMessage.version,1)
+        assert.equal(data.expandedMessage.eventId,data.envelopeV2.eventId)
+        assert.ok(data.expandedMessage.token.length>32)
+      }
+      assert.ok(new TextEncoder().encode(JSON.stringify(packet)).byteLength<=3800)
+    }
+  } finally {
+    if (previousKey === undefined) Deno.env.delete('IOS_MESSAGE_PREVIEW_HMAC_KEY')
+    else Deno.env.set('IOS_MESSAGE_PREVIEW_HMAC_KEY',previousKey)
+  }
 })
