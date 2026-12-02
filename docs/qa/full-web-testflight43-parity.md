@@ -20,3 +20,11 @@ The full website starts from production commit `c4e0cad5`. The signed iPhone ref
 ## Full-web release safeguards
 
 Preserve the existing Unity game binaries, static routes, role-gated controls, active community tools, Netlify function hashes, scheduled janitor and production headers. Compare against the current production deployment immediately before release, confirm the rollback deployment, and verify the published assets and health SHA afterward.
+
+## Recorded cumulative checks
+
+Two ordinary accounts exercised General and direct messages on Chromium and iPhone WebKit against isolated Postgres and Realtime. Suppressed newest and middle message events recovered once while the conversation stayed open. In older history the measured scroll displacement was 0 px. Blocked parent lookup and writes were denied. The accounts also added and removed Pin hearts and comments.
+
+An ordinary member signed in through the login form, opened chat and Settings, and started a computer Checkers game on Chromium desktop, Android Chromium and iPhone WebKit. Chromium notification permission was denied. Chat remained usable and the member had no administrative controls. Synthetic account cleanup was verified. Separate administrative fixtures exercised authorized Settings operations.
+
+Phone and desktop previews cover chat and DM menus, saved drafts after keyboard dismissal, navigation, cached loading and retry, touch targets, Pin collection and creation, active members, notifications, sign-in and the startup handoff. Native APNs, physical keyboards, physical vibration and lock-screen presentation belong to separate device checks. Desktop Chromium decoded and completed all twelve browser alert samples. The Windows WebKit runtime reported FLAC support and lacked a Web Audio output implementation.
