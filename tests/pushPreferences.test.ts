@@ -1,7 +1,9 @@
 const mockSingle = jest.fn()
 const mockSelect = jest.fn(() => ({ single: mockSingle }))
 const mockUpsert = jest.fn(() => ({ select: mockSelect }))
-const mockFrom = jest.fn(() => ({ upsert: mockUpsert }))
+const mockMaybeSingle = jest.fn()
+const mockLookup = jest.fn(() => ({ eq: () => ({ maybeSingle: mockMaybeSingle }) }))
+const mockFrom = jest.fn(() => ({ upsert: mockUpsert, select: mockLookup }))
 
 jest.mock('../src/lib/supabase', () => ({
   getWorkingClient: jest.fn(async () => ({
@@ -9,7 +11,7 @@ jest.mock('../src/lib/supabase', () => ({
   })),
 }))
 
-import { getDefaultNotificationPreferences, upsertNotificationPreferences } from '../src/lib/push'
+import { fetchNotificationPreferences, getDefaultNotificationPreferences, upsertNotificationPreferences } from '../src/lib/push'
 
 beforeEach(() => {
   jest.clearAllMocks()
@@ -76,3 +78,28 @@ test('accepts opt-in only after confirmation and reports an unsupported write on
   mockSingle.mockResolvedValueOnce({ data: null, error: unsupported })
   await expect(upsertNotificationPreferences('user-1', { notification_quick_actions_enabled: true })).rejects.toEqual(unsupported)
 })
+
+test('a new account takes the server default without writing a preview override', async () => {
+  const defaults = getDefaultNotificationPreferences('user-1')
+  expect(defaults.notification_preview_mode).toBe('full')
+  mockMaybeSingle.mockResolvedValueOnce({ data: null, error: null })
+  mockSingle.mockResolvedValueOnce({ data: defaults, error: null })
+  const preferences = await fetchNotificationPreferences('user-1')
+  expect(preferences.notification_preview_mode).toBe('full')
+  expect(mockUpsert).toHaveBeenCalledWith({ user_id: 'user-1' }, { onConflict: 'user_id' })
+})
+
+test.each(['private', 'sender_only', 'full'] as const)(
+  'restores saved %s and keeps a mode change independent of the media setting',
+  async mode => {
+    const saved = { ...getDefaultNotificationPreferences('user-1'), notification_preview_mode: mode, notification_media_enabled: false }
+    mockMaybeSingle.mockResolvedValueOnce({ data: saved, error: null })
+    expect(await fetchNotificationPreferences('user-1')).toEqual(saved)
+    expect(mockUpsert).not.toHaveBeenCalled()
+    const next = mode === 'private' ? 'full' : 'private'
+    mockSingle.mockResolvedValueOnce({ data: { ...saved, notification_preview_mode: next }, error: null })
+    const updated = await upsertNotificationPreferences('user-1', { notification_preview_mode: next })
+    expect(mockUpsert).toHaveBeenCalledWith({ user_id: 'user-1', notification_preview_mode: next }, { onConflict: 'user_id' })
+    expect(updated).toMatchObject({ notification_preview_mode: next, notification_media_enabled: false })
+  },
+)
