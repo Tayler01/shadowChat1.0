@@ -830,3 +830,32 @@ If sends still hang only in the installed Home Screen app:
 - confirm no async Supabase work has been reintroduced inside `onAuthStateChange`
 - rerun the production `auth,resume-send` smoke
 - then do a real-device Home Screen validation pass, because iOS standalone mode can diverge from normal Safari behavior
+
+## GitHub full-web publishing during the backend rollout hold
+
+The optional `Publish verified full web` job follows quality, security and CodeQL
+on main when `FULL_WEB_ONLY_PUBLISH_ENABLED=true` and
+`STREAMLINED_BACKEND_ROLLOUT_HOLD=true`. Keep native Netlify Git builds paused.
+
+Record the accepted full-web main commit in `FULL_WEB_PARITY_ANCHOR`. For an
+existing live release from a separately tagged history, record its exact source
+SHA in `FULL_WEB_APPROVED_BASE_SHA`. Record the live deploy ID, rollback,
+two-user parity QA and compatible production backend in the release handoff
+before activation. Ordinary frontend changes can then publish after CI.
+
+Changes to Supabase migrations, Edge functions, the function inventory or Auth
+configuration stop this job before the build. For a reviewed backend release,
+follow the separate backend procedure, compare the linked migration ledger,
+function versions and applicable configuration, and exercise affected runtime
+contracts with authorized accounts. Record the evidence and matching main
+commit before advancing `FULL_WEB_BACKEND_COMPATIBLE_SHA` to that commit.
+This variable defaults to the reviewed parity anchor. Reviewers must also check
+compatibility when frontend code introduces an external dependency without a
+corresponding repository-side backend diff.
+
+The publisher verifies the draft file inventory, static assets, both Netlify
+function archives and media authorization responses. Production verification
+also checks the janitor schedule. The receipt identifies the prior deploy ID
+for an authorized website rollback. Hosting configuration and function changes
+require a separate reviewed hosting release and updated verification.
+Clear the web opt-in to suspend future automatic web publication.

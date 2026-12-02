@@ -151,7 +151,7 @@ export async function run(stage, mainSha = () =>
     await writeFile(process.env.PUBLIC_BUILD_ENV, JSON.stringify(publicEnvironment(rows)), {mode:0o600})
     return
   }
-  assert(['inspect','publish'].includes(stage))
+  assert(['inspect','draft-rehearsal','publish'].includes(stage))
   const prior = await details(previous)
   verifyFunctions(prior, true)
   const {paths, digests} = await distIndex()
@@ -167,16 +167,23 @@ export async function run(stage, mainSha = () =>
   assert(Object.values(manifest).some(entry => entry.isEntry))
   console.log(JSON.stringify({sha, previous, count:Object.keys(files).length, functions, schedules}))
   if (stage === 'inspect') return
-  assert.equal(process.env.FULL_WEB_ONLY_PUBLISH_ENABLED, 'true')
-  assert.equal(process.env.STREAMLINED_BACKEND_ROLLOUT_HOLD, 'true')
-  const liveHealth = await fetch('https://' + domain + '/.well-known/shadowchat-health.json', {redirect:'error', signal:AbortSignal.timeout(30000)})
-  assert.equal(liveHealth.status, 200)
-  const liveSha = (await liveHealth.json()).commitSha
-  assert.match(liveSha, /^[a-f0-9]{40}$/)
-  // The first parity release may have a separately tagged source history.
-  if (liveSha !== process.env.FULL_WEB_APPROVED_BASE_SHA) execFileSync('git', ['merge-base','--is-ancestor',liveSha,sha])
-  for (const draft of [true, false]) {
-    assert.equal(mainSha(), sha, 'Main advanced before publication')
+  const rehearsal = stage === 'draft-rehearsal'
+  if (rehearsal) {
+    assert.equal(previous, process.env.EXPECTED_PUBLISHED_ID)
+    assert.deepEqual(files, await inventory(previous), 'Rehearsal artifact differs from the active release')
+    await publicChecks('https://' + domain, sha)
+  } else {
+    assert.equal(process.env.FULL_WEB_ONLY_PUBLISH_ENABLED, 'true')
+    assert.equal(process.env.STREAMLINED_BACKEND_ROLLOUT_HOLD, 'true')
+    const liveHealth = await fetch('https://' + domain + '/.well-known/shadowchat-health.json', {redirect:'error', signal:AbortSignal.timeout(30000)})
+    assert.equal(liveHealth.status, 200)
+    const liveSha = (await liveHealth.json()).commitSha
+    assert.match(liveSha, /^[a-f0-9]{40}$/)
+    // The first parity release may have a separately tagged source history.
+    if (liveSha !== process.env.FULL_WEB_APPROVED_BASE_SHA) execFileSync('git', ['merge-base','--is-ancestor',liveSha,sha])
+  }
+  for (const draft of rehearsal ? [true] : [true, false]) {
+    if (!rehearsal) assert.equal(mainSha(), sha, 'Main advanced before publication')
     assert.equal((await siteInfo()).published_deploy.id, previous)
     const created = await (await api('/sites/' + site + '/deploys','POST',{draft})).json()
     assert.equal(created.site_id, site)
@@ -199,6 +206,13 @@ export async function run(stage, mainSha = () =>
     const origin = draft ? finished.deploy_ssl_url : 'https://' + domain
     if (!draft) assert.equal((await siteInfo()).published_deploy.id, id)
     await publicChecks(origin, sha)
+    if (rehearsal) {
+      assert.equal((await siteInfo()).published_deploy.id, previous)
+      const live = await details(previous)
+      verifyFunctions(live, true)
+      await publicChecks('https://' + domain, sha)
+      console.log(JSON.stringify({verifiedDraft:id,published:previous,sha,files:Object.keys(files).length,schedules:live.function_schedules}))
+    }
   }
 }
 

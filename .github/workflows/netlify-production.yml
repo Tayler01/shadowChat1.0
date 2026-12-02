@@ -217,10 +217,16 @@ jobs:
       - name: Require reviewed full-web ancestry and hosting inputs
         env:
           PARITY_ANCHOR: ${{ vars.FULL_WEB_PARITY_ANCHOR }}
+          CONTRACT_ANCHOR: ${{ vars.FULL_WEB_BACKEND_COMPATIBLE_SHA }}
         run: |
           [[ "$PARITY_ANCHOR" =~ ^[a-f0-9]{40}$ ]]
           git merge-base --is-ancestor "$PARITY_ANCHOR" "$GITHUB_SHA"
           git diff --exit-code "$PARITY_ANCHOR" "$GITHUB_SHA" -- netlify.toml netlify/functions
+          CONTRACT_ANCHOR="${CONTRACT_ANCHOR:-$PARITY_ANCHOR}"
+          [[ "$CONTRACT_ANCHOR" =~ ^[a-f0-9]{40}$ ]]
+          git merge-base --is-ancestor "$PARITY_ANCHOR" "$CONTRACT_ANCHOR"
+          git merge-base --is-ancestor "$CONTRACT_ANCHOR" "$GITHUB_SHA"
+          git diff --exit-code "$CONTRACT_ANCHOR" "$GITHUB_SHA" -- supabase/config.toml supabase/migrations supabase/functions supabase/function-manifest.json
       - run: npm ci
       - name: Read public production build settings
         env:
