@@ -1,3 +1,4 @@
+import { playNativeHaptic } from '../../lib/nativeHaptics'
 import {
   lazy,
   Suspense,
@@ -43,16 +44,6 @@ interface MobileNavProps {
 const formatBadge = (count: number) => count > 99 ? '99+' : String(count)
 
 const TAB_SELECTOR = 'li[data-tab]'
-const TAB_HAPTIC_MS = 8
-
-// The Comfort provider publishes the member's haptics choice on <html>; reading
-// it here keeps the tabs usable where no provider is mounted.
-const playTabHaptic = () => {
-  if (typeof document === 'undefined' || document.documentElement.dataset.comfortHaptics !== 'on') return
-  if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return
-  navigator.vibrate(TAB_HAPTIC_MS)
-}
-
 export function MobileNav({
   currentView,
   onViewChange,
@@ -190,7 +181,7 @@ export function MobileNav({
   const handleTabClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     setPressedTab(null)
     // Keyboard activation reports detail 0; only a real tap gets the light tick.
-    if (event.detail !== 0 && tabFromEvent(event.target)) playTabHaptic()
+    if (event.detail !== 0 && tabFromEvent(event.target)) playNativeHaptic('selection')
   }
 
   const handleNavBlur = (event: ReactFocusEvent<HTMLElement>) => {
