@@ -260,6 +260,7 @@ test('foundation and activation preserve the complete pre-split SQL catalog', as
   // covered by the local media deletion, native audience, account deletion,
   // membership, foreground receipt, delivery and authenticated action SQL suites.
   const reviewedLaterMigrations = {
+    '20261202212000_ios_upgraded_preview_registration.sql': 'bac79590ba551ab76adf79c61470d25c77c508cf52f1af6a7834daad575a8702',
     '20261202220000_native_notification_refresh_version.sql': 'be29fad4249e2bc741fc91147de094fae0023d562112c40c45ccf4a7a4df592d',
     '20261202211000_ios_message_preview_captions.sql': '6eea722be2e9130120966bcba5e7ed92a32c89e0a2e2d849f33304dd5a885c19',
     '20261202210000_ios_message_preview_access.sql': 'f9ab93bfb56796021bbd290effffcfa578a19d14924252d10cd1ce4cb5cfd6e4',

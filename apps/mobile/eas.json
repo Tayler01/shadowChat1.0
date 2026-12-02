@@ -67,6 +67,17 @@
           "SHADOWCHAT_DEMO_WEB_ORIGIN": "https://dec01-build44--shadowchat-review-demo.netlify.app"
         }
       }
+    },
+    "testflight45": {
+      "extends": "streamlined",
+      "ios": {
+        "env": {
+          "SHADOWCHAT_STREAMLINED_APP_VERSION": "1.0.3",
+          "SHADOWCHAT_IOS_BUILD_NUMBER": "45",
+          "SHADOWCHAT_STREAMLINED_WEB_ORIGIN": "https://dec01-build45--shadowchat-streamlined.netlify.app",
+          "SHADOWCHAT_DEMO_WEB_ORIGIN": "https://dec01-build45--shadowchat-review-demo.netlify.app"
+        }
+      }
     }
   },
   "submit": {
