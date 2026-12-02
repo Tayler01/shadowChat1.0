@@ -84,7 +84,8 @@ import type {
   ActiveNotificationEventType,
   NotificationSoundSection,
 } from '../../features/notifications/notificationPresentationPreferences'
-import type { NotificationSoundId } from '../../features/notifications/notificationEnvelopeV2'
+import { NotificationBannerV2 } from '../../features/notifications/NotificationBannerV2'
+import type { NotificationEnvelopeV2, NotificationSoundId } from '../../features/notifications/notificationEnvelopeV2'
 import { useNotificationTonePreferences } from '../../hooks/useNotificationTonePreferences'
 
 const ShadowPinActivityAdmin = React.lazy(() =>
@@ -577,6 +578,49 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const preferencesUnavailable = Boolean(preferencesLoadFailed) && !preferences
   const deleteAccountInputRef = useRef<HTMLInputElement | null>(null)
   const accountEmail = currentUser?.email || null
+  const notificationPreviewEnvelope = useMemo<NotificationEnvelopeV2>(() => ({
+    schemaVersion: 2,
+    eventId: 'settings-preview',
+    eventIds: ['settings-preview'],
+    type: 'shadow_pin_comment',
+    category: 'shadow_pin',
+    entityId: 'settings-preview',
+    route: '/?view=pins',
+    groupKey: 'settings:preview',
+    priority: 'normal',
+    privacy: preferences?.notification_preview_mode ?? 'full',
+    actor: {
+      id: currentUser?.id ?? 'shadowchat-preview',
+      label: 'JJ',
+      avatarUrl: null,
+    },
+    content: {
+      eyebrow: 'ShadowPin conversation',
+      title: 'JJ commented on your ShadowPin',
+      body: 'This is how a rich foreground notification will look.',
+      privateTitle: 'New ShadowChat notification',
+      privateBody: 'Open ShadowChat to view it.',
+    },
+    media: preferences?.notification_media_enabled === false
+      ? null
+      : {
+          kind: 'image',
+          thumbnailUrl: '/icons/app-icon-192.png',
+          alt: 'ShadowPin preview',
+        },
+    actions: ['open', 'mark_read'],
+    soundId: notificationSoundMap?.shadow_pin_comment ?? 'pin_shutter',
+    androidChannelKey: 'social_v1',
+    badgeCategory: 'shadow_pin',
+    autoRead: false,
+    createdAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 90_000).toISOString(),
+  }), [
+    currentUser?.id,
+    notificationSoundMap?.shadow_pin_comment,
+    preferences?.notification_media_enabled,
+    preferences?.notification_preview_mode,
+  ])
   const visibleSections = useMemo(
     () => sections.filter(section => section.id !== 'admin' || isAdminOperator),
     [isAdminOperator]
@@ -1113,6 +1157,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               enabled={preferences.notification_push_vibration_enabled} disabled={pushSaving}
               onChange={enabled => savePreference('Android push vibration', 'notification_push_vibration_enabled', enabled)}
             />}
+          </div>
+          <div className="mt-5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(0,0,0,0.18)] p-3">
+            <p className="mb-3 text-[0.6875rem] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">
+              Live preview
+            </p>
+            <NotificationBannerV2
+              envelope={notificationPreviewEnvelope}
+              desktop={false}
+              queuedCount={2}
+              autoDismiss={false}
+              onDismiss={() => toast.success('Foreground dismiss keeps the source unread')}
+              onOpen={() => toast.success('The real banner opens its exact source')}
+              onOpenProfile={() => toast.success('The real PFP opens the member profile')}
+            />
           </div>
         </section>
       )}
