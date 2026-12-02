@@ -26,6 +26,7 @@ import {
   Bookmark,
   MoreHorizontal,
   Flag,
+  WifiOff,
 } from 'lucide-react'
 import { useDirectMessages } from '../../hooks/useDirectMessages'
 import { useAuth } from '../../hooks/useAuth'
@@ -56,6 +57,13 @@ import { UserAchievementBadges } from '../ui/UserAchievementBadges'
 import { formatTime, shouldGroupMessage, getReadableTextColor, cn } from '../../lib/utils'
 import { useIsDesktop } from '../../hooks/useIsDesktop'
 import { LoadingSpinner } from '../ui/LoadingSpinner'
+import {
+  ConversationEmpty,
+  ConversationNotice,
+  ConversationRecoveryStatus,
+  ConversationSkeleton,
+  ConversationStatusRail,
+} from '../chat/ConversationStatus'
 import { useTyping } from '../../hooks/useTyping'
 import { useReadCursor } from '../../hooks/useReadCursor'
 import { getSavedMessageScrollAnchor, restoreMessageScrollAnchor, scrollMessageWithinContainer } from '../../lib/messageScrollAnchor'
@@ -802,16 +810,23 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
     loadNewerMessages,
     setFollowingLatest,
     loading: conversationsLoading,
+    recoveryState,
+    retryRecovery,
   } = useDirectMessages()
   const [showNewConversation, setShowNewConversation] = useState(false)
   const { users: allUsers, loading: allUsersLoading } = useAllUsers({ enabled: showNewConversation })
   const currentConv = conversations.find(c => c.id === currentConversation)
   const selectedConversationMissing = Boolean(currentConversation && !currentConv)
   const showInboxLoading = conversationsLoading && conversations.length === 0
-  const showInboxEmpty = !conversationsLoading && conversations.length === 0
+  // The hook's recovery state is the only reachability signal read here.
+  const unreachable = recoveryState === 'offline'
+  const showInboxUnavailable = unreachable && !conversationsLoading && conversations.length === 0
+  const showInboxEmpty = !unreachable && !conversationsLoading && conversations.length === 0
   const selectedThreadLoaded = Boolean(currentConversation && messagesConversationId === currentConversation)
   const showThreadInitialLoading = !currentConv?.is_blocked && (!selectedThreadLoaded || messagesLoading) && messages.length === 0
-  const showThreadEmpty = selectedThreadLoaded && !messagesLoading && messages.length === 0 && !loadingMore && !currentConv?.is_blocked
+  const threadSettledEmpty = selectedThreadLoaded && !messagesLoading && messages.length === 0 && !loadingMore && !currentConv?.is_blocked
+  const showThreadUnavailable = threadSettledEmpty && unreachable
+  const showThreadEmpty = threadSettledEmpty && !unreachable
   const latestSentMessageId = useMemo(
     () => selectLatestSentDirectMessageId(messages, {
       currentUserId: profile?.id,
@@ -1535,17 +1550,22 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
                 onStartConversation={() => setShowNewConversation(true)}
               />
               {showInboxLoading ? (
-                <div className="p-6 text-center text-[var(--text-muted)]">
-                  <LoadingSpinner size="md" className="mx-auto mb-3" />
-                  <p className="text-sm text-[var(--text-primary)]">Loading direct messages</p>
-                  <p className="mt-1 text-xs">Restoring your inbox.</p>
-                </div>
+                <ConversationSkeleton shape="people" label="Loading direct messages" />
+              ) : showInboxUnavailable ? (
+                <ConversationEmpty
+                  testId="conversation-unavailable"
+                  role="status"
+                  icon={<WifiOff className="h-8 w-8" />}
+                  title="Messages aren’t available right now"
+                  body="Your conversations will appear here when the connection is back."
+                  action={retryRecovery && { label: 'Retry', onClick: retryRecovery }}
+                />
               ) : showInboxEmpty ? (
-                <div className="p-6 text-center text-[var(--text-muted)]">
-                  <MessageSquare className="mx-auto mb-2 h-8 w-8 opacity-50" />
-                  <p className="text-sm text-[var(--text-primary)]">No conversations yet</p>
-                  <p className="mt-1 text-xs">Start a private chat to build your inbox.</p>
-                </div>
+                <ConversationEmpty
+                  icon={<MessageSquare className="h-8 w-8" />}
+                  title="No conversations yet"
+                  body="Start a private chat to build your inbox."
+                />
               ) : hub.items.length === 0 ? (
                 <div className="px-6 py-10 text-center text-[var(--text-muted)]" role="status">
                   <Search className="mx-auto mb-3 h-8 w-8 opacity-50" />
@@ -1682,37 +1702,42 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
                       ? `${typingUsers.map(typingUser => typingUser.display_name).join(', ')} ${typingUsers.length === 1 ? 'is' : 'are'} typing`
                       : '')}
               </div>
-              {Boolean(readRestoreError || cursorError || targetUnavailable) && <div role="status" className="glass-panel p-4 text-center">
-                <p>{targetUnavailable ? 'That message is no longer available.' : 'Could not restore your reading position.'}</p>
-                <button type="button" className="min-h-11 px-4" onClick={() => { readRestoreScopeRef.current = null; void loadReadWindow?.().then(ok => { if (ok) { setRestoredReadScope(currentConversation); setReadRestoreError(false) } }) }}>Retry</button>
-                <button type="button" className="min-h-11 px-4" onClick={() => void handleJumpToLatest()}>Jump to latest</button>
-              </div>}
+              <ConversationStatusRail surface="dm">
+                <ConversationRecoveryStatus state={recoveryState} onRetry={retryRecovery} loadingEarlier={loadingMore && messages.length > 0} />
+                {Boolean(readRestoreError || cursorError || targetUnavailable) && <ConversationNotice
+                  floating
+                  message={targetUnavailable ? 'That message is no longer available.' : 'Could not restore your reading position.'}
+                  actions={[
+                    { label: 'Retry', onClick: () => { readRestoreScopeRef.current = null; void loadReadWindow?.().then(ok => { if (ok) { setRestoredReadScope(currentConversation); setReadRestoreError(false) } }) } },
+                    { label: 'Jump to latest', onClick: () => void handleJumpToLatest() },
+                  ]}
+                />}
+              </ConversationStatusRail>
               <div data-testid="dm-message-stack" style={{ visibility: positionPresented ? 'visible' : 'hidden' }} className="comfort-message-stack mx-auto flex min-h-full w-full max-w-4xl flex-col justify-end space-y-3">
-              {loadingMore && (
-                <div className="flex justify-center py-2 text-sm text-[var(--text-muted)]">
-                  <LoadingSpinner size="sm" /> Loading more...
-                </div>
-              )}
+              {showThreadInitialLoading && <ConversationSkeleton shape="bubbles" label="Loading messages" />}
 
-              {showThreadInitialLoading && (
-                <div className="glass-panel rounded-[var(--radius-xl)] px-8 py-8 text-center text-[var(--text-muted)]">
-                  <LoadingSpinner size="md" className="mx-auto mb-4" />
-                  <h3 className="mb-2 text-lg font-medium text-[var(--text-primary)]">Loading messages</h3>
-                  <p className="text-sm">Restoring this thread before showing the latest conversation state.</p>
-                </div>
+              {showThreadUnavailable && (
+                <ConversationEmpty
+                  testId="conversation-unavailable"
+                  role="status"
+                  icon={<WifiOff className="h-8 w-8" />}
+                  title="Messages aren’t available right now"
+                  body="They’ll appear here when the connection is back."
+                  action={retryRecovery && { label: 'Retry', onClick: retryRecovery }}
+                />
               )}
 
               {showThreadEmpty && (
-                <div className="glass-panel rounded-[var(--radius-xl)] px-8 py-8 text-center text-[var(--text-muted)]">
-                  <MessageSquare className="mx-auto mb-4 h-12 w-12 opacity-50" />
-                  <h3 className="mb-2 inline-flex max-w-full items-center justify-center gap-1.5 text-lg font-medium text-[var(--text-primary)]">
+                <ConversationEmpty
+                  icon={<MessageSquare className="h-8 w-8" />}
+                  title={<>
                     <span className="truncate">Say hello to {currentConv.other_user?.display_name}</span>
                     <UserRoleBadge role={currentConv.other_user?.admin_role} />
                     <UserAchievementBadges user={currentConv.other_user} />
                     <UserPresenceBadge userId={currentConv.other_user?.id} presenceVisibility={currentConv.other_user?.presence_visibility} />
-                  </h3>
-                  <p className="text-sm">This thread is ready. Send the first message and the conversation will show up here immediately.</p>
-                </div>
+                  </>}
+                  body="No messages here yet."
+                />
               )}
 
               {!currentConv.is_blocked && messages.map((message, index) => {
@@ -1855,31 +1880,21 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
                 <ArrowLeft className="h-5 w-5" />
               </button>
             )}
-            <div className="flex flex-1 items-center justify-center px-4">
-              <div className="glass-panel max-w-md rounded-[var(--radius-xl)] px-8 py-8 text-center text-[var(--text-muted)]">
-                {conversationsLoading ? (
-                  <>
-                    <LoadingSpinner size="md" className="mx-auto mb-4" />
-                    <h3 className="mb-2 text-lg font-medium text-[var(--text-primary)]">Restoring direct message</h3>
-                    <p className="text-sm">Reconnecting to the inbox after the app resumed.</p>
-                  </>
-                ) : (
-                  <>
-                    <MessageSquare className="mx-auto mb-4 h-12 w-12 opacity-50" />
-                    <h3 className="mb-2 text-lg font-medium text-[var(--text-primary)]">Conversation unavailable</h3>
-                    <p className="text-sm">Return to the inbox and choose a thread again.</p>
-                    <Button
-                      type="button"
-                      size="sm"
-                      className="mt-5"
-                      onClick={handleBackToInbox}
-                    >
-                      Back to inbox
-                    </Button>
-                  </>
-                )}
+            {conversationsLoading ? (
+              <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col justify-end px-4 pb-[calc(env(safe-area-inset-bottom)_+_6rem)] pt-[calc(env(safe-area-inset-top)+4rem)] md:pt-4" data-testid="dm-thread-restoring">
+                <ConversationSkeleton shape="bubbles" label="Opening conversation" />
               </div>
-            </div>
+            ) : (
+              <div className="flex flex-1 flex-col justify-center px-4">
+                <ConversationEmpty
+                  testId="dm-thread-unavailable"
+                  icon={<MessageSquare className="h-8 w-8" />}
+                  title="Conversation unavailable"
+                  body="It may have been removed, or it isn’t open to you."
+                  action={{ label: 'Back to inbox', onClick: handleBackToInbox }}
+                />
+              </div>
+            )}
           </>
         ) : (
           <div className="flex flex-1 items-center justify-center">
