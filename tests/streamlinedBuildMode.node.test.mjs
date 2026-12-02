@@ -20,6 +20,34 @@ for (const mode of ['production', 'development', 'local-preview']) {
   })
 }
 
+for (const setting of ['VITE_PRIVATE_MEDIA_ENABLED', 'VITE_PRIVATE_REALTIME_ENABLED']) {
+  test(`full production builds default ${setting} to true and preserve explicit settings`, async () => {
+    const repo = process.cwd()
+    const previous = process.env[setting]
+    const directory = await mkdtemp(path.join(tmpdir(), 'shadowchat-full-media-'))
+    const definition = async mode => {
+      const loaded = await loadConfigFromFile({ command: 'build', mode }, path.join(repo, 'vite.config.ts'))
+      return loaded.config.define[`import.meta.env.${setting}`]
+    }
+    try {
+      process.chdir(directory)
+      delete process.env[setting]
+      assert.equal(await definition('production'), JSON.stringify('true'))
+      assert.equal(await definition('development'), undefined)
+      await writeFile(path.join(directory, '.env.production'), setting + '=false')
+      assert.equal(await definition('production'), undefined)
+      await rm(path.join(directory, '.env.production'))
+      process.env[setting] = 'false'
+      assert.equal(await definition('production'), undefined)
+    } finally {
+      process.chdir(repo)
+      if (previous === undefined) delete process.env[setting]
+      else process.env[setting] = previous
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+}
+
 async function fixture({ outputLocal = false, markerLocal = outputLocal, runtimeLocal = outputLocal, htmlLocal = outputLocal, modules = requiredModules }, verifyLocal) {
   const directory = await mkdtemp(path.join(tmpdir(), 'shadowchat-streamlined-mode-'))
   try {
