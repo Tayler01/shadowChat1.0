@@ -13,7 +13,7 @@ describe('notification sound lockdown contracts', () => {
     expect(source).toContain("localStorage.removeItem('notificationSoundUrls')")
     expect(source).not.toContain('createOscillator')
     expect(source).toContain('NOTIFICATION_SOUND_IDS.includes(id)')
-    expect(source).toContain('/web-notification-sounds/${id}.wav')
+    expect(source).toContain('/web-notification-sounds/${id}.flac')
     expect(source).not.toContain("from('notification_sounds')")
     expect(source).not.toContain('/sounds/message.mp3')
     expect(source).not.toContain('/sounds/reaction.mp3')
