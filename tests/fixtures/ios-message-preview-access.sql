@@ -28,6 +28,12 @@ begin
   assert public.get_ios_notification_message_text_v1(recipient,install,generation,event,true) is null,'unaccepted';
   update public.notification_delivery_targets_v2 set status='accepted' where event_id=event;
   assert public.get_ios_notification_message_text_v1(recipient,install,generation,event,true) is not distinct from actual,'read accepted';
+  update public.notification_installations set build_number='42' where id=install;
+  assert public.get_ios_notification_message_text_v1(recipient,install,generation,event,true) is null,'pre-rich build';
+  update public.notification_installations set build_number='43', rich_notification_version=null where id=install;
+  assert public.get_ios_notification_message_text_v1(recipient,install,generation,event,true) is null,'missing rich capability';
+  update public.notification_installations set rich_notification_version=1 where id=install;
+  assert public.get_ios_notification_message_text_v1(recipient,install,generation,event,true) is not distinct from actual,'reused build 43 registration';
   assert public.get_ios_notification_message_text_v1(recipient,install,gen_random_uuid(),event,true) is null,'wrong generation';
   update public.notification_delivery_targets_v2 set created_at=now()-interval '8 days' where event_id=event;
   assert public.get_ios_notification_message_text_v1(recipient,install,generation,event,true) is null,'stale';

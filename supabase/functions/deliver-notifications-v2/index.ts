@@ -1037,7 +1037,7 @@ const processClaim = async (
         const chars = Array.from(access.data as string)
         const body = chars.length > 240 ? chars.slice(0,239).join('') + '…' : chars.join('')
         content = {...deliveryEnvelope, content:{...deliveryEnvelope.content, body}}
-        if (installation.rich_notification_version === 1 && Number(installation.build_number) >= 44) {
+        if (installation.rich_notification_version === 1 && Number(installation.build_number) >= 43) {
           const scope = buildNotificationCommunityScope(installation, claim.user_id, Deno.env.get('SUPABASE_URL') || '')
           if (scope) expandedToken = await issueMessagePreviewCapability({projectRef:scope.projectRef, recipientId:claim.user_id,
             installationId:installation.id, installationKey:scope.installationKey, eventId:claim.event_id})
