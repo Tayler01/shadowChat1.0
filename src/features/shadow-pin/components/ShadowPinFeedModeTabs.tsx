@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 import { cn } from '../../../lib/utils'
 import type { ShadowPinFeedMode } from '../types'
+import './shadow-pin-viewing.css'
 
 const MODES: Array<{ id: ShadowPinFeedMode; label: string }> = [
   { id: 'discover', label: 'Discover' },
@@ -31,7 +32,7 @@ export function ShadowPinFeedModeTabs({
     <div
       role="tablist"
       aria-label="ShadowPin feed mode"
-      className="grid min-h-12 grid-cols-2 gap-1 rounded-[var(--radius-lg)] border border-[var(--border-panel)] bg-[rgba(5,6,8,0.72)] p-1 shadow-[var(--shadow-panel)] backdrop-blur-md"
+      className="flex min-w-0 items-center"
       data-testid="shadow-pin-feed-mode-tabs"
     >
       {MODES.map((candidate, index) => {
@@ -64,18 +65,19 @@ export function ShadowPinFeedModeTabs({
                 selectIndex(MODES.length - 1)
               }
             }}
+            // Plain text tabs: the selected one is brighter and underlined.
             className={cn(
-              'min-h-11 rounded-[calc(var(--radius-lg)-0.25rem)] border px-3 text-sm font-semibold transition-[background-color,border-color,color,box-shadow] focus:outline-none focus:ring-2 focus:ring-[var(--theme-accent-border)] disabled:opacity-60',
+              'sp-touch relative rounded-[var(--radius-sm)] px-1.5 text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--theme-accent)] disabled:opacity-60',
               selected
-                ? 'border-[var(--theme-accent-border)] bg-[var(--theme-accent-soft)] text-[var(--theme-accent-readable)] shadow-[inset_0_0_0_1px_var(--theme-accent-border-soft)]'
-                : 'border-transparent text-[var(--text-secondary)] hover:bg-[rgba(255,255,255,0.055)] hover:text-[var(--text-primary)]'
+                ? 'text-[var(--text-primary)] after:absolute after:inset-x-1.5 after:bottom-1.5 after:h-0.5 after:rounded-full after:bg-[var(--theme-accent-readable)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             )}
           >
-            <span className="inline-flex items-center justify-center gap-2">
+            <span className="inline-flex items-center justify-center gap-1">
               {candidate.label}
               {candidate.id === 'discover' && discoverUnreadCount > 0 && (
                 <span
-                  className="inline-flex min-h-6 min-w-6 items-center justify-center rounded-full border border-[var(--theme-accent-border-soft)] bg-[rgba(4,5,6,0.72)] px-1.5 text-[0.68rem] font-bold text-[var(--theme-accent-readable)]"
+                  className="inline-flex min-h-5 min-w-5 items-center justify-center rounded-full bg-[var(--theme-accent-soft)] px-1 text-[0.625rem] font-bold text-[var(--theme-accent-readable)]"
                   aria-label={`${discoverUnreadCount} unread ShadowPin ${discoverUnreadCount === 1 ? 'update' : 'updates'}`}
                   data-testid="shadow-pin-discover-unread"
                 >

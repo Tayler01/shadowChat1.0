@@ -3,7 +3,7 @@ import toast from 'react-hot-toast'
 import { LoadingSpinner } from '../../../components/ui/LoadingSpinner'
 import { resolvePinRouteMutation } from '../../../lib/appRouting'
 
-const LazyShadowPinCreatorStudio = lazy(() => import('../creator').then(module => ({
+const LazyShadowPinCreatorStudio = lazy(() => import('../creator/NewPinComposer').then(module => ({
   default: module.ShadowPinCreatorStudio,
 })))
 
@@ -39,7 +39,7 @@ export function ShareImageToShadowPinModal({
 
   return (
     <Suspense fallback={(
-      <div className="fixed inset-0 z-[138] flex items-center justify-center bg-[var(--bg-app)]" aria-label="Opening ShadowPin Creator Studio">
+      <div className="fixed inset-0 z-[138] flex items-center justify-center bg-[var(--bg-app)]" aria-label="Opening Create Pin">
         <LoadingSpinner />
       </div>
     )}>
@@ -48,11 +48,12 @@ export function ShareImageToShadowPinModal({
         initialMediaUrl={imageUrl}
         initialTitle="Shared from ShadowChat"
         onClose={onClose}
-        onPublished={async image => {
+        onPublished={async (image, context) => {
           const [categories, images] = await Promise.all([
             import('../hooks/useShadowPinCategories'),
             import('../hooks/useShadowPinImages'),
           ])
+          if (!context.isCurrent()) return
           if (image.category_id) images.invalidateShadowPinImagesCache(image.category_id)
           categories.invalidateShadowPinCategoriesCache()
           toast.success('Pin published')

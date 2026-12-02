@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { InlineReplyQuote } from '../src/streamlined/InlineReplyQuote'
+import { InlineReplyQuote } from '../src/components/chat/InlineReplyQuote'
 
 jest.mock('../src/components/ui/PrivateMediaImage', () => ({ PrivateMediaImage: (props: object) => <img {...props} /> }))
 it('reserves the quote box but defers private image resolution until near the viewport, retaining parent navigation', () => {

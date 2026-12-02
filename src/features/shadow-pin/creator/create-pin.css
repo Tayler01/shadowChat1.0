@@ -1,0 +1,618 @@
+/* Create Pin composer. Scoped to the creation surface only; no global theme
+   rules. Page surfaces use the theme's opaque shell/elevated tokens with the
+   theme's own text tokens; the media frame is a fixed dark stage so photos and
+   video read the same in every theme. */
+
+.cp-surface {
+  background: var(--bg-app);
+  color: var(--text-primary);
+}
+
+.cp-bar {
+  background: var(--theme-shell, var(--bg-app));
+  border-color: var(--border-panel);
+}
+
+/* 44px touch targets, 48px when Comfort "Large controls" is on. */
+.cp-touch {
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  min-width: max(2.75rem, var(--comfort-control-min-size, 0px));
+}
+
+.cp-touch:focus-visible,
+.cp-picker:focus-within,
+.cp-chip:focus-visible,
+.cp-chip:focus-within,
+.cp-link:focus-visible,
+.cp-post:focus-visible {
+  outline: 2px solid var(--theme-accent-readable);
+  outline-offset: 2px;
+}
+
+/* ---- Media: a compact invitation before anything is chosen. The whole
+   area is the tap target and its pill says so. ---- */
+.cp-picker {
+  display: flex;
+  width: 100%;
+  min-height: 12rem;
+  cursor: pointer;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  border: 1.5px dashed var(--theme-accent-readable);
+  border-radius: var(--radius-lg);
+  background: var(--theme-elevated, var(--bg-panel));
+  padding: 1.25rem 1rem;
+  text-align: center;
+  transition:
+    background-color var(--dur-fast) var(--ease-premium),
+    border-color var(--dur-fast) var(--ease-premium);
+}
+
+.cp-picker:hover {
+  background: var(--theme-accent-softer);
+}
+
+.cp-picker--compact {
+  min-height: 9.5rem;
+}
+
+.cp-picker__cta {
+  display: inline-flex;
+  min-height: 2.25rem;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.625rem;
+  border: 1px solid var(--theme-accent-readable);
+  border-radius: 999px;
+  background: var(--theme-accent-soft);
+  padding: 0 1rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--theme-accent-readable);
+}
+
+/* A chosen cover image, shown whole above its actions. */
+.cp-cover-preview {
+  display: block;
+  width: 100%;
+  max-height: min(34dvh, 16rem);
+  border: 1px solid var(--border-panel);
+  border-radius: var(--radius-lg);
+  background: rgb(10, 11, 14);
+  object-fit: contain;
+}
+
+/* ---- Sheet: Create Category shares the composer's bar, fields and picker. ---- */
+.cp-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 96;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.68);
+  padding: 0.75rem;
+  /* Lifts the sheet, and its footer, clear of the on-screen keyboard. */
+  padding-bottom: calc(max(env(safe-area-inset-bottom), var(--shadowchat-mobile-scroll-keyboard-inset, 0px)) + 0.75rem);
+}
+
+.cp-sheet {
+  display: flex;
+  width: 100%;
+  max-width: 34rem;
+  max-height: calc(100dvh - 1.5rem - env(safe-area-inset-top) - max(env(safe-area-inset-bottom), var(--shadowchat-mobile-scroll-keyboard-inset, 0px)));
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border-panel);
+  border-radius: var(--radius-lg);
+  background: var(--bg-app);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-panel);
+}
+
+.cp-sheet__body {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1rem;
+}
+
+/* Sheet footer: a quiet way out on the left, the one action filling the rest. */
+.cp-sheet__footer {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+}
+
+.cp-sheet__cancel {
+  flex: none;
+  min-height: max(3rem, var(--comfort-control-min-size, 0px));
+  border-radius: 999px;
+  padding-inline: 1rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.cp-post.cp-sheet__submit {
+  min-width: 0;
+  flex: 1;
+}
+
+/* Keyboard open: the cover gives its height back so the field being typed in
+   and the footer both stay on screen. */
+html[data-shadowchat-keyboard='open'] .cp-sheet .cp-cover-preview {
+  max-height: 6rem;
+}
+
+html[data-shadowchat-keyboard='open'] .cp-sheet .cp-picker--compact {
+  min-height: 0;
+  padding-block: 0.75rem;
+}
+
+@media (min-width: 640px) {
+  .cp-sheet-backdrop {
+    align-items: center;
+  }
+
+  .cp-sheet__footer {
+    justify-content: flex-end;
+  }
+
+  .cp-post.cp-sheet__submit {
+    min-width: 9rem;
+    flex: none;
+  }
+}
+
+.cp-picker__icon {
+  display: inline-flex;
+  height: 3rem;
+  width: 3rem;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-glow);
+  border-radius: 999px;
+  background: var(--theme-accent-soft);
+  color: var(--theme-accent-readable);
+}
+
+.cp-picker__title {
+  margin-top: 0.25rem;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.cp-picker__hint {
+  max-width: 22rem;
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+fieldset:disabled .cp-picker,
+fieldset:disabled .cp-chip {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* ---- Media: the chosen photo or video. ---- */
+.cp-preview {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border-panel);
+  border-radius: var(--radius-lg);
+  background: rgb(10, 11, 14);
+}
+
+.cp-preview__media {
+  display: block;
+  width: 100%;
+  min-height: 9rem;
+  max-height: min(46dvh, 26rem);
+  background: rgb(10, 11, 14);
+  object-fit: contain;
+}
+
+.cp-preview__note {
+  display: flex;
+  min-height: 4.5rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border: 1px solid var(--border-panel);
+  border-radius: var(--radius-md);
+  background: var(--theme-elevated, var(--bg-panel));
+  padding: 0.75rem 1rem;
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+
+.cp-media-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  margin-top: 0.625rem;
+  container-type: inline-size;
+}
+
+/* In a narrow row the labels carry the actions on their own, so choose, link
+   and remove stay on one line instead of stranding Remove below. */
+@container (max-width: 22rem) {
+  .cp-media-actions > .cp-chip > svg {
+    display: none;
+  }
+}
+
+.cp-chip {
+  display: inline-flex;
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  cursor: pointer;
+  align-items: center;
+  gap: 0.4rem;
+  border: 1px solid var(--border-panel);
+  border-radius: 999px;
+  background: var(--theme-elevated, var(--bg-panel));
+  padding: 0 0.75rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--text-primary);
+  transition:
+    border-color var(--dur-fast) var(--ease-premium),
+    color var(--dur-fast) var(--ease-premium);
+}
+
+.cp-chip:hover {
+  border-color: var(--border-glow);
+  color: var(--theme-accent-readable);
+}
+
+/* Remove / keep-original: the way back, set apart at the end of the row and
+   quieter than the two ways to choose media. Still a full-size target. */
+.cp-chip--quiet {
+  margin-left: auto;
+  border-color: transparent;
+  background: transparent;
+  padding: 0 0.5rem;
+  color: var(--text-secondary);
+}
+
+.cp-chip--quiet:hover {
+  border-color: var(--border-panel);
+  color: var(--text-primary);
+}
+
+.cp-link {
+  display: inline-flex;
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  align-items: center;
+  gap: 0.4rem;
+  border-radius: 999px;
+  padding: 0 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--theme-accent-readable);
+}
+
+.cp-link:disabled {
+  opacity: 0.6;
+}
+
+/* ---- Details ---- */
+.cp-field {
+  display: block;
+}
+
+.cp-field__label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.375rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.cp-field__meta {
+  font-size: 0.75rem;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.cp-field__help {
+  display: block;
+  margin-top: 0.375rem;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+.cp-input {
+  width: 100%;
+  min-height: max(3rem, var(--comfort-control-min-size, 0px));
+  border-radius: var(--radius-md);
+  padding: 0 0.875rem;
+  /* 16px keeps iOS from zooming the page when a field takes focus. */
+  font-size: 1rem;
+}
+
+textarea.cp-input {
+  min-height: 6.5rem;
+  resize: none;
+  padding: 0.75rem 0.875rem;
+  line-height: 1.45;
+}
+
+.cp-input[aria-invalid='true'] {
+  border-color: rgba(248, 113, 113, 0.7);
+}
+
+/* What is missing, said under the field that needs it. */
+.cp-field__error {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin-top: 0.375rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--text-primary);
+}
+
+.cp-field__error > svg {
+  flex: none;
+  color: rgb(248, 113, 113);
+}
+
+/* Category: the native picker, with the app's own field and chevron. */
+.cp-select {
+  position: relative;
+  display: block;
+}
+
+.cp-select > select.cp-input {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 2.75rem;
+  text-overflow: ellipsis;
+}
+
+.cp-select > select.cp-input[data-empty='true'] {
+  color: var(--text-muted);
+}
+
+.cp-select__chevron {
+  pointer-events: none;
+  position: absolute;
+  top: 50%;
+  right: 0.875rem;
+  height: 1.125rem;
+  width: 1.125rem;
+  color: var(--theme-accent-readable);
+  transform: translateY(-50%);
+}
+
+/* ---- Honest progress: named stages, a real percent only for uploads. ---- */
+.cp-status {
+  border: 1px solid var(--theme-accent-border-soft);
+  border-radius: var(--radius-md);
+  background: var(--theme-elevated, var(--bg-panel));
+  padding: 0.875rem 1rem;
+}
+
+.cp-status__title {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.cp-status__detail {
+  margin-top: 0.125rem;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.cp-steps {
+  display: flex;
+  gap: 0.375rem;
+  margin-top: 0.75rem;
+}
+
+.cp-steps__step {
+  min-width: 0;
+  flex: 1;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+}
+
+.cp-steps__step::before {
+  display: block;
+  height: 0.25rem;
+  margin-bottom: 0.375rem;
+  border-radius: 999px;
+  background: var(--border-panel);
+  content: '';
+}
+
+.cp-steps__step[data-state='done']::before,
+.cp-steps__step[data-state='current']::before {
+  background: var(--theme-accent-readable);
+}
+
+.cp-steps__step[data-state='current'] {
+  color: var(--text-primary);
+}
+
+.cp-steps__step[data-state='done'] {
+  color: var(--text-secondary);
+}
+
+.cp-progress {
+  height: 0.375rem;
+  margin-top: 0.75rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--border-panel);
+}
+
+.cp-progress__bar {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--theme-accent-readable);
+  transition: width var(--dur-med) linear;
+}
+
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .cp-progress__bar,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .cp-picker,
+html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .cp-chip {
+  transition: none;
+}
+
+.cp-alert {
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  border-radius: var(--radius-md);
+  background: var(--theme-elevated, var(--bg-panel));
+  padding: 0.875rem 1rem;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+
+.cp-alert:focus-visible {
+  outline: 2px solid rgba(248, 113, 113, 0.8);
+  outline-offset: 2px;
+}
+
+.cp-alert__title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+}
+
+.cp-alert__icon {
+  flex: none;
+  color: rgb(248, 113, 113);
+}
+
+.cp-alert__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+html[data-comfort-contrast='high'] .cp-picker,
+html[data-comfort-contrast='high'] .cp-chip,
+html[data-comfort-contrast='high'] .cp-status,
+html[data-comfort-contrast='high'] .cp-preview {
+  border-color: var(--text-primary);
+}
+
+html[data-comfort-contrast='high'] .cp-alert {
+  border-color: rgb(248, 113, 113);
+}
+
+/* ---- Footer: readiness on the left, the one publish action on the right. ---- */
+.cp-ready {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  color: var(--text-secondary);
+}
+
+.cp-ready[data-ready='true'] {
+  font-weight: 600;
+  color: var(--theme-accent-readable);
+}
+
+.cp-post {
+  flex: none;
+  min-width: 7.5rem;
+  min-height: max(3rem, var(--comfort-control-min-size, 0px));
+  border-radius: 999px;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+/* Not ready yet: the action stays tappable (it points at what is missing) but
+   gives up its gold until there is something to post. */
+.cp-post[data-ready='false']:not(:disabled) {
+  border-color: var(--border-strong, var(--border-panel));
+  background: var(--theme-elevated, var(--bg-panel));
+  box-shadow: none;
+  color: var(--text-secondary);
+}
+
+.cp-post[data-ready='false']:not(:disabled) > span[aria-hidden='true'] {
+  display: none;
+}
+
+.cp-post[data-ready='false']:not(:disabled):hover {
+  transform: none;
+  color: var(--text-primary);
+}
+
+html[data-comfort-contrast='high'] .cp-post[data-ready='false']:not(:disabled) {
+  border-color: var(--text-primary);
+  color: var(--text-primary);
+}
+
+/* ---- Discard confirmation: an opaque sheet over a dimmed composer. ---- */
+.cp-confirm {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.66);
+  padding: 0.75rem;
+  padding-bottom: calc(env(safe-area-inset-bottom) + 0.75rem);
+}
+
+.cp-confirm__sheet {
+  width: 100%;
+  max-width: 26rem;
+  border: 1px solid var(--border-panel);
+  border-radius: var(--radius-lg);
+  background: var(--theme-shell, var(--bg-app));
+  padding: 1.25rem;
+  box-shadow: var(--shadow-panel);
+}
+
+.cp-confirm__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+@media (min-width: 640px) {
+  .cp-confirm {
+    align-items: center;
+  }
+
+  .cp-confirm__actions {
+    flex-direction: row-reverse;
+  }
+
+  .cp-confirm__actions > * {
+    flex: 1;
+  }
+}
