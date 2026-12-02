@@ -84,6 +84,15 @@ jest.mock('../src/hooks/useTheme', () => ({
   },
 }))
 
+jest.mock('../src/hooks/useNotificationTonePreferences', () => ({
+  useNotificationTonePreferences: () => ({
+    sounds: jest.requireActual('../src/features/notifications/notificationPresentationPreferences').getDefaultNotificationEventSoundMap(),
+    failed: false,
+    retry: jest.fn(),
+    save: jest.fn(),
+  }),
+}))
+
 jest.mock('../src/hooks/usePushNotifications', () => ({
   usePushNotifications: () => ({
     supported: true,
@@ -315,7 +324,7 @@ test('settings exposes the real rich-notification preview and saves presentation
   expect(screen.getByRole('button', {
     name: /choose shadowpin comment notification sound/i,
   })).toBeInTheDocument()
-  fireEvent.click(screen.getByRole('switch', { name: /toggle foreground obsidian sounds/i }))
+  fireEvent.click(screen.getByRole('switch', { name: /toggle in-app alert sounds for this account/i }))
   fireEvent.click(screen.getByRole('switch', { name: /toggle media previews/i }))
   fireEvent.click(screen.getByRole('radio', { name: /^private/i }))
 
@@ -381,7 +390,7 @@ test('settings protects account deletion behind typed confirmation', async () =>
   render(<SettingsView onToggleSidebar={jest.fn()} />)
 
   fireEvent.click(screen.getByRole('button', { name: /account & profile/i }))
-  fireEvent.click(screen.getByRole('button', { name: /^delete account$/i }))
+  fireEvent.click(screen.getByRole('button', { name: /^delete account/i }))
   fireEvent.change(screen.getByPlaceholderText('DELETE'), { target: { value: 'DELETE' } })
   fireEvent.click(screen.getByRole('button', { name: /permanently delete/i }))
 
