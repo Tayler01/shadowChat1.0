@@ -195,3 +195,55 @@ jobs:
           NEWS_MONITOR_ENABLED: "false"
           OPERATIONS_HEALTH_COMMIT_SHA: ${{ github.sha }}
         run: node scripts/check-production-health.mjs
+
+  publish-full-web:
+    name: Publish verified full web
+    needs: [quality, security, codeql]
+    if: ${{ github.ref == 'refs/heads/main' && vars.FULL_WEB_ONLY_PUBLISH_ENABLED == 'true' && vars.STREAMLINED_BACKEND_ROLLOUT_HOLD == 'true' }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    env:
+      PUBLIC_BUILD_ENV: /tmp/full-web-public.json
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - name: Require reviewed full-web ancestry and hosting inputs
+        env:
+          PARITY_ANCHOR: ${{ vars.FULL_WEB_PARITY_ANCHOR }}
+        run: |
+          [[ "$PARITY_ANCHOR" =~ ^[a-f0-9]{40}$ ]]
+          git merge-base --is-ancestor "$PARITY_ANCHOR" "$GITHUB_SHA"
+          git diff --exit-code "$PARITY_ANCHOR" "$GITHUB_SHA" -- netlify.toml netlify/functions
+      - run: npm ci
+      - name: Read public production build settings
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+        run: node scripts/full-web-publisher.mjs environment
+      - name: Build full edition
+        env:
+          VITE_APP_COMMIT_SHA: ${{ github.sha }}
+          VITE_APP_BUILD_ID: ${{ github.sha }}
+          VITE_APP_DEPLOY_CONTEXT: production
+          VITE_APP_IS_PROD: 'true'
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync } from 'node:fs'
+          import { execFileSync } from 'node:child_process'
+          const publicEnv = JSON.parse(readFileSync(process.env.PUBLIC_BUILD_ENV))
+          execFileSync('npm', ['run','build'], {stdio:'inherit', env:{...process.env, ...publicEnv}})
+          JS
+      - name: Verify draft and publish the same full-web artifact
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          FULL_WEB_ONLY_PUBLISH_ENABLED: ${{ vars.FULL_WEB_ONLY_PUBLISH_ENABLED }}
+          STREAMLINED_BACKEND_ROLLOUT_HOLD: ${{ vars.STREAMLINED_BACKEND_ROLLOUT_HOLD }}
+          FULL_WEB_APPROVED_BASE_SHA: ${{ vars.FULL_WEB_APPROVED_BASE_SHA }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/full-web-publisher.mjs publish
