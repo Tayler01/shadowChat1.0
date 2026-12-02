@@ -838,7 +838,9 @@ export const MessageList: React.FC<MessageListProps> = ({
       const targetIndex = combinedMessagesRef.current.findIndex(message => message.id === id)
       if (targetIndex < 0 && ensureMessageWindow) {
         pendingJumpMessageIdRef.current = id
-        void ensureMessageWindow(id).catch(() => {
+        void ensureMessageWindow(id).then(target => {
+          if (!target && pendingJumpMessageIdRef.current === id) pendingJumpMessageIdRef.current = null
+        }).catch(() => {
           if (pendingJumpMessageIdRef.current === id) pendingJumpMessageIdRef.current = null
         })
         return
@@ -860,7 +862,11 @@ export const MessageList: React.FC<MessageListProps> = ({
     if (!pendingJumpId) return
 
     const el = document.getElementById(`message-${pendingJumpId}`)
-    if (!el) return
+    if (!el) {
+      const index = combinedMessagesRef.current.findIndex(row => row.id === pendingJumpId)
+      if (index >= 0) setRenderWindowStart(current => resolveWindowStartForTarget(current, index))
+      return
+    }
 
     pendingJumpMessageIdRef.current = null
     scrollAndHighlightMessage(pendingJumpId)
