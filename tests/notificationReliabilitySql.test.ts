@@ -109,7 +109,8 @@ describe('notification reliability database contract', () => {
 
   test('publishes reviewed RPC and definer surfaces', () => {
     const publicSignatures = allowlist.domains.flatMap(domain => domain.signatures)
-    expect(allowlist.expected_total_security_definers).toBe(171)
+    expect(allowlist.expected_total_security_definers).toBe(172)
+    expect(allowlist.internal_signatures).toContain('ios43_notification_read_granted(uuid,uuid,uuid,uuid)')
     expect(allowlist.private_security_definers).toEqual(expect.arrayContaining([
       'private.create_shadow_checkers_turn_notification()',
       'private.materialize_notification_envelope_v2()',

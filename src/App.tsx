@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { AuthGuard } from './components/auth/AuthGuard'
 import { Sidebar } from './components/layout/Sidebar'
+import { AuthGuard } from './components/auth/AuthGuard'
 import { ChatView } from './components/chat/ChatView'
 import { MessagesProvider } from './hooks/useMessages'
 import { DirectMessagesProvider } from './hooks/useDirectMessages'
@@ -53,7 +53,6 @@ import {
 import type { AppView as View } from './types/navigation'
 import type { ActivityTarget } from './features/activity/activityModel'
 import { buildCatchUpTargetUrl, type CatchUpItem } from './features/catch-up/catchUpModel'
-import { FirstRunActivationCoordinator } from './features/activation/FirstRunActivationCoordinator'
 import { NotificationCoordinatorProvider } from './features/notifications/NotificationCoordinator'
 import {
   clearNotificationEventFromSystemTray,
@@ -62,6 +61,9 @@ import {
 import { requestAppBadgeRefresh } from './lib/appBadge'
 import { ShadowCheckersInvitationsProvider } from './features/games/shadow-checkers/hooks/useShadowCheckersInvitations'
 
+const FirstRunActivationCoordinator = lazy(() =>
+  import('./features/activation/FirstRunActivationCoordinator').then(module => ({ default: module.FirstRunActivationCoordinator }))
+)
 const NotificationFeedbackToaster = lazy(() =>
   import('./components/notifications/NotificationFeedbackToaster').then(module => ({ default: module.NotificationFeedbackToaster }))
 )
@@ -883,11 +885,13 @@ function App() {
   const renderAppShell = (boardsBadgeCount: number) => (
     <WeatherProvider>
       <PushSubscriptionSync />
-      <FirstRunActivationCoordinator
-        currentView={currentView}
-        onNavigate={handleViewChange}
-        onEnrollmentStateChange={setActivationEnrollment}
-      />
+      <Suspense fallback={null}>
+        <FirstRunActivationCoordinator
+          currentView={currentView}
+          onNavigate={handleViewChange}
+          onEnrollmentStateChange={setActivationEnrollment}
+        />
+      </Suspense>
       {activationEnrollment === 'unenrolled' && <PhoneInstallOnboarding />}
       <AppReleaseGate />
       <GoldenEggDiscoveryController />
