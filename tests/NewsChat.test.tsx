@@ -344,7 +344,7 @@ test('news chat supports owner edits, deletes, and reactions', async () => {
   render(<NewsChat />)
 
   fireEvent.click(screen.getByRole('button', { name: /message actions/i }))
-  fireEvent.click(screen.getByRole('menuitem', { name: /^edit$/i }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: /^edit$/i }))
   fireEvent.change(screen.getByDisplayValue('Breaking link https://example.com/story'), {
     target: { value: 'updated news note' },
   })
@@ -358,7 +358,7 @@ test('news chat supports owner edits, deletes, and reactions', async () => {
   })
 
   fireEvent.click(screen.getByRole('button', { name: /message actions/i }))
-  fireEvent.click(screen.getByRole('menuitem', { name: /^delete$/i }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: /^delete$/i }))
   expect(mockDeleteMessage).toHaveBeenCalledWith('message-1')
 
   fireEvent.click(screen.getByRole('button', { name: /reaction \u{1F525} count 2/iu }))
@@ -386,7 +386,7 @@ test('news chat lets operators delete normal user messages', async () => {
   render(<NewsChat />)
 
   fireEvent.click(screen.getByRole('button', { name: /message actions/i }))
-  fireEvent.click(screen.getByRole('menuitem', { name: /^delete$/i }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: /^delete$/i }))
 
   expect(mockDeleteMessage).toHaveBeenCalledWith('message-1')
 })
