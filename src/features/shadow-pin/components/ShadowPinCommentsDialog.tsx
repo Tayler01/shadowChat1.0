@@ -276,7 +276,7 @@ function CommentCard({
               status: 'available',
               parentId: parent.id,
               authorName: authorLabel(parent),
-              excerpt: parent.body.trim() ? `“${parent.body.trim().slice(0, 140)}”` : parent.attachment ? 'Attachment' : '',
+              excerpt: parent.body.trim() ? `â€œ${parent.body.trim().slice(0, 140)}â€` : parent.attachment ? 'Attachment' : '',
               thumbnailSrc: null,
             }}
             onJump={onJumpToComment}
@@ -1043,7 +1043,7 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
             />
             <div className="min-w-0">
               <h2 id="shadow-pin-comments-title" className="truncate text-base font-semibold text-[var(--text-primary)]">{image.title}</h2>
-              <p className="truncate text-xs text-[var(--text-secondary)]">{pinCreator} · {commentCount} {commentCount === 1 ? 'comment' : 'comments'}</p>
+              <p className="truncate text-xs text-[var(--text-secondary)]">{pinCreator} Â· {commentCount} {commentCount === 1 ? 'comment' : 'comments'}</p>
             </div>
           </div>
           <button
@@ -1107,7 +1107,7 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
           )}
         </div>
 
-        {(!autoScroll || hasNewer || pendingCount > 0) && ready && <button type="button" disabled={loadingNewer} onClick={() => void jumpToLatest()} className="min-h-11 shrink-0 text-sm font-semibold text-[var(--theme-accent-readable)]">{pendingCount ? `${pendingCount} new comment${pendingCount === 1 ? '' : 's'} · ` : ''}Jump to latest</button>}
+        {(!autoScroll || hasNewer || pendingCount > 0) && ready && <button type="button" disabled={loadingNewer} onClick={() => void jumpToLatest()} className="min-h-11 shrink-0 text-sm font-semibold text-[var(--theme-accent-readable)]">{pendingCount ? `${pendingCount} new comment${pendingCount === 1 ? '' : 's'} Â· ` : ''}Jump to latest</button>}
         <div className="sp-comments-composer shrink-0 p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] sm:p-4" data-testid="shadow-pin-comment-composer">
           {(replyTo || editing) && (
             <div className="sp-comments-composer__banner mb-2 flex items-center justify-between gap-2 rounded-[var(--radius-md)] pl-3 text-xs">
@@ -1139,7 +1139,7 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
               maxLength={1000}
               rows={2}
               className="min-h-11 w-full resize-none border-0 bg-transparent px-1 py-1.5 text-base text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
-              placeholder={replyTo ? 'Write a reply…' : 'Add a comment…'}
+              placeholder={replyTo ? 'Write a replyâ€¦' : 'Add a commentâ€¦'}
               aria-label={replyTo ? `Reply to ${authorLabel(replyTo)}` : 'Add a ShadowPin comment'}
               aria-describedby="shadow-pin-comment-composer-help"
               />
@@ -1164,7 +1164,7 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
             </button>
           </div>
           <p id="shadow-pin-comment-composer-help" className="sr-only">Press Enter to post. Press Shift and Enter for a new line.</p>
-          {pastingVideo && <p role="status" className="mt-2 text-xs text-[var(--text-muted)]">Pasting video…</p>}
+          {pastingVideo && <p role="status" className="mt-2 text-xs text-[var(--text-muted)]">Pasting videoâ€¦</p>}
         </div>
         </div>
       </div>

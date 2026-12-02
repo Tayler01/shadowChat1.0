@@ -593,7 +593,7 @@ describe('NotificationCoordinatorProvider', () => {
       expect(screen.queryByTestId('notification-banner-v2')).toBeNull()
       expect(mockPlayCue).toHaveBeenCalledTimes(1)
     })
-    it('does not replay the incoming account’s events from before an account switch', async () => {
+    it('does not replay the incoming accountâ€™s events from before an account switch', async () => {
       permit.mockResolvedValue('granted')
       const view = await start()
       const beforeSwitch = new Date(Date.now() - 3_000).toISOString()

@@ -19,7 +19,7 @@ const stageFor = (operation: CreatorOperation): CreatorStage | null => (
 )
 
 const statusDetail = (operation: CreatorOperation, { mediaKind, isEdit, unconfirmed }: StatusOptions) => {
-  if (operation === 'published') return 'Opening your Pin…'
+  if (operation === 'published') return 'Opening your Pinâ€¦'
   // An earlier attempt may already have gone through, so nothing here says
   // when the Pin becomes visible or changes.
   if (unconfirmed) return 'Keep this screen open while we confirm what happened to your last attempt.'

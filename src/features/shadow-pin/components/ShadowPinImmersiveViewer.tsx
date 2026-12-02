@@ -753,7 +753,7 @@ export function ShadowPinImmersiveViewer({
           {targetLoading ? (
             <div className="flex flex-col items-center gap-3 text-white/70" role="status">
               <Loader2 className="h-8 w-8 animate-spin text-[var(--sp-media-gold)]" />
-              <p className="text-sm font-semibold">Loading Pin…</p>
+              <p className="text-sm font-semibold">Loading Pinâ€¦</p>
             </div>
           ) : activeImage ? (
             commentsOpen ? (
@@ -846,7 +846,7 @@ export function ShadowPinImmersiveViewer({
           </h1>
         </div>
         <div className="sp-theater-surface flex h-12 min-w-12 items-center justify-center rounded-full px-3 text-xs font-semibold tabular-nums text-white/85" aria-label={activeImage ? `Pin ${activeIndex + 1} of ${images.length}` : undefined}>
-          {activeImage ? `${activeIndex + 1} / ${images.length}` : '—'}
+          {activeImage ? `${activeIndex + 1} / ${images.length}` : 'â€”'}
         </div>
       </header>
 

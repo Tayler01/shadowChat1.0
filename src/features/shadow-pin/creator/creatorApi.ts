@@ -533,14 +533,14 @@ async function uploadDraftVideo(
     mediaHeight: metadata.height,
   }, signal)
   throwIfCancelled(signal)
-  if (['processing', 'ready', 'publish_ready'].includes(asString(asRecord(rawSession.asset).state))) {
+  const serverOwned = draft.creationWorkflow === 'transient-v1'
+  if (serverOwned && ['processing', 'ready', 'publish_ready'].includes(asString(asRecord(rawSession.asset).state))) {
     return normalizeCreatorBundle(rawSession)
   }
   const session = {
     ...asRecord(rawSession.upload),
     ...rawSession,
   } as TusSession
-  const serverOwned = draft.creationWorkflow === 'transient-v1'
   let uploadUrl = session.uploadUrl
   if (serverOwned) {
     try {

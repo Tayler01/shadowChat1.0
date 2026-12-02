@@ -217,7 +217,7 @@ export function CreatorMediaPicker({
           {!hasPreview && sourceUrl.trim() && (
             <p className="cp-preview__note mt-2" role="status">
               {discoveringPreview && <Loader2 className={cn('h-4 w-4', !isReducedMotion && 'animate-spin')} aria-hidden="true" />}
-              {discoveringPreview ? 'Finding the media preview…' : 'No preview for this link yet. It is checked when you post.'}
+              {discoveringPreview ? 'Finding the media previewâ€¦' : 'No preview for this link yet. It is checked when you post.'}
             </p>
           )}
           <div className="cp-media-actions">

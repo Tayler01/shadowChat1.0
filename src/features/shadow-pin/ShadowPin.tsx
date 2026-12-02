@@ -1969,7 +1969,7 @@ function ImageCard({
   const videoPin = isVideoPin(image)
   const videoSourceLabel = videoPin ? getPinVideoSourceLabel(image) : ''
   const videoDurationLabel = videoPin ? getPinVideoDurationLabel(image) : ''
-  const videoChipLabel = [videoSourceLabel, videoDurationLabel].filter(Boolean).join(' · ')
+  const videoChipLabel = [videoSourceLabel, videoDurationLabel].filter(Boolean).join(' Â· ')
   const hasVideoPoster = videoPin && !imageLoadFailed && Boolean(imageSrc) && !isShadowPinFallbackVideoPosterUrl(imageSrc)
   const activeVideo = activeVideoId === image.id && image.processing_status !== 'failed'
   const nativeVideoSrc = getVideoPreviewUrl(image)
@@ -2666,7 +2666,7 @@ function ImageCard({
           data-shadow-pin-media-id={image.id}
           onClick={handleClick}
           className="absolute inset-0 z-10 h-full w-full cursor-pointer rounded-[var(--radius-lg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--theme-accent)]"
-          aria-label={`Open “${image.title}” by ${getDisplayName(image)}, ${videoPin ? `${videoSourceLabel ? `${videoSourceLabel} video` : 'video'}${videoDurationLabel ? ` ${videoDurationLabel}` : ''}` : 'image'}, ${image.heart_count} hearts, ${image.comment_count ?? 0} comments`}
+          aria-label={`Open â€œ${image.title}â€ by ${getDisplayName(image)}, ${videoPin ? `${videoSourceLabel ? `${videoSourceLabel} video` : 'video'}${videoDurationLabel ? ` ${videoDurationLabel}` : ''}` : 'image'}, ${image.heart_count} hearts, ${image.comment_count ?? 0} comments`}
         />
         {shouldRenderIframeVideo ? (
           <PrivateMediaFrame
