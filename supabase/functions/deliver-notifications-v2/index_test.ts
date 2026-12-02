@@ -1231,3 +1231,28 @@ Deno.test('OFF shows only Notification on small and large group and DM alerts wi
     }
   }
 })
+
+Deno.test('optional expanded message capability honors the saved rich registration after upgrade', async () => {
+  const prior = Deno.env.get('IOS_MESSAGE_PREVIEW_HMAC_KEY')
+  try {
+    Deno.env.set('IOS_MESSAGE_PREVIEW_HMAC_KEY', 'ab'.repeat(32))
+    for (const [build, rich, mode, eligible] of [
+      ['43', 1, 'full', true], ['44', 1, 'full', true], ['42', 1, 'full', false],
+      ['43', null, 'full', false], ['43', 1, 'sender_only', false], ['43', 1, 'private', false],
+    ] as const) {
+      const backend = createDeliveryFaultBackend(accepted, false, {
+        installation: { ...scopedInstallation, build_number: build, rich_notification_version: rich },
+        preferences: { notification_preview_mode: mode },
+      })
+      await withWorkerMock(backend.fetchMock, async () => {
+        Deno.env.set('SUPABASE_URL', 'https://abcdefghijklmnopqrst.supabase.co')
+        await handleNotificationDeliveryRequest(canaryRequest())
+      })
+      const data = backend.providerMessages[0][0].data as { expandedMessage?: { token: string } }
+      assert.equal(Boolean(data.expandedMessage?.token), eligible, build + '/' + rich + '/' + mode)
+    }
+  } finally {
+    if (prior === undefined) Deno.env.delete('IOS_MESSAGE_PREVIEW_HMAC_KEY')
+    else Deno.env.set('IOS_MESSAGE_PREVIEW_HMAC_KEY', prior)
+  }
+})
