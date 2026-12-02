@@ -3,7 +3,7 @@ import UserNotifications
 
 enum ScopedNotificationPresentation {
   static let genericTitle = "ShadoChat"
-  static let genericBody = "Open ShadoChat to view your update."
+  static let genericBody = "Notification"
   static let group = "group.com.shadowchat.mobile.notifications"
   struct Binding: Codable, Equatable {
     let version: Int

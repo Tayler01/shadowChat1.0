@@ -329,19 +329,8 @@ public final class NotificationViewController: UIViewController, UNNotificationC
   }
 
   private func renderGeneric() {
-    render(
-      title: NSLocalizedString(
-        "notification.expanded.generic.title",
-        value: "New notification",
-        comment: "Generic title when notification details cannot be shown"
-      ),
-      subtitle: nil,
-      body: NSLocalizedString(
-        "notification.expanded.generic.body",
-        value: "Open the app to view it.",
-        comment: "Generic body when notification details cannot be shown"
-      )
-    )
+    render(title: ScopedNotificationPresentation.genericTitle, subtitle: nil,
+           body: ScopedNotificationPresentation.genericBody)
   }
 
   private func render(title: String?, subtitle: String?, body: String?) {
