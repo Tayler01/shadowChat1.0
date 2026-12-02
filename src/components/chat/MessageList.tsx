@@ -341,7 +341,9 @@ export const MessageList: React.FC<MessageListProps> = ({
     onMarkReadToLatest: markGeneralChatRead,
     onFollowingChange: setFollowingLatest,
   })
-  const hasActiveScrollTarget = Boolean(initialMessageId || targetMessageId || firstUnreadMessageId)
+  const hasActiveScrollTarget = Boolean(targetMessageId || !initialPositionReady || (
+    initialMessageId && deepLinkStatus !== 'settled' && deepLinkStatus !== 'targetUnavailable'
+  ))
 
   const captureVisibleAnchor = useCallback((): VisibleMessageAnchor | null => {
     const container = containerRef.current
@@ -637,7 +639,7 @@ export const MessageList: React.FC<MessageListProps> = ({
       setTemporaryWindowMode('layoutSettling')
       container.scrollTop += delta
     }
-  }, [combinedMessages.length, renderWindowStart, setTemporaryWindowMode])
+  }, [combinedMessages, renderWindowStart, setTemporaryWindowMode])
 
   useEffect(() => {
     const sentinel = topSentinelRef.current
@@ -687,7 +689,7 @@ export const MessageList: React.FC<MessageListProps> = ({
 
     const latestWindowStart = Math.max(0, combinedMessages.length - DEFAULT_RENDER_WINDOW_SIZE)
 
-    if (initialMessageId) {
+    if (initialMessageId && initialTargetJumpDoneRef.current !== initialMessageId) {
       const targetIndex = combinedMessages.findIndex(message => message.id === initialMessageId)
       if (targetIndex >= 0) {
         renderWindowInitializedRef.current = true
@@ -696,7 +698,7 @@ export const MessageList: React.FC<MessageListProps> = ({
       }
     }
 
-    if (firstUnreadMessageId) {
+    if (firstUnreadMessageId && !initialPositionReady) {
       const unreadIndex = combinedMessages.findIndex(message => message.id === firstUnreadMessageId)
       if (unreadIndex >= 0) {
         renderWindowInitializedRef.current = true
@@ -714,7 +716,7 @@ export const MessageList: React.FC<MessageListProps> = ({
     if (autoScroll) {
       setRenderWindowStart(latestWindowStart)
     }
-  }, [autoScroll, combinedMessages, firstUnreadMessageId, initialMessageId])
+  }, [autoScroll, combinedMessages, firstUnreadMessageId, initialMessageId, initialPositionReady])
 
   useLayoutEffect(() => {
     const maxStart = Math.max(0, combinedMessages.length - 1)

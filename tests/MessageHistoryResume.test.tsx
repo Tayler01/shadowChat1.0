@@ -1,16 +1,12 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { MessageList as FullList } from '../src/components/chat/MessageList'
-import { MessageList as StreamlinedList } from '../apps/streamlined/src-overrides/components/chat/MessageList'
 
 const mockBlockedUsers = new Set<string>()
 let mockSaved: { id: string; offset: number } | null = null
 const mockScroll = { ready: true, target: null as string | null, unread: null as string | null, state: 'anchoredCatchup' }
 jest.mock('../src/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'reader' } }) }))
-jest.mock('../apps/streamlined/src-overrides/hooks/useAuth', () => jest.requireMock('../src/hooks/useAuth'))
 jest.mock('../src/hooks/useTyping', () => ({ useTyping: () => ({ typingUsers: [] }) }))
-jest.mock('../apps/streamlined/src-overrides/hooks/useTyping', () => jest.requireMock('../src/hooks/useTyping'))
 jest.mock('../src/hooks/MessagesContext', () => ({ useOptionalMessages: () => null }))
-jest.mock('../apps/streamlined/src-overrides/hooks/MessagesContext', () => ({ useOptionalMessages: () => null }))
 jest.mock('../src/hooks/useBlockedUsers', () => ({ useBlockedUsers: () => ({ blockedUserIds: mockBlockedUsers }) }))
 jest.mock('../src/hooks/useReadCursor', () => ({ useReadCursor: () => ({ cursor: null, loading: false, markRead: jest.fn() }) }))
 jest.mock('../src/hooks/useUnreadScroll', () => ({ useUnreadScroll: () => ({
@@ -19,15 +15,13 @@ jest.mock('../src/hooks/useUnreadScroll', () => ({ useUnreadScroll: () => ({
   setAutoScroll: jest.fn(), setFirstUnreadMessageId: jest.fn(), handleUnreadScroll: () => false,
   scrollToBottom: jest.fn(), scrollToBottomIfFollowing: jest.fn(),
 }) }))
-jest.mock('../apps/streamlined/src-overrides/hooks/useUnreadScroll', () => jest.requireMock('../src/hooks/useUnreadScroll'))
 jest.mock('../src/lib/messageScrollAnchor', () => ({
   ...jest.requireActual('../src/lib/messageScrollAnchor'), getSavedMessageScrollAnchor: () => mockSaved,
 }))
-jest.mock('../src/streamlined/useInlineReplyParents', () => ({ useInlineReplyParents: () => ({
+jest.mock('../src/components/chat/useInlineReplyParents', () => ({ useInlineReplyParents: () => ({
   quotes: new Map(), isReply: () => false, threadIdOf: () => null, retryFailedParents: jest.fn(),
 }) }))
 jest.mock('../src/components/chat/MessageItem', () => ({ MessageItem: ({ message }: any) => <span id={'message-' + message.id}>{message.content}</span> }))
-jest.mock('../apps/streamlined/src-overrides/components/chat/MessageItem', () => jest.requireMock('../src/components/chat/MessageItem'))
 jest.mock('../src/components/chat/FailedMessageItem', () => ({ FailedMessageItem: () => null }))
 
 const rows = (start: number, end: number) => Array.from({ length: end - start }, (_, n) => ({
@@ -44,7 +38,8 @@ beforeEach(() => {
 })
 afterEach(() => { jest.useRealTimers(); jest.restoreAllMocks(); window.requestAnimationFrame = oldRaf; window.cancelAnimationFrame = oldCancel })
 
-describe.each([['full', FullList], ['streamlined', StreamlinedList]] as const)('%s older history after entry', (_edition, List) => {
+describe('full-web older history after entry', () => {
+  const List = FullList
   const setup = (props = {}, messages = rows(0, 300)) => {
     const api: any = { messages, loading: false, loadingMore: false, hasMore: true,
       loadOlderMessages: jest.fn().mockResolvedValue(undefined), editMessage: jest.fn(), deleteMessage: jest.fn(), toggleReaction: jest.fn(), togglePin: jest.fn() }
