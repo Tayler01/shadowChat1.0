@@ -5,6 +5,7 @@ do $test$
 declare
   recipient uuid:=gen_random_uuid(); actor uuid:=gen_random_uuid(); install uuid:=gen_random_uuid();
   generation uuid:=gen_random_uuid(); event uuid:=gen_random_uuid(); msg uuid:=gen_random_uuid();
+  kind text; source_text text; expected text; surface text;
   room uuid:=gen_random_uuid(); outbox uuid:=gen_random_uuid(); actual text;
 begin
   insert into auth.users(id) values(recipient),(actor);
@@ -41,6 +42,35 @@ begin
   insert into public.dm_messages(id,sender_id,conversation_id,content) values(msg,actor,room,'Current edited DM');
   update public.notification_events set type='dm_message',message_id=null,dm_message_id=msg,conversation_id=room where id=event;
   assert public.get_ios_notification_message_text_v1(recipient,install,generation,event,false) is not distinct from 'Current edited DM','dm';
+  foreach surface in array array['dm_message','group_message'] loop
+    update public.notification_events set type=surface, message_id=case when surface='group_message' then msg end,
+      dm_message_id=case when surface='dm_message' then msg end, conversation_id=case when surface='dm_message' then room end where id=event;
+    for kind,source_text,expected in values
+      ('image',' 海辺の猫 🌺 ','海辺の猫 🌺'), ('image','https://storage.invalid/private.jpg','Sent an image'),
+      ('image','{"url":"https://storage.invalid/private.jpg"}','Sent an image'),('image','','Sent an image'),
+      ('image','Our cat https://storage.invalid/private.jpg','Our cat'),
+      ('video','{"name":"private.mov","caption":"On the dock 🌊"}','On the dock 🌊'),
+      ('video','{"name":"private.mov"}','Sent a video'), ('video','{malformed','Sent a video'),
+      ('file','{"name":"report.pdf","caption":"First draft"}','First draft'),
+      ('file','{"caption":{"path":"secret"}}','Sent a file'),('file','chat-uploads/private.pdf','Sent a file'),
+      ('file','{"caption":"chat-uploads/secret.pdf"}','Sent a file'),
+      ('audio','https://storage.invalid/secret.m4a','Sent a voice message')
+    loop
+      if surface='group_message' then update public.messages set message_type=kind,content=source_text where id=msg;
+      else update public.dm_messages set message_type=kind,content=source_text where id=msg; end if;
+      update public.notification_delivery_targets_v2 set status='pending' where event_id=event;
+      assert public.get_ios_notification_message_text_v1(recipient,install,generation,event,false) is not distinct from expected,'compact caption '||kind;
+      update public.notification_delivery_targets_v2 set status='delivered' where event_id=event;
+      assert public.get_ios_notification_message_text_v1(recipient,install,generation,event,true) is not distinct from expected,'expanded caption '||kind;
+      update public.notification_preferences set notification_preview_mode='private' where user_id=recipient;
+      assert public.get_ios_notification_message_text_v1(recipient,install,generation,event,true) is null,'expanded OFF';
+      update public.notification_delivery_targets_v2 set status='pending' where event_id=event;
+      assert public.get_ios_notification_message_text_v1(recipient,install,generation,event,false) is null,'compact OFF';
+      update public.notification_preferences set notification_preview_mode='full' where user_id=recipient;
+    end loop;
+  end loop;
+  update public.notification_events set type='dm_message',message_id=null,dm_message_id=msg,conversation_id=room where id=event;
+  update public.notification_delivery_targets_v2 set status='pending' where event_id=event;
   update public.dm_conversations set participants=array(select u from unnest(array[actor,gen_random_uuid()]) u order by u) where id=room;
   assert public.get_ios_notification_message_text_v1(recipient,install,generation,event,false) is null,'removed participant';
   update public.dm_conversations set participants=array[least(recipient,actor),greatest(recipient,actor)] where id=room;
