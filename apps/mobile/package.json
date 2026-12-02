@@ -71,9 +71,12 @@
       "zod": "4.6.7"
     },
     "deepmerge": "$deepmerge",
-    "glob": "14.0.2",
-    "minimatch@>=9": "11.0.1",
-    "node-forge": "1.4.3"
+    "cross-spawn@^7": "7.1.0",
+    "glob": "14.0.7",
+    "minimatch@>=9": "11.0.10",
+    "node-forge": "1.4.4",
+    "terser@^5": "5.51.4",
+    "ws@^7": "7.5.14"
   },
   "expo": {
     "doctor": {

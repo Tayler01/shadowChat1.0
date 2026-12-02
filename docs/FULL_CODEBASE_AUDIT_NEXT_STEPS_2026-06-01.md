@@ -1,5 +1,14 @@
 # Full Codebase Audit Next Steps - 2026-06-01
 
+## December 1 mobile dependency checks for the web publisher
+
+The mobile audit and Trivy jobs on main failed in GitHub run 46774582228.
+Updated the affected cross-spawn, glob, minimatch, node-forge, terser and ws
+dependencies in the mobile workspace. The forge installation check pins the
+reviewed 1.4.4 RSA implementation. A clean dependency install passed the
+release audit with zero advisories, the mobile regression tests, lint,
+TypeScript and all 20 Expo Doctor checks.
+
 ## November 2 verified native production audience activation
 
 The native-notification release separates explicit production recipient
