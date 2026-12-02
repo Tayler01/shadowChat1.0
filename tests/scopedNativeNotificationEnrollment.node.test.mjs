@@ -59,6 +59,7 @@ test('scoped enrollment and retry-safe revocation preserve identity, rollback an
     await db.exec(await sql('20261028225511_settle_pending_enrollment_lint_alignment.sql'))
     await db.exec('create table public.notification_v2_runtime_config(singleton boolean); insert into public.notification_v2_runtime_config values(true)')
     await db.exec(await sql('20261125144500_scoped_rich_notification_transport.sql'))
+    await db.exec(await sql('20261202220000_native_notification_refresh_version.sql'))
     assert.equal((await db.query('select rich_presentation_enabled from public.notification_v2_runtime_config')).rows[0].rich_presentation_enabled, false)
 
 
@@ -96,6 +97,25 @@ test('scoped enrollment and retry-safe revocation preserve identity, rollback an
     await root()
     assert.equal((await db.query('select community_scope_version from public.notification_installations')).rows[0].community_scope_version, 1)
 
+    const updateVersion = async (headers, secret = credential) => {
+      await anon()
+      await db.query("select set_config('request.headers',$1,false)", [JSON.stringify(headers)])
+      const result = await db.query('select public.register_native_notification_token_by_credential_v2($1,$2,$3) ok', [installation, secret, 'ExponentPushToken[scoped-fixture-token]'])
+      await root()
+      return result.rows[0].ok
+    }
+    const report = async () => (await db.query('select last_reported_app_version, last_reported_build_number, version_reported_at is not null as dated from private.notification_installation_credentials')).rows[0]
+    const headers = { 'x-shadochat-native-version': '1.0.3', 'x-shadochat-native-build': '44' }
+    assert.equal(await updateVersion(headers), true)
+    assert.deepEqual(await report(), {last_reported_app_version: '1.0.3', last_reported_build_number: '44', dated: true})
+    assert.equal(await updateVersion({...headers, 'x-shadochat-native-build':'99'}, 'e'.repeat(64)), false)
+    assert.equal((await report()).last_reported_build_number, '44')
+    assert.deepEqual((await db.query('select build_number, community_scope_version from public.notification_installations')).rows[0], {build_number:'22', community_scope_version:1})
+    for (const legacy of [{}, {...headers, 'x-shadochat-native-build':'untrusted'}]) {
+      assert.equal(await updateVersion(legacy), true)
+      assert.deepEqual(await report(), {last_reported_app_version:null, last_reported_build_number:null, dated:false})
+    }
+    await updateVersion(headers)
     const promote = (key, secret, member) => db.query('select public.set_notification_installation_rich_capability_v1($1,$2,$3) ok', [key, secret, member])
     await anon()
     for (const args of [[otherInstallation, credential, user], [installation, 'c'.repeat(64), user], [installation, credential, otherInstallation]])
@@ -187,6 +207,7 @@ test('scoped enrollment and retry-safe revocation preserve identity, rollback an
     await proof() // Simulate losing the successful response.
     assert.equal(await proof(), true, 'Retry proves an already-revoked exact credential')
     await root()
+    assert.equal((await report()).last_reported_build_number, null)
     const revokedAt = (await db.query('select revoked_at from public.notification_installations where installation_key=$1', [installation])).rows[0].revoked_at
     assert.equal((await db.query('select count(*)::integer as total from private.notification_native_tokens where enabled or disabled_at is null')).rows[0].total, 0)
     await db.exec('begin')

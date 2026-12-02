@@ -246,6 +246,12 @@ export function createScopedRegistration(
         headers: {
           apikey: supabaseAnonKey,
           Authorization: `Bearer ${supabaseAnonKey}`,
+          ...(functionName === 'register_native_notification_token_by_credential_v2' &&
+              Application.nativeApplicationVersion && Application.nativeBuildVersion
+            ? {
+                'X-ShadoChat-Native-Version': Application.nativeApplicationVersion,
+                'X-ShadoChat-Native-Build': Application.nativeBuildVersion,
+              } : {}),
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(body),

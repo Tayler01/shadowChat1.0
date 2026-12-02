@@ -14,7 +14,7 @@ function fixture({current=true,response=true,streamlined=true,build='22',transpo
   'react-native':{Platform:{OS:'ios'}},'./background':{registerNativeNotificationBackgroundTask:async()=>{}},'./config':{NOTIFICATION_CHANNEL_SCHEMA_VERSION:2},'./freshDevicePushToken':{getFreshDevicePushTokenAsync:async()=>({data:'synthetic-device-token'})},'./registrationPipeline':{runNotificationStage:async({operation})=>operation()},
   '../../community/communityRuntime':core,'../../community/communityBindings':{isCurrentCommunity:()=>current,requireCommunity:()=>{throw Error('No default project');},baseAppRuntime:{streamlined},runCommunityOperation:async(_,op)=>{if(!current)throw Error('Stale community');return op();},rememberInstallation:()=>{}},
  };
- const module=load('src/lib/notifications/registration.ts',imports,{fetch:async(url,options)=>{const call={url,body:JSON.parse(options.body)};calls.push(call);if(transportError)throw Error('network uncertain');const payload=handler?await handler(call):response;return{ok:true,json:async()=>payload};}});
+ const module=load('src/lib/notifications/registration.ts',imports,{fetch:async(url,options)=>{const call={url,body:JSON.parse(options.body),headers:options.headers};calls.push(call);if(transportError)throw Error('network uncertain');const payload=handler?await handler(call):response;return{ok:true,json:async()=>payload};}});
  return{...module,store,calls,writes};
 }
 test('registration instances persist installation identifiers only in their own project namespace',async()=>{
@@ -243,3 +243,16 @@ test('adoption settles a late old-key enrollment before allowing any queued key 
  assert.equal(f.store.has(core.communityStorageKeys(member.community).credential+'.pending-enrollment'),false);
  assert.equal(f.store.get(core.communityStorageKeys(member.community).installation),preservedKey);
 });
+
+test('ordinary credential reconciliation reports the running binary without re-enrollment', async () => {
+ const f=fixture({build:'44'}), context=makeContext('abcdefghijklmnopqrst')
+ const key=core.communityStorageKeys(context.community).credential
+ f.store.set(key,JSON.stringify({installationKey:uuid,userId:user,credential:'a'.repeat(64)}))
+ assert.equal(await f.createScopedRegistration(context).reconcileNativeNotificationInstallation(),true)
+ assert.equal(f.calls.length,1)
+ const [call]=f.calls
+ assert.ok(call.url.endsWith('/register_native_notification_token_by_credential_v2'))
+ assert.equal(call.headers['X-ShadoChat-Native-Version'],'1.0.0')
+ assert.equal(call.headers['X-ShadoChat-Native-Build'],'44')
+ assert.deepEqual(Object.keys(call.body).sort(),['target_credential','target_installation_key','target_token'])
+})
