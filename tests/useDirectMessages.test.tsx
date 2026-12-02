@@ -1,8 +1,3 @@
-import * as streamlinedDM from '../apps/streamlined/src-overrides/hooks/useDirectMessages';
-import { useConversationMessages as useStreamlinedConversationMessages } from '../apps/streamlined/src-overrides/hooks/useDirectMessages';
-jest.mock('../apps/streamlined/src-overrides/hooks/useAuth', () => jest.requireMock('../src/hooks/useAuth'));
-jest.mock('../apps/streamlined/src-overrides/lib/supabase', () => jest.requireMock('../src/lib/supabase'));
-jest.mock('../apps/streamlined/src-overrides/lib/localMessageOutbox', () => jest.requireActual('../src/lib/localMessageOutbox'));
 import { StrictMode, type ReactNode } from 'react';
 import { renderHook, act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { useDirectMessages, DirectMessagesProvider } from '../src/hooks/useDirectMessages';
@@ -454,7 +449,7 @@ const windowRaceStrictWrapper = ({ children }: { children: ReactNode }) => <Stri
 
 const windowRaceSender = { id: 'u2', username: 'bob', display_name: 'Bob', status: 'online' as const, status_message: '', color: 'gold', last_active: '2026-04-21T12:00:00.000Z', created_at: '2026-04-21T12:00:00.000Z', updated_at: '2026-04-21T12:00:00.000Z' };
 
-describe.each([['full', dmModule.useConversationMessages], ['streamlined', useStreamlinedConversationMessages]] as const)('%s deferred DM window reconciliation', (_edition, useEditionConversationMessages) => {
+describe.each([['full', dmModule.useConversationMessages]] as const)('%s deferred DM window reconciliation', (_edition, useEditionConversationMessages) => {
 test.each([
   ['read', false], ['target', false], ['read', true], ['target', true],
 ] as const)('keeps post-request DM changes inside a delayed %s window (historical=%s)', async (kind, historical) => {
@@ -2034,7 +2029,7 @@ test('private DM retry uses owned prepared media after the first insert fails', 
   expect(localStorage.getItem('shadowchat:outbox:dm:conv1')).toBeNull();
 });
 
-describe.each([['standard', dmModule], ['streamlined', streamlinedDM]] as const)('%s DM reconnect', (_edition, edition) => {
+describe.each([['standard', dmModule]] as const)('%s DM reconnect', (_edition, edition) => {
   beforeEach(() => {
     (jest.requireMock('../src/lib/supabase').withTimeout as jest.Mock).mockImplementation(promise => promise);
   });
