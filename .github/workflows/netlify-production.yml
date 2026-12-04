@@ -231,6 +231,7 @@ jobs:
       - name: Package reviewed Linux functions from this checkout
         run: |
           npm ci --prefix tools/full-web-functions
+          npm audit --prefix tools/full-web-functions --audit-level=low
           node tools/full-web-functions/package.mjs
           unzip -q output/full-web-functions/shadow-pin-media.zip -d "$RUNNER_TEMP/web-media"
           unzip -q output/full-web-functions/shadow-pin-publish-janitor.zip -d "$RUNNER_TEMP/web-janitor"

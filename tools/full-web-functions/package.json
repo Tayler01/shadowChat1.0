@@ -1,1 +1,11 @@
-{"private":true,"dependencies":{"@netlify/zip-it-and-ship-it":"14.7.1"}}
+{
+  "private": true,
+  "dependencies": {
+    "@netlify/zip-it-and-ship-it": "16.7.0"
+  },
+  "overrides": {
+    "tar": "8.1.2",
+    "minimatch": "11.0.10",
+    "glob": "14.0.7"
+  }
+}
