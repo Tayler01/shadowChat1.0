@@ -334,7 +334,7 @@ describe('ShadowPin Creator Studio API', () => {
       await stageCreatorDraftMedia(draft, { ...values, sourceMode: 'file', file })
       expect(calls.map(call => call.action)).toEqual(transient ? ['reserve-draft-image', 'process-draft-image'] : ['process-draft-image'])
       expect(upload).toHaveBeenCalledWith(path, file, expect.objectContaining({ upsert: false }))
-      expect(calls.at(-1)).toMatchObject({ storagePath: path, expectedRevision: transient ? 4 : 3 })
+      expect(calls[calls.length - 1]).toMatchObject({ storagePath: path, expectedRevision: transient ? 4 : 3 })
       expect(getUser).toHaveBeenCalledTimes(transient ? 0 : 1)
     } finally { globalThis.fetch = originalFetch }
   })
