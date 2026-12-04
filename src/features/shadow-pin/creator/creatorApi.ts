@@ -57,7 +57,7 @@ export const normalizeCreatorDraft = (value: unknown): ShadowPinCreatorDraft => 
     categoryId: asString(pick(row, 'category_id', 'categoryId')),
     targetImageId: asOptionalString(pick(row, 'target_image_id', 'targetImageId')),
     targetImageUpdatedAt: asOptionalString(pick(row, 'target_image_updated_at', 'targetImageUpdatedAt')),
-    creationWorkflow: row.creation_workflow === 'transient-v1' ? 'transient-v1' : null,
+    creationWorkflow: pick(row, 'creation_workflow', 'creationWorkflow') === 'transient-v1' ? 'transient-v1' : null,
     clientMutationId: asString(pick(row, 'client_mutation_id', 'clientMutationId')),
     sourceKind: asString(pick(row, 'source_kind', 'sourceKind')) as ShadowPinCreatorSourceKind,
     title: asString(row.title),
@@ -444,17 +444,28 @@ const isStorageObjectAlreadyPresent = (error: unknown) => {
 
 async function uploadDraftImage(draft: ShadowPinCreatorDraft, file: File, signal?: AbortSignal) {
   throwIfCancelled(signal)
-  // The server records all exact paths before the first byte can be uploaded.
-  const reservation = await callNetlifyMediaRaw({
-    action: 'reserve-draft-image', draftId: draft.id,
-    expectedRevision: draft.revision, contentType: file.type,
-    sizeBytes: file.size, fileName: safeFileName(file.name), cleanupWorkflow: 'transient-v1',
-  }, signal)
-  throwIfCancelled(signal)
-  const path = asString(asRecord(reservation.asset).original_path)
-  if (!path) throw new Error('Draft upload reservation is unavailable.')
   const client = await getWorkingClient()
   throwIfCancelled(signal)
+  let path: string
+  let expectedRevision = draft.revision
+  if (draft.creationWorkflow === 'transient-v1') {
+    // The transient ledger reserves the object's path before the upload.
+    const reservation = await callNetlifyMediaRaw({
+      action: 'reserve-draft-image', draftId: draft.id,
+      expectedRevision, contentType: file.type,
+      sizeBytes: file.size, fileName: safeFileName(file.name), cleanupWorkflow: 'transient-v1',
+    }, signal)
+    throwIfCancelled(signal)
+    path = asString(asRecord(reservation.asset).original_path)
+    if (!path) throw new Error('Draft upload reservation is unavailable.')
+    expectedRevision = normalizeCreatorDraft(reservation.draft).revision
+  } else {
+    const { data: { user } } = await client.auth.getUser()
+    throwIfCancelled(signal)
+    if (!user || user.id !== draft.creatorId) throw new Error('Sign in to upload draft media.')
+    const fileToken = safeFileName(`${file.name}-${file.size}-${file.lastModified}-${file.type || 'unknown'}`)
+    path = `${user.id}/${draft.id}/${fileToken}/source-${safeFileName(file.name)}`
+  }
   const { error } = await client.storage.from(DRAFT_BUCKET).upload(path, file, {
     cacheControl: '3600', contentType: file.type, upsert: false,
   })
@@ -462,7 +473,7 @@ async function uploadDraftImage(draft: ShadowPinCreatorDraft, file: File, signal
   throwIfCancelled(signal)
   return callNetlifyMedia({
     action: 'process-draft-image', draftId: draft.id,
-    expectedRevision: normalizeCreatorDraft(reservation.draft).revision,
+    expectedRevision,
     storagePath: path, contentType: file.type, sizeBytes: file.size,
   }, signal)
 }
@@ -522,7 +533,7 @@ async function uploadDraftVideo(
   throwIfCancelled(signal)
   const rawSession = await callVideoFunction({
     action: 'create-draft-upload',
-    cleanupWorkflow: 'transient-v1',
+    ...(draft.creationWorkflow && { cleanupWorkflow: draft.creationWorkflow }),
     draftId: draft.id,
     expectedRevision: draft.revision,
     fileName: file.name,
@@ -633,7 +644,7 @@ export async function stageCreatorDraftMedia(
   if (sourceKind === 'image_url') {
     return callNetlifyMedia({
       action: 'stage-draft-image-from-url',
-      cleanupWorkflow: 'transient-v1',
+      ...(draft.creationWorkflow && { cleanupWorkflow: draft.creationWorkflow }),
       draftId: draft.id,
       expectedRevision: draft.revision,
       url: values.sourceUrl.trim(),
@@ -641,7 +652,7 @@ export async function stageCreatorDraftMedia(
   }
   const result = await callVideoFunction({
     action: 'create-draft-upload',
-    cleanupWorkflow: 'transient-v1',
+    ...(draft.creationWorkflow && { cleanupWorkflow: draft.creationWorkflow }),
     draftId: draft.id,
     expectedRevision: draft.revision,
     sourceKind,

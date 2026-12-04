@@ -314,6 +314,54 @@ describe('ShadowPin Creator Studio API', () => {
     expect(result).toMatchObject({ image: { id: 'pin-1' }, wasAlreadyPublished: false })
   })
 
+  test.each([false, true])('uses the saved workflow for private photo upload (transient=%s)', async transient => {
+    const draft = normalizeCreatorDraft({ ...rawDraft, creationWorkflow: transient ? 'transient-v1' : null })
+    const file = new File(['photo'], 'cover.png', { type: 'image/png', lastModified: 7 })
+    const path = transient ? 'reserved/original.png' : 'user-1/draft-1/cover.png-5-7-image-png/source-cover.png'
+    const upload = jest.fn().mockResolvedValue({ error: null })
+    const getUser = jest.fn().mockResolvedValue({ data: { user: { id: 'user-1' } } })
+    ;(getWorkingClient as jest.Mock).mockResolvedValue({ auth: { getUser }, storage: { from: () => ({ upload }) } })
+    const calls: Record<string, unknown>[] = []
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = jest.fn(async (_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      calls.push(body)
+      return { ok: true, json: async () => body.action === 'reserve-draft-image'
+        ? { draft: { ...rawDraft, revision: 4 }, asset: { original_path: path } }
+        : { draft: rawDraft, asset: rawAsset } } as Response
+    })
+    try {
+      await stageCreatorDraftMedia(draft, { ...values, sourceMode: 'file', file })
+      expect(calls.map(call => call.action)).toEqual(transient ? ['reserve-draft-image', 'process-draft-image'] : ['process-draft-image'])
+      expect(upload).toHaveBeenCalledWith(path, file, expect.objectContaining({ upsert: false }))
+      expect(calls.at(-1)).toMatchObject({ storagePath: path, expectedRevision: transient ? 4 : 3 })
+      expect(getUser).toHaveBeenCalledTimes(transient ? 0 : 1)
+    } finally { globalThis.fetch = originalFetch }
+  })
+
+  test.each([false, true])('uses the saved workflow for image and video links (transient=%s)', async transient => {
+    const draft = normalizeCreatorDraft({ ...rawDraft, creation_workflow: transient ? 'transient-v1' : null })
+    const invoke = jest.fn().mockResolvedValue({ data: { draft: rawDraft, asset: rawAsset } })
+    ;(getWorkingClient as jest.Mock).mockResolvedValue({ functions: { invoke } })
+    const originalFetch = globalThis.fetch
+    const fetchMock = jest.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => ({
+      ok: true, json: async () => ({ draft: rawDraft, asset: rawAsset }),
+    }) as Response)
+    globalThis.fetch = fetchMock
+    try {
+      await stageCreatorDraftMedia(draft, values)
+      await stageCreatorDraftMedia(draft, { ...values, sourceUrl: 'https://example.com/video.mp4' })
+      const imageBody = JSON.parse(String(fetchMock.mock.calls[0][1]?.body))
+      const videoBody = invoke.mock.calls[0][1].body
+      expect(imageBody.action).toBe('stage-draft-image-from-url')
+      expect(videoBody.sourceKind).toBe('external_video')
+      for (const request of [imageBody, videoBody]) {
+        if (transient) expect(request.cleanupWorkflow).toBe('transient-v1')
+        else expect(request).not.toHaveProperty('cleanupWorkflow')
+      }
+    } finally { globalThis.fetch = originalFetch }
+  })
+
   test('throws RPC errors without inventing a local success', async () => {
     const error = new Error('stale revision')
     rpc.mockResolvedValue({ data: null, error })
@@ -368,6 +416,7 @@ describe('ShadowPin Creator Studio API', () => {
         fileFingerprint: null,
       })
 
+      expect(invoke.mock.calls[0][1].body).not.toHaveProperty('cleanupWorkflow')
       expect(mockTusUpload).toHaveBeenCalledWith(file, expect.objectContaining({
         endpoint: 'https://video.test/tus',
         uploadUrl: 'https://video.test/tus/upload-1',
