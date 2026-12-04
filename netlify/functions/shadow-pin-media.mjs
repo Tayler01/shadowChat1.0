@@ -12,6 +12,7 @@ import {
   processShadowPinVideoPoster,
   processShadowPinDraftImage,
   rollbackShadowPinDraftImagePublish,
+  reserveShadowPinDraftImage,
   stageShadowPinDraftImageFromUrl,
   updateImportedShadowPinCategoryCover,
   updateImportedShadowPinImage,
@@ -52,6 +53,11 @@ export async function handler(event) {
       return json({ ok: true, item })
     }
 
+    if (action === 'reserve-draft-image') {
+      if (body.cleanupWorkflow !== 'transient-v1') throw new Error('Unsupported upload workflow.')
+      return json({ ok: true, ...await reserveShadowPinDraftImage({ admin, userId: user.id, draftId: body.draftId, expectedRevision: Number(body.expectedRevision), contentType: body.contentType, sizeBytes: Number(body.sizeBytes) }) })
+    }
+
     if (action === 'process-draft-image') {
       const result = await processShadowPinDraftImage({
         admin,
@@ -73,6 +79,7 @@ export async function handler(event) {
         draftId: body?.draftId,
         expectedRevision: Number(body?.expectedRevision),
         url: body?.url,
+        cleanupWorkflow: body?.cleanupWorkflow,
       })
       return json({ ok: true, ...result })
     }
