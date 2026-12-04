@@ -67,6 +67,16 @@ test('rehearses draft verification, file uploads and conditional production publ
   const site = 'a0f92bf0-42cf-4a1d-bc0a-5d9c1e673205'
   const prefix = '/api/v1/sites/' + site
   const records = new Map([[previous,{...runtime,files:{'netlify.toml':'6c2107eeee42629d56b4fa4700e8a1d62d849e52'}}]])
+  for (let i = 0; i < 128; i++) records.get(previous).files['prior-' + i] = 'a'.repeat(40)
+  const archives = {}
+  for (const f of runtime.available_functions) {
+    const file = path.join(dir, f.n + '.zip')
+    const bytes = Buffer.from('test archive ' + f.n)
+    await writeFile(file, bytes)
+    archives[f.n] = {file, digest:createHash('sha256').update(bytes).digest('hex'), runtime:'nodejs24.x',
+      ...(f.n.endsWith('janitor') ? {invocationMode:'stream'} : {})}
+  }
+  const uploaded = []
   let published = previous
   let writes = 0
   const creations = []
@@ -90,7 +100,19 @@ test('rehearses draft verification, file uploads and conditional production publ
     assert(match,route)
     const [,id,suffix] = match
     const d = records.get(id)
-    if (suffix === '/files') return Response.json(Object.entries(d.files).map(([path,sha]) => ({path,sha})))
+    if (suffix === '/files') {
+      assert.equal(url.searchParams.get('per_page'), '100')
+      const start = (Number(url.searchParams.get('page')) - 1) * 100
+      return Response.json(Object.entries(d.files).slice(start, start + 100).map(([path,sha]) => ({path,sha})))
+    }
+    if (suffix.startsWith('/functions/')) {
+      const name = suffix.split('/').at(-1)
+      assert.equal(url.searchParams.get('runtime'), 'nodejs24.x')
+      assert.equal(url.searchParams.get('invocation_mode'), name.endsWith('janitor') ? 'stream' : null)
+      assert.equal(createHash('sha256').update(options.body).digest('hex'), archives[name].digest)
+      uploaded.push(name)
+      return Response.json({})
+    }
     if (suffix.startsWith('/files/')) {
       assert.equal(suffix, '/files/index.html')
       assert.equal(Buffer.from(options.body).toString(), fixture['index.html'])
@@ -101,8 +123,11 @@ test('rehearses draft verification, file uploads and conditional production publ
     }
     if (options.method === 'PUT') {
       const body = JSON.parse(options.body)
-      assert.deepEqual(body.functions,Object.fromEntries(runtime.available_functions.map(f => [f.n,f.d])))
+      assert.deepEqual(body.functions,Object.fromEntries(Object.entries(archives).map(([name,f]) => [name,f.digest])))
       assert.deepEqual(body.function_schedules,runtime.function_schedules)
+      d.available_functions = Object.entries(body.functions).map(([n,d]) => ({n,d}))
+      d.required_functions = d.draft ? Object.values(body.functions) : []
+      assert.equal(body.files['prior-127'], 'a'.repeat(40))
       d.files = body.files
       d.state = 'prepared'
       d.required = [d.files['index.html']]
@@ -113,8 +138,9 @@ test('rehearses draft verification, file uploads and conditional production publ
   const saved = Object.fromEntries(Object.keys(values).map(k => [k,process.env[k]]))
   Object.assign(process.env,values)
   t.after(() => { for (const [key,value] of Object.entries(saved)) { if(value === undefined) delete process.env[key]; else process.env[key] = value } })
-  await run('publish', () => sha)
+  await run('publish', () => sha, async () => archives)
   assert.deepEqual(creations,[true,false])
   assert.equal(writes,2)
+  assert.deepEqual(uploaded.sort(),Object.keys(archives).sort())
   assert.equal(published,'2'.repeat(24))
 })

@@ -10,10 +10,8 @@ const site = 'a0f92bf0-42cf-4a1d-bc0a-5d9c1e673205'
 const domain = 'shadochat.online'
 const project = 'shsqqouecvdoifzufkqm'
 const janitor = 'shadow-pin-publish-janitor'
-const functions = {
-  'shadow-pin-media': '0d577a5fb11bab06748b41bfaeb145f0159b041b9e3aef1c0a45527864a8fd5f',
-  [janitor]: '8ac6e72333d6aa77b6e4dbc2a697fd8dfd0cb947ed52430cf899888a1de7df76',
-}
+const media = 'shadow-pin-media'
+const names = [media, janitor]
 const schedules = [{ name: janitor, cron: '*/10 * * * *' }]
 const functionsConfig = { [janitor]: { build_data: { bootstrapVersion: '2.16.0', runtimeAPIVersion: 2 }, priority: 10 } }
 const hash = (bytes, algorithm = 'sha1') => createHash(algorithm).update(bytes).digest('hex')
@@ -21,6 +19,27 @@ const readJson = async file => JSON.parse(await readFile(file, 'utf8'))
 const publicKeys = new Set(['VITE_SUPABASE_URL', 'VITE_SUPABASE_ANON_KEY', 'VITE_WEB_PUSH_PUBLIC_KEY',
   'VITE_DEBUG_LOGS', 'VITE_FEATURE_SHADO_LIVE_REAL', 'VITE_PRESENCE_INTERVAL_MS',
   'VITE_FEATURE_CATCH_UP', 'VITE_FEATURE_SHADO_LIVE_PROTOTYPE', 'VITE_MESSAGE_FETCH_LIMIT'])
+
+export async function functionArtifacts(directory = 'output/full-web-functions') {
+  const manifest = await readJson(path.join(directory, 'manifest.json'))
+  assert.deepEqual([manifest.system.platform, manifest.system.arch], ['linux', 'x64'])
+  assert.deepEqual(manifest.functions.map(f => f.name).sort(), names)
+  const artifacts = {}
+  for (const f of manifest.functions) {
+    assert.equal(f.runtimeVersion, 'nodejs24.x')
+    assert.equal(f.runtime, 'js')
+    assert.equal(f.schedule, f.name === janitor ? schedules[0].cron : undefined)
+    assert.equal(f.buildData.runtimeAPIVersion, f.name === janitor ? 2 : 1)
+    if (f.name === janitor) {
+      assert.deepEqual(f.buildData, functionsConfig[janitor].build_data)
+      assert.equal(f.invocationMode, 'stream')
+    }
+    const file = path.join(directory, f.name + '.zip')
+    const bytes = await readFile(file)
+    artifacts[f.name] = {file, digest:hash(bytes, 'sha256'), runtime:f.runtimeVersion, invocationMode:f.invocationMode}
+  }
+  return artifacts
+}
 
 export function publicEnvironment(rows) {
   const env = {}
@@ -61,13 +80,14 @@ async function api(route, method = 'GET', body, raw = false) {
 async function inventory(id) {
   const files = {}
   for (let page = 1; page <= 100; page++) {
-    const response = await api('/deploys/' + id + '/files?per_page=1000&page=' + page)
-    for (const entry of await response.json()) {
+    const response = await api('/deploys/' + id + '/files?per_page=100&page=' + page)
+    const entries = await response.json()
+    for (const entry of entries) {
       const name = entry.path.replace(/^\//, '').toLowerCase()
       assert(!Object.hasOwn(files, name), 'Duplicate inventory path')
       files[name] = entry.sha
     }
-    if (!response.headers.get('link')?.includes('rel="next"')) return files
+    if (entries.length < 100 && !response.headers.get('link')?.includes('rel="next"')) return files
   }
   throw Error('Incomplete inventory')
 }
@@ -94,8 +114,9 @@ const siteInfo = async () => {
   assert.equal(info.custom_domain, domain)
   return info
 }
-function verifyFunctions(deploy, production) {
-  assert.deepEqual(Object.fromEntries(deploy.available_functions.map(f => [f.n, f.d])), functions)
+function verifyFunctions(deploy, production, expected) {
+  assert.deepEqual(deploy.available_functions.map(f => f.n).sort(), names)
+  if (expected) assert.deepEqual(Object.fromEntries(deploy.available_functions.map(f => [f.n, f.d])), expected)
   if (production) assert.deepEqual(deploy.function_schedules, schedules)
 }
 async function ready(id, states) {
@@ -134,6 +155,9 @@ async function publicChecks(origin, sha) {
     assert.equal(hash(Buffer.from(await (await get(base + file)).arrayBuffer()), 'sha256'), file.split('?v=')[1])
   }
   assert.equal((await get(base + 'frame.html')).headers.get('x-frame-options')?.toLowerCase(), 'sameorigin')
+  await checkMedia(origin)
+}
+async function checkMedia(origin) {
   for (const [method, status] of [['GET',405],['POST',401]]) {
     const options = method === 'POST' ? {headers:{'Content-Type':'application/json'}, body:'{}'} : {}
     const r = await fetch(new URL('/api/shadow-pin/media', origin), {method, ...options, redirect:'error', signal:AbortSignal.timeout(30000)})
@@ -141,9 +165,11 @@ async function publicChecks(origin, sha) {
   }
 }
 
-export async function run(stage, mainSha = () =>
-  execFileSync('gh', ['api', 'repos/' + process.env.GITHUB_REPOSITORY + '/git/ref/heads/main', '--jq', '.object.sha'], {encoding:'utf8'}).trim()
-) {
+const githubMain = () => execFileSync('gh', [
+  'api', 'repos/' + process.env.GITHUB_REPOSITORY + '/git/ref/heads/main', '--jq', '.object.sha',
+], {encoding:'utf8'}).trim()
+
+export async function run(stage, mainSha = githubMain, loadArtifacts = functionArtifacts) {
   const info = await siteInfo()
   const previous = info.published_deploy.id
   if (stage === 'environment') {
@@ -151,27 +177,33 @@ export async function run(stage, mainSha = () =>
     await writeFile(process.env.PUBLIC_BUILD_ENV, JSON.stringify(publicEnvironment(rows)), {mode:0o600})
     return
   }
-  assert(['inspect','draft-rehearsal','publish'].includes(stage))
+  assert(['inspect','draft-rehearsal','draft-functions','publish'].includes(stage))
   const prior = await details(previous)
   verifyFunctions(prior, true)
-  const {paths, digests} = await distIndex()
-  const files = assemble(await inventory(previous), digests)
+  const artifacts = await loadArtifacts()
+  const functions = Object.fromEntries(Object.entries(artifacts).map(([name, f]) => [name, f.digest]))
+  const functionOnly = stage === 'draft-functions'
+  const {paths, digests} = functionOnly ? {paths:{}, digests:{}} : await distIndex()
+  const previousFiles = await inventory(previous)
+  const files = functionOnly ? previousFiles : assemble(previousFiles, digests)
   const sha = process.env.GITHUB_SHA
   assert.match(sha, /^[a-f0-9]{40}$/)
-  const health = await readJson('dist/.well-known/shadowchat-health.json')
-  assert.equal(health.commitSha, sha)
-  assert.equal(health.deployContext, 'production')
-  assert(health.pushPublicKeyConfigured)
-  const manifest = await readJson('dist/.vite/manifest.json')
-  assert(!Object.keys(manifest).some(n => n.startsWith('apps/streamlined')))
-  assert(Object.values(manifest).some(entry => entry.isEntry))
+  if (!functionOnly) {
+    const health = await readJson('dist/.well-known/shadowchat-health.json')
+    assert.equal(health.commitSha, sha)
+    assert.equal(health.deployContext, 'production')
+    assert(health.pushPublicKeyConfigured)
+    const manifest = await readJson('dist/.vite/manifest.json')
+    assert(!Object.keys(manifest).some(n => n.startsWith('apps/streamlined')))
+    assert(Object.values(manifest).some(entry => entry.isEntry))
+  }
   console.log(JSON.stringify({sha, previous, count:Object.keys(files).length, functions, schedules}))
   if (stage === 'inspect') return
-  const rehearsal = stage === 'draft-rehearsal'
+  const rehearsal = functionOnly || stage === 'draft-rehearsal'
   if (rehearsal) {
     assert.equal(previous, process.env.EXPECTED_PUBLISHED_ID)
     assert.deepEqual(files, await inventory(previous), 'Rehearsal artifact differs from the active release')
-    await publicChecks('https://' + domain, sha)
+    if (!functionOnly) await publicChecks('https://' + domain, sha)
   } else {
     assert.equal(process.env.FULL_WEB_ONLY_PUBLISH_ENABLED, 'true')
     assert.equal(process.env.STREAMLINED_BACKEND_ROLLOUT_HOLD, 'true')
@@ -192,7 +224,16 @@ export async function run(stage, mainSha = () =>
     console.log(JSON.stringify({id, draft, rollback:previous, sha}))
     await api('/sites/' + site + '/deploys/' + id,'PUT',{files,functions,function_schedules:schedules,functions_config:functionsConfig,async:true,draft})
     const prepared = await ready(id, ['prepared','uploading','uploaded','ready'])
-    assert.equal((prepared.required_functions ?? []).length, 0, 'Netlify requested an unavailable original function archive')
+    for (const digest of prepared.required_functions ?? []) {
+      const name = names.find(n => artifacts[n].digest === digest)
+      assert(name, 'Unknown function digest requested')
+      const f = artifacts[name]
+      const bytes = await readFile(f.file)
+      assert.equal(hash(bytes, 'sha256'), digest)
+      const params = new URLSearchParams({runtime:f.runtime})
+      if (f.invocationMode) params.set('invocation_mode', f.invocationMode)
+      await api('/deploys/' + id + '/functions/' + name + '?' + params, 'PUT', bytes, true)
+    }
     for (const digest of prepared.required ?? []) {
       const match = Object.keys(paths).find(name => digests[name] === digest)
       assert(match, 'Netlify requested an unavailable preserved asset')
@@ -202,16 +243,17 @@ export async function run(stage, mainSha = () =>
     }
     const finished = await ready(id, ['ready'])
     assert.deepEqual(await inventory(id), files)
-    verifyFunctions(finished, !draft)
+    verifyFunctions(finished, !draft, functions)
     const origin = draft ? finished.deploy_ssl_url : 'https://' + domain
     if (!draft) assert.equal((await siteInfo()).published_deploy.id, id)
-    await publicChecks(origin, sha)
+    if (functionOnly) await checkMedia(origin)
+    else await publicChecks(origin, sha)
     if (rehearsal) {
       assert.equal((await siteInfo()).published_deploy.id, previous)
       const live = await details(previous)
       verifyFunctions(live, true)
-      await publicChecks('https://' + domain, sha)
-      console.log(JSON.stringify({verifiedDraft:id,published:previous,sha,files:Object.keys(files).length,schedules:live.function_schedules}))
+      if (!functionOnly) await publicChecks('https://' + domain, sha)
+      console.log(JSON.stringify({verifiedDraft:id,origin,published:previous,sha,files:Object.keys(files).length,schedules:live.function_schedules}))
     }
   }
 }
