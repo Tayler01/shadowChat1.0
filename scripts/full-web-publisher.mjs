@@ -5,6 +5,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
+import packagerLock from '../tools/full-web-functions/package-lock.json' with { type: 'json' }
 
 const site = 'a0f92bf0-42cf-4a1d-bc0a-5d9c1e673205'
 const domain = 'shadochat.online'
@@ -13,7 +14,8 @@ const janitor = 'shadow-pin-publish-janitor'
 const media = 'shadow-pin-media'
 const names = [media, janitor]
 const schedules = [{ name: janitor, cron: '*/10 * * * *' }]
-const functionsConfig = { [janitor]: { build_data: { bootstrapVersion: '2.16.0', runtimeAPIVersion: 2 }, priority: 10 } }
+const bootstrapVersion = packagerLock.packages['node_modules/@netlify/serverless-functions-api'].version
+const functionsConfig = { [janitor]: { build_data: { bootstrapVersion, runtimeAPIVersion: 2 }, priority: 10 } }
 const hash = (bytes, algorithm = 'sha1') => createHash(algorithm).update(bytes).digest('hex')
 const readJson = async file => JSON.parse(await readFile(file, 'utf8'))
 const publicKeys = new Set(['VITE_SUPABASE_URL', 'VITE_SUPABASE_ANON_KEY', 'VITE_WEB_PUSH_PUBLIC_KEY',
