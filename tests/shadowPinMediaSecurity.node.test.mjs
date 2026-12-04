@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import sharp from 'sharp'
 import ts from 'typescript'
+import { handler as mediaHandler } from '../netlify/functions/shadow-pin-media.mjs'
 import {
   createDerivatives,
   MAX_IMAGE_BYTES,
@@ -11,6 +12,43 @@ import {
   fetchRemoteImage,
   authenticateAuthorization,
 } from '../netlify/functions/_shared/shadow-pin-media.mjs'
+
+test('the web photo upload endpoint reserves an owner-bound path before Storage upload', async t => {
+  const previous = globalThis.Netlify
+  t.after(() => { globalThis.Netlify = previous })
+  globalThis.Netlify = { env: { get: name => ({
+    SUPABASE_URL: 'https://pin-test.example',
+    SUPABASE_SERVICE_ROLE_KEY: 'test-only',
+  })[name] } }
+  const owner = 'd60f1975-a3bb-47a2-af8d-e00ea68f8911'
+  const draft = '070d0781-ff0b-41c5-b947-0d5f5cb00b34'
+  const path = owner + '/' + draft + '/transient-v1/asset/original.jpg'
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (input, options) => {
+    const req = new Request(input, options)
+    assert.equal(new URL(req.url).origin, 'https://pin-test.example')
+    const endpoint = new URL(req.url).pathname.split('/').at(-1)
+    calls.push(endpoint)
+    if (endpoint === 'user') return Response.json({ id: owner })
+    if (endpoint === 'is_active_member_for_service') return Response.json(true)
+    if (endpoint === 'consume_edge_request_bucket') return Response.json({ allowed: true })
+    assert.equal(endpoint, 'reserve_shadow_pin_transient_asset')
+    const args = await req.json()
+    assert.equal(args.target_creator_id, owner)
+    assert.equal(args.target_draft_id, draft)
+    assert.equal(args.target_expected_revision, 1)
+    return Response.json({ draft: { id: draft, revision: 2 }, asset: { original_path: path } })
+  })
+  const result = await mediaHandler({
+    httpMethod: 'POST',
+    headers: { authorization: 'Bearer test-member' },
+    body: JSON.stringify({ action: 'reserve-draft-image', cleanupWorkflow: 'transient-v1',
+      draftId: draft, expectedRevision: 1, contentType: 'image/jpeg', sizeBytes: 320 }),
+  })
+  assert.equal(result.statusCode, 200)
+  assert.equal(JSON.parse(result.body).asset.original_path, path)
+  assert.deepEqual(calls, ['user', 'is_active_member_for_service', 'consume_edge_request_bucket', 'reserve_shadow_pin_transient_asset'])
+})
 
 // Execute the actual isolated declarations without starting an Edge server,
 // loading a whole React tree, or substituting a second sanitizer implementation.
