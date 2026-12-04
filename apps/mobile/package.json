@@ -71,7 +71,7 @@
       "zod": "4.6.7"
     },
     "deepmerge": "$deepmerge",
-    "cross-spawn@^7": "7.1.0",
+    "cross-spawn@^7": "7.1.1",
     "glob": "14.0.7",
     "minimatch@>=9": "11.0.10",
     "node-forge": "1.4.4",
