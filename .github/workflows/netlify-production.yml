@@ -221,13 +221,20 @@ jobs:
         run: |
           [[ "$PARITY_ANCHOR" =~ ^[a-f0-9]{40}$ ]]
           git merge-base --is-ancestor "$PARITY_ANCHOR" "$GITHUB_SHA"
-          git diff --exit-code "$PARITY_ANCHOR" "$GITHUB_SHA" -- netlify.toml netlify/functions
+          git diff --exit-code "$PARITY_ANCHOR" "$GITHUB_SHA" -- netlify.toml
           CONTRACT_ANCHOR="${CONTRACT_ANCHOR:-$PARITY_ANCHOR}"
           [[ "$CONTRACT_ANCHOR" =~ ^[a-f0-9]{40}$ ]]
           git merge-base --is-ancestor "$PARITY_ANCHOR" "$CONTRACT_ANCHOR"
           git merge-base --is-ancestor "$CONTRACT_ANCHOR" "$GITHUB_SHA"
           git diff --exit-code "$CONTRACT_ANCHOR" "$GITHUB_SHA" -- supabase/config.toml supabase/migrations supabase/functions supabase/function-manifest.json
       - run: npm ci
+      - name: Package reviewed Linux functions from this checkout
+        run: |
+          npm ci --prefix tools/full-web-functions
+          node tools/full-web-functions/package.mjs
+          unzip -q output/full-web-functions/shadow-pin-media.zip -d "$RUNNER_TEMP/web-media"
+          unzip -q output/full-web-functions/shadow-pin-publish-janitor.zip -d "$RUNNER_TEMP/web-janitor"
+          node tools/full-web-functions/check-runtime.mjs "$RUNNER_TEMP/web-media" "$RUNNER_TEMP/web-janitor"
       - name: Read public production build settings
         env:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
