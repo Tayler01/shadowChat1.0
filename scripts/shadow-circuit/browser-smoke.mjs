@@ -50,10 +50,9 @@ for(const [name,browserType,size] of [['chromium',chromium,{width:844,height:390
     await page.screenshot({path:`${directory}/${name}-menu.png`})
     assert.equal(requests.some(url=>url.includes('vendor-babylon')),false,'Engine loaded before entering a chamber')
     await page.getByRole('button',{name:'Levels',exact:true}).click()
-    await page.getByRole('button',{name:/01.*The Circuit Vestibule/}).click()
+    await page.getByRole('button',{name:/First spark/}).click()
     await page.getByRole('button',{name:'Enter chamber',exact:true}).waitFor({timeout:30000})
     await page.getByRole('button',{name:'Enter chamber',exact:true}).click()
-      await page.waitForFunction(()=>document.querySelector('[data-testid="shadow-circuit"]')?.getAttribute('data-screen')==='playing')
     await page.waitForFunction(()=>document.querySelector('[data-testid="shadow-circuit"]')?.getAttribute('data-screen')==='playing')
     const initial=await root.getAttribute('data-cell')
     await page.getByRole('button',{name:'Move right',exact:true}).tap()
@@ -64,11 +63,15 @@ for(const [name,browserType,size] of [['chromium',chromium,{width:844,height:390
     const tick=await root.getAttribute('data-tick');await page.waitForTimeout(350)
     assert.equal(await root.getAttribute('data-tick'),tick,'Paused simulation advanced')
     await page.getByRole('button',{name:'Resume expedition',exact:true}).click()
+    await page.waitForFunction(()=>document.querySelector('[data-testid="shadow-circuit"]')?.getAttribute('data-screen')==='playing')
     await page.getByRole('button',{name:'Focus',exact:true}).click()
     await page.getByRole('button',{name:'Rotate camera right',exact:true}).click()
     await page.getByRole('button',{name:'Resume expedition',exact:true}).click()
+    await page.waitForFunction(()=>document.querySelector('[data-testid="shadow-circuit"]')?.getAttribute('data-screen')==='playing')
+    await page.evaluate(async()=>{if(document.fullscreenElement)await document.exitFullscreen()})
     await page.setViewportSize({width:390,height:844})
-    await page.getByText('Rotate to explore',{exact:true}).waitFor()
+    await page.getByRole('button',{name:'Resume expedition',exact:true}).waitFor()
+    assert.equal(await root.getAttribute('data-cell'),result.movedCell,'Rotation lost the active position')
     await page.screenshot({path:`${directory}/${name}-portrait.png`})
     await page.setViewportSize(size)
     await page.getByRole('button',{name:'Resume expedition',exact:true}).waitFor()
@@ -78,11 +81,11 @@ for(const [name,browserType,size] of [['chromium',chromium,{width:844,height:390
     assert.ok(Object.values(result.resourcesAfterExit).every(value=>value===0),'Game left live WebGL resources after menu exit')
     await page.reload({waitUntil:'domcontentloaded'})
     await page.getByRole('button',{name:'Continue expedition',exact:true}).click()
-    await page.getByRole('button',{name:'Enter chamber',exact:true}).waitFor()
+    await page.getByRole('button',{name:'Resume expedition',exact:true}).waitFor()
     assert.equal(await root.getAttribute('data-cell'),result.movedCell,'Reload did not restore saved cell')
     result.reloadRestored=true
     if(process.env.SHADOW_CIRCUIT_QA_FULL==='true') {
-      await page.getByRole('button',{name:'Enter chamber',exact:true}).click()
+      await page.getByRole('button',{name:'Resume expedition',exact:true}).click()
       await page.waitForFunction(()=>document.querySelector('[data-testid="shadow-circuit"]')?.getAttribute('data-screen')==='playing')
       await page.getByRole('button',{name:'Pause game',exact:true}).click()
       await page.getByRole('button',{name:'Main menu',exact:true}).click()
@@ -92,21 +95,21 @@ for(const [name,browserType,size] of [['chromium',chromium,{width:844,height:390
         await page.getByRole('button',{name:'Levels',exact:true}).click()
         await page.getByRole('button',{name:new RegExp(level.title)}).click()
         await page.getByRole('button',{name:'Enter chamber',exact:true}).click()
-      await page.waitForFunction(()=>document.querySelector('[data-testid="shadow-circuit"]')?.getAttribute('data-screen')==='playing')
+        await page.waitForFunction(()=>document.querySelector('[data-testid="shadow-circuit"]')?.getAttribute('data-screen')==='playing')
         let expected=level.actors.find(actor=>actor.kind==='player').cell
         for(const direction of expandRoute(solution.steps)) {
           expected+=[-level.width,1,level.width,-1][direction]
           await page.getByRole('button',{name:`Move ${['up','right','down','left'][direction]}`,exact:true}).tap()
           await page.waitForFunction(cell=>document.querySelector('[data-testid="shadow-circuit"]')?.getAttribute('data-cell')===String(cell),expected)
         }
-        await page.getByText('Circuit complete',{exact:true}).waitFor()
+        await page.getByRole('heading',{name:/^(?:Circuit|Bonus chambers) complete$/}).waitFor()
         await page.getByText('Result saved on this device',{exact:true}).waitFor()
         await page.screenshot({path:`${directory}/${name}-complete-${level.number}.png`})
         result.inputOnlyClears.push(level.id)
         await page.getByRole('button',{name:'Return to menu',exact:true}).click()
       }
       await page.getByRole('button',{name:'Records',exact:true}).click()
-      assert.equal(await page.locator('.circuit-record').count(),3,'Expected one result per completed run')
+      assert.equal(await page.locator('.circuit-record').count(),solutions.length,'Expected one result per completed run')
     }
     assert.deepEqual(errors,[])
     result.status='PASS';result.engineLazy=true;result.pauseStable=true;result.rotatePaused=true;result.checkpointAvailable=true

@@ -17,7 +17,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
     "typecheck:streamlined": "tsc --noEmit -p apps/streamlined/tsconfig.json",
     "shadow-circuit:build": "node scripts/shadow-circuit/build.mjs",
-    "shadow-circuit:test-rules": "node --test tests/shadowCircuitCore.node.test.mjs",
+    "shadow-circuit:test-rules": "node --test tests/shadowCircuitCore.node.test.mjs tests/shadowCircuitExpedition.node.test.mjs",
     "shadow-circuit:content-audit": "node scripts/shadow-circuit/content-audit.mjs",
     "shadow-circuit:replay": "node scripts/shadow-circuit/replay.mjs",
     "shadow-circuit:validate-levels": "node scripts/shadow-circuit/validate-levels.mjs",
