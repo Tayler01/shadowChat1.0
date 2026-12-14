@@ -1,11 +1,27 @@
 # Will & Kirk releases
 
-The room shows one column of chapter cover/player frames, newest first. The
-header stays 64px plus the existing safe area. Scheduled chapters show their
-cover with a lock, Eastern release date, and a live seconds countdown inside
-the frame. They have no play button or mounted player. The room refreshes on
-focus and visibility return, every minute, and every five seconds for the first
-ten minutes after a pending unlock. Countdown ticks pause while hidden.
+## Listening room
+
+Open **Play → Will & Kirk**. The original illustrated covers and gold wordmark
+frame a single newest-first chapter list. Search by title or chapter number,
+reverse the order or filter by listening progress. The main cover offers the
+latest chapter to a first-time listener and returns to the most recently
+unfinished chapter for a returning listener. The first chapter is also one tap
+away for new listeners. Only an explicit action opens the player.
+
+The room reads the published Will & Kirk series and signs the original wide
+artwork. It uses the existing per-member Shado TV progress store. An unfinished
+story stays resumable through the final minute. An ending offers the next
+available chapter in story order. The listener controls include a timeline,
+15-second skips, previous and next chapters and a compact player while
+scrolling. Direct recordings have speed, volume, supported fullscreen and
+caption controls. Provider embeds retain their own playback options.
+
+Scheduled chapters show a cover, lock, Eastern release date and live countdown.
+They have no play button or mounted player. The room refreshes on focus, return,
+reconnection and every minute. It checks again at the scheduled time and every
+five seconds for the next ten minutes while waiting for the server to release
+the chapter. Countdown ticks pause while hidden.
 
 Uploading and publishing are separate operator actions. An upload stays draft
 until deliberately published as a locked preview or released chapter. No admin

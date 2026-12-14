@@ -1,100 +1,217 @@
-import { useEffect, useState } from 'react'
-import { ArrowLeft, LockKeyhole, Play } from 'lucide-react'
-import { motion } from 'framer-motion'
-import { WILL_KIRK_ASSETS } from './assets/manifest'
-import { fetchShadoTvCatalog, type ShadoTvCatalog } from '../shado-tv/api'
-import { ShadoTvStreamFrame } from '../shado-tv/ShadoTvStreamFrame'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowDown, ArrowUp, BookOpen, Headphones, Play, RotateCcw, Search, X } from 'lucide-react'
+import { useAuth } from '../../../hooks/useAuth'
 import { PrivateMediaImage } from '../../../components/ui/PrivateMediaImage'
-import { canPlayWillKirkStory, getStoryCountdown, getWillKirkStories } from './catalog'
+import { WILL_KIRK_ASSETS } from './assets/manifest'
+import { canPlayWillKirkStory, getStoryCountdown } from './catalog'
+import { clockTime, featuredChapter, filterChapters, type Chapter, type Shelf } from './library'
+import { useStoryLibrary } from './useStoryLibrary'
+import { ChapterRow, StoryMasthead } from './StoryBinding'
+import { StoryPlayer } from './StoryPlayer'
+import './listener.css'
 
 interface WillKirkScreenProps {
   onExit: () => void
 }
 
-export function WillKirkScreen({ onExit }: WillKirkScreenProps) {
-  const [catalog, setCatalog] = useState<ShadoTvCatalog | null>(null)
-  const [error, setError] = useState(false)
-  const [attempt, setAttempt] = useState(0)
-  const [activeId, setActiveId] = useState<string | null>(null)
+const schedule = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+})
+
+function Unlock({ date }: { date: string }) {
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
-    let cancelled = false
-    const load = async () => {
-      try {
-        const next = await fetchShadoTvCatalog()
-        if (!next.loadedFromSupabase) throw new Error('Catalog unavailable')
-        if (!cancelled) { setCatalog(next); setError(false); setNow(Date.now()) }
-      } catch { if (!cancelled) setError(true) }
-    }
-    void load()
-    const timer = window.setInterval(() => { if (!document.hidden) void load() }, 60_000)
-    const refresh = () => { if (!document.hidden) void load() }
-    document.addEventListener('visibilitychange', refresh)
-    window.addEventListener('focus', refresh)
-    return () => { cancelled = true; window.clearInterval(timer); document.removeEventListener('visibilitychange', refresh); window.removeEventListener('focus', refresh) }
-  }, [attempt])
-  const stories = catalog ? getWillKirkStories(catalog, now) : []
-  const nextUnlock = stories.filter(story => story.status === 'locked')
-    .reduce<number | null>((earliest, story) => earliest == null ? Date.parse(story.releasedAt!) : Math.min(earliest, Date.parse(story.releasedAt!)), null)
-  useEffect(() => {
-    if (nextUnlock == null) return
-    let lastRefresh = 0
-    const timer = window.setInterval(() => {
+    let timer: number
+    const update = () => {
+      window.clearTimeout(timer)
       if (document.hidden) return
       const time = Date.now()
       setNow(time)
-      if (time >= nextUnlock && time < nextUnlock + 600_000 && time - lastRefresh >= 5000) {
-        lastRefresh = time
-        setAttempt(value => value + 1)
-      }
-    }, 1000)
-    return () => window.clearInterval(timer)
-  }, [nextUnlock])
-  return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      className="relative flex h-full min-h-0 flex-col overflow-hidden bg-[#020202] text-white"
-    >
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_0%,rgba(215,170,70,0.1),transparent_36%),linear-gradient(180deg,rgba(6,5,4,0.94),#000)]" />
-      <header className="relative z-10 flex h-[calc(4rem+env(safe-area-inset-top))] shrink-0 items-end border-b border-[#8a6328]/24 bg-[linear-gradient(100deg,#181007,#080b12_50%,#101a29)] px-3 pb-2 pt-[env(safe-area-inset-top)] shadow-[0_12px_34px_rgba(0,0,0,0.58)]">
-        <div className="flex w-full items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={onExit}
-            aria-label="Back to Entertainment"
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#d2b58a]/24 bg-black/32 text-[#e7c489] transition hover:border-[#e3b061]/55 hover:text-white focus:outline-none focus:ring-2 focus:ring-[#8a6328]/55"
-          >
-            <ArrowLeft className="h-5 w-5" />
-          </button>
-          <h1 className="flex h-11 min-w-0 flex-1 items-center justify-center">
-            <img src={WILL_KIRK_ASSETS.headerWordmark} alt="Will & Kirk" className="h-full w-full max-w-[15rem] object-contain" width={768} height={147} />
-          </h1>
-          <span aria-hidden="true" className="h-11 w-11 shrink-0" />
-        </div>
-      </header>
-      <main className="relative z-10 min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-3 pb-[calc(env(safe-area-inset-bottom)_+_0.75rem)]">
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-3">
-            {error && <div role="alert" className="rounded-xl border border-[var(--border-subtle)] p-4 text-sm">Stories couldn’t refresh. <button type="button" className="min-h-11 px-3 text-[var(--text-gold)] underline" onClick={() => setAttempt(value => value + 1)}>Try again</button></div>}
-            {!catalog && !error && <p role="status">Loading stories…</p>}
-            {catalog && !error && stories.length === 0 && <section className="rounded-2xl border border-[var(--border-subtle)] p-6 text-center"><h2 className="font-semibold text-[var(--text-gold)]">The first story is on its way</h2><p className="mt-2 text-sm text-[var(--text-secondary)]">You’ll find it here when it’s released. Come back on Fridays for more.</p></section>}
-            {stories.map(story => <article key={story.id} aria-label={story.title} className="overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-black">
-              <div className="relative aspect-video w-full bg-black">
-                {!canPlayWillKirkStory(story, now) ? <div className="absolute inset-0" aria-label={`${story.title} is locked`}>
-                  <PrivateMediaImage src={story.posterAsset} alt={story.title} loading="lazy" className="h-full w-full object-contain" />
-                  <div className="absolute inset-0 flex flex-col items-center justify-end p-3 text-center" style={{ background: 'linear-gradient(to top,rgba(0,0,0,.95),rgba(0,0,0,.25),rgba(0,0,0,.1))' }}>
-                    <span className="mb-1 grid h-8 w-8 place-items-center rounded-full border" style={{ borderColor: '#dfbc7899', background: '#0a101be6', color: '#eed49a' }}><LockKeyhole aria-hidden="true" className="h-4 w-4" /></span>
-                    <p aria-label="Time until chapter unlocks" className="mb-1 font-serif text-lg font-bold tabular-nums tracking-wider" style={{ color: '#fff0c4' }}>{getStoryCountdown(story.releasedAt!, now)}</p>
-                    <p className="font-serif text-sm font-semibold" style={{ color: '#f0d99e' }}>Unlocks {new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(story.releasedAt!))} Eastern</p>
-                  </div>
-                </div> : activeId === story.id ? <ShadoTvStreamFrame key={story.id} src={story.embedUrl!} title={story.title} captions={story.captionTracks} /> : <button type="button" aria-label={`Play ${story.title}`} onClick={() => { if (canPlayWillKirkStory(story, Date.now())) setActiveId(story.id) }} className="absolute inset-0 h-full w-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--text-gold)]">
-                  <PrivateMediaImage src={story.posterAsset} alt="" loading="lazy" className="h-full w-full object-contain" />
-                  <span className="absolute inset-0 grid place-items-center bg-black/20"><span className="grid h-14 w-14 place-items-center rounded-full border border-[var(--border-glow)] bg-black/80 text-[var(--text-gold)]"><Play aria-hidden="true" className="h-6 w-6" /></span></span>
-                </button>}
+      if (time < Date.parse(date)) timer = window.setTimeout(update, 1000)
+    }
+    update()
+    document.addEventListener('visibilitychange', update)
+    return () => {
+      document.removeEventListener('visibilitychange', update)
+      window.clearTimeout(timer)
+    }
+  }, [date])
+  return <span className="wk-unlock">
+    <time dateTime={date}>{schedule.format(new Date(date))} Eastern</time>
+    <span aria-label="Time until chapter unlocks">{getStoryCountdown(date, now)}</span>
+  </span>
+}
+
+function StoryCover({ chapter, first, open }: { chapter: Chapter; first?: Chapter; open: (chapter: Chapter, start?: number) => void }) {
+  const { story, position, duration, status } = chapter
+  const [failed, setFailed] = useState('')
+  const [expanded, setExpanded] = useState(false)
+  const synopsis = story.description?.trim()
+  const showSynopsis = synopsis && synopsis !== 'A Shado TV feature.' && synopsis !== story.title
+  const label = position ? 'Continue listening' : status === 'finished' ? 'Listen again' : status === 'new' ? 'New chapter' : first ? 'Latest chapter' : 'Featured story'
+  return <section className="wk-feature" aria-label={label}>
+    <div className="wk-engraving">
+      <div className="wk-media">
+        <PrivateMediaImage src={failed === story.posterAsset ? WILL_KIRK_ASSETS.pickerBanner : story.posterAsset}
+          alt="" className="wk-illustration" fetchPriority="high" decoding="async" onError={() => setFailed(story.posterAsset)} />
+      </div>
+      {[0, 1, 2, 3].map(corner => <svg key={corner} aria-hidden="true" className={`wk-corner wk-corner-${corner}`} viewBox="0 0 40 40">
+        <path d="M1 39V10Q1 1 10 1H39M5 31V12Q5 5 12 5H31" />
+        <path d="M1 21Q16 18 21 1M2 13Q11 12 13 2" />
+        <path fill="currentColor" d="M4 4 11 6 6 11Z" />
+      </svg>)}
+    </div>
+    <div className="wk-feature-copy">
+      <p className="wk-overline"><Headphones aria-hidden="true" /> {label}</p>
+      <h2>{story.title}</h2>
+      <div className="wk-details">
+        Chapter {chapter.number}
+        {duration > 0 && <><span aria-hidden="true">◆</span> {position ? clockTime(duration - position) + ' left' : clockTime(duration)}</>}
+      </div>
+      {showSynopsis && <div className="wk-synopsis">
+        {synopsis.length > 132 && !expanded ? synopsis.slice(0, 128).replace(/\s+\S*$/, '') + '… ' : synopsis + ' '}
+        {synopsis.length > 132 && <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Less' : 'More'}</button>}
+      </div>}
+      <div className="wk-actions">
+        <button type="button" className="wk-gold wk-listen" onClick={() => open(chapter)}>
+          <Play fill="currentColor" aria-hidden="true" />{position ? `Resume at ${clockTime(position)}` : status === 'finished' ? 'Play again' : 'Listen now'}
+        </button>
+        {position > 0 && <button type="button" className="wk-again" onClick={() => open(chapter, 0)}><RotateCcw aria-hidden="true" /> Start over</button>}
+        {first && <button type="button" className="wk-again" onClick={() => open(first)}><BookOpen aria-hidden="true" /> Start at chapter {first.number}</button>}
+      </div>
+    </div>
+  </section>
+}
+
+const shelves = [['all', 'All'], ['listening', 'In progress'], ['finished', 'Finished']] as const
+
+export function WillKirkScreen({ onExit }: WillKirkScreenProps) {
+  const { user } = useAuth()
+  return <ListeningRoom key={user?.id} listenerId={user?.id} onExit={onExit} />
+}
+
+function ListeningRoom({ onExit, listenerId }: WillKirkScreenProps & { listenerId?: string }) {
+  const { chapters, loading, error, retry, historyUnavailable, unsaved, save } = useStoryLibrary(listenerId)
+  const [session, setSession] = useState<{ id: string; start: number; key: number } | null>(null)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [shelf, setShelf] = useState<Shelf>('all')
+  const [oldest, setOldest] = useState(false)
+  const main = useRef<HTMLElement>(null)
+  const search = useRef<HTMLInputElement>(null)
+  const stage = useRef<HTMLDivElement>(null)
+  const returnTo = useRef<HTMLElement | null>(null)
+  const restoreScroll = useRef(0)
+  const available = chapters.filter(row => row.status !== 'locked')
+  const index = available.findIndex(row => row.story.id === session?.id)
+  const active = available[index]
+  const featured = featuredChapter(chapters)
+  const first = available.length > 1 && !available.some(row => row.status === 'finished' || row.status === 'listening')
+    ? available[available.length - 1] : undefined
+  const results = filterChapters(chapters, shelf, query, oldest)
+  const warning = error ? 'Stories couldn’t refresh.' : unsaved ? 'Your latest place hasn’t synced yet.'
+    : historyUnavailable ? 'Saved places couldn’t load.' : ''
+
+  useEffect(() => {
+    if (session && !active) setSession(null)
+  }, [session, active])
+
+  useLayoutEffect(() => {
+    if (searchOpen) {
+      search.current?.focus()
+      main.current?.scrollTo({ top: 0 })
+    } else if (session) {
+      main.current?.scrollTo({ top: 0 })
+      stage.current?.focus({ preventScroll: true })
+    } else if (returnTo.current) {
+      main.current?.scrollTo({ top: restoreScroll.current })
+      if (returnTo.current.isConnected) returnTo.current.focus({ preventScroll: true })
+      else stage.current?.focus({ preventScroll: true })
+      returnTo.current = null
+    }
+  }, [session, searchOpen])
+
+  const rememberPosition = () => {
+    if (session || searchOpen) return
+    returnTo.current = document.activeElement as HTMLElement
+    restoreScroll.current = main.current?.scrollTop ?? 0
+  }
+  const toggleSearch = () => {
+    rememberPosition()
+    setQuery('')
+    setSearchOpen(!searchOpen)
+  }
+  const open = (row: Chapter, start = row.position) => {
+    if (!canPlayWillKirkStory(row.story, Date.now())) return
+    rememberPosition()
+    setQuery('')
+    setSearchOpen(false)
+    setSession(current => ({ id: row.story.id, start, key: (current?.key ?? 0) + 1 }))
+  }
+  const returnToPlayer = () => {
+    setQuery('')
+    setSearchOpen(false)
+    main.current?.scrollTo({ top: 0 })
+    stage.current?.focus({ preventScroll: true })
+  }
+  const reset = () => { setQuery(''); setShelf('all'); search.current?.focus() }
+
+  return <div className="wk-room" onKeyDown={event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || document.fullscreenElement) return
+    if (searchOpen) { event.preventDefault(); toggleSearch() }
+    else if (session) { event.preventDefault(); setSession(null) }
+  }}>
+    <StoryMasthead onExit={onExit} onSearch={toggleSearch} searchOpen={searchOpen} />
+    {searchOpen && <div className="wk-find" role="search">
+      <Search aria-hidden="true" />
+      <input ref={search} type="search" autoComplete="off" placeholder="Find a chapter…" aria-label="Find a chapter"
+        value={query} onChange={event => setQuery(event.target.value)} />
+      <button type="button" className="wk-icon" aria-label="Close search" onClick={toggleSearch}><X /></button>
+    </div>}
+    <main ref={main} className="wk-scroll">
+      {warning && <div className="wk-notice" role="alert">{warning} <button type="button" onClick={retry}>Try again</button></div>}
+      {loading ? <div className="wk-placeholder" role="status"><BookOpen aria-hidden="true" />Opening the storybook…</div>
+        : !chapters.length ? <section className="wk-empty">
+          <img src={WILL_KIRK_ASSETS.pickerBanner} alt="" width={1920} height={720} />
+          <h2>{error ? 'The library is unavailable' : 'The first story is on its way'}</h2>
+          {!error && <p>Check back on Friday for a new adventure.</p>}
+        </section>
+          : <div className="wk-spread" data-index-only={searchOpen || !featured}>
+            <div className="wk-stage" ref={stage} tabIndex={-1} hidden={searchOpen || !featured}>
+              {session && active ? <StoryPlayer key={session.key} chapter={active} start={session.start}
+                previous={available[index + 1]} next={available[index - 1]} open={open} save={save} close={() => setSession(null)} />
+                : featured && <StoryCover key={featured.story.id} chapter={featured} first={first} open={open} />}
+            </div>
+            <section className="wk-library" aria-label="Chapter library">
+              {active && searchOpen && <button className="wk-return" type="button" onClick={returnToPlayer}>
+                <Headphones aria-hidden="true" /> Return to {active.story.title}
+              </button>}
+              <div className="wk-library-head">
+                <h2>Chapters</h2>
+                <button className="wk-sort" type="button" aria-label={oldest ? 'Show newest first' : 'Show oldest first'} onClick={() => setOldest(!oldest)}>
+                  {oldest ? <ArrowUp /> : <ArrowDown />}{oldest ? 'Oldest first' : 'Newest first'}
+                </button>
               </div>
-            </article>)}
-        </div>
-      </main>
-    </motion.div>
-  )
+              <div className="wk-shelves" role="group" aria-label="Filter chapters">
+                {shelves.map(([id, name]) => <button type="button" key={id}
+                  aria-pressed={shelf === id} onClick={() => setShelf(id)}>{name}</button>)}
+              </div>
+              <span role="status" className="sr-only">{results.length} {results.length === 1 ? 'chapter' : 'chapters'}</span>
+              {!results.length ? <div className="wk-no-results">
+                <p>{query ? 'No chapters match your search.' : shelf === 'finished' ? 'You haven’t finished a chapter yet.' : 'No chapters in progress.'}</p>
+                <button type="button" onClick={reset}>Show all chapters</button>
+              </div> : <ol>
+                {results.map(row => <li key={row.story.id}>
+                  <ChapterRow story={row.story} chapter={row.number}
+                    status={active === row ? 'open' : row.status}
+                    time={[row.position && clockTime(row.position), row.duration && clockTime(row.duration)].filter(Boolean).join(' of ')}
+                    progress={row.duration ? row.position / row.duration : 0}
+                    onPlay={active === row ? returnToPlayer : () => open(row)}
+                    unlock={row.status === 'locked' ? <Unlock date={row.story.releasedAt!} /> : undefined} />
+                </li>)}
+              </ol>}
+            </section>
+          </div>}
+    </main>
+  </div>
 }

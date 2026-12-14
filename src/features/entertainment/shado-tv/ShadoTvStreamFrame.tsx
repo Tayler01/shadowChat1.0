@@ -15,6 +15,20 @@ export interface ShadoTvPlaybackEvent {
   durationSeconds: number | null
 }
 
+export interface ListeningControls {
+  direct?: HTMLVideoElement
+  play: () => void
+  pause: () => void
+  seek: (seconds: number) => void
+}
+
+/** Optional controls for a story opened by an explicit listening request. */
+export interface StoryListener {
+  ready: (controls: ListeningControls | null) => void
+  time: (position: number, duration: number | null) => void
+  failed: () => void
+}
+
 interface ShadoTvStreamFrameProps {
   src: string
   title: string
@@ -22,6 +36,8 @@ interface ShadoTvStreamFrameProps {
   captions?: ShadoTvCaptionTrack[]
   resumeAt?: number
   onPlaybackEvent?: (event: ShadoTvPlaybackEvent) => void
+  listener?: StoryListener
+  poster?: string
 }
 
 type BunnyTimeUpdate = { seconds?: number; duration?: number }
@@ -103,10 +119,13 @@ export function ShadoTvStreamFrame({
   captions = [],
   resumeAt = 0,
   onPlaybackEvent,
+  listener,
+  poster,
 }: ShadoTvStreamFrameProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const lastProgressRef = useRef(0)
+  const startedSource = useRef<string | null>(null)
   const premiereJoinedRef = useRef(false)
   const [playing, setPlaying] = useState(false)
   const premiereOffset = video ? getShadoTvPremiereOffset(video) : null
@@ -179,9 +198,19 @@ export function ShadoTvStreamFrame({
         })
       }
       const onReady = () => {
+        if (cancelled) return
         const expected = video ? getShadoTvPremiereOffset(video) : null
         if (expected != null) player?.setCurrentTime?.(expected)
         else if (playbackRef.current.position > 0) player?.setCurrentTime?.(playbackRef.current.position)
+        if (listener && player?.play && player.pause && player.setCurrentTime) {
+          listener.ready({
+            play: () => player?.play?.(),
+            pause: () => player?.pause?.(),
+            seek: time => player?.setCurrentTime?.(time),
+          })
+          if (startedSource.current !== src && !playbackRef.current.observed) player.play()
+          startedSource.current = src
+        }
         if (playbackRef.current.observed) {
           if (playbackRef.current.playing) player?.play?.()
           else player?.pause?.()
@@ -208,6 +237,7 @@ export function ShadoTvStreamFrame({
         const position = Number(payload?.seconds ?? 0)
         playbackRef.current.position = position
         const duration = Number(payload?.duration ?? 0) || null
+        listener?.time(position, duration)
         if (video && getShadoTvPremiereOffset(video) != null) syncPremiere()
         if (shouldRecordShadoTvProgress(lastProgressRef.current, position)) {
           lastProgressRef.current = position
@@ -226,8 +256,9 @@ export function ShadoTvStreamFrame({
     return () => {
       cancelled = true
       player?.off?.()
+      listener?.ready(null)
     }
-  }, [embedUrl, emit, emitPlay, resumeAt, src, video])
+  }, [embedUrl, emit, emitPlay, listener, resumeAt, src, video])
 
   if (!isDirectVideoUrl(src)) {
     return (
@@ -265,12 +296,22 @@ export function ShadoTvStreamFrame({
         src={src}
         title={title}
         className="absolute inset-0 h-full w-full bg-black object-contain"
-        controls={!premiereMode}
+        poster={poster}
+        controls={!premiereMode && !listener}
         playsInline
         preload="metadata"
+        onError={listener?.failed}
         onLoadedMetadata={event => {
           const element = event.currentTarget
-          if (premiereMode) syncDirectPremiere(element)
+          if (listener) {
+            const play = () => { void element.play().catch(() => undefined) }
+            listener.ready({ direct: element, play, pause: () => element.pause(), seek: time => { element.currentTime = time } })
+            // PrivateMediaVideo restores time and play state on signed URL rotation.
+            if (startedSource.current === src) return
+            startedSource.current = src
+            if (resumeAt > 0 && resumeAt < element.duration) element.currentTime = resumeAt
+            play()
+          } else if (premiereMode) syncDirectPremiere(element)
           else if (resumeAt > 0 && resumeAt < element.duration * 0.9) element.currentTime = resumeAt
         }}
         onPlay={event => {
@@ -287,6 +328,7 @@ export function ShadoTvStreamFrame({
         }}
         onTimeUpdate={event => {
           const element = event.currentTarget
+          listener?.time(element.currentTime, element.duration)
           if (premiereMode) syncDirectPremiere(element)
           if (shouldRecordShadoTvProgress(lastProgressRef.current, element.currentTime)) {
             lastProgressRef.current = element.currentTime

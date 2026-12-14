@@ -339,13 +339,13 @@ type WorkingClient = Awaited<ReturnType<typeof getWorkingClient>>
 async function createSignedArtworkUrl(
   client: WorkingClient,
   path: string | null | undefined,
-  profile: MediaThumbnailProfile
+  profile: MediaThumbnailProfile | null
 ) {
   if (!path) return null
 
   try {
     const storage = client.storage.from(SHADO_TV_BUCKET)
-    const options = UNSAFE_SIGNED_TRANSFORM_EXTENSIONS.test(path)
+    const options = !profile || UNSAFE_SIGNED_TRANSFORM_EXTENSIONS.test(path)
       ? undefined
       : { transform: getMediaThumbnailConfig(profile) }
     const { data, error } = await storage.createSignedUrl(path, SIGNED_ARTWORK_TTL_SECONDS, options)
@@ -388,7 +388,8 @@ async function hydrateCaptionTracks(client: WorkingClient, rows: ShadoTvCaptionR
 async function hydrateArtworkAssets(
   client: WorkingClient,
   channels: ShadoTvChannel[],
-  videos: ShadoTvVideo[]
+  videos: ShadoTvVideo[],
+  wideCovers = false
 ) {
   const hydratedChannels = await Promise.all(channels.map(async channel => {
     const [ticketAsset, heroAsset] = await Promise.all([
@@ -405,7 +406,7 @@ async function hydrateArtworkAssets(
 
   const hydratedVideos = await Promise.all(videos.map(async video => {
     const [posterAsset, thumbnailAsset] = await Promise.all([
-      createSignedArtworkUrl(client, video.posterAssetPath, 'shado-tv-poster'),
+      createSignedArtworkUrl(client, video.posterAssetPath, wideCovers ? null : 'shado-tv-poster'),
       createSignedArtworkUrl(client, video.thumbnailAssetPath, 'shado-tv-thumbnail'),
     ])
 
@@ -499,7 +500,7 @@ function mapContentItem(row: ShadoTvContentBlockRow): ShadoTvContentItem {
   }
 }
 
-async function fetchCatalogRows(admin = false) {
+async function fetchCatalogRows(admin = false, seriesSlug?: string) {
   const client = await getWorkingClient()
   const { data: { user } } = await client.auth.getUser()
   if (!user) return null
@@ -520,11 +521,36 @@ async function fetchCatalogRows(admin = false) {
     videoQuery = videoQuery.is('deleted_at', null).eq('visibility_status', 'published')
   }
 
+  if (seriesSlug) channelQuery = channelQuery.eq('slug', seriesSlug)
   const { data: channelRows, error: channelError } = await channelQuery
   if (channelError) throw channelError
 
+  if (seriesSlug) {
+    if (!channelRows?.length) {
+      return { client, channelRows: [], videoRows: [], featureRows: [], captionRows: [], contentRows: [] }
+    }
+    videoQuery = videoQuery.in('channel_id', (channelRows as ShadoTvChannelRow[]).map(channel => channel.id))
+      .in('release_status', ['released', 'locked'])
+  }
+
   const { data: videoRows, error: videoError } = await videoQuery
   if (videoError) throw videoError
+
+  // A single series needs neither the TV home feed nor artwork and tracks for other channels.
+  if (seriesSlug) {
+    const videos = (videoRows ?? []) as ShadoTvVideoRow[]
+    const released = videos.filter(video => video.release_status === 'released').map(video => video.id)
+    const { data, error } = released.length
+      ? await client.from('shado_tv_captions')
+        .select('id, video_id, label, language_code, kind, storage_path, is_default')
+        .in('video_id', released).order('is_default', { ascending: false }).order('label')
+      : { data: [], error: null }
+    if (error) throw error
+    return {
+      client, channelRows: channelRows as ShadoTvChannelRow[], videoRows: videos,
+      captionRows: (data ?? []) as ShadoTvCaptionRow[], featureRows: [], contentRows: [],
+    }
+  }
 
   const { data: featureRows, error: featureError } = await client
     .from('shado_tv_home_features')
@@ -567,10 +593,10 @@ async function fetchCatalogRows(admin = false) {
   }
 }
 
-export async function fetchShadoTvCatalog(): Promise<ShadoTvCatalog> {
+export async function fetchShadoTvCatalog(seriesSlug?: string): Promise<ShadoTvCatalog> {
   if (isLocalShadoTvPreview()) return fallbackCatalog
 
-  const rows = await fetchCatalogRows(false)
+  const rows = await fetchCatalogRows(false, seriesSlug)
   if (!rows) return fallbackCatalog
 
   const mappedChannels = rows.channelRows.map(mapChannel)
@@ -589,7 +615,7 @@ export async function fetchShadoTvCatalog(): Promise<ShadoTvCatalog> {
     .map(mapContentItem)
     .filter(item => mappedChannels.some(channel => channel.id === item.channelId))
 
-  const { channels, videos } = await hydrateArtworkAssets(rows.client, mappedChannels, mappedVideos)
+  const { channels, videos } = await hydrateArtworkAssets(rows.client, mappedChannels, mappedVideos, Boolean(seriesSlug))
 
   return {
     channels,
@@ -1053,12 +1079,12 @@ export async function restoreShadoTvContentItem(itemId: string) {
   if (error) throw error
 }
 
-export async function fetchShadoTvWatchProgress(videoIds: string[]) {
+export async function fetchShadoTvWatchProgress(videoIds: string[], listenerId?: string) {
   if (videoIds.length === 0) return new Map<string, ShadoTvWatchProgress>()
 
   const client = await getWorkingClient()
   const { data: { user } } = await client.auth.getUser()
-  if (!user) return new Map<string, ShadoTvWatchProgress>()
+  if (!user || (listenerId && listenerId !== user.id)) return new Map<string, ShadoTvWatchProgress>()
 
   const { data, error } = await client
     .from('shado_tv_watch_progress')
@@ -1085,14 +1111,16 @@ export async function fetchShadoTvWatchProgress(videoIds: string[]) {
 export async function saveShadoTvWatchProgress(
   videoId: string,
   positionSeconds: number,
-  durationSeconds?: number | null
+  durationSeconds?: number | null,
+  story?: { listenerId?: string; finished: boolean }
 ) {
   const { client, userId } = await getCurrentUserId('save Shado TV watch progress')
+  if (story?.listenerId && story.listenerId !== userId) return
   const safePosition = Math.max(0, Math.floor(positionSeconds))
   const safeDuration = durationSeconds == null ? null : Math.max(0, Math.floor(durationSeconds))
-  const completedAt = safeDuration && safeDuration > 0 && safePosition >= safeDuration * 0.9
-    ? new Date().toISOString()
-    : null
+  // A story can have several minutes left at the usual TV completion threshold.
+  const finished = story?.finished ?? (safeDuration && safeDuration > 0 && safePosition >= safeDuration * 0.9)
+  const completedAt = finished ? new Date().toISOString() : null
 
   const { error } = await client
     .from('shado_tv_watch_progress')
