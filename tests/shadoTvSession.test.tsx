@@ -76,7 +76,7 @@ test('entry, stop, My TV resume, completion, next detail and exit form one viewi
   expect(screen.getByText('Up next')).toBeInTheDocument()
   expect(screen.getByText('Watched', { selector: 'h2' })).toBeInTheDocument()
   expect(screen.queryByText('Continue watching')).toBeNull()
-  expect(mockSave).toHaveBeenLastCalledWith('one', 100, 100)
+  expect(mockSave).toHaveBeenLastCalledWith('one', 100, 100, { isCurrent: expect.any(Function) })
   await click('Back within Shado TV')
   await click('Back to Entertainment')
   expect(exit).toHaveBeenCalledTimes(1)
@@ -143,10 +143,14 @@ test('member changes discard queued saves, late events, prior progress and playe
   await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1))
   emit('pause', 27)
   const stale = mockPlayback
+  const startedBy = mockSave.mock.calls[0][3].isCurrent
+  expect(mockEvent.mock.calls[0][5]).toBe(startedBy)
+  expect(startedBy()).toBe(true)
   act(() => mockAccount('TOKEN_REFRESHED', { user: { id: 'first' } }))
   expect(screen.getByText('Player at 0')).toBeInTheDocument()
   act(() => mockAccount('SIGNED_OUT', null))
   act(() => mockAccount('SIGNED_IN', { user: { id: 'second' } }))
+  expect(startedBy()).toBe(false)
   await act(async () => {
     release()
     stale({ type: 'complete', positionSeconds: 100, durationSeconds: 100 })

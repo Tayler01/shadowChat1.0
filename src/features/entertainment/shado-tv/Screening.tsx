@@ -66,7 +66,7 @@ function Player({ isCurrent, video, source, trailer, live, position, save, finis
     const { type, positionSeconds, durationSeconds } = event
     if (type === 'play') started.current = true
     if (!trailer) {
-      void recordShadoTvWatchEvent(video.id, session, type, positionSeconds, durationSeconds).catch(() => {})
+      void recordShadoTvWatchEvent(video.id, session, type, positionSeconds, durationSeconds, isCurrent).catch(() => {})
       if (!live && started.current && Number.isFinite(positionSeconds) && (type === 'progress' || type === 'pause' || type === 'complete')) {
         save({ videoId: video.id, positionSeconds, durationSeconds, updatedAt: new Date().toISOString(),
           completedAt: type === 'complete' ? new Date().toISOString() : null })

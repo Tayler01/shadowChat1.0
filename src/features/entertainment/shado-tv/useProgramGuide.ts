@@ -24,7 +24,7 @@ export function useProgramGuide(isCurrent: () => boolean) {
     writes.current = writes.current.then(async () => {
       if (!isCurrent() || unsaved.current.get(entry.videoId) !== entry) return
       try {
-        await saveShadoTvWatchProgress(entry.videoId, entry.positionSeconds, entry.durationSeconds)
+        await saveShadoTvWatchProgress(entry.videoId, entry.positionSeconds, entry.durationSeconds, { isCurrent })
         if (unsaved.current.get(entry.videoId) === entry) unsaved.current.delete(entry.videoId)
         if (!unsaved.current.size) setNotice('')
       } catch {
