@@ -139,7 +139,17 @@ for (const profile of profiles) {
     await finishRoute(activeRoute, 'active-users')
 
     const weatherRoute = await openRoute('/?view=weather')
-    await weatherRoute.page.getByPlaceholder('Search city or postal code').waitFor()
+    const search = weatherRoute.page.getByPlaceholder('Search city or postal code')
+    const places = weatherRoute.page.getByRole('button', { name: 'Search and saved locations' })
+    await search.or(places).first().waitFor()
+    if (await places.isVisible()) {
+      await places.click()
+      await search.waitFor()
+      await weatherRoute.page.getByRole('dialog', { name: 'Locations' }).getByRole('button', { name: 'Close' }).click()
+      await search.waitFor({ state: 'hidden' })
+    } else {
+      await search.waitFor()
+    }
     await weatherRoute.page.getByRole('button', { name: 'Refresh weather' }).waitFor()
     const weather = await assertMobileGeometry(weatherRoute.page, 'weather')
     await weatherRoute.page.waitForTimeout(5500)
@@ -151,7 +161,7 @@ for (const profile of profiles) {
 
     const settingsRoute = await openRoute('/?view=settings&settingsSection=notifications-audio')
     const badgeHeading = settingsRoute.page.getByRole('heading', { name: 'Home Screen Badge' })
-    const presenceLabel = settingsRoute.page.getByText('Active Users (in-app)', { exact: true })
+    const presenceLabel = settingsRoute.page.getByRole('switch', { name: 'Toggle In-app alerts', exact: true })
     await badgeHeading.waitFor()
     await presenceLabel.waitFor()
     const settings = await assertMobileGeometry(settingsRoute.page, 'settings')

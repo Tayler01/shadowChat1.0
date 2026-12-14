@@ -91,7 +91,7 @@ for (const profile of profiles) {
       await remainingSkip.click({ force: true })
       await page.waitForTimeout(250)
     }
-    await page.getByRole('button', { name: 'Show app tools' }).click()
+    await page.getByRole('button', { name: /^Show more navigation/ }).click()
     const openDiscover = page.getByRole('button', { name: 'Open search and saved messages' })
     await openDiscover.waitFor({ timeout: 15_000 })
     await openDiscover.click()
@@ -111,10 +111,10 @@ for (const profile of profiles) {
     }
     await page.screenshot({ path: path.join(artifactDir, `${profile.name}-01-empty.png`) })
 
-    const search = page.getByLabel('Search ShadowChat')
+    const search = discover.getByRole('searchbox', { name: 'Search ShadoChat' })
     await search.fill('shadow')
     await page.getByText('Shadow Mystery', { exact: true }).first().waitFor({ timeout: 20_000 })
-    const firstMessageCard = discover.locator('section[aria-label="Messages"] article').first()
+    const firstMessageCard = discover.locator('section[aria-label="Messages"] .discover-row').first()
     const messageCardDiagnostics = await firstMessageCard.isVisible().then(visible => visible
       ? firstMessageCard.evaluate(element => ({
           height: element.getBoundingClientRect().height,
@@ -195,14 +195,15 @@ for (const profile of profiles) {
     await page.getByText('Shadow Mystery', { exact: true }).first().waitFor({ timeout: 20_000 })
     await page.screenshot({ path: path.join(artifactDir, `${profile.name}-03-play.png`) })
 
-    await page.getByRole('tab', { name: /library/i }).click()
-    await page.getByLabel('Filter saved messages by collection').waitFor({ timeout: 20_000 })
-    await page.getByText('Loading your Library').waitFor({ state: 'hidden', timeout: 20_000 })
-    if (await discover.locator('.text-red-100').isVisible().catch(() => false)) {
-      throw new Error(`Library error: ${await discover.locator('.text-red-100').innerText()}`)
-    }
+    await discover.getByRole('button', { name: 'Library', exact: true }).click()
+    const filter = discover.getByLabel('Filter by collection')
+    const retry = discover.getByRole('button', { name: 'Retry Library' })
+    await filter.or(retry).first().waitFor({ timeout: 20_000 })
+    await discover.getByText('Loading your Library').waitFor({ state: 'hidden', timeout: 20_000 })
+    if (await retry.isVisible()) throw new Error('Library failed to load')
+    await filter.waitFor()
     const libraryHeaderGeometry = await discover.locator('header').last().evaluate(header => {
-      const title = header.querySelector('#universal-discovery-title')
+      const title = header.querySelector('h1')
       const headerRect = header.getBoundingClientRect()
       const titleRect = title?.getBoundingClientRect()
       return {

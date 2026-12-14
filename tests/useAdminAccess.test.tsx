@@ -12,18 +12,18 @@ jest.mock('../src/lib/supabase', () => ({
 
 const role = jest.mocked(getMyAdminRole)
 const users = jest.mocked(fetchAdminAccessUsers)
-const settings = () => useAdminAccess({ includeUsers: false, revalidate: true })
+const useSettingsAccess = () => useAdminAccess({ includeUsers: false, revalidate: true })
 
 beforeEach(() => jest.clearAllMocks())
 
 test('Settings rechecks the server on entry, role notices and resume, without relying on a profile badge', async () => {
   mockUser = { id: 'member', admin_role: 'admin' }
   role.mockResolvedValueOnce('sub_admin').mockResolvedValueOnce(null)
-  const initial = renderHook(settings)
+  const initial = renderHook(useSettingsAccess)
   await waitFor(() => expect(initial.result.current.isOperator).toBe(true))
   expect(initial.result.current.isAdmin).toBe(false)
   initial.unmount()
-  const { result, rerender } = renderHook(settings)
+  const { result, rerender } = renderHook(useSettingsAccess)
   await waitFor(() => expect(result.current.loading).toBe(false))
   expect(result.current.role).toBeNull()
 
@@ -45,7 +45,7 @@ test('a role change overtakes an older request and keeps its result out of the c
   mockUser = { id: 'role-change' }
   let finish!: (role: 'admin') => void
   role.mockReturnValueOnce(new Promise(resolve => { finish = resolve })).mockResolvedValueOnce('sub_admin')
-  const { result } = renderHook(settings)
+  const { result } = renderHook(useSettingsAccess)
   await act(async () => { window.dispatchEvent(new Event('shadowchat:admin-role-change')) })
   expect(result.current.role).toBe('sub_admin')
   await act(async () => { finish('admin') })
@@ -95,11 +95,11 @@ test('the directory is scoped to the access page and refreshes after an action',
 test('passive message rows still share one role request and do not fetch the admin directory', async () => {
   mockUser = { id: 'regular' }
   role.mockResolvedValue(null)
-  const row = () => useAdminAccess({ includeUsers: false })
-  const first = renderHook(row)
-  const second = renderHook(row)
+  const useRowAccess = () => useAdminAccess({ includeUsers: false })
+  const first = renderHook(useRowAccess)
+  const second = renderHook(useRowAccess)
   await waitFor(() => expect(first.result.current.loading || second.result.current.loading).toBe(false))
-  renderHook(row)
+  renderHook(useRowAccess)
   await act(async () => { window.dispatchEvent(new Event('focus')) })
   expect(role).toHaveBeenCalledTimes(1)
   expect(users).not.toHaveBeenCalled()
