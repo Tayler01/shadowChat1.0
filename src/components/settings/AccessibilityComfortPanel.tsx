@@ -1,5 +1,5 @@
 import {
-  Accessibility,
+  Check,
   Eye,
   Gauge,
   Hand,
@@ -7,7 +7,6 @@ import {
   Monitor,
   Play,
   RotateCcw,
-  Sparkles,
   Type,
   Volume2,
   Waves,
@@ -35,25 +34,25 @@ const presetCards: Array<{
   {
     id: 'follow-device',
     label: 'Follow device',
-    description: 'Use your phone or computer settings for motion, contrast, and transparency.',
+    description: 'Use device motion, contrast and transparency.',
     icon: Monitor,
   },
   {
     id: 'calm',
     label: 'Calm',
-    description: 'Solid surfaces, no decorative motion, play-on-request media, and quieter feedback.',
+    description: 'Quiet feedback, still surfaces and tap-to-play media.',
     icon: Waves,
   },
   {
     id: 'high-visibility',
     label: 'High visibility',
-    description: 'Stronger contrast, larger text and targets, with solid surfaces.',
+    description: 'Stronger contrast and larger text on solid surfaces.',
     icon: Eye,
   },
   {
     id: 'large-touch',
     label: 'Large & easy to tap',
-    description: 'Roomier layout, 48px shared controls, and larger text for phone comfort.',
+    description: 'Larger text, more space and 48px controls.',
     icon: Hand,
   },
 ]
@@ -80,14 +79,14 @@ function SettingsChoice<T extends string | number>({
   onChange,
 }: ChoiceProps<T>) {
   return (
-    <label htmlFor={id} className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-panel-soft)] p-4">
+    <label htmlFor={id} className="min-w-0 py-3">
       <span className="flex items-start gap-3">
-        <span className="mt-0.5 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--theme-accent-soft)] p-2 text-[var(--text-gold)]">
+        <span className="mt-1 text-[var(--theme-accent-readable)]">
           <Icon className="h-4 w-4" aria-hidden="true" />
         </span>
         <span>
-          <span className="block font-medium text-[var(--text-primary)]">{label}</span>
-          <span className="mt-1 block text-xs leading-5 text-[var(--text-muted)]">{description}</span>
+          <span className="block text-base font-medium text-[var(--text-primary)]">{label}</span>
+          <span className="mt-1 block text-sm leading-5 text-[var(--text-secondary)]">{description}</span>
         </span>
       </span>
       <select
@@ -125,11 +124,11 @@ function ComfortToggle({
       role="switch"
       aria-checked={checked}
       onClick={() => onChange(!checked)}
-      className="flex min-h-12 w-full items-center justify-between gap-4 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-panel-soft)] p-4 text-left transition-colors hover:border-[var(--border-glow)]"
+      className="flex min-h-12 w-full items-center justify-between gap-4 py-3 text-left hover:bg-[var(--theme-surface-hover)]"
     >
       <span>
-        <span className="block font-medium text-[var(--text-primary)]">{label}</span>
-        <span className="mt-1 block text-xs leading-5 text-[var(--text-muted)]">{description}</span>
+        <span className="block text-base font-medium text-[var(--text-primary)]">{label}</span>
+        <span className="mt-1 block text-sm leading-5 text-[var(--text-secondary)]">{description}</span>
       </span>
       <span
         aria-hidden="true"
@@ -164,26 +163,18 @@ export function AccessibilityComfortPanel() {
 
   return (
     <div className="space-y-5" data-testid="accessibility-comfort-panel">
-      <section className="glass-panel rounded-[var(--radius-lg)] p-4 sm:p-5" aria-labelledby="comfort-profile-heading">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="flex items-start gap-3">
-            <span className="rounded-[var(--radius-md)] border border-[var(--border-glow)] bg-[var(--theme-accent-soft)] p-3 text-[var(--text-gold)]">
-              <Accessibility className="h-5 w-5" aria-hidden="true" />
-            </span>
-            <div>
-              <h2 id="comfort-profile-heading" className="text-lg font-semibold text-[var(--text-primary)]">Comfort Profiles</h2>
-              <p className="mt-1 max-w-2xl text-sm leading-6 text-[var(--text-muted)]">
-                Make ShadowChat calmer, clearer, or easier to tap. These choices stay on this device and work before sign-in.
-              </p>
-            </div>
-          </div>
-          <Button type="button" variant="ghost" size="sm" onClick={resetPreferences} className="shrink-0">
+      <section aria-labelledby="comfort-profile-heading">
+        <div className="flex items-center justify-between gap-4">
+          <h2 id="comfort-profile-heading" className="text-lg font-semibold text-[var(--text-primary)]">Comfort Profiles</h2>
+          <Button type="button" variant="ghost" size="sm" onClick={resetPreferences} className="sc-comfort-reset shrink-0">
             <RotateCcw className="mr-2 h-4 w-4" aria-hidden="true" />
             Reset
           </Button>
         </div>
-
-        <div className="mt-5 grid gap-3 sm:grid-cols-2" role="group" aria-label="Comfort profile presets">
+        <p className="mt-1 text-sm leading-5 text-[var(--text-secondary)]">
+          These choices apply immediately and stay on this device.
+        </p>
+        <div className="mt-3 divide-y divide-[var(--border-subtle)]" role="group" aria-label="Comfort profile presets">
           {presetCards.map(profile => {
             const Icon = profile.icon
             const selected = preferences.preset === profile.id
@@ -193,17 +184,14 @@ export function AccessibilityComfortPanel() {
                 type="button"
                 aria-pressed={selected}
                 onClick={() => applyPreset(profile.id)}
-                className={`min-h-28 rounded-[var(--radius-md)] border p-4 text-left transition-[background-color,border-color,box-shadow,transform] ${
-                  selected
-                    ? 'border-[var(--border-glow)] bg-[var(--theme-accent-soft)] shadow-[var(--shadow-accent-soft)]'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-panel-soft)] hover:-translate-y-0.5 hover:border-[var(--border-panel)]'
-                }`}
+                className="flex min-h-12 w-full items-center gap-3 py-3 text-left transition-colors hover:bg-[var(--theme-surface-hover)]"
               >
-                <span className="flex items-center gap-2 font-medium text-[var(--text-primary)]">
-                  <Icon className="h-4 w-4 text-[var(--text-gold)]" aria-hidden="true" />
-                  {profile.label}
+                <Icon className="h-5 w-5 shrink-0 text-[var(--theme-accent-readable)]" aria-hidden="true" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-base font-medium text-[var(--text-primary)]">{profile.label}</span>
+                  <span className="mt-1 block text-sm leading-5 text-[var(--text-secondary)]">{profile.description}</span>
                 </span>
-                <span className="mt-2 block text-xs leading-5 text-[var(--text-muted)]">{profile.description}</span>
+                {selected && <Check className="h-5 w-5 shrink-0 text-[var(--theme-accent-readable)]" aria-hidden="true" />}
               </button>
             )
           })}
@@ -211,57 +199,25 @@ export function AccessibilityComfortPanel() {
         <p className="sr-only" aria-live="polite">Active comfort profile: {activePresetLabel}</p>
       </section>
 
-      <section className="glass-panel rounded-[var(--radius-lg)] p-4 sm:p-5" aria-labelledby="comfort-preview-heading">
-        <div className="grid gap-4 lg:grid-cols-[0.85fr_1.15fr] lg:items-stretch">
-          <div>
-            <div className="flex items-center gap-3">
-              <Sparkles className="h-5 w-5 text-[var(--text-gold)]" aria-hidden="true" />
-              <h2 id="comfort-preview-heading" className="text-lg font-semibold text-[var(--text-primary)]">Live preview</h2>
+      <section className="theme-sent-bubble rounded-[var(--radius-md)] border border-[var(--border-panel)] p-4" aria-labelledby="comfort-preview-heading">
+        <h2 id="comfort-preview-heading" className="font-semibold text-[var(--theme-accent-readable)]">Live preview</h2>
+        <p className="mt-2 text-base leading-relaxed text-[var(--text-primary)]">Meet you at the café after work?</p>
+        <dl className="mt-4 grid grid-cols-2 gap-3 border-t border-[var(--border-panel)] pt-3 text-sm sm:grid-cols-4">
+          {[
+            ['Motion', effectivePreferences.motion],
+            ['Surface', effectivePreferences.transparency],
+            ['Text', `${effectivePreferences.textScale}%`],
+            ['Media', effectivePreferences.autoplay === 'never' ? 'Play on request' : 'Muted autoplay'],
+          ].map(([name, value]) => (
+            <div key={name}>
+              <dt className="text-[var(--text-secondary)]">{name}</dt>
+              <dd className="mt-1 capitalize text-[var(--text-primary)]">{value}</dd>
             </div>
-            <p className="mt-2 text-sm leading-6 text-[var(--text-muted)]">
-              Changes apply instantly. Reloading keeps this device exactly where you left it.
-            </p>
-            <dl className="mt-4 grid grid-cols-2 gap-2 text-xs">
-              <div className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-panel-soft)] p-3">
-                <dt className="text-[var(--text-muted)]">Motion</dt>
-                <dd className="mt-1 capitalize text-[var(--text-primary)]">{effectivePreferences.motion}</dd>
-              </div>
-              <div className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-panel-soft)] p-3">
-                <dt className="text-[var(--text-muted)]">Surface</dt>
-                <dd className="mt-1 capitalize text-[var(--text-primary)]">{effectivePreferences.transparency}</dd>
-              </div>
-              <div className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-panel-soft)] p-3">
-                <dt className="text-[var(--text-muted)]">Text</dt>
-                <dd className="mt-1 text-[var(--text-primary)]">{effectivePreferences.textScale}%</dd>
-              </div>
-              <div className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-panel-soft)] p-3">
-                <dt className="text-[var(--text-muted)]">Media</dt>
-                <dd className="mt-1 text-[var(--text-primary)]">{effectivePreferences.autoplay === 'never' ? 'Play on request' : 'Muted autoplay'}</dd>
-              </div>
-            </dl>
-          </div>
-
-          <div className="theme-sent-bubble flex min-h-52 flex-col justify-between rounded-[var(--radius-lg)] border border-[var(--border-panel)] p-4 shadow-[var(--shadow-panel)]">
-            <div>
-              <div className="flex items-center justify-between gap-3">
-                <p className="font-semibold text-[var(--text-primary)]">Shado</p>
-                <span className="rounded-full border border-[var(--border-subtle)] px-2 py-1 text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">preview</span>
-              </div>
-              <p className="mt-3 leading-6 text-[var(--text-secondary)]">
-                Your messages stay clear, comfortable, and unmistakably ShadowChat.
-              </p>
-            </div>
-            <div className="mt-5 flex flex-wrap items-center gap-[var(--comfort-space-2)]">
-              <Button type="button" size="sm">Primary action</Button>
-              <button type="button" className="min-h-[var(--comfort-control-min-size)] rounded-[var(--radius-sm)] border border-[var(--border-panel)] px-3 text-sm text-[var(--text-secondary)]">
-                Secondary
-              </button>
-            </div>
-          </div>
-        </div>
+          ))}
+        </dl>
       </section>
 
-      <section className="glass-panel rounded-[var(--radius-lg)] p-4 sm:p-5" aria-labelledby="comfort-controls-heading">
+      <section data-settings-target="fine-tune" tabIndex={-1} aria-labelledby="comfort-controls-heading">
         <div className="flex items-center gap-3">
           <Gauge className="h-5 w-5 text-[var(--text-gold)]" aria-hidden="true" />
           <div>
@@ -270,7 +226,7 @@ export function AccessibilityComfortPanel() {
           </div>
         </div>
 
-        <div className="mt-5 grid gap-3 md:grid-cols-2">
+        <div className="mt-1 grid gap-x-6 md:grid-cols-2">
           <SettingsChoice<ComfortMotionPreference>
             id="comfort-motion"
             label="Motion"
@@ -288,7 +244,7 @@ export function AccessibilityComfortPanel() {
           <SettingsChoice<ComfortTransparencyPreference>
             id="comfort-transparency"
             label="Surfaces"
-            description="Keep premium glass or use solid, lighter-weight panels."
+            description="Choose glass or solid backgrounds."
             icon={Layers3}
             value={preferences.transparency}
             options={[
@@ -327,7 +283,7 @@ export function AccessibilityComfortPanel() {
           <SettingsChoice<ComfortDensity>
             id="comfort-density"
             label="Message spacing"
-            description="Change breathing room without shrinking minimum touch targets."
+            description="Adjust the space between messages."
             icon={Gauge}
             value={preferences.density}
             options={[
@@ -364,15 +320,15 @@ export function AccessibilityComfortPanel() {
         </div>
       </section>
 
-      <section className="glass-panel rounded-[var(--radius-lg)] p-4 sm:p-5" aria-labelledby="comfort-sensory-heading">
+      <section data-settings-target="sensory" tabIndex={-1} aria-labelledby="comfort-sensory-heading">
         <div className="flex items-center gap-3">
           <Volume2 className="h-5 w-5 text-[var(--text-gold)]" aria-hidden="true" />
           <div>
             <h2 id="comfort-sensory-heading" className="text-lg font-semibold text-[var(--text-primary)]">Sensory feedback</h2>
-            <p className="mt-1 text-sm text-[var(--text-muted)]">One policy for app feedback, celebrations, and device vibration.</p>
+            <p className="mt-1 text-sm text-[var(--text-muted)]">Choose which sounds and vibrations to allow.</p>
           </div>
         </div>
-        <div className="mt-4 grid gap-3 md:grid-cols-2">
+        <div className="mt-2 divide-y divide-[var(--border-subtle)]">
           <ComfortToggle
             label="Interface sounds"
             description="Message and reaction feedback across the app."

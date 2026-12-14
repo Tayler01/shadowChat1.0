@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
-  Activity,
   AlertCircle,
   BellRing,
   CheckCircle2,
@@ -19,6 +18,7 @@ import {
   type OperationsHealthSnapshot,
 } from '../../lib/operationsHealth'
 import { Button } from '../ui/Button'
+import './AdminPanels.css'
 
 type HealthTone = 'ready' | 'warning' | 'error' | 'paused'
 
@@ -53,7 +53,7 @@ function EvidenceCard({
 }) {
   return (
     <section className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4">
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.04)] p-2 text-[var(--text-gold)]">
             <Icon className="h-4 w-4" />
@@ -122,26 +122,21 @@ export function OperationsHealthCenter() {
 
   if (!snapshot) {
     return (
-      <div className="glass-panel rounded-[var(--radius-lg)] p-5">
-        <div className="flex items-start gap-3">
-          <Activity className="mt-0.5 h-5 w-5 text-[var(--text-gold)]" />
-          <div>
-            <h2 className="text-lg font-semibold text-[var(--text-primary)]">Operations Health</h2>
-            <p className="mt-1 text-sm leading-6 text-[var(--text-muted)]">
-              {error || 'No production snapshot exists yet. The next backend-first release will create it automatically.'}
-            </p>
-            <Button type="button" variant="secondary" size="sm" onClick={() => void refresh()} className="mt-4">
-              <RefreshCw className="mr-2 h-4 w-4" />
-              Try Again
-            </Button>
-          </div>
-        </div>
+      <div className="sc-admin">
+        <h2 className="sc-admin-title text-lg font-semibold">Operations Health</h2>
+        <p role="status" className="text-sm leading-6 text-[var(--text-secondary)]">
+          {error || 'No production snapshot exists yet. The next backend-first release will create it automatically.'}
+        </p>
+        <Button type="button" variant="secondary" size="sm" onClick={() => void refresh()} className="mt-4">
+          <RefreshCw className="mr-2 h-4 w-4" />
+          Try Again
+        </Button>
       </div>
     )
   }
 
   const clientSha = CURRENT_APP_COMMIT_SHA || null
-  const frontendAligned = clientSha ? clientSha === snapshot.frontend_sha : null
+  const frontendAligned = clientSha && snapshot.frontend_sha ? clientSha === snapshot.frontend_sha : null
   const smokeFresh = isOperationsSmokeFresh(snapshot.smoke_checked_at)
   const smokeReady = snapshot.smoke_status === 'passed' && smokeFresh
   const pausedDomainsSafe = snapshot.news_state === 'paused' && snapshot.bridge_state === 'paused'
@@ -149,30 +144,19 @@ export function OperationsHealthCenter() {
     && snapshot.functions_current
     && smokeReady
     && snapshot.push_ready
-    && frontendAligned !== false
+    && frontendAligned === true
     && pausedDomainsSafe
 
   return (
-    <div className="space-y-4" aria-live="polite">
-      <div className="glass-panel rounded-[var(--radius-lg)] p-5">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="flex min-w-0 items-start gap-3">
-            <Activity className="mt-0.5 h-5 w-5 flex-shrink-0 text-[var(--text-gold)]" />
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-lg font-semibold text-[var(--text-primary)]">Operations Health</h2>
-                <StatusBadge
-                  label={allReady ? 'Ready' : 'Needs attention'}
-                  tone={allReady ? 'ready' : 'warning'}
-                />
-              </div>
-              <p className="mt-1 text-sm leading-6 text-[var(--text-muted)]">
-                Sanitized release evidence from GitHub, Netlify, Supabase, and the production monitor. No credential values or user data are exposed here.
-              </p>
-              <p className="mt-2 text-xs uppercase tracking-[0.12em] text-[var(--text-muted)]">
-                Monitor checked {formatTimestamp(snapshot.smoke_checked_at)}
-              </p>
-            </div>
+    <div className="sc-admin space-y-4" aria-live="polite">
+      <div>
+        <h2 className="sc-admin-title text-lg font-semibold">Operations Health</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <StatusBadge label={allReady ? 'Ready' : 'Needs attention'} tone={allReady ? 'ready' : 'warning'} />
+            <p className="mt-2 text-sm text-[var(--text-muted)]">
+              Monitor checked {formatTimestamp(snapshot.smoke_checked_at)}
+            </p>
           </div>
           <Button
             type="button"
@@ -193,11 +177,11 @@ export function OperationsHealthCenter() {
         )}
       </div>
 
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-3">
         <EvidenceCard
           icon={GitCommit}
           label="Frontend release"
-          status={frontendAligned === false ? 'Mismatch' : 'Aligned'}
+          status={frontendAligned === null ? 'Unverified' : frontendAligned ? 'Aligned' : 'Mismatch'}
           tone={frontendAligned === false ? 'error' : frontendAligned === null ? 'warning' : 'ready'}
         >
           <p>App: <span className="font-mono text-[var(--text-primary)]">{shortSha(clientSha)}</span></p>

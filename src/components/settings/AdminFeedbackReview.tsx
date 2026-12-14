@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   AlertTriangle,
   Archive,
@@ -10,7 +11,6 @@ import {
   Image as ImageIcon,
   Lightbulb,
   ListChecks,
-  MessageSquarePlus,
   Rocket,
   Search,
   Send,
@@ -21,6 +21,8 @@ import { Button } from '../ui/Button'
 import { Avatar } from '../ui/Avatar'
 import { useAdminFeedback } from '../../hooks/useAdminFeedback'
 import { useAdminAccess } from '../../hooks/useAdminAccess'
+import { useDialogAccessibility } from '../../hooks/useDialogAccessibility'
+import './AdminPanels.css'
 import type {
   AdminFeedbackAttachmentRecord,
   AdminFeedbackSubmission,
@@ -198,10 +200,27 @@ function AttachmentThumbs({ attachments, title }: { attachments: AdminFeedbackAt
   )
 }
 
+function FeedbackDialog({ label, onClose, busy, children }: {
+  label: string
+  onClose: () => void
+  busy: boolean
+  children: React.ReactNode
+}) {
+  const dialogRef = useDialogAccessibility({ open: true, onClose, dismissible: !busy })
+
+  return createPortal(
+    <div className="sc-admin sc-admin-dialog" role="dialog" aria-modal="true" aria-label={label} ref={dialogRef}>
+      {children}
+    </div>,
+    document.body
+  )
+}
+
 function FeedbackDetailModal({
   submission,
   latestRun,
   canStartBuild,
+  error,
   onStartBuild,
   onClose,
   onDelete,
@@ -211,6 +230,7 @@ function FeedbackDetailModal({
   submission: AdminFeedbackSubmission | null
   latestRun?: FeedbackBuildRun
   canStartBuild: boolean
+  error: string | null
   onStartBuild: (submission: AdminFeedbackSubmission) => void
   onClose: () => void
   onDelete: (submission: AdminFeedbackSubmission) => void
@@ -220,26 +240,27 @@ function FeedbackDetailModal({
   if (!submission) return null
 
   return (
-    <div className="fixed inset-0 z-[90] bg-black/72 p-3 backdrop-blur-md sm:p-5" role="dialog" aria-modal="true">
-      <div className="mx-auto flex h-full max-w-5xl flex-col overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-panel)] bg-[linear-gradient(180deg,rgba(20,22,23,0.98),rgba(9,10,11,0.99))] shadow-[0_28px_80px_rgba(0,0,0,0.55)]">
-        <div className="flex items-center justify-between gap-3 border-b border-[var(--border-panel)] px-4 py-3 sm:px-5">
+    <FeedbackDialog label={submission.title} onClose={onClose} busy={deleting || starting}>
+      <div className="max-w-5xl">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-[var(--border-panel)] px-4 py-3 sm:px-5">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <TypeBadge type={submission.submission_type} />
               <StatusBadge status={submission.status} />
               {latestRun && <BuildStatusBadge status={latestRun.status} />}
             </div>
-            <h2 className="mt-2 truncate text-base font-semibold text-[var(--text-primary)] sm:text-lg">
-              {submission.title}
-            </h2>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={deleting || starting} aria-label="Close feedback submission">
+            <X className="h-4 w-4" />
+          </Button>
+          <div className="col-span-2 flex flex-wrap items-center gap-2 empty:hidden">
             {canStartBuild && (
               <Button
                 type="button"
                 variant="primary"
                 size="sm"
                 loading={starting}
+                disabled={deleting}
                 onClick={() => onStartBuild(submission)}
                 aria-label="Start feedback build"
               >
@@ -258,13 +279,11 @@ function FeedbackDetailModal({
               <Trash2 className="mr-1.5 h-4 w-4" />
               Delete
             </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={onClose} aria-label="Close feedback submission">
-              <X className="h-4 w-4" />
-            </Button>
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="min-w-0">
+          {error && <p role="alert" className="px-4 pt-3 text-sm text-[var(--text-primary)]">{error}</p>}
           <div className="grid min-h-full gap-5 p-4 lg:grid-cols-[minmax(0,1.05fr)_minmax(280px,0.75fr)] lg:p-6">
             <article className="min-w-0">
               <div className="mb-5 flex min-w-0 items-center gap-3">
@@ -285,9 +304,9 @@ function FeedbackDetailModal({
                 </div>
               </div>
 
-              <h1 className="break-words text-2xl font-semibold leading-tight text-[var(--text-primary)] sm:text-3xl">
+              <h2 className="break-words text-xl font-semibold leading-tight text-[var(--text-primary)] sm:text-2xl">
                 {submission.title}
-              </h1>
+              </h2>
               <p className="mt-5 whitespace-pre-wrap break-words text-base leading-8 text-[var(--text-secondary)]">
                 {submission.description}
               </p>
@@ -315,7 +334,7 @@ function FeedbackDetailModal({
           </div>
         </div>
       </div>
-    </div>
+    </FeedbackDialog>
   )
 }
 
@@ -401,6 +420,7 @@ function BuildRunFormModal({
   const [localError, setLocalError] = useState<string | null>(null)
 
   useEffect(() => {
+    setLocalError(null)
     setCompanionPrompt(previousRun?.companion_prompt ?? '')
     setRecognitionEnabled(previousRun?.recognition_enabled ?? true)
     setIncludedPaths(() => {
@@ -448,27 +468,27 @@ function BuildRunFormModal({
   }
 
   return (
-    <div className="fixed inset-0 z-[100] bg-black/75 p-3 backdrop-blur-md sm:p-5" role="dialog" aria-modal="true">
+    <FeedbackDialog label={previousRun ? 'Retry feedback build' : 'Start feedback build'} onClose={onClose} busy={saving}>
       <form
         onSubmit={event => void handleSubmit(event)}
-        className="mx-auto flex h-full max-w-5xl flex-col overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-panel)] bg-[linear-gradient(180deg,rgba(20,22,23,0.98),rgba(9,10,11,0.99))] shadow-[0_28px_80px_rgba(0,0,0,0.55)]"
+        className="max-w-5xl"
       >
-        <div className="flex items-center justify-between gap-3 border-b border-[var(--border-panel)] px-4 py-3 sm:px-5">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-[var(--border-panel)] px-4 py-3 sm:px-5">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <TypeBadge type={submission.submission_type} />
               {previousRun && <BuildStatusBadge status={previousRun.status} />}
             </div>
-            <h2 className="mt-2 truncate text-base font-semibold text-[var(--text-primary)] sm:text-lg">
+            <h2 className="mt-2 text-base font-semibold leading-snug text-[var(--text-primary)] sm:text-lg">
               {previousRun ? 'Retry Feedback Build' : 'Start Feedback Build'}
             </h2>
           </div>
-          <Button type="button" variant="ghost" size="sm" onClick={onClose} aria-label="Close feedback build form">
+          <Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={saving} aria-label="Close feedback build form">
             <X className="h-4 w-4" />
           </Button>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 lg:p-6">
+        <div className="p-4 lg:p-6">
           <div className="grid gap-5 lg:grid-cols-[minmax(0,0.9fr)_minmax(320px,0.8fr)]">
             <section className="space-y-4">
               <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4">
@@ -506,7 +526,7 @@ function BuildRunFormModal({
               </label>
 
               {localError && (
-                <div className="rounded-[var(--radius-md)] border border-[rgba(190,52,85,0.35)] bg-[rgba(87,14,28,0.18)] p-3 text-sm text-red-100">
+                <div role="alert" className="rounded-[var(--radius-md)] border border-[rgba(190,52,85,0.35)] bg-[rgba(87,14,28,0.18)] p-3 text-sm text-red-100">
                   {localError}
                 </div>
               )}
@@ -563,8 +583,8 @@ function BuildRunFormModal({
           </div>
         </div>
 
-        <div className="flex flex-col gap-2 border-t border-[var(--border-panel)] px-4 py-3 sm:flex-row sm:items-center sm:justify-end sm:px-5">
-          <Button type="button" variant="ghost" onClick={onClose}>
+        <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t border-[var(--border-panel)] bg-[var(--theme-elevated)] px-4 py-3 sm:px-5">
+          <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
           <Button type="submit" variant="primary" loading={saving}>
@@ -573,7 +593,7 @@ function BuildRunFormModal({
           </Button>
         </div>
       </form>
-    </div>
+    </FeedbackDialog>
   )
 }
 
@@ -581,6 +601,7 @@ function BuildRunDetailModal({
   run,
   submission,
   logs,
+  error,
   saving,
   onClose,
   onRetry,
@@ -590,6 +611,7 @@ function BuildRunDetailModal({
   run: FeedbackBuildRun | null
   submission?: AdminFeedbackSubmission
   logs: FeedbackBuildRunLog[]
+  error: string | null
   saving: boolean
   onClose: () => void
   onRetry: (run: FeedbackBuildRun) => void
@@ -602,9 +624,9 @@ function BuildRunDetailModal({
   const canArchive = !isBuildActive(run) && run.status !== 'archived'
 
   return (
-    <div className="fixed inset-0 z-[90] bg-black/72 p-3 backdrop-blur-md sm:p-5" role="dialog" aria-modal="true">
-      <div className="mx-auto flex h-full max-w-6xl flex-col overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-panel)] bg-[linear-gradient(180deg,rgba(20,22,23,0.98),rgba(9,10,11,0.99))] shadow-[0_28px_80px_rgba(0,0,0,0.55)]">
-        <div className="flex items-center justify-between gap-3 border-b border-[var(--border-panel)] px-4 py-3 sm:px-5">
+    <FeedbackDialog label="Feedback build run" onClose={onClose} busy={saving}>
+      <div className="max-w-6xl">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-[var(--border-panel)] px-4 py-3 sm:px-5">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <BuildStatusBadge status={run.status} />
@@ -612,12 +634,18 @@ function BuildRunDetailModal({
                 {stageLabels[run.current_stage]}
               </span>
             </div>
-            <h2 className="mt-2 truncate text-base font-semibold text-[var(--text-primary)] sm:text-lg">
+            <h2 className="mt-2 text-base font-semibold leading-snug text-[var(--text-primary)] sm:text-lg">
               {submission?.title || `Feedback build ${run.id.slice(0, 8)}`}
             </h2>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {run.status === 'failed' && (
+          <Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={saving} aria-label="Close feedback build run">
+            <X className="h-4 w-4" />
+          </Button>
+          <div className="col-span-2 flex flex-wrap items-center gap-2 empty:hidden">
+            {run.status === 'failed' && !submission && (
+              <p className="text-sm text-[var(--text-muted)]">Retry requires the original submission.</p>
+            )}
+            {run.status === 'failed' && submission && (
               <Button type="button" variant="secondary" size="sm" loading={saving} onClick={() => onRetry(run)}>
                 <Rocket className="mr-1.5 h-4 w-4" />
                 Retry
@@ -635,13 +663,11 @@ function BuildRunDetailModal({
                 Archive
               </Button>
             )}
-            <Button type="button" variant="ghost" size="sm" onClick={onClose} aria-label="Close feedback build run">
-              <X className="h-4 w-4" />
-            </Button>
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 lg:p-6">
+        <div className="p-4 lg:p-6">
+          {error && <p role="alert" className="mb-3 text-sm text-[var(--text-primary)]">{error}</p>}
           <div className="grid gap-5 lg:grid-cols-[minmax(0,0.95fr)_minmax(320px,0.75fr)]">
             <section className="space-y-4">
               <div className="grid gap-3 sm:grid-cols-2">
@@ -748,7 +774,7 @@ function BuildRunDetailModal({
           </div>
         </div>
       </div>
-    </div>
+    </FeedbackDialog>
   )
 }
 
@@ -768,7 +794,7 @@ function BuildLinkCard({
       <Icon className="h-4 w-4 shrink-0 text-[var(--text-gold)]" />
       <span className="min-w-0">
         <span className="block text-xs uppercase tracking-[0.14em] text-[var(--text-muted)]">{label}</span>
-        <span className="mt-1 block truncate text-sm text-[var(--text-secondary)]">{value}</span>
+        <span className="mt-1 block text-sm text-[var(--text-secondary)]">{value}</span>
       </span>
     </>
   )
@@ -795,11 +821,13 @@ function BuildLinkCard({
 
 function ApproveMergeModal({
   run,
+  error,
   saving,
   onCancel,
   onConfirm,
 }: {
   run: FeedbackBuildRun | null
+  error: string | null
   saving: boolean
   onCancel: () => void
   onConfirm: (run: FeedbackBuildRun) => Promise<void>
@@ -807,8 +835,8 @@ function ApproveMergeModal({
   if (!run) return null
 
   return (
-    <div className="fixed inset-0 z-[110] bg-black/75 p-4 backdrop-blur-md" role="dialog" aria-modal="true">
-      <div className="mx-auto mt-24 max-w-lg rounded-[var(--radius-lg)] border border-[var(--border-panel)] bg-[linear-gradient(180deg,rgba(20,22,23,0.98),rgba(9,10,11,0.99))] p-5 shadow-[0_28px_80px_rgba(0,0,0,0.55)]">
+    <FeedbackDialog label="Approve merge?" onClose={onCancel} busy={saving}>
+      <div className="max-w-lg p-5">
         <h2 className="text-lg font-semibold text-[var(--text-primary)]">Approve merge?</h2>
         <p className="mt-2 text-sm leading-6 text-[var(--text-muted)]">
           Codex will rerun the gates, squash merge to main, document the result, close the feedback submission, and clean up the branch.
@@ -817,8 +845,9 @@ function ApproveMergeModal({
           <p className="break-words text-[var(--text-secondary)]">PR: {run.pr_url}</p>
           <p className="break-words text-[var(--text-secondary)]">Preview: {run.preview_url || 'No preview URL recorded'}</p>
         </div>
-        <div className="mt-5 flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={onCancel}>
+        {error && <p role="alert" className="mt-3 text-sm text-[var(--text-primary)]">{error}</p>}
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <Button type="button" variant="ghost" disabled={saving} onClick={onCancel}>
             Cancel
           </Button>
           <Button type="button" variant="primary" loading={saving} onClick={() => void onConfirm(run)}>
@@ -827,12 +856,12 @@ function ApproveMergeModal({
           </Button>
         </div>
       </div>
-    </div>
+    </FeedbackDialog>
   )
 }
 
 export function AdminFeedbackReview() {
-  const { isAdmin } = useAdminAccess()
+  const { isAdmin } = useAdminAccess({ includeUsers: false })
   const {
     submissions,
     loading,
@@ -889,10 +918,13 @@ export function AdminFeedbackReview() {
   }, [buildRuns, isAdmin, refreshBuildRuns])
 
   useEffect(() => {
-    if (!isAdmin && view === 'builds') {
-      setView('submissions')
-    }
-  }, [isAdmin, view])
+    if (isAdmin) return
+    setView('submissions')
+    setBuildDraftSubmission(null)
+    setRetryRun(undefined)
+    setApproveRun(null)
+    setSelectedRunId(null)
+  }, [isAdmin])
 
   const handleDeleteSubmission = async (submission: AdminFeedbackSubmission) => {
     const confirmed = window.confirm(`Delete "${submission.title}"? This removes the submission and any attached images.`)
@@ -992,64 +1024,47 @@ export function AdminFeedbackReview() {
     setBuildDraftSubmission(null)
     setRetryRun(undefined)
     setSelectedSubmission(null)
+    setSelectedRunId(null)
     setView('builds')
   }
 
   const handleApproveMerge = async (run: FeedbackBuildRun) => {
-    await approveMerge(run.id)
-    setApproveRun(null)
-    setSelectedRunId(run.id)
+    try {
+      await approveMerge(run.id)
+      setApproveRun(null)
+      setSelectedRunId(run.id)
+    } catch {
+      // The hook reports the failure in the active confirmation.
+    }
   }
 
   const handleArchiveRun = async (run: FeedbackBuildRun) => {
     const confirmed = window.confirm(`Archive feedback build ${run.id.slice(0, 8)}?`)
     if (!confirmed) return
 
-    await archiveBuildRun(run.id)
+    try {
+      await archiveBuildRun(run.id)
+      setSelectedRunId(null)
+    } catch {
+      // Keep the run open so the operator can review the failure.
+    }
   }
 
   return (
-    <div className="glass-panel rounded-[var(--radius-lg)] p-5">
-      <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-        <div className="flex items-start gap-3">
-          <MessageIcon />
-          <div>
-            <h2 className="text-lg font-semibold text-[var(--text-primary)]">Feedback Review</h2>
-            <p className="mt-1 text-sm text-[var(--text-muted)]">
-              Submitted bugs, suggestions, screenshots, and admin-only build runs.
-            </p>
-          </div>
+    <div className="sc-admin">
+      <h2 className="sc-admin-title text-lg font-semibold">Feedback Review</h2>
+      {isAdmin && (
+        <div className="sc-admin-tabs mb-4" role="group" aria-label="Feedback view">
+          <button type="button" aria-pressed={view === 'submissions'} onClick={() => setView('submissions')}>
+            Submissions
+          </button>
+          <button type="button" aria-pressed={view === 'builds'} onClick={() => setView('builds')}>
+            Feedback Builds
+          </button>
         </div>
+      )}
 
-        {isAdmin && (
-          <div className="flex rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(0,0,0,0.2)] p-1">
-            <button
-              type="button"
-              onClick={() => setView('submissions')}
-              className={`rounded-[var(--radius-sm)] px-3 py-2 text-xs font-medium transition-colors ${
-                view === 'submissions'
-                  ? 'bg-[rgba(215,170,70,0.14)] text-[var(--text-gold)]'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              Submissions
-            </button>
-            <button
-              type="button"
-              onClick={() => setView('builds')}
-              className={`rounded-[var(--radius-sm)] px-3 py-2 text-xs font-medium transition-colors ${
-                view === 'builds'
-                  ? 'bg-[rgba(215,170,70,0.14)] text-[var(--text-gold)]'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              Feedback Builds
-            </button>
-          </div>
-        )}
-      </div>
-
-      {view === 'submissions' ? (
+      {view === 'submissions' || !isAdmin ? (
         <SubmissionList
           submissions={filteredSubmissions}
           loading={loading}
@@ -1077,8 +1092,9 @@ export function AdminFeedbackReview() {
       )}
 
       <FeedbackDetailModal
-        submission={selectedSubmission}
+        submission={buildDraftSubmission ? null : selectedSubmission}
         latestRun={selectedSubmission ? latestRunBySubmissionId[selectedSubmission.id] : undefined}
+        error={error}
         canStartBuild={isAdmin && Boolean(selectedSubmission)}
         onStartBuild={openStartBuild}
         onClose={() => setSelectedSubmission(null)}
@@ -1088,7 +1104,7 @@ export function AdminFeedbackReview() {
       />
 
       <BuildRunFormModal
-        submission={buildDraftSubmission}
+        submission={isAdmin ? buildDraftSubmission : null}
         previousRun={retryRun}
         saving={Boolean(activeBuildActionId)}
         onClose={() => {
@@ -1099,7 +1115,8 @@ export function AdminFeedbackReview() {
       />
 
       <BuildRunDetailModal
-        run={selectedRun}
+        error={buildError}
+        run={isAdmin && !approveRun && !buildDraftSubmission ? selectedRun : null}
         submission={selectedRunSubmission}
         logs={selectedRun ? buildLogsByRunId[selectedRun.id] ?? [] : []}
         saving={Boolean(selectedRun && activeBuildActionId === selectedRun.id)}
@@ -1110,7 +1127,8 @@ export function AdminFeedbackReview() {
       />
 
       <ApproveMergeModal
-        run={approveRun}
+        error={buildError}
+        run={isAdmin ? approveRun : null}
         saving={Boolean(approveRun && activeBuildActionId === approveRun.id)}
         onCancel={() => setApproveRun(null)}
         onConfirm={handleApproveMerge}
@@ -1144,7 +1162,7 @@ function SubmissionList({
 }) {
   return (
     <>
-      <div className="mb-4 grid gap-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4 lg:grid-cols-[1fr_auto] lg:items-center">
+      <div className="mb-4 grid gap-3">
         <label className="min-w-0">
           <span className="sr-only">Search feedback</span>
           <div className="relative">
@@ -1152,13 +1170,13 @@ function SubmissionList({
             <input
               value={searchTerm}
               onChange={event => onSearchChange(event.target.value)}
-              placeholder="Search title, description, or submitter"
+              placeholder="Search feedback"
               className="obsidian-input w-full rounded-[var(--radius-md)] py-3 pl-9 pr-3.5 text-sm"
             />
           </div>
         </label>
 
-        <div className="flex rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(0,0,0,0.2)] p-1">
+        <div className="sc-admin-tabs" role="group" aria-label="Filter results">
           {[
             ['all', 'All'],
             ['bug', 'Bugs'],
@@ -1168,11 +1186,7 @@ function SubmissionList({
               key={id}
               type="button"
               onClick={() => onFilterChange(id as FeedbackFilter)}
-              className={`rounded-[var(--radius-sm)] px-3 py-2 text-xs font-medium transition-colors ${
-                filter === id
-                  ? 'bg-[rgba(215,170,70,0.14)] text-[var(--text-gold)]'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-              }`}
+              aria-pressed={filter === id}
             >
               {label}
             </button>
@@ -1181,11 +1195,11 @@ function SubmissionList({
       </div>
 
       {loading ? (
-        <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4 text-sm text-[var(--text-muted)]">
+        <div role="status" className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4 text-sm text-[var(--text-muted)]">
           Loading submitted feedback.
         </div>
       ) : error ? (
-        <div className="rounded-[var(--radius-md)] border border-[rgba(190,52,85,0.35)] bg-[rgba(87,14,28,0.18)] p-4 text-sm text-red-100">
+        <div role="alert" className="rounded-[var(--radius-md)] border border-[rgba(190,52,85,0.35)] bg-[rgba(87,14,28,0.18)] p-4 text-sm text-red-100">
           {error}
         </div>
       ) : submissions.length === 0 ? (
@@ -1255,7 +1269,7 @@ function BuildRunList({
 }) {
   return (
     <>
-      <div className="mb-4 grid gap-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4 lg:grid-cols-[1fr_auto] lg:items-center">
+      <div className="mb-4 grid gap-3">
         <label className="min-w-0">
           <span className="sr-only">Search feedback builds</span>
           <div className="relative">
@@ -1263,13 +1277,13 @@ function BuildRunList({
             <input
               value={searchTerm}
               onChange={event => onSearchChange(event.target.value)}
-              placeholder="Search build runs, branch, title, or submitter"
+              placeholder="Search feedback builds"
               className="obsidian-input w-full rounded-[var(--radius-md)] py-3 pl-9 pr-3.5 text-sm"
             />
           </div>
         </label>
 
-        <div className="flex flex-wrap rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(0,0,0,0.2)] p-1">
+        <div className="sc-admin-tabs" role="group" aria-label="Filter results">
           {[
             ['active', 'Active'],
             ['pending', 'Pending'],
@@ -1283,11 +1297,7 @@ function BuildRunList({
               key={id}
               type="button"
               onClick={() => onFilterChange(id as BuildFilter)}
-              className={`rounded-[var(--radius-sm)] px-3 py-2 text-xs font-medium transition-colors ${
-                filter === id
-                  ? 'bg-[rgba(215,170,70,0.14)] text-[var(--text-gold)]'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-              }`}
+              aria-pressed={filter === id}
             >
               {label}
             </button>
@@ -1296,11 +1306,11 @@ function BuildRunList({
       </div>
 
       {loading ? (
-        <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4 text-sm text-[var(--text-muted)]">
+        <div role="status" className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4 text-sm text-[var(--text-muted)]">
           Loading feedback build runs.
         </div>
       ) : error ? (
-        <div className="rounded-[var(--radius-md)] border border-[rgba(190,52,85,0.35)] bg-[rgba(87,14,28,0.18)] p-4 text-sm text-red-100">
+        <div role="alert" className="rounded-[var(--radius-md)] border border-[rgba(190,52,85,0.35)] bg-[rgba(87,14,28,0.18)] p-4 text-sm text-red-100">
           {error}
         </div>
       ) : runs.length === 0 ? (
@@ -1376,13 +1386,5 @@ function SubmitterBlock({ submission }: { submission: AdminFeedbackSubmission })
         <p className="truncate text-xs text-[var(--text-muted)]">{getSubmitterHandle(submission)}</p>
       </div>
     </div>
-  )
-}
-
-function MessageIcon() {
-  return (
-    <span className="mt-0.5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.04)] p-2.5 text-[var(--text-gold)]">
-      <MessageSquarePlus className="h-5 w-5" />
-    </span>
   )
 }

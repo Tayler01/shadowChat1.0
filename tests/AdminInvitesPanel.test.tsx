@@ -103,3 +103,34 @@ test('admin invites panel generates optional email-locked invites and shows hist
     expect(mockRevokeInvite).toHaveBeenCalledWith('invite-1')
   })
 })
+
+test('invalid addresses cannot generate a code and cancelling a revoke keeps the invite', async () => {
+  jest.spyOn(window, 'confirm').mockReturnValueOnce(false)
+  render(<AdminInvitesPanel />)
+  const lock = screen.getByLabelText(/email lock/i)
+  fireEvent.change(lock, { target: { value: 'sample@' } })
+  expect(lock).toHaveAttribute('aria-invalid', 'true')
+  expect(screen.getByRole('button', { name: 'Generate' })).toBeDisabled()
+  expect(mockGenerateInvite).not.toHaveBeenCalled()
+  fireEvent.change(lock, { target: { value: ' ' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Generate' }))
+  await waitFor(() => expect(mockGenerateInvite).toHaveBeenCalledWith(null))
+  fireEvent.click(screen.getByRole('button', { name: /revoke invite/i }))
+  expect(mockRevokeInvite).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+  expect(mockRefresh).toHaveBeenCalledWith(true)
+})
+
+test('copies only the new code to a mocked clipboard', () => {
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  const writeText = jest.fn().mockResolvedValue(undefined)
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+  try {
+    render(<AdminInvitesPanel />)
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
+    expect(writeText).toHaveBeenCalledWith('SHADO-TEST-CODE')
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard)
+    else Reflect.deleteProperty(navigator, 'clipboard')
+  }
+})

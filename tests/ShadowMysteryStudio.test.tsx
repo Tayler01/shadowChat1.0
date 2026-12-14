@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import * as mystery from '../src/features/entertainment/shadow-mystery/api'
 import { ShadowMysteryStudio } from '../src/components/settings/ShadowMysteryStudio'
 
 const mockFetchStories = jest.fn()
@@ -53,6 +54,88 @@ describe('ShadowMysteryStudio', () => {
     mockUpdateStory.mockResolvedValue(undefined)
     mockSetStatus.mockResolvedValue(undefined)
     mockCreateChapter.mockResolvedValue({ id: 'chapter-1' })
+  })
+
+  it('keeps pending artwork and source text scoped to their own story and honors delete cancellation', async () => {
+    mockFetchStories.mockResolvedValue([story, { ...story, id: 'story-2', title: 'The next case' }])
+    jest.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    mockDeleteStory.mockResolvedValue(undefined)
+    render(<ShadowMysteryStudio />)
+    await screen.findByDisplayValue(story.title)
+    fireEvent.change(screen.getAllByLabelText('Alt text')[0], { target: { value: 'First story cover' } })
+    fireEvent.change(screen.getAllByLabelText('Image file')[0], {
+      target: { files: [new File(['image'], 'cover.jpg', { type: 'image/jpeg' })] },
+    })
+    fireEvent.change(screen.getByLabelText('HTTPS URL'), { target: { value: 'https://example.test/source' } })
+    expect(screen.getAllByRole('button', { name: 'Upload image' })[0]).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: /the next case/i }))
+    expect(screen.getByLabelText('Title')).toHaveValue('The next case')
+    expect(screen.getAllByLabelText('Alt text')[0]).toHaveValue('')
+    expect(screen.getAllByRole('button', { name: 'Upload image' })[0]).toBeDisabled()
+    expect(screen.getByLabelText('HTTPS URL')).toHaveValue('')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(mockDeleteStory).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await screen.findByText('Story deleted.')
+    expect(mockDeleteStory).toHaveBeenCalledWith('story-2')
+  })
+
+  it('supports draft creation, unpublishing, source credits and artwork', async () => {
+    mockCreateStory.mockResolvedValue({ id: story.id })
+    mockFetchStories.mockResolvedValue([{ ...story, status: 'published' }])
+    jest.mocked(mystery.uploadShadowMysteryArtwork).mockResolvedValue(undefined)
+    render(<ShadowMysteryStudio />)
+    await screen.findByDisplayValue(story.title)
+    fireEvent.click(screen.getByRole('button', { name: 'New story' }))
+    await screen.findByText('Story draft created.')
+    expect(mockCreateStory).toHaveBeenCalledWith(expect.objectContaining({ title: 'Untitled Case' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Unpublish' }))
+    await screen.findByText('Story moved back to draft.')
+    expect(mockSetStatus).toHaveBeenCalledWith(story.id, 'draft')
+    const image = new File(['image'], 'test.jpg', { type: 'image/jpeg' })
+    fireEvent.change(screen.getAllByLabelText('Image file')[0], { target: { files: [image] } })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Upload image' })[0])
+    await screen.findByText('Cover artwork saved.')
+    expect(mystery.uploadShadowMysteryArtwork).toHaveBeenCalledWith(image, expect.objectContaining({ storyId: story.id, role: 'cover' }))
+    fireEvent.change(screen.getByLabelText('HTTPS URL'), { target: { value: 'https://example.test/source' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add source' }))
+    await screen.findByText('Source added.')
+    expect(mystery.createShadowMysterySource).toHaveBeenCalledWith(story.id, expect.objectContaining({ url: 'https://example.test/source' }))
+  })
+
+  it('saves chapters, sources and credits and requires confirmation for each removal', async () => {
+    mockFetchStories.mockResolvedValue([{
+      ...story,
+      coverImage: { id: 'art-1', alt: 'Test cover', asset: 'data:,', storagePath: 'sample/cover.jpg' },
+      chapters: [{ id: 'ch-1', title: 'Opening', chapterKey: 'first', body: ['One'], sortOrder: 10 }],
+      sources: [{ id: 'ref-1', label: 'Record', url: 'https://example.test', usage: 'Context', sortOrder: 10 }],
+    }])
+    const confirm = jest.spyOn(window, 'confirm')
+    const actions = [
+      ['Save chapter', mystery.updateShadowMysteryChapter, 'Chapter saved.', 'ch-1'],
+      ['Save source', mystery.updateShadowMysterySource, 'Source saved.', 'ref-1'],
+      ['Save credits', mystery.updateShadowMysteryArtworkMetadata, 'Artwork description and credits saved.', 'art-1'],
+      ['Delete chapter', mystery.deleteShadowMysteryChapter, 'Chapter deleted.', 'ch-1'],
+      ['Delete source', mystery.deleteShadowMysterySource, 'Source deleted.', 'ref-1'],
+      ['Remove cover artwork', mystery.deleteShadowMysteryArtwork, 'Artwork removed.', 'art-1'],
+    ] as const
+    render(<ShadowMysteryStudio />)
+    await screen.findByDisplayValue(story.title)
+    for (const [name, action, message, id] of actions) {
+      const button = screen.getByRole('button', { name })
+      const remove = !name.startsWith('Save')
+      if (remove) {
+        confirm.mockReturnValueOnce(false).mockReturnValueOnce(true)
+        fireEvent.click(button)
+        expect(action).not.toHaveBeenCalled()
+      }
+      ;(action as jest.Mock).mockResolvedValueOnce(undefined)
+      fireEvent.click(button)
+      await screen.findByText(message)
+      if (action === mystery.deleteShadowMysteryArtwork) expect(action).toHaveBeenCalledWith(id, 'sample/cover.jpg')
+      else if (remove) expect(action).toHaveBeenCalledWith(id)
+      else expect(action).toHaveBeenCalledWith(id, expect.any(Object))
+    }
   })
 
   it('lets an operator edit, publish, and add an ordered chapter from a phone-friendly workspace', async () => {

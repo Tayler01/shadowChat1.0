@@ -215,6 +215,7 @@ export function NotificationPreviewChoices({
   mode,
   mediaEnabled,
   variant = 'ledger',
+  showSample = true,
   disabled = false,
   pending = false,
   labelledBy,
@@ -223,6 +224,7 @@ export function NotificationPreviewChoices({
   mode: NotificationPrivacyMode
   mediaEnabled: boolean
   variant?: 'ledger' | 'panel'
+  showSample?: boolean
   disabled?: boolean
   pending?: boolean
   labelledBy?: string
@@ -288,12 +290,12 @@ export function NotificationPreviewChoices({
         })}
       </div>
 
-      <div className="sc-preview-sample" data-variant={variant}>
+      {showSample && <div className="sc-preview-sample" data-variant={variant}>
         <p className="sc-preview-sample__caption">
           Example of a banner inside the app. Lock-screen and system notifications show the same details in your device’s own layout.
         </p>
         <NotificationBannerSample envelope={sample} />
-      </div>
+      </div>}
     </>
   )
 }

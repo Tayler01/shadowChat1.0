@@ -186,3 +186,15 @@ test('shows loading and empty states', () => {
   rerender(<AdminAutomationApprovals />)
   expect(screen.getByText('No automation approval packets yet.')).toBeInTheDocument()
 })
+
+test('refreshes the queue and respects cancelled reject and archive prompts', () => {
+  jest.spyOn(window, 'prompt').mockReturnValueOnce(null)
+  jest.spyOn(window, 'confirm').mockReturnValueOnce(false)
+  render(<AdminAutomationApprovals />)
+  fireEvent.click(screen.getByRole('button', { name: /refresh automation approvals/i }))
+  expect(mockRefresh).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button', { name: /reject automation approval queue/i }))
+  fireEvent.click(screen.getByRole('button', { name: /archive automation approval queue/i }))
+  expect(mockRejectPacket).not.toHaveBeenCalled()
+  expect(mockArchivePacket).not.toHaveBeenCalled()
+})

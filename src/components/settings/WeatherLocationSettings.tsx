@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Check, CloudSun, Loader2, MapPin, Search, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Loader2, MapPin, Search, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useWeatherPreference } from '../../hooks/useWeatherPreference'
 import {
@@ -13,52 +13,33 @@ const formatCoordinates = (latitude: number, longitude: number) =>
   `${latitude.toFixed(2)}, ${longitude.toFixed(2)}`
 
 export function WeatherLocationSettings() {
-  const {
-    preference,
-    loading,
-    saving,
-    error: preferenceError,
-    save,
-    clear,
-  } = useWeatherPreference()
+  const { preference, loading, saving, error: preferenceError, refresh, save, clear } = useWeatherPreference()
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<WeatherLocationResult[]>([])
   const [searching, setSearching] = useState(false)
   const [searchError, setSearchError] = useState<string | null>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const firstResultRef = useRef<HTMLButtonElement>(null)
+  const currentRef = useRef<HTMLDivElement>(null)
+  const searchTerm = query.trim()
 
   useEffect(() => {
-    if (!preference) return
-    setQuery(preference.location_name)
-  }, [preference])
-
-  useEffect(() => {
-    const normalizedQuery = query.trim()
-
-    if (normalizedQuery.length < 2 || normalizedQuery === preference?.location_name) {
-      setResults([])
-      setSearching(false)
-      setSearchError(null)
-      return
-    }
+    setResults([])
+    setSearchError(null)
+    setSearching(searchTerm.length >= 2)
+    if (searchTerm.length < 2) return
 
     let active = true
     const timer = window.setTimeout(() => {
-      setSearching(true)
-      searchWeatherLocations(normalizedQuery)
+      searchWeatherLocations(searchTerm)
         .then(nextResults => {
-          if (!active) return
-          setResults(nextResults)
-          setSearchError(null)
+          if (active) setResults(nextResults)
         })
         .catch(err => {
-          if (!active) return
-          setResults([])
-          setSearchError(err instanceof Error ? err.message : 'Unable to search locations')
+          if (active) setSearchError(err instanceof Error ? err.message : 'Unable to search locations')
         })
         .finally(() => {
-          if (active) {
-            setSearching(false)
-          }
+          if (active) setSearching(false)
         })
     }, 300)
 
@@ -66,22 +47,20 @@ export function WeatherLocationSettings() {
       active = false
       window.clearTimeout(timer)
     }
-  }, [preference?.location_name, query])
+  }, [searchTerm])
 
-  const selectedLabel = useMemo(() => (
-    preference
-      ? `${preference.location_name} / ${formatCoordinates(preference.latitude, preference.longitude)}`
-      : 'No weather location selected'
-  ), [preference])
+  const resetSearch = () => {
+    setQuery('')
+    searchRef.current?.focus()
+  }
 
   const handleSelect = async (location: WeatherLocationResult) => {
     try {
-      const nextPreference = await save(location)
-      setQuery(nextPreference.location_name)
-      setResults([])
-      toast.success('Weather location saved')
+      await save(location)
+      setQuery('')
+      currentRef.current?.focus()
+      toast.success('Weather location saved', { id: 'settings-weather', duration: 1400 })
     } catch (err) {
-      console.error(err)
       toast.error(err instanceof Error ? err.message : 'Failed to save weather location')
     }
   }
@@ -90,103 +69,143 @@ export function WeatherLocationSettings() {
     try {
       await clear()
       setQuery('')
-      setResults([])
-      toast.success('Weather location cleared')
+      currentRef.current?.focus()
+      toast.success('Weather location cleared', { id: 'settings-weather', duration: 1400 })
     } catch (err) {
-      console.error(err)
       toast.error(err instanceof Error ? err.message : 'Failed to clear weather location')
     }
   }
 
   return (
-    <div className="glass-panel rounded-[var(--radius-lg)] p-5">
-      <div className="mb-4 flex items-start gap-3">
-        <span className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.04)] p-2.5 text-[var(--text-gold)]">
-          <CloudSun className="h-5 w-5" />
-        </span>
-        <div>
-          <h2 className="text-lg font-semibold text-[var(--text-primary)]">Weather Location</h2>
-          <p className="mt-1 text-sm leading-6 text-[var(--text-muted)]">
-            Choose the default city used by the full Weather page and its compact navigation control.
-          </p>
-        </div>
-      </div>
-
-      <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4">
-        <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0">
-            <p className="text-xs uppercase tracking-[0.14em] text-[var(--text-muted)]">Current</p>
-            <p className="mt-1 truncate text-sm font-medium text-[var(--text-primary)]">
-              {loading ? 'Loading weather location' : selectedLabel}
-            </p>
-          </div>
-          {preference && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => void handleClear()}
-              disabled={saving}
-              className="w-full justify-center sm:w-auto"
-            >
-              <X className="mr-2 h-4 w-4" />
-              Clear
-            </Button>
+    <section className="min-w-0 [overflow-wrap:anywhere]" aria-labelledby="weather-location-title">
+      <h2 id="weather-location-title" className="text-lg font-semibold text-[var(--text-primary)]">
+        Weather location
+      </h2>
+      <p className="mt-1 text-sm text-[var(--text-secondary)]">
+        Only you can see the location you set for Weather.
+      </p>
+      <div ref={currentRef} tabIndex={-1} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-3">
+        <div className="min-w-0 flex-[1_1_10rem]" role="status">
+          {loading ? (
+            <span className="text-sm text-[var(--text-secondary)]">Loading weather location…</span>
+          ) : preference ? (
+            <>
+              <p className="font-medium text-[var(--text-primary)]">{preference.location_name}</p>
+              <p className="text-sm tabular-nums text-[var(--text-secondary)]">
+                {formatCoordinates(preference.latitude, preference.longitude)}
+              </p>
+            </>
+          ) : !preferenceError && (
+            <span className="text-sm text-[var(--text-secondary)]">No weather location selected.</span>
           )}
         </div>
-
-        <label className="block">
-          <span className="mb-2 block text-sm font-medium text-[var(--text-primary)]">Search city or postal code</span>
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
-            <input
-              value={query}
-              onChange={event => setQuery(event.target.value)}
-              placeholder="Nashville, New York, 90210..."
-              className="obsidian-input w-full rounded-[var(--radius-md)] py-3 pl-9 pr-10 text-sm"
-            />
-            {(searching || saving) && (
-              <Loader2 className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-[var(--text-muted)]" />
-            )}
-          </div>
-        </label>
-
-        {(preferenceError || searchError) && (
-          <div className="mt-3 rounded-[var(--radius-md)] border border-[rgba(190,52,85,0.35)] bg-[rgba(87,14,28,0.18)] p-3 text-sm text-red-100">
-            {preferenceError || searchError}
-          </div>
-        )}
-
-        {results.length > 0 && (
-          <div className="mt-3 overflow-hidden rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(0,0,0,0.18)]">
-            {results.map(result => (
-              <button
-                key={`${result.id}-${result.latitude}-${result.longitude}`}
-                type="button"
-                onClick={() => void handleSelect(result)}
-                disabled={saving}
-                className="grid w-full grid-cols-[auto_1fr_auto] items-center gap-3 border-b border-[var(--border-subtle)] px-3 py-3 text-left last:border-b-0 transition-colors hover:bg-[rgba(255,255,255,0.04)] disabled:opacity-60"
-              >
-                <MapPin className="h-4 w-4 text-[var(--text-gold)]" />
-                <span className="min-w-0">
-                  <span className="block truncate text-sm font-medium text-[var(--text-primary)]">
-                    {getWeatherLocationLabel(result)}
-                  </span>
-                  <span className="mt-0.5 block truncate text-xs text-[var(--text-muted)]">
-                    {formatCoordinates(result.latitude, result.longitude)}
-                    {result.timezone ? ` / ${result.timezone}` : ''}
-                  </span>
-                </span>
-                <Check className="h-4 w-4 text-[var(--text-muted)]" />
-              </button>
-            ))}
-          </div>
-        )}
-
-        {query.trim().length >= 2 && !searching && results.length === 0 && query.trim() !== preference?.location_name && !searchError && (
-          <p className="mt-3 text-sm text-[var(--text-muted)]">No matching locations yet.</p>
+        {preference && (
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={saving || loading}
+            onClick={() => void handleClear()}
+            className="!min-h-[max(44px,var(--comfort-control-min-size))]"
+            aria-label="Clear weather location"
+          >
+            Clear
+          </Button>
         )}
       </div>
-    </div>
+
+      {preferenceError && (
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <span className="text-sm text-[var(--text-primary)]" role="alert">{preferenceError}</span>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => void refresh(true)}
+            disabled={loading || saving}
+            className="!min-h-[max(44px,var(--comfort-control-min-size))]"
+          >
+            Try again
+          </Button>
+        </div>
+      )}
+
+      <div className="relative">
+        <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-secondary)]" />
+        <input
+          ref={searchRef}
+          aria-label="Search city or postal code"
+          autoComplete="off"
+          enterKeyHint="search"
+          placeholder="City or postal code"
+          value={query}
+          disabled={saving || loading}
+          onChange={event => setQuery(event.target.value)}
+          onKeyDown={event => {
+            if (event.nativeEvent.isComposing) return
+            if (event.key === 'Escape' && query) {
+              event.stopPropagation()
+              event.preventDefault()
+              resetSearch()
+            } else if ((event.key === 'ArrowDown' || event.key === 'Enter') && firstResultRef.current) {
+              event.preventDefault()
+              firstResultRef.current.focus()
+            }
+          }}
+          className={`obsidian-input min-h-[max(44px,var(--comfort-control-min-size))] w-full min-w-0 rounded-[var(--radius-md)] py-3 pl-9 text-base ${query || saving ? 'pr-14' : 'pr-3'}`}
+        />
+        {saving ? (
+          <Loader2 aria-hidden="true" className="absolute right-3 top-1/2 h-5 w-5 -translate-y-1/2 animate-spin text-[var(--text-secondary)]" />
+        ) : query && (
+          <button
+            type="button"
+            aria-label="Reset search"
+            onClick={resetSearch}
+            className="absolute inset-y-0 right-0 flex min-w-[max(44px,var(--comfort-control-min-size))] items-center justify-center rounded-[var(--radius-md)] text-[var(--text-secondary)] hover:text-[var(--text-gold)]"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+
+      <div role="status" className="text-sm text-[var(--text-secondary)]">
+        {saving ? (
+          <p className="sr-only">Saving weather location…</p>
+        ) : searching ? (
+          <p className="mt-3">Searching…</p>
+        ) : searchError ? (
+          <p className="mt-3">{searchError}</p>
+        ) : results.length > 0 ? (
+          <p className="mt-3">Choose a location to save it.</p>
+        ) : searchTerm.length >= 2 && (
+          <p className="mt-3">No matches. Try a different city or postal code.</p>
+        )}
+      </div>
+
+      {results.length > 0 && (
+        <ul aria-label="Location results" className="mt-1 divide-y divide-[var(--border-subtle)]">
+          {results.map((result, index) => (
+            <li key={`${result.id}-${result.latitude}-${result.longitude}`}>
+              <button
+                ref={index === 0 ? firstResultRef : undefined}
+                type="button"
+                onClick={() => void handleSelect(result)}
+                disabled={saving || loading}
+                className="flex min-h-[max(44px,var(--comfort-control-min-size))] w-full items-center gap-3 py-3 text-left hover:bg-[var(--theme-surface-hover)] disabled:opacity-60"
+              >
+                <MapPin className="h-4 w-4 shrink-0 text-[var(--text-gold)]" aria-hidden="true" />
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  <span className="block font-medium text-[var(--text-primary)]">
+                    {getWeatherLocationLabel(result)}
+                  </span>
+                  <span className="mt-0.5 block text-sm tabular-nums text-[var(--text-secondary)]">
+                    {formatCoordinates(result.latitude, result.longitude)}
+                    {result.timezone ? ` · ${result.timezone}` : ''}
+                  </span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }

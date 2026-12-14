@@ -1,12 +1,8 @@
-import React, { useMemo, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'framer-motion'
+import React, { useEffect, useRef, useState } from 'react'
 import {
-  Bug,
-  CheckCircle2,
-  ChevronLeft,
+  Check,
+  Circle,
   ImagePlus,
-  Lightbulb,
-  Send,
   Trash2,
   X,
 } from 'lucide-react'
@@ -32,19 +28,16 @@ const typeOptions: Array<{
   value: FeedbackSubmissionType
   label: string
   description: string
-  icon: typeof Bug
 }> = [
   {
     value: 'bug',
     label: 'Bug report',
-    description: 'Something is broken, confusing, or unreliable.',
-    icon: Bug,
+    description: 'Something isn’t working as expected.',
   },
   {
     value: 'feature',
     label: 'Feature idea',
-    description: 'A new tool, workflow, or polish request.',
-    icon: Lightbulb,
+    description: 'Suggest something new or improve a feature.',
   },
 ]
 
@@ -73,10 +66,8 @@ export const FeedbackSubmissionModal: React.FC<FeedbackSubmissionModalProps> = (
 
   const remainingSlots = MAX_FEEDBACK_ATTACHMENTS - attachments.length
   const canContinueFromDetails = title.trim().length >= 3 && description.trim().length >= 10
-  const activeType = useMemo(
-    () => typeOptions.find((option) => option.value === type) ?? typeOptions[0],
-    [type]
-  )
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const previousStep = useRef(step)
 
   const resetAndClose = () => {
     if (submitting || submittingRef.current) return
@@ -95,10 +86,19 @@ export const FeedbackSubmissionModal: React.FC<FeedbackSubmissionModalProps> = (
     initialFocusRef: closeButtonRef,
   })
 
+  useEffect(() => {
+    if (open && previousStep.current !== step) {
+      if (dialogRef.current) dialogRef.current.scrollTop = 0
+      titleRef.current?.focus({ preventScroll: true })
+    }
+    previousStep.current = step
+  }, [dialogRef, open, step])
+
   const handleFiles = (files: FileList | null) => {
-    if (!files) return
+    if (!files || submittingRef.current) return
 
     const nextFiles = Array.from(files)
+    if (fileInputRef.current) fileInputRef.current.value = ''
     const accepted: File[] = []
 
     for (const file of nextFiles) {
@@ -115,21 +115,11 @@ export const FeedbackSubmissionModal: React.FC<FeedbackSubmissionModalProps> = (
       accepted.push(file)
     }
 
-    if (accepted.length === 0) {
-      return
+    if (accepted.length > remainingSlots) {
+      toast.error(`Attach up to ${MAX_FEEDBACK_ATTACHMENTS} images`)
     }
-
-    setAttachments((current) => {
-      const room = MAX_FEEDBACK_ATTACHMENTS - current.length
-      if (accepted.length > room) {
-        toast.error(`Attach up to ${MAX_FEEDBACK_ATTACHMENTS} images`)
-      }
-
-      return [...current, ...accepted.slice(0, room)]
-    })
-
-    if (fileInputRef.current) {
-      fileInputRef.current.value = ''
+    if (accepted.length > 0) {
+      setAttachments(current => [...current, ...accepted].slice(0, MAX_FEEDBACK_ATTACHMENTS))
     }
   }
 
@@ -149,7 +139,6 @@ export const FeedbackSubmissionModal: React.FC<FeedbackSubmissionModalProps> = (
       onSubmitted?.(result.id)
       setStep(3)
     } catch (error) {
-      console.error(error)
       toast.error(error instanceof Error ? error.message : 'Could not send feedback')
     } finally {
       submittingRef.current = false
@@ -157,276 +146,218 @@ export const FeedbackSubmissionModal: React.FC<FeedbackSubmissionModalProps> = (
     }
   }
 
-  const stepLabels = ['Type', 'Details', 'Images']
+  if (!open) return null
+
+  const stepTitle = [
+    'Send a bug report or feature idea',
+    type === 'bug' ? 'Bug report' : 'Feature idea',
+    'Images (optional)',
+    'Feedback sent',
+  ][step]
 
   return (
-    <AnimatePresence>
-      {open && (
-        <div className="fixed inset-0 z-[80] flex items-end justify-center bg-[rgba(4,5,6,0.72)] p-3 backdrop-blur-md sm:items-center sm:p-6">
-          <motion.button
+    <div className="fixed inset-x-0 top-0 z-[90] flex h-[var(--shadowchat-visual-viewport-height,100dvh)] items-end justify-center bg-[var(--bg-overlay)] px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] sm:items-center sm:px-4">
+      <button
+        type="button"
+        aria-label="Dismiss feedback"
+        disabled={submitting}
+        tabIndex={-1}
+        className="absolute inset-0 cursor-default"
+        onClick={resetAndClose}
+      />
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="feedback-modal-title"
+        aria-busy={submitting}
+        tabIndex={-1}
+        className="popup-surface relative max-h-full w-full min-w-0 max-w-lg overflow-y-auto overscroll-contain rounded-[var(--radius-lg)] p-4 text-[var(--text-primary)] [overflow-wrap:anywhere] sm:p-6"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <button
+            ref={closeButtonRef}
             type="button"
-            aria-label="Dismiss feedback"
-            className="absolute inset-0 cursor-default"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
             onClick={resetAndClose}
-          />
-
-          <motion.div
-            ref={dialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="feedback-modal-title"
-            initial={{ opacity: 0, y: 24, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 16, scale: 0.98 }}
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="popup-surface relative flex max-h-[calc(100dvh-1.5rem)] w-full max-w-2xl flex-col overflow-hidden rounded-[var(--radius-lg)] sm:max-h-[calc(100dvh-3rem)]"
+            disabled={submitting}
+            className="popup-close order-last -mr-1 -mt-1 inline-flex h-11 w-11 min-h-[var(--comfort-control-min-size)] min-w-[var(--comfort-control-min-size)] shrink-0 items-center justify-center rounded-full disabled:opacity-50"
+            aria-label="Close feedback"
           >
-            <div className="border-b border-[var(--border-subtle)] p-5 sm:p-6">
-              <div className="flex items-start justify-between gap-4">
-                <div className="min-w-0">
-                  <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-[rgba(215,170,70,0.18)] bg-[rgba(215,170,70,0.08)] px-3 py-1 text-[11px] uppercase tracking-[0.14em] text-[var(--text-gold)]">
-                    <Send className="h-3.5 w-3.5" />
-                    Feedback
-                  </div>
-                  <h2 id="feedback-modal-title" className="text-2xl font-semibold leading-tight text-[var(--text-primary)]">
-                    Send a bug report or feature idea
-                  </h2>
-                  <p className="mt-2 text-sm leading-6 text-[var(--text-secondary)]">
-                    Step through the essentials and attach screenshots when they help.
-                  </p>
-                </div>
+            <X className="h-5 w-5" aria-hidden="true" />
+          </button>
+          <h2 id="feedback-modal-title" ref={titleRef} tabIndex={-1} className="text-lg font-semibold leading-snug">
+            {step < 3 && (
+              <span className="mb-1 block text-sm font-medium text-[var(--text-gold)]">
+                Step {step + 1} of 3
+              </span>
+            )}
+            {stepTitle}
+          </h2>
+        </div>
 
+        {step === 0 && (
+          <div className="mt-3 divide-y divide-[var(--border-subtle)]">
+            {typeOptions.map(option => {
+              const selected = type === option.value
+              return (
                 <button
-                  ref={closeButtonRef}
+                  key={option.value}
                   type="button"
-                  onClick={resetAndClose}
-                  disabled={submitting}
-                  className="popup-close flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-[var(--radius-sm)] disabled:cursor-not-allowed disabled:opacity-50"
-                  aria-label="Close feedback"
+                  onClick={() => setType(option.value)}
+                  aria-pressed={selected}
+                  className="flex w-full items-center gap-3 py-4 text-left hover:bg-[var(--theme-surface-hover)]"
                 >
-                  <X className="h-5 w-5" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-base font-semibold">{option.label}</span>
+                    <span className="mt-1 block text-sm text-[var(--text-secondary)]">{option.description}</span>
+                  </span>
+                  {selected
+                    ? <Check className="h-5 w-5 shrink-0 text-[var(--text-gold)]" aria-hidden="true" />
+                    : <Circle className="h-5 w-5 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />}
                 </button>
-              </div>
+              )
+            })}
+          </div>
+        )}
 
-              {step < 3 && (
-                <div className="mt-5 grid grid-cols-3 gap-2">
-                  {stepLabels.map((label, index) => (
-                    <div
-                      key={label}
-                      className={`rounded-[var(--radius-sm)] border px-3 py-2 text-center text-xs font-medium uppercase tracking-[0.14em] ${
-                        step === index
-                          ? 'border-[var(--border-glow)] bg-[rgba(215,170,70,0.12)] text-[var(--text-gold)]'
-                          : step > index
-                            ? 'border-[rgba(94,164,115,0.32)] bg-[rgba(94,164,115,0.08)] text-[rgb(134,214,158)]'
-                            : 'border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] text-[var(--text-muted)]'
-                      }`}
-                    >
-                      {label}
+        {step === 1 && (
+          <div className="mt-4">
+            <label className="block">
+              <span className="mb-2 block text-sm font-medium">Brief description</span>
+              <input
+                value={title}
+                onChange={event => setTitle(event.target.value)}
+                maxLength={140}
+                minLength={3}
+                aria-describedby="feedback-title-hint"
+                placeholder={type === 'bug' ? 'Chat jumps on reload' : 'Save message drafts'}
+                className="obsidian-input min-h-[max(44px,var(--comfort-control-min-size))] w-full rounded-[var(--radius-md)] px-3 py-3 text-base"
+              />
+            </label>
+            <p id="feedback-title-hint" className="mt-1 text-sm text-[var(--text-secondary)]">3 to 140 characters</p>
+            <label className="mt-4 block">
+              <span className="mb-2 block text-sm font-medium">Details</span>
+              <textarea
+                value={description}
+                onChange={event => setDescription(event.target.value)}
+                maxLength={4000}
+                minLength={10}
+                aria-describedby="feedback-details-hint"
+                rows={4}
+                placeholder={type === 'bug'
+                  ? 'What happened? What did you expect?'
+                  : 'How would this help you?'}
+                className="obsidian-input block w-full resize-y rounded-[var(--radius-md)] px-3 py-3 text-base"
+              />
+            </label>
+            <p id="feedback-details-hint" className="mt-1 flex flex-wrap justify-between gap-x-2 text-sm text-[var(--text-secondary)]">
+              <span>At least 10 characters</span>
+              <span className="tabular-nums">{description.length}/4000</span>
+            </p>
+          </div>
+        )}
+
+        {step === 2 && (
+          <div className="mt-3">
+            <p className="text-sm text-[var(--text-secondary)]">
+              Attach up to {MAX_FEEDBACK_ATTACHMENTS} images, 10 MB each. Use PNG, JPG, WebP or GIF.
+            </p>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              multiple
+              hidden
+              disabled={submitting}
+              onChange={event => handleFiles(event.target.files)}
+            />
+            <Button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={submitting || remainingSlots <= 0}
+              variant="secondary"
+              className="mt-4 !min-h-[max(44px,var(--comfort-control-min-size))] w-full"
+            >
+              <ImagePlus className="mr-2 h-4 w-4 shrink-0" aria-hidden="true" />
+              Choose Images
+            </Button>
+
+            {attachments.length > 0 && (
+              <ul className="mt-2 divide-y divide-[var(--border-subtle)]" aria-label="Attached images">
+                {attachments.map((file, index) => (
+                  <li
+                    key={`${file.name}-${file.size}-${index}`}
+                    className="flex items-center justify-between gap-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium">{file.name}</p>
+                      <p className="text-sm text-[var(--text-secondary)]">
+                        {formatBytes(file.size)} · {file.type}
+                      </p>
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="overflow-y-auto p-5 sm:p-6">
-              {step === 0 && (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {typeOptions.map((option) => {
-                    const selected = type === option.value
-                    return (
-                      <button
-                        key={option.value}
-                        type="button"
-                        onClick={() => setType(option.value)}
-                        aria-pressed={selected}
-                        className={`rounded-[var(--radius-md)] border p-4 text-left transition-[background-color,border-color,box-shadow] ${
-                          selected
-                            ? 'border-[var(--border-glow)] bg-[rgba(215,170,70,0.12)] shadow-[var(--shadow-gold-soft)]'
-                            : 'border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] hover:border-[var(--border-panel)] hover:bg-[rgba(255,255,255,0.05)]'
-                        }`}
-                      >
-                        <span className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-[var(--radius-sm)] border border-[rgba(215,170,70,0.18)] bg-[rgba(215,170,70,0.08)] text-[var(--text-gold)]">
-                          <option.icon className="h-5 w-5" />
-                        </span>
-                        <span className="block text-base font-semibold text-[var(--text-primary)]">
-                          {option.label}
-                        </span>
-                        <span className="mt-1 block text-sm leading-5 text-[var(--text-muted)]">
-                          {option.description}
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
-
-              {step === 1 && (
-                <div className="space-y-4">
-                  <label className="block">
-                    <span className="mb-2 block text-sm font-medium text-[var(--text-primary)]">
-                      Brief description
-                    </span>
-                    <input
-                      value={title}
-                      onChange={(event) => setTitle(event.target.value)}
-                      maxLength={140}
-                      placeholder={type === 'bug' ? 'Message feed jumps on reload' : 'Add saved message drafts'}
-                      className="w-full rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(0,0,0,0.28)] px-4 py-3 text-sm text-[var(--text-primary)] outline-none transition-colors placeholder:text-[var(--text-muted)] focus:border-[var(--border-glow)]"
-                    />
-                  </label>
-
-                  <label className="block">
-                    <span className="mb-2 block text-sm font-medium text-[var(--text-primary)]">
-                      Details
-                    </span>
-                    <textarea
-                      value={description}
-                      onChange={(event) => setDescription(event.target.value)}
-                      maxLength={4000}
-                      rows={7}
-                      placeholder={
-                        type === 'bug'
-                          ? 'What happened, what you expected, and what device or screen you were using.'
-                          : 'What should it do, where should it live, and why would it help?'
-                      }
-                      className="min-h-[11rem] w-full resize-y rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(0,0,0,0.28)] px-4 py-3 text-sm leading-6 text-[var(--text-primary)] outline-none transition-colors placeholder:text-[var(--text-muted)] focus:border-[var(--border-glow)]"
-                    />
-                  </label>
-
-                  <div className="flex items-center justify-between gap-3 text-xs uppercase tracking-[0.14em] text-[var(--text-muted)]">
-                    <span>{activeType.label}</span>
-                    <span>{description.trim().length}/4000</span>
-                  </div>
-                </div>
-              )}
-
-              {step === 2 && (
-                <div className="space-y-4">
-                  <div className="rounded-[var(--radius-md)] border border-dashed border-[rgba(215,170,70,0.28)] bg-[rgba(215,170,70,0.06)] p-5 text-center">
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp,image/gif"
-                      multiple
-                      className="hidden"
-                      onChange={(event) => handleFiles(event.target.files)}
-                    />
-                    <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-[var(--radius-sm)] border border-[rgba(215,170,70,0.2)] bg-[rgba(0,0,0,0.22)] text-[var(--text-gold)]">
-                      <ImagePlus className="h-5 w-5" />
-                    </div>
-                    <p className="text-sm font-medium text-[var(--text-primary)]">
-                      Add screenshots or concept images
-                    </p>
-                    <p className="mt-1 text-sm text-[var(--text-muted)]">
-                      PNG, JPG, WebP, or GIF. Up to {MAX_FEEDBACK_ATTACHMENTS} images, 10 MB each.
-                    </p>
-                    <Button
+                    <button
                       type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      disabled={remainingSlots <= 0}
-                      variant="secondary"
-                      size="sm"
-                      className="mt-4"
+                      disabled={submitting}
+                      onClick={() => setAttachments(current => current.filter((_, itemIndex) => itemIndex !== index))}
+                      className="inline-flex h-11 w-11 min-h-[var(--comfort-control-min-size)] min-w-[var(--comfort-control-min-size)] shrink-0 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--theme-surface-hover)]"
+                      aria-label={`Remove ${file.name}`}
                     >
-                      <ImagePlus className="mr-2 h-4 w-4" />
-                      Choose Images
-                    </Button>
-                  </div>
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
-                  {attachments.length > 0 && (
-                    <div className="space-y-2">
-                      {attachments.map((file, index) => (
-                        <div
-                          key={`${file.name}-${file.size}-${index}`}
-                          className="flex items-center justify-between gap-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-3"
-                        >
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-medium text-[var(--text-primary)]">
-                              {file.name}
-                            </p>
-                            <p className="mt-1 text-xs uppercase tracking-[0.14em] text-[var(--text-muted)]">
-                              {formatBytes(file.size)} / {file.type || 'image'}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index))}
-                            className="inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-subtle)] text-[var(--text-muted)] transition-colors hover:border-[rgba(190,52,85,0.42)] hover:text-red-200"
-                            aria-label={`Remove ${file.name}`}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+        {step === 3 && (
+          <p className="mt-2 text-sm text-[var(--text-secondary)]">
+            Thanks for helping improve ShadoChat. The team can now review your feedback.
+          </p>
+        )}
+
+        <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
+          {step === 3 ? (
+            <Button type="button" onClick={resetAndClose} className="!min-h-[max(44px,var(--comfort-control-min-size))] w-full sm:w-auto">
+              Done
+            </Button>
+          ) : (
+            <>
+              {step > 0 && (
+                <Button
+                  type="button"
+                  onClick={() => setStep(step === 1 ? 0 : 1)}
+                  disabled={submitting}
+                  variant="ghost"
+                  className="!min-h-[max(44px,var(--comfort-control-min-size))] flex-[1_1_auto] sm:flex-none"
+                >
+                  Back
+                </Button>
               )}
-
-              {step === 3 && (
-                <div className="py-8 text-center">
-                  <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full border border-[rgba(94,164,115,0.34)] bg-[rgba(94,164,115,0.12)] text-[rgb(134,214,158)]">
-                    <CheckCircle2 className="h-7 w-7" />
-                  </div>
-                  <h3 className="text-xl font-semibold text-[var(--text-primary)]">
-                    Feedback sent
-                  </h3>
-                  <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-[var(--text-secondary)]">
-                    It is stored with your account and ready for the admin review tools coming next.
-                  </p>
-                </div>
-              )}
-            </div>
-
-            <div className="grid gap-3 border-t border-[var(--border-subtle)] bg-[rgba(10,11,12,0.82)] p-5 sm:flex sm:items-center sm:justify-between sm:p-6">
-              {step === 3 ? (
-                <Button onClick={resetAndClose} className="w-full justify-center sm:ml-auto sm:w-auto">
-                  Done
+              {step < 2 ? (
+                <Button
+                  type="button"
+                  onClick={() => setStep(step === 0 ? 1 : 2)}
+                  disabled={step === 1 && !canContinueFromDetails}
+                  className="!min-h-[max(44px,var(--comfort-control-min-size))] flex-[2_1_auto] sm:flex-none"
+                >
+                  Continue
                 </Button>
               ) : (
-                <>
-                  <Button
-                    type="button"
-                    onClick={() => setStep((current) => Math.max(0, current - 1) as Step)}
-                    disabled={step === 0 || submitting}
-                    variant="ghost"
-                    className="w-full justify-center sm:w-auto"
-                  >
-                    <ChevronLeft className="mr-2 h-4 w-4" />
-                    Back
-                  </Button>
-                  <div className="grid gap-3 sm:flex sm:justify-end">
-                    {step < 2 ? (
-                      <Button
-                        type="button"
-                        onClick={() => setStep((current) => Math.min(2, current + 1) as Step)}
-                        disabled={step === 1 && !canContinueFromDetails}
-                        className="w-full justify-center sm:w-auto"
-                      >
-                        Continue
-                      </Button>
-                    ) : (
-                      <Button
-                        type="button"
-                        onClick={() => void handleSubmit()}
-                        loading={submitting}
-                        disabled={submitting || submittingRef.current}
-                        className="w-full justify-center sm:w-auto"
-                      >
-                        <Send className="mr-2 h-4 w-4" />
-                        Send Feedback
-                      </Button>
-                    )}
-                  </div>
-                </>
+                <Button
+                  type="button"
+                  onClick={() => void handleSubmit()}
+                  loading={submitting}
+                  className="!min-h-[max(44px,var(--comfort-control-min-size))] flex-[2_1_auto] sm:flex-none"
+                >
+                  Send Feedback
+                </Button>
               )}
-            </div>
-          </motion.div>
+            </>
+          )}
         </div>
-      )}
-    </AnimatePresence>
+      </div>
+    </div>
   )
 }

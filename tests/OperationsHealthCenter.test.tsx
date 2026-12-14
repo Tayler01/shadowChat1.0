@@ -95,3 +95,13 @@ test('operator health center handles an unavailable snapshot and retries', async
   })
   expect(mockFetchHealth).toHaveBeenCalledTimes(2)
 })
+
+test('an unknown deployment SHA stays unverified and a manual refresh replaces stale evidence', async () => {
+  mockFetchHealth.mockResolvedValueOnce(buildSnapshot({ frontend_sha: null })).mockResolvedValueOnce(buildSnapshot())
+  render(<OperationsHealthCenter />)
+  expect(await screen.findByText('Unverified')).toBeInTheDocument()
+  expect(screen.getByText('Needs attention')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+  expect(await screen.findByText('Aligned')).toBeInTheDocument()
+  expect(screen.queryByText('Needs attention')).not.toBeInTheDocument()
+})

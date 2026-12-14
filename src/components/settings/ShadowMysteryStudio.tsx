@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from 'react'
-import { BookOpen, Eye, EyeOff, ImagePlus, Plus, RefreshCw, Save, Send, Trash2, Upload } from 'lucide-react'
+import { Eye, EyeOff, ImagePlus, Plus, RefreshCw, Save, Send, Trash2, Upload } from 'lucide-react'
 import { Button } from '../ui/Button'
+import './AdminPanels.css'
 import {
   createShadowMysteryChapter,
   createShadowMysterySource,
@@ -29,7 +30,7 @@ import {
 type StudioAction = (key: string, action: () => Promise<void>, success: string) => void
 
 const fieldClass = 'w-full rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2.5 text-sm text-[var(--text-primary)] outline-none transition focus:border-[var(--border-glow)] focus:ring-2 focus:ring-[var(--theme-focus-ring)]'
-const labelClass = 'grid gap-1.5 text-xs font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]'
+const labelClass = 'grid min-w-0 gap-1.5 text-sm font-medium text-[var(--text-secondary)]'
 const today = () => new Date().toISOString().slice(0, 10)
 
 const emptyStoryValues = (story?: ShadowMysteryAdminStory | null): ShadowMysteryStoryValues => ({
@@ -122,10 +123,10 @@ function ArtworkEditor({
 
   return (
     <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.025)] p-4">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-sm font-semibold capitalize text-[var(--text-primary)]">{role} artwork</p>
-          <p className="mt-1 text-xs text-[var(--text-muted)]">Private JPG, PNG, or WebP. Signed phone-sized delivery.</p>
+          <p className="mt-1 text-xs text-[var(--text-muted)]">Private JPG, PNG or WebP.</p>
         </div>
         {artwork && <span className="rounded-full border border-[var(--border-subtle)] px-2 py-1 text-[10px] uppercase tracking-[0.12em] text-[var(--text-gold)]">Ready</span>}
       </div>
@@ -346,6 +347,10 @@ export function ShadowMysteryStudio() {
     setStoryValues(emptyStoryValues(selectedStory))
   }, [selectedStory])
 
+  useEffect(() => {
+    setNewSource({ label: '', url: '', usage: '', sortOrder: '10' })
+  }, [selectedStoryId])
+
   const runAction: StudioAction = (key, action, success) => {
     setSavingKey(key)
     setError(null)
@@ -431,17 +436,16 @@ export function ShadowMysteryStudio() {
   }
 
   return (
-    <div className="space-y-5" aria-label="Shadow Mystery publishing studio">
-      <section className="glass-panel rounded-[var(--radius-lg)] p-4 sm:p-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <div className="flex items-center gap-2 text-[var(--text-gold)]"><BookOpen className="h-5 w-5" /><p className="text-xs font-semibold uppercase tracking-[0.16em]">Publishing studio</p></div>
-            <h2 className="mt-2 text-xl font-semibold text-[var(--text-primary)]">Shadow Mystery</h2>
-            <p className="mt-1 max-w-2xl text-sm leading-6 text-[var(--text-muted)]">Create longform cases, order chapters, preserve source credits, and publish private transformed artwork. Drafts remain operator-only; the four bundled V1 stories remain available as reader fallbacks.</p>
+    <div className="sc-admin space-y-5" aria-label="Shadow Mystery publishing studio">
+      <section>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 flex-1 basis-52">
+            <h2 className="sc-admin-title text-lg font-semibold">Shadow Mystery</h2>
+            <p className="text-sm leading-6 text-[var(--text-secondary)]">Only operators can see drafts. The four bundled V1 stories remain available to readers.</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <Button type="button" size="sm" variant="secondary" onClick={() => void refresh(selectedStoryId)} disabled={loading || Boolean(savingKey)}><RefreshCw className="mr-2 h-4 w-4" />Refresh</Button>
-            <Button type="button" size="sm" onClick={createStory} disabled={Boolean(savingKey)}><Plus className="mr-2 h-4 w-4" />New story</Button>
+            <Button type="button" size="sm" onClick={createStory} disabled={loading || Boolean(savingKey)}><Plus className="mr-2 h-4 w-4" />New story</Button>
           </div>
         </div>
 
@@ -449,7 +453,7 @@ export function ShadowMysteryStudio() {
         {message && <div role="status" className="mt-4 rounded-[var(--radius-sm)] border border-emerald-400/25 bg-emerald-950/20 px-3 py-2 text-sm text-emerald-100">{message}</div>}
       </section>
 
-      <section className="grid gap-5 xl:grid-cols-[18rem_minmax(0,1fr)]">
+      <section className="grid gap-5 xl:grid-cols-[minmax(12rem,27%)_minmax(0,1fr)]">
         <aside className="glass-panel h-fit rounded-[var(--radius-lg)] p-3">
           <p className="px-2 pb-2 text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Stories ({stories.length})</p>
           {loading && stories.length === 0 ? (
@@ -467,7 +471,7 @@ export function ShadowMysteryStudio() {
                   className={`min-h-14 rounded-[var(--radius-sm)] border p-3 text-left transition ${story.id === selectedStoryId ? 'border-[var(--border-glow)] bg-[var(--theme-accent-soft)]' : 'border-[var(--border-subtle)] bg-[rgba(255,255,255,0.025)] hover:border-[var(--border-panel)]'}`}
                 >
                   <span className="block truncate text-sm font-semibold text-[var(--text-primary)]">{story.title}</span>
-                  <span className="mt-1 flex items-center gap-1.5 text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
+                  <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-[var(--text-muted)]">
                     {story.status === 'published' ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
                     {story.status} · {story.chapters.length} chapters
                   </span>
@@ -478,7 +482,7 @@ export function ShadowMysteryStudio() {
         </aside>
 
         {selectedStory ? (
-          <main className="grid min-w-0 gap-5">
+          <div key={selectedStory.id} className="grid min-w-0 gap-5">
             <section className="glass-panel rounded-[var(--radius-lg)] p-4 sm:p-5">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
@@ -504,14 +508,14 @@ export function ShadowMysteryStudio() {
                 <label className={labelClass}>Read time (minutes)<input className={fieldClass} type="number" min={1} max={120} value={storyValues.readTimeMinutes} onChange={event => setStoryField('readTimeMinutes', Number(event.target.value))} /></label>
                 <label className={labelClass}>Publish date<input className={fieldClass} type="date" value={storyValues.publishedAt} onChange={event => setStoryField('publishedAt', event.target.value)} /></label>
                 <label className={labelClass}>Bundled story replacement ID<input className={fieldClass} value={storyValues.legacyStoryId ?? ''} onChange={event => setStoryField('legacyStoryId', event.target.value || null)} placeholder="Optional legacy story id" /></label>
-                <label className={`${labelClass} sm:col-span-2`}>Story-list deck<textarea className={`${fieldClass} min-h-24 resize-y`} value={storyValues.deck} onChange={event => setStoryField('deck', event.target.value)} maxLength={1200} /></label>
+                <label className={`${labelClass} sm:col-span-2`}>Story summary<textarea className={`${fieldClass} min-h-24 resize-y`} value={storyValues.deck} onChange={event => setStoryField('deck', event.target.value)} maxLength={1200} /></label>
               </div>
             </section>
 
             <section className="glass-panel rounded-[var(--radius-lg)] p-4 sm:p-5">
               <div className="flex items-center gap-2"><ImagePlus className="h-5 w-5 text-[var(--text-gold)]" /><h3 className="text-lg font-semibold text-[var(--text-primary)]">Story artwork</h3></div>
               <p className="mt-1 text-sm text-[var(--text-muted)]">Cover and header artwork are required before publication.</p>
-              <div className="mt-4 grid gap-4 lg:grid-cols-2">
+              <div className="mt-4 grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-4">
                 <ArtworkEditor storyId={selectedStory.id} role="cover" artwork={selectedStory.coverImage} saving={Boolean(savingKey)} runAction={runAction} />
                 <ArtworkEditor storyId={selectedStory.id} role="header" artwork={selectedStory.headerImage} saving={Boolean(savingKey)} runAction={runAction} />
               </div>
@@ -519,7 +523,7 @@ export function ShadowMysteryStudio() {
 
             <section className="glass-panel rounded-[var(--radius-lg)] p-4 sm:p-5">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div><h3 className="text-lg font-semibold text-[var(--text-primary)]">Ordered chapters</h3><p className="mt-1 text-sm text-[var(--text-muted)]">Use spaced order values so chapters can be inserted later.</p></div>
+                <div><h3 className="text-lg font-semibold text-[var(--text-primary)]">Ordered chapters</h3><p className="mt-1 text-sm text-[var(--text-muted)]">Leave gaps in the numbering to add chapters later.</p></div>
                 <Button type="button" size="sm" onClick={addChapter} disabled={Boolean(savingKey)}><Plus className="mr-2 h-4 w-4" />Add chapter</Button>
               </div>
               <div className="mt-4 grid gap-4">
@@ -545,7 +549,7 @@ export function ShadowMysteryStudio() {
                 </div>
               </div>
             </section>
-          </main>
+          </div>
         ) : (
           <div className="glass-panel rounded-[var(--radius-lg)] p-8 text-center text-sm leading-6 text-[var(--text-muted)]">
             Create or select a database story. The four bundled V1 stories remain available to readers independently.

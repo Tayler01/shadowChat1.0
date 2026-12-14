@@ -1,42 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
-  Accessibility,
-  Activity,
-  AlertTriangle,
-  ArrowLeft,
-  Bell,
-  BellOff,
-  BellRing,
-  Clock3,
-  BookOpen,
-  ChevronDown,
-  ChevronRight,
-  ChevronUp,
-  Check,
-  Film,
-  BarChart3,
-  KeyRound,
-  LayoutGrid,
-  ListChecks,
-  Loader2,
-  LogOut,
-  Menu,
-  MessageSquarePlus,
-  Palette,
-  RotateCcw,
-  Search,
-  Shield,
-  ShieldAlert,
-  Smartphone,
-  Ticket,
-  Trash2,
-  Volume2,
+  AlertTriangle, ArrowLeft, Bell, BellOff, BellRing, ChevronDown, ChevronRight,
+  ChevronUp, Film, Loader2, LogOut, MessageSquarePlus, RotateCcw, Search,
+  Trash2, X,
 } from 'lucide-react'
 import { Button } from '../ui/Button'
 import { useAuth } from '../../hooks/useAuth'
 import toast from 'react-hot-toast'
-import { useTheme, colorSchemes, ColorScheme } from '../../hooks/useTheme'
+import { useTheme, colorSchemes } from '../../hooks/useTheme'
+import { Avatar } from '../ui/Avatar'
+import { ThemePicker, ThemePreview } from './ThemePicker'
+import { useSettingsNavigation } from './useSettingsNavigation'
+import { sections, adminSections, shortcuts, type SettingsSection, type AdminSection } from './settingsDirectory'
+import './settings.css'
 import { useIsDesktop } from '../../hooks/useIsDesktop'
 import { useSoundEffects } from '../../hooks/useSoundEffects'
 import { usePushNotifications } from '../../hooks/usePushNotifications'
@@ -45,10 +22,6 @@ import { NotificationSetupModal } from './NotificationSetupModal'
 import { NotificationSoundPicker } from './NotificationSoundPicker'
 import { PhoneInstallGuide } from '../onboarding/PhoneInstallGuide'
 import { FeedbackSubmissionModal } from './FeedbackSubmissionModal'
-import { AdminAutomationApprovals } from './AdminAutomationApprovals'
-import { AdminFeedbackReview } from './AdminFeedbackReview'
-import { AdminInvitesPanel } from './AdminInvitesPanel'
-import { ShadoTvStudio } from './ShadoTvStudio'
 import { WeatherLocationSettings } from './WeatherLocationSettings'
 import { BlockedUsersSettings } from './BlockedUsersSettings'
 import { ProfileView } from '../profile/ProfileView'
@@ -87,6 +60,22 @@ import type {
 import { NotificationBannerV2 } from '../../features/notifications/NotificationBannerV2'
 import type { NotificationEnvelopeV2, NotificationSoundId } from '../../features/notifications/notificationEnvelopeV2'
 import { useNotificationTonePreferences } from '../../hooks/useNotificationTonePreferences'
+
+const AdminAutomationApprovals = React.lazy(() =>
+  import('./AdminAutomationApprovals').then(module => ({ default: module.AdminAutomationApprovals }))
+)
+
+const AdminFeedbackReview = React.lazy(() =>
+  import('./AdminFeedbackReview').then(module => ({ default: module.AdminFeedbackReview }))
+)
+
+const AdminInvitesPanel = React.lazy(() =>
+  import('./AdminInvitesPanel').then(module => ({ default: module.AdminInvitesPanel }))
+)
+
+const ShadoTvStudio = React.lazy(() =>
+  import('./ShadoTvStudio').then(module => ({ default: module.ShadoTvStudio }))
+)
 
 const ShadowPinActivityAdmin = React.lazy(() =>
   import('./ShadowPinActivityAdmin').then(module => ({ default: module.ShadowPinActivityAdmin }))
@@ -136,11 +125,11 @@ const deviceNotificationNotices: Record<DeviceNotificationState, {
 }> = {
   checking: { icon: Loader2, tone: 'muted', text: 'Checking notifications on this device…' },
   updating: { icon: Loader2, tone: 'muted', text: 'Updating this device…' },
-  on: { icon: BellRing, tone: 'default', text: 'On for this device.', detail: 'Alerts reach this device while ShadoChat is in the background or closed.' },
+  on: { icon: BellRing, tone: 'default', text: 'On for this device.', detail: 'Permission granted and subscribed.' },
   off: { icon: BellOff, tone: 'muted', text: 'Off for this device.', detail: 'Turn on Push notifications to get alerts while ShadoChat is in the background.' },
   'blocked-native': { icon: AlertTriangle, tone: 'warning', text: 'Blocked in device settings.', detail: 'Allow notifications for ShadoChat there, then come back.' },
   'blocked-web': { icon: AlertTriangle, tone: 'warning', text: 'Blocked in this browser.', detail: 'Notification setup shows how to allow them again.' },
-  unsupported: { icon: BellOff, tone: 'muted', text: 'Not available in this browser.' },
+  unsupported: { icon: BellOff, tone: 'muted', text: 'Push unavailable' },
 }
 
 const notificationSoundSections: NotificationSoundSection[] = [
@@ -173,190 +162,6 @@ interface SettingsViewProps {
   onViewChange?: (view: AppView) => void
 }
 
-type SettingsSectionId =
-  | 'notifications-audio'
-  | 'accessibility-comfort'
-  | 'feedback'
-  | 'safety-reports'
-  | 'app-setup-guide'
-  | 'admin'
-  | 'color-layout'
-  | 'account-profile'
-
-type SettingsSection = {
-  id: SettingsSectionId
-  title: string
-  description: string
-  icon: React.ComponentType<{ className?: string }>
-}
-
-type AdminSectionId =
-  | 'access'
-  | 'invites'
-  | 'operations-health'
-  | 'automation-approvals'
-  | 'bridge-pairing'
-  | 'shado-tv-studio'
-  | 'shadow-mystery-studio'
-  | 'shadow-pin-activity'
-  | 'news-sources'
-  | 'feedback-review'
-  | 'case-center'
-
-type AdminSection = {
-  id: AdminSectionId
-  title: string
-  description: string
-  icon: React.ComponentType<{ className?: string }>
-  fullAdminOnly?: boolean
-}
-
-const sections: SettingsSection[] = [
-  {
-    id: 'accessibility-comfort',
-    title: 'Accessibility & Comfort',
-    description: 'Comfort profiles for motion, readability, touch, media, and sensory feedback.',
-    icon: Accessibility,
-  },
-  {
-    id: 'notifications-audio',
-    title: 'Notifications & Audio',
-    description: 'Push delivery, notification types, and sound effects.',
-    icon: Bell,
-  },
-  {
-    id: 'feedback',
-    title: 'Feedback',
-    description: 'Submit bugs, feature ideas, screenshots, and concepts.',
-    icon: MessageSquarePlus,
-  },
-  ...(MEMBER_REPORTING_FEATURE_ENABLED ? [{
-    id: 'safety-reports',
-    title: 'Safety Reports',
-    description: 'Review private status and operator updates for concerns you submitted.',
-    icon: ShieldAlert,
-  } as const] : []),
-  {
-    id: 'app-setup-guide',
-    title: 'App Setup & User Guide',
-    description: 'Phone install help and practical app guidance.',
-    icon: BookOpen,
-  },
-  {
-    id: 'admin',
-    title: 'Admin',
-    description: 'Production health and operator-only tools.',
-    icon: KeyRound,
-  },
-  {
-    id: 'color-layout',
-    title: 'Color & Layout',
-    description: 'Theme palette and interface appearance.',
-    icon: Palette,
-  },
-  {
-    id: 'account-profile',
-    title: 'Account & Profile',
-    description: 'Profile editor, public identity, presence, and session.',
-    icon: Shield,
-  },
-]
-
-const SETTINGS_SECTION_STORAGE_KEY = 'shadowchat:settings-section'
-const SETTINGS_MAIN_EVENT = 'shadowchat:settings-main'
-
-const isSettingsSectionId = (value: string | null): value is SettingsSectionId => (
-  sections.some(section => section.id === value)
-)
-
-const getInitialSettingsSection = (): SettingsSectionId | null => {
-  if (typeof window === 'undefined') return null
-
-  const urlSection = new URL(window.location.href).searchParams.get('settingsSection')
-  if (isSettingsSectionId(urlSection)) {
-    return urlSection
-  }
-
-  const requestedSection = window.sessionStorage.getItem(SETTINGS_SECTION_STORAGE_KEY)
-  if (isSettingsSectionId(requestedSection)) {
-    window.sessionStorage.removeItem(SETTINGS_SECTION_STORAGE_KEY)
-    return requestedSection
-  }
-
-  return null
-}
-
-const adminSections: AdminSection[] = [
-  {
-    id: 'access',
-    title: 'Admin Access',
-    description: 'Grant or remove sub-admin access from the complete user list.',
-    icon: Shield,
-    fullAdminOnly: true,
-  },
-  {
-    id: 'invites',
-    title: 'Invites',
-    description: 'Generate, email-lock, revoke, and review signup invites.',
-    icon: Ticket,
-  },
-  {
-    id: 'operations-health',
-    title: 'Operations Health',
-    description: 'Review frontend, backend, smoke, push, and paused-domain release evidence.',
-    icon: Activity,
-  },
-  {
-    id: 'automation-approvals',
-    title: 'Automation Approvals',
-    description: 'Review scan, build, docs, and batch packets before action.',
-    icon: ListChecks,
-    fullAdminOnly: true,
-  },
-  ...(ESP_ADMIN_FEATURE_ENABLED ? [{
-    id: 'bridge-pairing' as const,
-    title: 'ESP Bridge Pairing',
-    description: 'Approve bridge pairing codes for operator-owned devices.',
-    icon: KeyRound,
-  }] : []),
-  {
-    id: 'shado-tv-studio',
-    title: 'Shado TV Studio',
-    description: 'Manage Crimp & Shrimp episodes, trailers, cast, updates, dates, visibility, and covers.',
-    icon: Film,
-  },
-  {
-    id: 'shadow-mystery-studio',
-    title: 'Shadow Mystery Studio',
-    description: 'Draft, source, illustrate, validate, and publish long-form mystery stories.',
-    icon: BookOpen,
-  },
-  {
-    id: 'shadow-pin-activity',
-    title: 'Shadow Pin Activity',
-    description: 'Review user activity, category interest, pin engagement, and drilldown timelines.',
-    icon: BarChart3,
-  },
-  ...(BOARDS_FEATURE_ENABLED ? [{
-    id: 'news-sources' as const,
-    title: 'News Sources',
-    description: 'Manage tracked X and Truth accounts for the Today Board.',
-    icon: KeyRound,
-  }] : []),
-  {
-    id: 'case-center',
-    title: 'Safety Case Center',
-    description: 'Triage member reports, inspect evidence, and apply audited safety actions.',
-    icon: ShieldAlert,
-  },
-  {
-    id: 'feedback-review',
-    title: 'Feedback Review',
-    description: 'View submitted bugs, suggestions, descriptions, and images.',
-    icon: MessageSquarePlus,
-  },
-]
-
 function ToggleRow({
   label,
   description,
@@ -372,53 +177,21 @@ function ToggleRow({
   onChange: (enabled: boolean) => unknown
 }) {
   return (
-    <div className="flex items-center justify-between gap-4 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] px-4 py-3">
-      <div className="min-w-0">
-        <h3 className="font-medium text-[var(--text-primary)]">{label}</h3>
-        <p className="mt-1 text-sm leading-5 text-[var(--text-muted)]">{description}</p>
-      </div>
-      <button
-        type="button"
-        onClick={() => void onChange(!enabled)}
-        disabled={disabled}
-        role="switch"
-        aria-checked={enabled}
-        aria-label={`Toggle ${label}`}
-        className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full border transition-[background-color,border-color,box-shadow,opacity] ${
-          enabled
-            ? 'border-[rgba(215,170,70,0.58)] bg-[rgba(215,170,70,0.18)] shadow-[inset_0_0_0_1px_rgba(255,240,184,0.12),0_0_14px_rgba(215,170,70,0.18)]'
-            : 'border-[var(--border-subtle)] bg-[rgba(255,255,255,0.05)] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.025)]'
-        } ${disabled ? 'cursor-not-allowed opacity-50' : ''}`}
-      >
-        <span
-          className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
-            enabled
-              ? 'translate-x-6 bg-[rgb(255,240,184)] shadow-[0_0_10px_rgba(255,240,184,0.48)]'
-              : 'translate-x-1 bg-[var(--text-secondary)]'
-          }`}
-        />
-      </button>
-    </div>
-  )
-}
-
-function SectionHeader({
-  section,
-}: {
-  section: SettingsSection
-}) {
-  return (
-    <div className="mb-5">
-      <div className="flex items-start gap-3">
-        <span className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.04)] p-3 text-[var(--text-gold)]">
-          <section.icon className="h-5 w-5" />
-        </span>
-        <div>
-          <h1 className="text-2xl font-semibold text-[var(--text-primary)]">{section.title}</h1>
-          <p className="mt-1 text-sm leading-6 text-[var(--text-secondary)]">{section.description}</p>
-        </div>
-      </div>
-    </div>
+    <button
+      type="button"
+      onClick={() => void onChange(!enabled)}
+      disabled={disabled}
+      role="switch"
+      aria-checked={enabled}
+      aria-label={`Toggle ${label}`}
+      className="sc-settings-switch"
+    >
+      <span>
+        <span className="block font-medium text-[var(--text-primary)]">{label}</span>
+        <span className="sc-settings-description">{description}</span>
+      </span>
+      <span className="sc-switch-track" aria-hidden="true" />
+    </button>
   )
 }
 
@@ -441,10 +214,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     hypeEnabled: hypeSounds,
     setHypeEnabled: setHypeSounds,
   } = useSoundEffects()
-  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
-  const [activeSection, setActiveSection] = useState<SettingsSectionId | null>(() => getInitialSettingsSection())
-  const [activeAdminSection, setActiveAdminSection] = useState<AdminSectionId | null>(null)
-  const [deleteAccountOpen, setDeleteAccountOpen] = useState(false)
+  const { section: activeSection, admin: activeAdminSection, scrollRef, backRef, query, setQuery, open, back, jump } = useSettingsNavigation()
+  const searchRef = useRef<HTMLInputElement>(null)
+  const deleteToggleRef = useRef<HTMLButtonElement>(null)
+  const [signingOut, setSigningOut] = useState(false)
+  const [deletionOwner, setDeletionOwner] = useState<string | null>(null)
   const [deleteAccountConfirmText, setDeleteAccountConfirmText] = useState('')
   const [deleteAccountSaving, setDeleteAccountSaving] = useState(false)
   const [showNotificationSetup, setShowNotificationSetup] = useState(false)
@@ -453,11 +227,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [adminUserSearch, setAdminUserSearch] = useState('')
   const [activeNotificationSoundEvent, setActiveNotificationSoundEvent] =
     useState<ActiveNotificationEventType | null>(null)
-  const { scheme, setScheme } = useTheme()
+  const { scheme } = useTheme()
   const isDesktop = useIsDesktop()
   const { signOut, deleteAccount, user: currentUser } = useAuth()
+  const deleteAccountOpen = Boolean(currentUser?.id && deletionOwner === currentUser.id)
   const shouldLoadAdminUsers = activeSection === 'admin' && activeAdminSection === 'access'
-  const shouldLoadPushSettings = activeSection === 'notifications-audio'
+  const shouldLoadPushSettings = activeSection === 'notifications-audio' || showNotificationSetup
   const tones = useNotificationTonePreferences(shouldLoadPushSettings ? currentUser?.id : null)
   const notificationSoundMap = tones.sounds
   const {
@@ -626,8 +401,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     [isAdminOperator]
   )
   const visibleAdminSections = useMemo(
-    () => adminSections.filter(section => !section.fullAdminOnly || isFullAdmin),
-    [isFullAdmin]
+    () => isAdminOperator ? adminSections.filter(section => !section.fullAdminOnly || isFullAdmin) : [],
+    [isAdminOperator, isFullAdmin]
   )
   const activeSectionConfig = sections.find(section => section.id === activeSection) ?? null
   const activeNotificationSoundOption = NOTIFICATION_EVENT_PRESENTATION_OPTIONS.find(
@@ -636,9 +411,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const activeAdminSectionConfig =
     visibleAdminSections.find(section => section.id === activeAdminSection) ?? null
   const headerTitle = activeAdminSectionConfig?.title
-    || (activeSection === 'accessibility-comfort' ? 'Comfort' : activeSectionConfig?.title)
+    || (activeSection === 'admin' ? 'Admin Sections' : activeSectionConfig?.title)
     || 'Settings'
-  const headerEyebrow = activeAdminSectionConfig ? 'Admin' : activeSectionConfig ? 'Settings' : undefined
+  const destinations = shortcuts.filter(item => item.id === activeSection)
+  const jumpMenu = destinations.length > 0 && (
+    <label className="sc-settings-jump">
+      <span aria-hidden="true">Jump to</span>
+      <ChevronDown className="h-4 w-4" aria-hidden="true" />
+      <select
+        aria-label="Jump to setting"
+        value=""
+        onChange={event => jump(event.target.value)}
+      >
+        <option value="" disabled>Jump to…</option>
+        <option value="top">{activeSectionConfig?.title}</option>
+        {destinations.map(link => (
+          <option key={link.target} value={link.target} disabled={
+            activeSection === 'notifications-audio' && link.target !== 'effects' && preferencesUnavailable
+          }>{link.title}</option>
+        ))}
+      </select>
+    </label>
+  )
+
   const adminFilteredUsers = useMemo(() => {
     const normalizedSearch = adminUserSearch.trim().toLowerCase()
     if (!normalizedSearch) return adminAccessUsers
@@ -768,35 +563,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   )
 
   useEffect(() => {
-    const handleSettingsMain = () => {
-      setActiveSection(null)
-      setActiveAdminSection(null)
-      requestAnimationFrame(() => {
-        scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
-      })
-    }
-
-    window.addEventListener(SETTINGS_MAIN_EVENT, handleSettingsMain)
-    return () => window.removeEventListener(SETTINGS_MAIN_EVENT, handleSettingsMain)
-  }, [])
-
-  useEffect(() => {
-    if (activeSection !== 'admin') {
-      setActiveAdminSection(null)
-    }
-  }, [activeSection])
-
-  useEffect(() => {
-    const scrollContainer = scrollContainerRef.current
-    if (!scrollContainer) return
-
-    if (typeof scrollContainer.scrollTo === 'function') {
-      scrollContainer.scrollTo({ top: 0 })
-      return
-    }
-
-    scrollContainer.scrollTop = 0
-  }, [activeAdminSection, activeSection])
+    setDeletionOwner(null)
+    setDeleteAccountConfirmText('')
+    setShowNotificationSetup(false)
+    setShowPhoneInstallGuide(false)
+    setShowFeedbackSubmission(false)
+    setActiveNotificationSoundEvent(null)
+    setAdminUserSearch('')
+  }, [activeSection, activeAdminSection, currentUser?.id])
 
   const handleNotificationSoundChange = async (
     eventType: ActiveNotificationEventType,
@@ -805,7 +579,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (!currentUser?.id) return false
     try {
       await tones.save(eventType, soundId)
-      toast.success('Notification sound updated')
+      toast.success('Notification sound updated', { id: 'notification-sound', duration: 1400 })
       return true
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to save notification sound')
@@ -814,13 +588,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }
 
   const handleDeleteAccount = async () => {
+    if (!deleteAccountOpen || deleteAccountSaving || signingOut) return
     if (deleteAccountConfirmText.trim().toUpperCase() !== 'DELETE') {
       toast.error('Type DELETE to confirm account deletion')
       return
     }
 
     const confirmed = window.confirm('Permanently delete your Shadow Chat account? This removes your login and cannot be undone.')
-    if (!confirmed) return
+    if (!confirmed) {
+      setDeleteAccountConfirmText('')
+      return
+    }
 
     try {
       setDeleteAccountSaving(true)
@@ -836,11 +614,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleSignOut = async () => {
     try {
+      setSigningOut(true)
       await signOut()
       toast.success('Signed out successfully')
     } catch (err) {
       console.error(err)
       toast.error('Failed to sign out')
+    } finally {
+      setSigningOut(false)
     }
   }
 
@@ -900,7 +681,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           quiet_hours_start: null,
           quiet_hours_end: null,
         })
-    if (saved) toast.success(enabled ? 'Quiet hours enabled' : 'Quiet hours disabled')
+    if (saved) toast.success(enabled ? 'Quiet hours enabled' : 'Quiet hours disabled', { id: 'notification-schedule', duration: 1400 })
   }
 
   const handleNotificationSnooze = async (hours: number | null) => {
@@ -910,7 +691,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       hours === null ? null : new Date(Date.now() + (hours * 60 * 60 * 1000)).toISOString()
     )
     if (saved) {
-      toast.success(hours === null ? 'Notification snooze cleared' : `Notifications snoozed for ${hours} hour${hours === 1 ? '' : 's'}`)
+      toast.success(hours === null ? 'Notification snooze cleared' : `Notifications snoozed for ${hours} hour${hours === 1 ? '' : 's'}`, { id: 'notification-schedule', duration: 1400 })
     }
   }
 
@@ -961,68 +742,148 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   }
 
-  const renderHub = () => (
-    <>
-      {isDesktop && (
-        <div className="mb-4 flex justify-end">
-          <button
-            onClick={onToggleSidebar}
-            className="rounded-[var(--radius-sm)] p-2 text-[var(--text-secondary)] transition-colors hover:bg-[rgba(255,255,255,0.04)] hover:text-[var(--text-primary)]"
-            aria-label="Toggle sidebar"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
-        </div>
-      )}
+  const row = (item: SettingsSection | AdminSection) => {
+    const account = item.id === 'account-profile' && !('target' in item)
+    const theme = item.id === 'color-layout'
+    const target = 'target' in item ? item.target : undefined
+    const key = target || item.id
+    return (
+      <button
+        key={key}
+        type="button"
+        data-settings-row={key}
+        className={`sc-settings-row${account ? ' sc-settings-account' : ''}`}
+        onClick={() => open('operator' in item
+          ? { section: 'admin', admin: item.id }
+          : { section: item.id, target }, key)}
+      >
+        {account && currentUser ? (
+          <span aria-hidden="true">
+            <Avatar src={currentUser.avatar_thumbnail_url || currentUser.avatar_url || undefined} alt={currentUser.display_name || currentUser.username} size="lg" loading="eager" />
+          </span>
+        ) : <item.icon className="sc-settings-icon" aria-hidden="true" />}
+        <span className="min-w-0 flex-1">
+          <span className="block font-medium">{item.title}</span>
+          <span className="sc-settings-description">
+            {account && currentUser ? (currentUser.display_name || currentUser.username)
+              : theme ? colorSchemes[scheme].label : item.description}
+          </span>
+        </span>
+        {theme && <ThemePreview scheme={scheme} />}
+        <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
+      </button>
+    )
+  }
+  const clearSearch = () => {
+    setQuery('')
+    searchRef.current?.focus()
+  }
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {visibleSections.map(section => (
-          <button
-            key={section.id}
-            type="button"
-            onClick={() => setActiveSection(section.id)}
-            className="group relative grid grid-cols-[auto_1fr_auto] items-center gap-4 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4 text-left shadow-[var(--shadow-panel)] transition-[background-color,border-color,box-shadow,transform] hover:-translate-y-0.5 hover:border-[var(--border-glow)] hover:bg-[rgba(255,255,255,0.05)] sm:min-h-36 sm:grid-cols-1 sm:items-stretch sm:rounded-[var(--radius-lg)] sm:p-5"
-          >
-            <span className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.04)] p-2.5 text-[var(--text-gold)] sm:w-fit sm:rounded-[var(--radius-md)] sm:p-3">
-              <section.icon className="h-5 w-5" />
-            </span>
-            <div className="min-w-0 sm:mt-auto">
-              <h2 className="text-base font-semibold text-[var(--text-primary)]">{section.title}</h2>
-              <p className="mt-1 text-sm leading-5 text-[var(--text-muted)] sm:mt-2">{section.description}</p>
+  const renderHub = () => {
+    const words = query.trim().toLowerCase().split(/\s+/)
+    const searching = Boolean(words[0])
+    const filtered = (item: SettingsSection | AdminSection) => {
+      const fields = [
+        item.title, item.description, 'keywords' in item && item.keywords,
+        item.id === 'color-layout' && Object.values(colorSchemes).map(option => option.label).join(' '),
+        'target' in item && item.target === 'sounds' && NOTIFICATION_EVENT_PRESENTATION_OPTIONS.map(event => event.label).join(' '),
+      ].filter(Boolean).join(' ').toLowerCase()
+      return words.every(word => fields.includes(word))
+    }
+    const titleMatch = (item: SettingsSection | AdminSection) => Number(words.every(word => item.title.toLowerCase().includes(word)))
+    const results = searching
+      ? [...visibleSections, ...shortcuts, ...visibleAdminSections]
+          .filter(filtered)
+          .sort((a, b) => titleMatch(b) - titleMatch(a))
+          .map(row)
+      : []
+    const group = (label: string, items: SettingsSection[]) => (
+      <section className="sc-settings-group">
+        <h2 className="sc-settings-caption">{label}</h2>
+        <div className="sc-settings-list">{items.map(row)}</div>
+      </section>
+    )
+    return (
+      <>
+        <div className="sc-settings-search" role="search">
+          <Search className="h-5 w-5 shrink-0" aria-hidden="true" />
+          <input
+            ref={searchRef}
+            type="search"
+            aria-label="Search settings"
+            autoComplete="off"
+            placeholder="Search settings"
+            value={query}
+            enterKeyHint="search"
+            onChange={event => setQuery(event.target.value)}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing) return
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                if (query) clearSearch()
+                else event.currentTarget.blur()
+              } else if (event.key === 'ArrowDown' || (event.key === 'Enter' && searching)) {
+                event.preventDefault()
+                const first = scrollRef.current?.querySelector<HTMLButtonElement>('[data-settings-row]')
+                if (event.key === 'Enter') first?.click()
+                else first?.focus()
+              }
+            }}
+          />
+          {query && (
+            <button type="button" onClick={clearSearch} aria-label="Clear search">
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+        {searching ? (
+          <>
+            <p role="status" className="sc-settings-caption">
+              {results.length ? `${results.length} ${results.length === 1 ? 'result' : 'results'}` : 'No settings found'}
+            </p>
+            {results.length ? <div className="sc-settings-list">{results}</div> : (
+              <p className="py-3 text-base text-[var(--text-secondary)]">Try “sounds”, “theme” or “profile”.</p>
+            )}
+          </>
+        ) : (
+          <>
+            {visibleSections.filter(item => item.id === 'account-profile').map(row)}
+            <div className="sc-settings-groups">
+              {group('Preferences', visibleSections.filter(item => ['notifications-audio', 'color-layout', 'accessibility-comfort'].includes(item.id)))}
+              {group('Privacy & help', [
+                ...shortcuts.filter(item => item.target === 'privacy' || item.target === 'weather'),
+                ...visibleSections.filter(item => ['safety-reports', 'app-setup-guide', 'feedback'].includes(item.id)),
+              ])}
+              {isAdminOperator && group('Management', visibleSections.filter(item => item.id === 'admin'))}
             </div>
-            <ChevronRight className="h-4 w-4 text-[var(--text-muted)] transition-transform group-hover:translate-x-0.5 group-hover:text-[var(--text-gold)] sm:absolute sm:right-5 sm:top-5" />
-          </button>
-        ))}
-      </div>
-    </>
-  )
+          </>
+        )}
+      </>
+    )
+  }
 
   const renderNotificationsAudio = () => (
-    <div className="space-y-5">
-      <section className="glass-panel rounded-[var(--radius-lg)] p-4 sm:p-5" aria-labelledby="notification-device-heading">
-        <p className="text-[0.6875rem] font-semibold uppercase leading-[1.4] tracking-[0.14em] text-[var(--theme-accent-readable)]">This device</p>
-        <h2 id="notification-device-heading" className="mt-1 text-lg font-semibold text-[var(--text-primary)]">Delivery on this device</h2>
-        <p className="mt-1 text-sm leading-5 text-[var(--text-muted)]">
-          While you are using ShadoChat, alerts stay in the app. When it is in the background or closed, eligible alerts use phone push - never both for the same event.
+    <div className="sc-settings-notifications">
+      <section aria-labelledby="notification-device-heading">
+        <h2 id="notification-device-heading" className="text-lg font-semibold">Delivery on this device</h2>
+        <p className="sc-settings-description">
+          Alerts appear in the app while it’s open, or by push in the background — never both for the same event.
         </p>
-
-        {/* Status first, then its action directly beneath the words, so the
-            pair stays aligned at any text size instead of competing for a line. */}
-        <div className="mt-4 flex items-start gap-3 border-t border-[var(--border-subtle)] pt-4" role="status">
+        <div className="mt-4 flex items-start gap-3" role="status">
           <deviceNotice.icon
             className={`mt-0.5 h-5 w-5 shrink-0 ${
               deviceNotice.tone === 'warning'
                 ? 'text-[var(--gold-4)]'
                 : deviceNotice.tone === 'default'
                   ? 'text-[var(--theme-accent-readable)]'
-                  : 'text-[var(--text-muted)]'
+                  : 'text-[var(--text-secondary)]'
             } ${deviceNotice.icon === Loader2 ? 'motion-safe:animate-spin' : ''}`}
             aria-hidden="true"
           />
           <div className="min-w-0 flex-1">
             <p className="break-words font-medium text-[var(--text-primary)]">{deviceNotice.text}</p>
             {deviceNoticeDetail && (
-              <p className="mt-1 break-words text-sm leading-5 text-[var(--text-muted)]">{deviceNoticeDetail}</p>
+              <p className="mt-1 break-words text-sm leading-5 text-[var(--text-secondary)]">{deviceNoticeDetail}</p>
             )}
             <div className="mt-3 flex flex-wrap gap-2">
               {deviceNotificationState === 'blocked-native' && (
@@ -1045,15 +906,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        <div className="mt-4">
+        <div className="mt-1">
           <ToggleRow
             label="Push notifications"
             description={
               nativeBusy && !pushSaving
                 ? 'Setup is still working. You can retry if this does not finish.'
-                : devicePushEnabled
-                  ? 'Alerts reach this device while the app is in the background.'
-                  : 'Get alerts while the app is in the background.'
+                : 'Only affects this device.'
             }
             enabled={devicePushEnabled}
             disabled={pushSaving || pushLoading}
@@ -1063,17 +922,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {deviceStatusError && !preferencesUnavailable && (
           <p className="mt-3 break-words text-sm leading-5 text-red-200/90" role="alert">{deviceStatusError}</p>
         )}
-        {deviceNotificationState !== 'checking' && (
-          <p className="mt-3 text-xs leading-5 text-[var(--text-muted)]">
-            Permission and this switch belong to this device only.
-          </p>
-        )}
       </section>
 
       {preferencesUnavailable && (
-        <section className="glass-panel rounded-[var(--radius-lg)] p-4 sm:p-5" role="alert">
+        <section className="glass-panel rounded-[var(--radius-lg)] p-4 sm:p-5" role="alert" data-settings-load-failed>
           <h2 className="text-lg font-semibold text-[var(--text-primary)]">Couldn’t load your notification choices</h2>
-          <p className="mt-1 break-words text-sm leading-5 text-[var(--text-muted)]">
+          <p className="mt-1 break-words text-sm leading-5 text-[var(--text-secondary)]">
             Nothing has been changed.{pushError ? ` ${pushError}` : ''}
           </p>
           <div className="mt-3">
@@ -1085,24 +939,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
 
       {preferences && (
-        <div className="border-l-2 border-[var(--theme-accent-border-soft)] px-3 py-1">
-          <p className="text-[0.6875rem] font-semibold uppercase leading-[1.4] tracking-[0.14em] text-[var(--theme-accent-readable)]">Your account</p>
-          <p className="mt-1 text-sm leading-5 text-[var(--text-muted)]">
-            {deviceNotificationState === 'on' || deviceNotificationState === 'checking' || deviceNotificationState === 'updating'
-              ? 'Saved choices. Everything below applies on every signed-in device.'
-              : 'Saved choices, kept while push is off here. Everything below applies on every signed-in device.'}
-          </p>
-        </div>
-      )}
-
-      {preferences && (
-        <section className="glass-panel rounded-[var(--radius-lg)] p-4 sm:p-5" aria-labelledby="notification-presentation-heading">
+        <section tabIndex={-1} data-settings-target="presentation" aria-labelledby="notification-presentation-heading">
           <div className="mb-4">
             <h2 id="notification-presentation-heading" className="text-lg font-semibold text-[var(--text-primary)]">
               Presentation & Privacy
             </h2>
-            <p className="mt-1 text-sm leading-5 text-[var(--text-muted)]">
-              Choose what a notification shows, both in banners inside the app and on your lock screen. Your device's own preview, silent mode and Focus settings still apply.
+            <p className="mt-1 text-sm leading-5 text-[var(--text-secondary)]">
+              These choices follow your account, even when push is off here. Your device controls lock-screen previews and Focus.
             </p>
           </div>
 
@@ -1112,6 +955,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="mt-2">
             <NotificationPreviewChoices
               variant="panel"
+              showSample={false}
               labelledBy="notification-preview-mode-heading"
               mode={preferences.notification_preview_mode}
               mediaEnabled={preferences.notification_media_enabled !== false}
@@ -1120,7 +964,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
           </div>
 
-          <div className="mt-4 space-y-3">
+          <div className="mt-4">
             <ToggleRow
               label="Media Previews"
               description={getNotificationMediaDescription(preferences.notification_preview_mode)}
@@ -1140,28 +984,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 )}
               />
             )}
-            <ToggleRow
-              label="In-app alert sounds for this account"
-              description="Allow alerts to play on your signed-in devices. Comfort can mute this device."
-              enabled={preferences.notification_foreground_sounds_enabled}
-              disabled={pushSaving}
-              onChange={enabled => savePreference('In-app alert sounds', 'notification_foreground_sounds_enabled', enabled)}
-            />
-            {typeof preferences.notification_push_sounds_enabled === 'boolean' && <ToggleRow
-              label="Push sounds" description="Play a tone for background alerts. Your device controls the volume and Focus settings."
-              enabled={preferences.notification_push_sounds_enabled} disabled={pushSaving}
-              onChange={enabled => savePreference('Push sounds', 'notification_push_sounds_enabled', enabled)}
-            />}
-            {typeof preferences.notification_push_vibration_enabled === 'boolean' && <ToggleRow
-              label="Android push vibration" description="Let background alerts vibrate on Android. On iPhone, use system Haptics settings."
-              enabled={preferences.notification_push_vibration_enabled} disabled={pushSaving}
-              onChange={enabled => savePreference('Android push vibration', 'notification_push_vibration_enabled', enabled)}
-            />}
           </div>
-          <div className="mt-5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(0,0,0,0.18)] p-3">
-            <p className="mb-3 text-[0.6875rem] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">
-              Live preview
-            </p>
+          <div className="mt-4">
+            <p className="mb-2 text-sm font-medium text-[var(--text-secondary)]">Live preview</p>
             <NotificationBannerV2
               envelope={notificationPreviewEnvelope}
               desktop={false}
@@ -1175,76 +1000,71 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
       )}
 
-      <div className="space-y-4">
-        <div className="px-1">
-          <h2 className="text-lg font-semibold text-[var(--text-primary)]">What you hear about</h2>
-          <p className="mt-1 text-sm text-[var(--text-muted)]">Every alert type uses the same foreground-or-push delivery rule above.</p>
-        </div>
-        {notificationPreferenceGroups.map(group => (
-          <section key={group.title} className="glass-panel min-w-0 rounded-[var(--radius-lg)] p-4 sm:p-5" aria-labelledby={`notification-group-${group.title.replace(/\W+/g, '-').toLowerCase()}`}>
-            <div className="mb-4">
-              <h3 id={`notification-group-${group.title.replace(/\W+/g, '-').toLowerCase()}`} className="font-semibold text-[var(--text-primary)]">{group.title}</h3>
-              <p className="mt-1 text-sm text-[var(--text-muted)]">{group.description}</p>
-            </div>
-            <div className="space-y-3">
-              {group.settings.map(setting => (
-                <ToggleRow
-                  key={setting.label}
-                  label={setting.label}
-                  description={setting.description}
-                  enabled={setting.enabled}
-                  disabled={pushSaving}
-                  onChange={setting.onChange}
-                />
-              ))}
-            </div>
-          </section>
-        ))}
+      {preferences && (
+        <div className="space-y-4" tabIndex={-1} data-settings-target="alerts">
+          <div>
+            <h2 className="text-lg font-semibold text-[var(--text-primary)]">What you hear about</h2>
+          </div>
+          {notificationPreferenceGroups.map(group => (
+            <section key={group.title} className="min-w-0" aria-labelledby={`notification-group-${group.title.replace(/\W+/g, '-').toLowerCase()}`}>
+              <div className="mb-4">
+                <h3 id={`notification-group-${group.title.replace(/\W+/g, '-').toLowerCase()}`} className="font-semibold text-[var(--text-primary)]">{group.title}</h3>
+                <p className="mt-1 text-sm text-[var(--text-secondary)]">{group.description}</p>
+              </div>
+              <div className="sc-settings-pairs">
+                {group.settings.map(setting => (
+                  <ToggleRow
+                    key={setting.label}
+                    label={setting.label}
+                    description={setting.description}
+                    enabled={setting.enabled}
+                    disabled={pushSaving}
+                    onChange={setting.onChange}
+                  />
+                ))}
+              </div>
+            </section>
+          ))}
 
-        {preferences && (
-          <div className="glass-panel rounded-[var(--radius-lg)] p-4 sm:p-5">
+          <div>
             <p className="text-sm font-semibold text-[var(--text-primary)]">Who can trigger Active User notifications?</p>
-            <p className="mt-1 text-xs leading-5 text-[var(--text-muted)]">
+            <p className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">
               A member must have been offline for at least 15 minutes. You can receive at most one alert from the same member per rolling hour.
             </p>
-            <div className="mt-3 grid grid-cols-2 gap-2" role="radiogroup" aria-label="Active user notification audience">
+            <div className="sc-settings-audience" role="radiogroup" aria-label="Active user notification audience">
               {([
                 ['connections', 'Connections only'],
                 ['all', 'Everyone'],
               ] as const).map(([value, label]) => {
                 const selected = preferences.presence_notification_scope === value
                 return (
-                  <button
-                    key={value}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    disabled={pushSaving}
-                    onClick={() => void savePreference('Active User notification audience', 'presence_notification_scope', value)}
-                    className={`min-h-11 rounded-[var(--radius-sm)] border px-3 py-2 text-sm font-semibold transition-[background-color,border-color,color] ${
-                      selected
-                        ? 'border-[var(--border-glow)] bg-[var(--theme-accent-soft)] text-[var(--theme-accent-readable)]'
-                        : 'border-[var(--border-subtle)] bg-[rgba(0,0,0,0.18)] text-[var(--text-secondary)]'
-                    }`}
-                  >
+                  <label key={value} className="flex items-center gap-2 py-3">
+                    <input
+                      type="radio"
+                      name="active-users-audience"
+                      value={value}
+                      checked={selected}
+                      disabled={pushSaving}
+                      onChange={() => void savePreference('Active User notification audience', 'presence_notification_scope', value)}
+                    />
                     {label}
-                  </button>
+                  </label>
                 )
               })}
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {preferences && (
-        <div className="glass-panel min-w-0 rounded-[var(--radius-lg)] p-4 sm:p-5">
+        <div tabIndex={-1} data-settings-target="badge">
           <div className="mb-4">
             <h2 className="text-lg font-semibold text-[var(--text-primary)]">Home Screen Badge</h2>
-            <p className="mt-1 text-sm text-[var(--text-muted)]">
+            <p className="mt-1 text-sm text-[var(--text-secondary)]">
               Choose which unread activity counts toward the app icon. The visible count is capped at 99 and clears only after content is read.
             </p>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="sc-settings-pairs">
             <ToggleRow
               label="Direct Messages"
               description="Count unread messages in your DM conversations."
@@ -1292,16 +1112,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
 
       {preferences && (
-        <div className="glass-panel min-w-0 rounded-[var(--radius-lg)] p-4 sm:p-5">
-          <div className="mb-4 flex items-center gap-3">
-            <Clock3 className="h-5 w-5 text-[var(--text-muted)]" />
-            <div>
-              <h2 className="text-lg font-semibold text-[var(--text-primary)]">Delivery Schedule & Mutes</h2>
-              <p className="mt-1 text-sm text-[var(--text-muted)]">These controls are enforced by the push service for every active notification type.</p>
-            </div>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
+        <div tabIndex={-1} data-settings-target="schedule">
+          <h2 className="text-lg font-semibold">Delivery Schedule & Mutes</h2>
+          <p className="sc-settings-description">These limits are enforced by the push service for all alert types.</p>
+          <div className="sc-settings-pairs">
             <ToggleRow
               label="Mute All Notifications"
               description="Stop every push alert across ShadoChat until you turn this off."
@@ -1347,7 +1161,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   className="mt-2 min-h-11 w-full rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[rgba(0,0,0,0.2)] px-3 text-base text-[var(--text-primary)] outline-none focus:border-[var(--border-glow)]"
                 />
               </label>
-              <p className="text-xs text-[var(--text-muted)] sm:col-span-2">
+              <p className="text-xs text-[var(--text-secondary)] sm:col-span-2">
                 Time zone: {preferences.quiet_hours_timezone}. Disable and re-enable Quiet Hours to refresh it from this device.
               </p>
             </div>
@@ -1357,7 +1171,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <p className="text-sm font-medium text-[var(--text-primary)]">
               {snoozedUntil ? `Snoozed until ${snoozedUntil.toLocaleString()}` : 'Temporary snooze is off'}
             </p>
-            <p className="mt-1 text-xs text-[var(--text-muted)]">A snooze pauses every push alert without changing your notification type choices.</p>
+            <p className="mt-1 text-xs text-[var(--text-secondary)]">A snooze pauses every push alert without changing your notification type choices.</p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button type="button" size="sm" variant="secondary" disabled={pushSaving} onClick={() => void handleNotificationSnooze(1)}>
                 Snooze 1 hour
@@ -1375,12 +1189,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       )}
 
-      <div className="glass-panel rounded-[var(--radius-lg)] p-4 sm:p-5">
-        <div className="mb-4 flex items-center gap-3">
-          <Volume2 className="h-5 w-5 text-[var(--text-muted)]" />
-          <h2 className="text-lg font-semibold text-[var(--text-primary)]">Sounds</h2>
-        </div>
-        <div className="space-y-3">
+      <div tabIndex={-1} data-settings-target={preferences || preferencesUnavailable ? 'effects' : undefined}>
+        <h2 className="text-lg font-semibold">Sounds</h2>
+        <h3 className="sc-settings-caption">This device</h3>
+        <div>
           <ToggleRow
             label="In-app sound effects"
             description="Play feedback for messages and reactions on this device."
@@ -1395,52 +1207,75 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           />
         </div>
 
-        {preferences && !notificationSoundMap && <div className="mt-4" role="status">
-          {tones.failed ? <>Couldn’t load your notification tones. <Button type="button" size="sm" variant="secondary" onClick={tones.retry}>Try again</Button></> : 'Loading notification tones…'}
-        </div>}
-        {preferences && notificationSoundMap && (
-          <div className="mt-5 border-t border-[var(--border-subtle)] pt-4">
-            <h3 className="text-sm font-semibold text-[var(--text-primary)]">Sound for each notification</h3>
-            <p className="mt-1 text-xs leading-5 text-[var(--text-muted)]">
-              Choose an original ShadoChat cue for every alert. Tap any row to open the sound picker and hear the exact bundled sample. Native background alerts use your selection; installed PWA background sound remains controlled by the browser and phone.
+        {preferences && (
+          <>
+            <h3 className="sc-settings-caption">Your account</h3>
+            <ToggleRow
+              label="In-app alert sounds for this account"
+              description="Allow alerts to play on your signed-in devices. Comfort can mute this device."
+              enabled={preferences.notification_foreground_sounds_enabled}
+              disabled={pushSaving}
+              onChange={enabled => savePreference('In-app alert sounds', 'notification_foreground_sounds_enabled', enabled)}
+            />
+            {typeof preferences.notification_push_sounds_enabled === 'boolean' && <ToggleRow
+              label="Push sounds" description="Play a tone for background alerts. Your device controls the volume and Focus settings."
+              enabled={preferences.notification_push_sounds_enabled} disabled={pushSaving}
+              onChange={enabled => savePreference('Push sounds', 'notification_push_sounds_enabled', enabled)}
+            />}
+            {typeof preferences.notification_push_vibration_enabled === 'boolean' && <ToggleRow
+              label="Android push vibration" description="Let background alerts vibrate on Android. On iPhone, use system Haptics settings."
+              enabled={preferences.notification_push_vibration_enabled} disabled={pushSaving}
+              onChange={enabled => savePreference('Android push vibration', 'notification_push_vibration_enabled', enabled)}
+            />}
+          </>
+        )}
+
+        {preferences && (
+          <div className="mt-5 border-t border-[var(--border-subtle)] pt-4" tabIndex={-1} data-settings-target="sounds">
+            <h3 className="text-lg font-semibold">Notification sounds</h3>
+            <p className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">
+              Choose a tone or Silent for each alert. The installed web app uses your browser and phone settings for background sounds.
             </p>
-            <div className="mt-4 space-y-5">
-              {notificationSoundSections.map(section => (
-                <section key={section} aria-labelledby={`notification-sounds-${section.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}>
-                  <h4
-                    id={`notification-sounds-${section.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
-                    className="mb-2 text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-[var(--text-gold)]"
-                  >
-                    {section}
-                  </h4>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {NOTIFICATION_EVENT_PRESENTATION_OPTIONS
-                      .filter(option => option.section === section)
-                      .map(option => (
-                        <button
-                          key={option.eventType}
-                          type="button"
-                          onClick={() => setActiveNotificationSoundEvent(option.eventType)}
-                          className="flex min-h-16 items-center gap-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(0,0,0,0.18)] px-3 py-2.5 text-left transition-[background-color,border-color,box-shadow] hover:border-[var(--border-panel)] hover:bg-[var(--theme-surface-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--theme-focus-ring)]"
-                          aria-label={`Choose ${option.label} notification sound. Current sound ${getNotificationSoundLabel(notificationSoundMap[option.eventType])}`}
-                        >
-                          <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--theme-accent-soft)] text-[var(--text-gold)]">
-                            <Volume2 className="h-4 w-4" aria-hidden="true" />
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block font-semibold text-[var(--text-primary)]">{option.label}</span>
-                            <span className="mt-0.5 block text-[0.6875rem] leading-4 text-[var(--text-muted)]">{option.description}</span>
-                            <span className="mt-1 block text-xs font-medium text-[var(--theme-accent-readable)]">
-                              {getNotificationSoundLabel(notificationSoundMap[option.eventType])}
+            {!notificationSoundMap ? (
+              <div className="mt-4" role="status" aria-busy={!tones.failed}>
+                {tones.failed ? <>Couldn’t load your notification tones. <Button type="button" size="sm" variant="secondary" onClick={tones.retry}>Try again</Button></> : 'Loading notification tones…'}
+              </div>
+            ) : (
+              <div className="mt-4 space-y-5">
+                {notificationSoundSections.map(section => (
+                  <section key={section} aria-labelledby={`notification-sounds-${section.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}>
+                    <h4
+                      id={`notification-sounds-${section.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+                      className="sc-settings-caption"
+                    >
+                      {section}
+                    </h4>
+                    <div className="sc-settings-pairs">
+                      {NOTIFICATION_EVENT_PRESENTATION_OPTIONS
+                        .filter(option => option.section === section)
+                        .map(option => (
+                          <button
+                            key={option.eventType}
+                            type="button"
+                            onClick={() => setActiveNotificationSoundEvent(option.eventType)}
+                            className="sc-settings-row"
+                            title={option.description}
+                            aria-label={`Choose ${option.label} notification sound. Current sound ${getNotificationSoundLabel(notificationSoundMap[option.eventType])}`}
+                          >
+                            <span className="min-w-0 flex-1">
+                              <span className="block font-medium">{option.label}</span>
+                              <span className="sc-settings-description text-[var(--theme-accent-readable)]">
+                                {getNotificationSoundLabel(notificationSoundMap[option.eventType])}
+                              </span>
                             </span>
-                          </span>
-                          <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
-                        </button>
-                      ))}
-                  </div>
-                </section>
-              ))}
-            </div>
+                            <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" aria-hidden="true" />
+                          </button>
+                        ))}
+                    </div>
+                  </section>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -1448,78 +1283,54 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   )
 
   const renderFeedback = () => (
-    <div className="glass-panel rounded-[var(--radius-lg)] p-5">
-      <div className="mb-4 flex items-center gap-3">
-        <MessageSquarePlus className="h-5 w-5 text-[var(--text-muted)]" />
-        <h2 className="text-lg font-semibold text-[var(--text-primary)]">Feedback</h2>
-      </div>
-      <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 className="font-medium text-[var(--text-primary)]">Report a bug or suggest a feature</h3>
-            <p className="mt-1 text-sm text-[var(--text-muted)]">
-              Send a short request with optional screenshots or concept images.
-            </p>
-          </div>
-          <Button onClick={() => setShowFeedbackSubmission(true)} variant="secondary" className="w-full justify-center sm:w-auto">
-            <MessageSquarePlus className="mr-3 h-4 w-4" />
-            Send Feedback
-          </Button>
-        </div>
-      </div>
-      <div className="mt-4 rounded-[var(--radius-md)] border border-[var(--border-subtle)] p-4">
-        <h3 className="font-medium text-[var(--text-primary)]">iPhone keyboard comparison</h3>
-        <p className="mt-1 text-sm text-[var(--text-muted)]">Compare entry styles if the iPhone keyboard shows extra controls. This check sends nothing.</p>
-        <Button variant="secondary" className="mt-3" onClick={() => window.location.assign('/keyboard-comparison.html')}>Open keyboard comparison</Button>
-      </div>
+    <div className="sc-settings-help">
+      <section>
+        <h2>Report a bug or suggest a feature</h2>
+        <p>Tell us what happened or what you’d like to see. You can include screenshots.</p>
+        <Button onClick={() => setShowFeedbackSubmission(true)}>
+          <MessageSquarePlus className="mr-2 h-4 w-4" aria-hidden="true" />
+          Send Feedback
+        </Button>
+      </section>
+      <section>
+        <h2>iPhone keyboard comparison</h2>
+        <p>Compare typing options if your keyboard shows extra controls. Nothing is sent.</p>
+        <Button variant="secondary" onClick={() => window.location.assign('/keyboard-comparison.html')}>Open keyboard comparison</Button>
+      </section>
     </div>
   )
 
   const renderAppSetupGuide = () => (
-    <div className="space-y-5">
-      <div className="glass-panel rounded-[var(--radius-lg)] p-5">
-        <div className="mb-4 flex items-center gap-3">
-          <Smartphone className="h-5 w-5 text-[var(--text-muted)]" />
-          <h2 className="text-lg font-semibold text-[var(--text-primary)]">Phone App Setup</h2>
+    <div className="sc-settings-help">
+      <section>
+        <h2>Phone App Setup</h2>
+        <p>Install ShadoChat on an iPhone or Android phone and turn on alerts.</p>
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={() => setShowPhoneInstallGuide(true)}>
+            <Film className="mr-2 h-4 w-4" aria-hidden="true" />
+            Watch Tutorial
+          </Button>
+          <Button onClick={() => setShowNotificationSetup(true)} variant="secondary">
+            <Bell className="mr-2 h-4 w-4" aria-hidden="true" />
+            Notification Setup
+          </Button>
         </div>
-        <div className="flex flex-col gap-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 className="font-medium text-[var(--text-primary)]">Watch the phone setup tutorial</h3>
-            <p className="mt-1 text-sm text-[var(--text-muted)]">
-              Reopen the iPhone or Android video guide for Home Screen install and notification setup.
-            </p>
-          </div>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <Button onClick={() => setShowPhoneInstallGuide(true)} variant="secondary" className="w-full justify-center">
-              <Film className="mr-3 h-4 w-4" />
-              Watch Tutorial
-            </Button>
-            <Button onClick={() => setShowNotificationSetup(true)} variant="ghost" className="w-full justify-center">
-              <Bell className="mr-3 h-4 w-4" />
-              Notification Setup
-            </Button>
-          </div>
-        </div>
-      </div>
-
-      <div className="glass-panel rounded-[var(--radius-lg)] p-5">
-        <div className="mb-4 flex items-center gap-3">
-          <BookOpen className="h-5 w-5 text-[var(--text-muted)]" />
-          <h2 className="text-lg font-semibold text-[var(--text-primary)]">User Guide</h2>
-        </div>
-        <div className="grid gap-3 md:grid-cols-3">
+      </section>
+      <section>
+        <h2>User Guide</h2>
+        <dl className="mt-4 space-y-4">
           {[
-            ['Chat', 'Use the main feed for shared conversation, replies, pins, reactions, and link previews.'],
-            ['DMs', 'Use Direct Messages for private threads and unread tracking.'],
-            ['Settings', 'Use these sections to keep notification, account, app setup, and operator controls organized.'],
+            ['Chat', 'Use General Chat for shared conversations, replies, pins and reactions.'],
+            ['DMs', 'Open a conversation for private messages. You can mute a conversation from its header.'],
+            ['Settings', 'Search for a setting by name. Use Jump to on longer pages to skip to a specific control.'],
           ].map(([title, copy]) => (
-            <div key={title} className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4">
-              <h3 className="font-medium text-[var(--text-primary)]">{title}</h3>
-              <p className="mt-2 text-sm leading-6 text-[var(--text-muted)]">{copy}</p>
+            <div key={title}>
+              <dt className="font-semibold">{title}</dt>
+              <dd className="sc-settings-description">{copy}</dd>
             </div>
           ))}
-        </div>
-      </div>
+        </dl>
+      </section>
     </div>
   )
 
@@ -1527,20 +1338,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (!isFullAdmin) return null
 
     return (
-      <div className="glass-panel rounded-[var(--radius-lg)] p-5">
-        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div className="flex items-start gap-3">
-            <Shield className="mt-0.5 h-5 w-5 text-[var(--text-muted)]" />
-            <div>
-              <h2 className="text-lg font-semibold text-[var(--text-primary)]">Admin Access</h2>
-              <p className="mt-1 text-sm text-[var(--text-muted)]">
-                Manage sub-admin access from the complete user list.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="mb-4 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4">
+      <div>
+        <p className="mb-4 text-[var(--text-secondary)]">Find a member to grant or remove sub-admin access.</p>
+        <div className="mb-4">
           <label className="block">
             <span className="mb-2 block text-sm font-medium text-[var(--text-primary)]">Find user</span>
             <div className="relative">
@@ -1549,18 +1349,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 value={adminUserSearch}
                 onChange={event => setAdminUserSearch(event.target.value)}
                 placeholder="Search name, username, or email"
-                className="obsidian-input w-full rounded-[var(--radius-md)] py-3 pl-9 pr-3.5 text-sm"
+                className="obsidian-input w-full rounded-[var(--radius-md)] py-3 pl-9 pr-3.5 text-base"
               />
             </div>
           </label>
-          <div className="mt-3 flex flex-wrap gap-2 text-[11px] uppercase tracking-[0.14em]">
-            <span className="rounded-full border border-[rgba(215,170,70,0.18)] bg-[rgba(215,170,70,0.08)] px-3 py-1 text-[var(--text-gold)]">
-              Role: {adminRole === 'admin' ? 'Full admin' : 'Sub-admin'}
-            </span>
-            <span className="rounded-full border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] px-3 py-1 text-[var(--text-muted)]">
-              Users: {adminFilteredUsers.length}
-            </span>
-          </div>
+          <p className="mt-2 text-sm text-[var(--text-secondary)]" role="status">
+            {adminAccessLoading || adminAccessError ? null : adminFilteredUsers.length ? `${adminFilteredUsers.length} ${adminFilteredUsers.length === 1 ? 'user' : 'users'}` : 'No users found'}
+          </p>
         </div>
 
         {adminAccessLoading ? (
@@ -1572,7 +1367,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {adminAccessError}
           </div>
         ) : (
-          <div className="max-h-[min(36rem,calc(var(--shadowchat-visual-viewport-height,100dvh)-15rem))] space-y-2 overflow-y-auto overscroll-contain pr-1">
+          <div className="min-h-24 max-h-[min(36rem,calc(var(--shadowchat-visual-viewport-height,100dvh)-15rem))] space-y-2 overflow-y-auto overscroll-contain pr-1">
             {adminFilteredUsers.map(adminUser => {
               const isCurrentFullAdmin = adminUser.admin_role === 'admin'
               const isSubAdmin = adminUser.admin_role === 'sub_admin'
@@ -1617,7 +1412,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       variant={isSubAdmin ? 'danger' : 'secondary'}
                       size="sm"
                       onClick={() => void handleSubAdminToggle(adminUser.id, !isSubAdmin)}
-                      disabled={isCurrentUser}
+                      disabled={isCurrentUser || Boolean(adminSavingUserId)}
                       loading={saving}
                       className="w-full justify-center lg:w-auto"
                     >
@@ -1631,55 +1426,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
       </div>
     )
-  }
-
-  const getAdminSectionMeta = (sectionId: AdminSectionId) => {
-    if (sectionId === 'access') {
-      if (shouldLoadAdminUsers && adminAccessLoading) return 'Loading users'
-      return adminAccessUsers.length > 0 ? `${adminAccessUsers.length} users` : 'Open to load'
-    }
-
-    if (sectionId === 'bridge-pairing') {
-      return 'Pair device'
-    }
-
-    if (sectionId === 'invites') {
-      return 'Signup codes'
-    }
-
-    if (sectionId === 'automation-approvals') {
-      return 'Review queue'
-    }
-
-    if (sectionId === 'operations-health') {
-      return 'Release status'
-    }
-
-    if (sectionId === 'feedback-review') {
-      return 'Bugs & ideas'
-    }
-
-    if (sectionId === 'shado-tv-studio') {
-      return 'Episodes'
-    }
-
-    if (sectionId === 'case-center') {
-      return 'Report queue'
-    }
-
-    if (sectionId === 'shadow-mystery-studio') {
-      return 'Stories'
-    }
-
-    if (sectionId === 'shadow-pin-activity') {
-      return 'Analytics'
-    }
-
-    if (sectionId === 'news-sources') {
-      return 'Source tracker'
-    }
-
-    return 'Open'
   }
 
   const renderAdminHub = () => {
@@ -1700,43 +1446,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
 
     return (
-      <div className="space-y-5">
-        <div className="glass-panel rounded-[var(--radius-lg)] p-5">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div>
-              <h2 className="text-lg font-semibold text-[var(--text-primary)]">Admin Sections</h2>
-              <p className="mt-1 text-sm leading-6 text-[var(--text-muted)]">
-                Open one operator tool at a time for a cleaner workspace.
-              </p>
-            </div>
-            <span className="w-fit rounded-full border border-[rgba(215,170,70,0.18)] bg-[rgba(215,170,70,0.08)] px-3 py-1 text-[11px] uppercase tracking-[0.14em] text-[var(--text-gold)]">
-              Role: {adminRole === 'admin' ? 'Full admin' : 'Sub-admin'}
-            </span>
-          </div>
-
-          <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {visibleAdminSections.map(adminSection => (
-              <button
-                key={adminSection.id}
-                type="button"
-                onClick={() => setActiveAdminSection(adminSection.id)}
-                className="group relative grid min-h-32 grid-cols-[auto_1fr_auto] items-center gap-4 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4 text-left transition-[background-color,border-color,transform] hover:-translate-y-0.5 hover:border-[var(--border-glow)] hover:bg-[rgba(255,255,255,0.05)] md:grid-cols-1 md:items-stretch"
-              >
-                <span className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.04)] p-2.5 text-[var(--text-gold)] md:w-fit md:rounded-[var(--radius-md)] md:p-3">
-                  <adminSection.icon className="h-5 w-5" />
-                </span>
-                <span className="min-w-0 md:mt-auto">
-                  <span className="block text-base font-semibold text-[var(--text-primary)]">{adminSection.title}</span>
-                  <span className="mt-1 block text-sm leading-5 text-[var(--text-muted)]">{adminSection.description}</span>
-                  <span className="mt-3 inline-flex rounded-full border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] px-2.5 py-1 text-[10px] uppercase tracking-[0.14em] text-[var(--text-muted)]">
-                    {getAdminSectionMeta(adminSection.id)}
-                  </span>
-                </span>
-                <ChevronRight className="h-4 w-4 text-[var(--text-muted)] transition-transform group-hover:translate-x-0.5 group-hover:text-[var(--text-gold)] md:absolute md:right-5 md:top-5" />
-              </button>
-            ))}
-          </div>
-        </div>
+      <div className="sc-settings-group">
+        <p className="sc-settings-caption">{adminRole === 'admin' ? 'Full admin' : 'Sub-admin'}</p>
+        <div className="sc-settings-list sc-settings-admin">{visibleAdminSections.map(row)}</div>
       </div>
     )
   }
@@ -1805,11 +1517,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   )
 
   const renderAdmin = () => {
-    if (!activeAdminSection) {
-      return renderAdminHub()
-    }
-
-    if (!activeAdminSectionConfig) {
+    if (!activeAdminSection || !activeAdminSectionConfig) {
       return renderAdminHub()
     }
 
@@ -1828,64 +1536,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }[activeAdminSection]()
 
     return (
-      <div className="space-y-4">{content}</div>
+      <React.Suspense fallback={<SettingsPanelLoading label="Loading admin tools…" />}>
+        <div className="space-y-4" data-admin-tool={activeAdminSection}>{content}</div>
+      </React.Suspense>
     )
   }
-
-  const renderColorLayout = () => (
-    <div className="glass-panel rounded-[var(--radius-lg)] p-5">
-      <div className="mb-4 flex items-center gap-3">
-        <LayoutGrid className="h-5 w-5 text-[var(--text-muted)]" />
-        <h2 className="text-lg font-semibold text-[var(--text-primary)]">Color Scheme</h2>
-      </div>
-      <div className="grid grid-cols-1 gap-3 min-[380px]:grid-cols-2 lg:grid-cols-3">
-        {(Object.keys(colorSchemes) as ColorScheme[]).map(key => {
-          const option = colorSchemes[key]
-          const previewImage = option.backdrop || option.preview
-          const previewBackground = previewImage
-            ? `linear-gradient(135deg, rgba(0,0,0,0.08), rgba(0,0,0,0.34)), url(${previewImage}), linear-gradient(135deg, ${option.start}, ${option.end})`
-            : `radial-gradient(circle at 50% 0%, rgba(215,170,70,0.16), transparent 34%), linear-gradient(135deg, ${option.start}, ${option.end})`
-
-          return (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setScheme(key)}
-              aria-pressed={scheme === key}
-              className={`rounded-[var(--radius-md)] border p-3 text-left transition-[background-color,border-color,box-shadow,transform] hover:-translate-y-0.5 ${
-                scheme === key
-                  ? 'border-[var(--border-glow)] bg-[var(--theme-accent-soft)] shadow-[var(--shadow-accent-soft)]'
-                  : 'border-[var(--border-subtle)] bg-[var(--bg-panel-soft)] hover:border-[var(--border-panel)] hover:bg-[var(--theme-surface-hover)]'
-              }`}
-              aria-label={`Select ${option.label} color scheme`}
-            >
-              <span
-                className="relative mb-3 block h-16 overflow-hidden rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-cover bg-center"
-                style={{
-                  backgroundImage: previewBackground,
-                }}
-              >
-                {scheme === key && (
-                  <span className="absolute right-2 top-2 inline-flex h-6 w-6 items-center justify-center rounded-full border border-[var(--border-glow)] bg-[var(--bg-panel-strong)] text-[var(--theme-accent-readable)] shadow-[var(--shadow-panel)]">
-                    <Check className="h-3.5 w-3.5" />
-                  </span>
-                )}
-              </span>
-              <span className="flex items-center justify-between gap-2 text-sm font-medium text-[var(--text-primary)]">
-                {option.label}
-                <span className="rounded-full border border-[var(--border-subtle)] px-2 py-0.5 text-[10px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
-                  {option.mode}
-                </span>
-              </span>
-              <span className="mt-2 block text-xs leading-5 text-[var(--text-muted)]">
-                {option.description}
-              </span>
-            </button>
-          )
-        })}
-      </div>
-    </div>
-  )
 
   const renderAccessibilityComfort = () => (
     <React.Suspense fallback={<SettingsPanelLoading label="Loading comfort controls..." />}>
@@ -1894,14 +1549,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   )
 
   const renderAccountProfile = () => (
-    <div className="space-y-5">
+    <div className="sc-account-details space-y-5">
       <ProfileView onToggleSidebar={onToggleSidebar} embedded />
-      <WeatherLocationSettings />
-      <BlockedUsersSettings />
-      <section className="glass-panel rounded-[var(--radius-lg)] p-5" aria-labelledby="account-session-heading">
+      <div tabIndex={-1} data-settings-target="privacy"><BlockedUsersSettings /></div>
+      <div tabIndex={-1} data-settings-target="weather"><WeatherLocationSettings /></div>
+      <section aria-labelledby="account-session-heading" tabIndex={-1} data-settings-target="session">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
-            <h2 id="account-session-heading" className="text-lg font-semibold text-[var(--text-primary)]">Sign out</h2>
+            <h2 id="account-session-heading" className="text-lg font-semibold text-[var(--text-primary)]">Current session</h2>
             <p className="mt-1 text-sm leading-5 text-[var(--text-muted)]">
               Ends your session on this device. Your account and messages stay as they are.
             </p>
@@ -1912,7 +1567,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </p>
             )}
           </div>
-          <Button onClick={handleSignOut} variant="secondary" className="w-full shrink-0 justify-center sm:w-auto">
+          <Button onClick={handleSignOut} loading={signingOut} disabled={deleteAccountSaving} variant="secondary" className="w-full shrink-0 justify-center sm:w-auto">
             <LogOut className="mr-3 h-4 w-4" aria-hidden="true" />
             Sign Out
           </Button>
@@ -1920,24 +1575,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </section>
 
       {/* Quiet at rest: a plain disclosure row. Red appears only inside the confirmation step. */}
-      <section className="glass-panel rounded-[var(--radius-lg)]" aria-labelledby="account-delete-heading">
+      <section aria-labelledby="account-delete-heading" tabIndex={-1} data-settings-target="deletion">
         <h2 id="account-delete-heading">
           <button
             type="button"
             aria-expanded={deleteAccountOpen}
+            ref={deleteToggleRef}
             aria-controls="account-delete-confirmation"
-            disabled={deleteAccountSaving}
+            disabled={deleteAccountSaving || signingOut || !currentUser?.id}
             onClick={() => {
-              setDeleteAccountOpen(open => !open)
+              setDeletionOwner(deleteAccountOpen ? null : currentUser?.id ?? null)
               setDeleteAccountConfirmText('')
             }}
-            className="flex min-h-[var(--comfort-control-min-size)] w-full items-center gap-3 rounded-[var(--radius-lg)] p-5 text-left transition-colors hover:bg-[rgba(255,255,255,0.03)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-focus-ring)] disabled:cursor-not-allowed disabled:opacity-60"
+            className="flex min-h-[var(--comfort-control-min-size)] w-full items-center gap-3 text-left transition-colors hover:bg-[rgba(255,255,255,0.03)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-focus-ring)] disabled:cursor-not-allowed disabled:opacity-60"
           >
             <Trash2 className="h-5 w-5 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
             <span className="min-w-0 flex-1">
               <span className="block text-base font-semibold text-[var(--text-primary)]">Delete account</span>
               <span className="mt-1 block text-sm font-normal leading-5 text-[var(--text-muted)]">
-                Permanently removes your login and profile data from Shadow Chat. This cannot be undone.
+                Permanently removes your login and profile. This cannot be undone.
               </span>
             </span>
             {deleteAccountOpen
@@ -1952,10 +1608,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}
             onAnimationComplete={() => deleteAccountInputRef.current?.scrollIntoView?.({ block: 'nearest' })}
-            className="mx-5 mb-5 rounded-[var(--radius-md)] border border-[rgba(190,52,85,0.36)] bg-[rgba(87,14,28,0.18)] p-4"
+            className="my-4 rounded-[var(--radius-md)] border border-[rgba(190,52,85,0.36)] bg-[rgba(87,14,28,0.18)] p-4"
           >
             <label className="block">
-              <span className="mb-2 block text-sm font-medium text-red-100">
+              <span className="mb-2 block text-sm font-medium text-[var(--text-primary)]">
                 Type DELETE to confirm
               </span>
               <input
@@ -1972,7 +1628,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 placeholder="DELETE"
               />
             </label>
-            <p className="mt-3 text-xs leading-5 text-red-200/75">
+            <p className="mt-3 text-sm leading-5 text-[var(--text-secondary)]">
               You will see one final browser confirmation before the account is deleted.
             </p>
             <div className="mt-4 flex flex-col gap-3 sm:flex-row-reverse sm:justify-start">
@@ -1987,7 +1643,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </Button>
               <Button
                 onClick={() => {
-                  setDeleteAccountOpen(false)
+                  deleteToggleRef.current?.focus()
+                  setDeletionOwner(null)
                   setDeleteAccountConfirmText('')
                 }}
                 variant="ghost"
@@ -2008,135 +1665,106 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   )
 
   const renderSection = () => {
-    if (!activeSection || !activeSectionConfig) return renderHub()
-
-    const content = {
+    if (!activeSection) return renderHub()
+    return {
       'notifications-audio': renderNotificationsAudio,
       'accessibility-comfort': renderAccessibilityComfort,
       feedback: renderFeedback,
       'safety-reports': renderMyReports,
       'app-setup-guide': renderAppSetupGuide,
       admin: renderAdmin,
-      'color-layout': renderColorLayout,
+      'color-layout': () => <ThemePicker />,
       'account-profile': renderAccountProfile,
     }[activeSection]()
-    const showSectionHeader = !(
-      (activeSection === 'admin' && activeAdminSection)
-      || activeSection === 'accessibility-comfort'
-    )
-
-    return (
-      <>
-        {showSectionHeader && <SectionHeader section={activeSectionConfig} />}
-        {content}
-      </>
-    )
   }
 
-  const handleHeaderBack = () => {
-    if (activeAdminSection) {
-      setActiveAdminSection(null)
-      return
-    }
-
-    setActiveSection(null)
-  }
+  const backLabel = activeAdminSection && window.history.state?.settingsParent !== 'search' ? 'Back to admin sections' : 'Back'
+  const resetComfort = activeSection === 'accessibility-comfort' && (
+    <button
+      type="button"
+      onClick={() => window.dispatchEvent(new Event(COMFORT_RESET_EVENT))}
+      className="sc-settings-action"
+      aria-label="Reset comfort settings"
+      title="Reset comfort settings"
+    >
+      <RotateCcw className="h-5 w-5" aria-hidden="true" />
+    </button>
+  )
 
   return (
-    <div className="theme-app-surface relative flex h-full min-h-0 flex-col text-sm">
+    <div
+      className="sc-settings theme-app-surface relative flex h-full min-h-0 flex-col text-sm text-[var(--text-primary)]"
+      onKeyDown={event => {
+        if (!activeSection || event.key !== 'Escape' || event.defaultPrevented) return
+        if (showPhoneInstallGuide || showNotificationSetup || activeNotificationSoundEvent || showFeedbackSubmission) return
+        if ((event.target as HTMLElement).closest('input, textarea, select, [contenteditable], [role="dialog"]')) return
+        if (!document.querySelector('[aria-modal="true"]')) back()
+      }}
+    >
       {isDesktop && (
         <MobileAppHeader
           currentView={currentView}
           onViewChange={onViewChange}
           title={headerTitle}
-          eyebrow={headerEyebrow}
-          logo={!activeSectionConfig}
-          titleElement={activeSectionConfig ? 'p' : undefined}
-          onBack={activeSection ? handleHeaderBack : undefined}
-          backLabel={activeAdminSection ? 'Back to admin sections' : 'Back'}
-          actions={activeSection === 'accessibility-comfort' ? (
-            <button
-              type="button"
-              onClick={() => window.dispatchEvent(new Event(COMFORT_RESET_EVENT))}
-              className="inline-flex h-11 min-h-[var(--comfort-control-min-size)] w-11 min-w-[var(--comfort-control-min-size)] shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-panel-soft)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-glow)] hover:text-[var(--theme-accent-readable)]"
-              aria-label="Reset comfort settings"
-              title="Reset comfort settings"
-            >
-              <RotateCcw className="h-4 w-4" aria-hidden="true" />
-            </button>
-          ) : undefined}
-          showSettings={activeSection !== 'accessibility-comfort'}
+          onBack={activeSection ? back : undefined}
+          backButtonRef={backRef}
+          backLabel={backLabel}
+          actions={activeSection ? <>{jumpMenu}{resetComfort}</> : undefined}
+          showSettings={false}
         />
       )}
       {!isDesktop && activeSection && (
-        <div className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+0.5rem)] z-40 flex items-center justify-between px-3">
-          <button
-            type="button"
-            onClick={handleHeaderBack}
-            className="theme-floating-action pointer-events-auto inline-flex h-12 min-h-[var(--comfort-control-min-size)] w-12 min-w-[var(--comfort-control-min-size)] items-center justify-center rounded-full"
-            aria-label={activeAdminSection ? 'Back to admin sections' : 'Back'}
-          >
+        <div className="sc-settings-bar">
+          <button type="button" ref={backRef} className="sc-settings-action" onClick={back} aria-label={backLabel}>
             <ArrowLeft className="h-5 w-5" aria-hidden="true" />
           </button>
-          {activeSection === 'accessibility-comfort' && (
-            <button
-              type="button"
-              onClick={() => window.dispatchEvent(new Event(COMFORT_RESET_EVENT))}
-              className="theme-floating-action pointer-events-auto inline-flex h-12 min-h-[var(--comfort-control-min-size)] w-12 min-w-[var(--comfort-control-min-size)] items-center justify-center rounded-full"
-              aria-label="Reset comfort settings"
-              title="Reset comfort settings"
-            >
-              <RotateCcw className="h-4 w-4" aria-hidden="true" />
-            </button>
-          )}
+          <h1>{activeSection === 'accessibility-comfort' ? 'Comfort' : headerTitle}</h1>
+          {jumpMenu}
+          {resetComfort}
         </div>
       )}
-      <motion.div
-        ref={scrollContainerRef}
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        className={`min-h-0 flex-1 overflow-y-auto pb-[calc(env(safe-area-inset-bottom)_+_8rem)] ${activeSection ? 'pt-[calc(env(safe-area-inset-top)+3.5rem)]' : 'pt-[env(safe-area-inset-top)]'} md:pb-[calc(env(safe-area-inset-bottom)_+_4rem)] md:pt-0`}
-      >
-        <div className="mx-auto max-w-6xl p-4 sm:p-6">
+      <div ref={scrollRef} className="sc-settings-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className={`sc-settings-content${activeAdminSectionConfig ? ' sc-settings-wide' : ''}`} tabIndex={-1} data-settings-target="top">
+          {!isDesktop && !activeSection && <h1 className="sc-settings-title">Settings</h1>}
           {renderSection()}
         </div>
-        <NotificationSetupModal
-          open={showNotificationSetup}
-          guidance={guidance}
-          guidanceText={guidanceText}
-          saving={pushSaving}
-          canInstall={canInstall}
-          onClose={() => setShowNotificationSetup(false)}
-          onEnable={handleEnableFromModal}
-          onInstall={async () => {
-            await handleInstallApp()
-          }}
+      </div>
+      <NotificationSetupModal
+        open={showNotificationSetup}
+        guidance={guidance}
+        guidanceText={guidanceText}
+        saving={pushSaving}
+        canInstall={canInstall}
+        onClose={() => setShowNotificationSetup(false)}
+        onEnable={handleEnableFromModal}
+        onInstall={async () => {
+          await handleInstallApp()
+        }}
+      />
+      <PhoneInstallGuide
+        open={showPhoneInstallGuide}
+        canInstall={canInstall}
+        onClose={() => setShowPhoneInstallGuide(false)}
+        onComplete={() => setShowPhoneInstallGuide(false)}
+        onInstall={handleInstallApp}
+      />
+      <FeedbackSubmissionModal
+        open={showFeedbackSubmission}
+        onClose={() => setShowFeedbackSubmission(false)}
+      />
+      {activeNotificationSoundOption && notificationSoundMap && (
+        <NotificationSoundPicker
+          open
+          title={activeNotificationSoundOption.label}
+          description={activeNotificationSoundOption.description}
+          value={notificationSoundMap[activeNotificationSoundOption.eventType]}
+          onClose={() => setActiveNotificationSoundEvent(null)}
+          onApply={soundId => handleNotificationSoundChange(
+            activeNotificationSoundOption.eventType,
+            soundId,
+          )}
         />
-        <PhoneInstallGuide
-          open={showPhoneInstallGuide}
-          canInstall={canInstall}
-          onClose={() => setShowPhoneInstallGuide(false)}
-          onComplete={() => setShowPhoneInstallGuide(false)}
-          onInstall={handleInstallApp}
-        />
-        <FeedbackSubmissionModal
-          open={showFeedbackSubmission}
-          onClose={() => setShowFeedbackSubmission(false)}
-        />
-        {activeNotificationSoundOption && notificationSoundMap && (
-          <NotificationSoundPicker
-            open
-            title={activeNotificationSoundOption.label}
-            description={activeNotificationSoundOption.description}
-            value={notificationSoundMap[activeNotificationSoundOption.eventType]}
-            onClose={() => setActiveNotificationSoundEvent(null)}
-            onApply={soundId => handleNotificationSoundChange(
-              activeNotificationSoundOption.eventType,
-              soundId,
-            )}
-          />
-        )}
-      </motion.div>
+      )}
     </div>
   )
 }
