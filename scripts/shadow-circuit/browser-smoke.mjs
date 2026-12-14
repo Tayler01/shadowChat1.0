@@ -11,7 +11,21 @@ const solutions=JSON.parse(await readFile('tools/shadow-circuit/authored-solutio
 for(const [name,browserType,size] of [['chromium',chromium,{width:844,height:390}],['webkit',webkit,{width:844,height:390}]]) {
   if(process.env.SHADOW_CIRCUIT_QA_BROWSER&&name!==process.env.SHADOW_CIRCUIT_QA_BROWSER)continue
   const browser=await browserType.launch({headless:true,...(name==='chromium'?{channel:'chromium',args:['--use-angle=swiftshader']}: {})})
-  const context=await browser.newContext({viewport:size,hasTouch:true,isMobile:true,deviceScaleFactor:1})
+  const context=await browser.newContext({viewport:size,hasTouch:true,isMobile:true,deviceScaleFactor:1,serviceWorkers:'block'})
+  if(process.env.SHADOW_CIRCUIT_QA_OFFLINE==='true'){
+    const origin=new URL(base).origin
+    await context.routeWebSocket('**/*',socket=>socket.close())
+    await context.route('**/*',route=>{
+      const url=new URL(route.request().url())
+      if(url.origin===origin)return route.continue()
+      const asset=url.pathname.match(/^\/storage\/v1\/object\/public\/game-assets\/shadow-circuit\/[a-f0-9]{64}\/([a-z0-9-]+\.(?:glbz|dat|mid|mp3))$/i)
+      if(asset){
+        const folder=asset[1].endsWith('.glbz')?'src/features/games/shadow-circuit/assets/classic':'assets-source/shadow-circuit/original-authorized'
+        return route.fulfill({path:folder+'/'+asset[1],headers:{'access-control-allow-origin':origin}})
+      }
+      return route.fulfill({contentType:'application/json',body:'[]',headers:{'access-control-allow-origin':origin}})
+    })
+  }
   // This local game check must not exercise the live host backend. Authenticated
   // chat/RLS integration requires the repository's separate two-account smoke.
   await context.route(url=>(url.hostname.endsWith('.supabase.co')&&!url.pathname.startsWith('/storage/v1/object/public/game-assets/')),route=>route.fulfill({
