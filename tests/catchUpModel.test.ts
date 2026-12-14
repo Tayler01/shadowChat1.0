@@ -2,6 +2,7 @@ import {
   buildCatchUpTargetUrl,
   clearCatchUpCache,
   normalizeCatchUpSnapshot,
+  normalizeCatchUpTarget,
   readCatchUpCache,
   writeCatchUpCache,
 } from '../src/features/catch-up/catchUpModel'
@@ -97,6 +98,12 @@ test('does not let a notification source route leave the current origin', () => 
     'https://shadowchat.example/?view=catchup',
   )
   expect(url.href).toBe('https://shadowchat.example/')
+})
+
+test.each(['//[', '//outside.invalid', '/\\outside.invalid', 'https://outside.invalid'])('rejects an invalid relative source %s before navigation', route => {
+  const target = { kind: 'app_route' as const, route }
+  expect(normalizeCatchUpTarget(target)).toBeNull()
+  expect(buildCatchUpTargetUrl(target, 'https://app.invalid/?view=catchup').href).toBe('https://app.invalid/')
 })
 
 test('keeps the latest snapshot and scroll position for Back navigation', () => {

@@ -1,6 +1,7 @@
 import { supabase } from '../../lib/supabase'
 import { embedPublicProfile } from '../../../supabase/functions/_shared/public-profile'
 import {
+  isCatchUpRoute,
   normalizeCatchUpSnapshot,
   type CatchUpActor,
   type CatchUpItem,
@@ -176,10 +177,6 @@ const categoryTitle = (category: string | null) => {
   return 'ShadowChat update'
 }
 
-const isSafeAppRoute = (value: string | null): value is string => (
-  Boolean(value?.startsWith('/') && !value.startsWith('//'))
-)
-
 const getNotificationInboxRoute = (
   raw: RawNotificationEvent,
   payload: Record<string, unknown>,
@@ -275,9 +272,10 @@ const fetchEnvelopeMedia = async (
   envelopes: RawNotificationEnvelopeV2[],
 ): Promise<Map<string, CatchUpNotificationPresentation['media']>> => {
   const imageIds = [...new Set(
-    envelopes.map(envelope => getEnvelopeMediaRefId(envelope.media_ref)).filter(
-      (imageId): imageId is string => Boolean(imageId)
-    )
+    envelopes
+      .filter(envelope => envelope.privacy_level === 'full')
+      .map(envelope => getEnvelopeMediaRefId(envelope.media_ref))
+      .filter((imageId): imageId is string => Boolean(imageId))
   )]
   if (imageIds.length === 0) return new Map()
   try {
@@ -320,7 +318,7 @@ const normalizeEnvelopePresentation = (
     || !title
     || !privateTitle
     || !privacy
-    || !isSafeAppRoute(route)
+    || !isCatchUpRoute(route)
   ) return null
 
   const actor = privacy === 'private'
@@ -358,8 +356,10 @@ const normalizeNotificationInboxItem = (
   const envelopePresentation = envelope
     ? normalizeEnvelopePresentation(envelope, mediaById)
     : null
+  // A malformed restricted projection must never fall back to raw message text.
+  if (envelope && envelope.privacy_level !== 'full' && !envelopePresentation) return null
   const route = envelopePresentation?.route ?? getNotificationInboxRoute(raw, payload)
-  if (!raw.id || !raw.type || !route || (!route.startsWith('/') && !route.startsWith('?'))) return null
+  if (!raw.id || !raw.type || !isCatchUpRoute(route)) return null
   const actor = envelopePresentation
     ? envelopePresentation.actor
     : notificationActor(payload, raw.actor_id, raw.actor)

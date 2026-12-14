@@ -85,6 +85,16 @@ const normalizeActor = (value: unknown): CatchUpActor | null => {
   }
 }
 
+export const isCatchUpRoute = (route: string | null): route is string => {
+  if (!route || !/^(?:\/(?![/\\])|\?)/.test(route)) return false
+  try {
+    const origin = 'https://catch-up.invalid'
+    return new URL(route, origin).origin === origin
+  } catch {
+    return false
+  }
+}
+
 export const normalizeCatchUpTarget = (value: unknown): CatchUpTarget | null => {
   const record = asRecord(value)
   const kind = asString(record?.kind, 32)
@@ -110,7 +120,7 @@ export const normalizeCatchUpTarget = (value: unknown): CatchUpTarget | null => 
   }
   if (kind === 'app_route') {
     const route = asString(record.route, 2048)
-    return route?.startsWith('/') || route?.startsWith('?') ? { kind, route } : null
+    return isCatchUpRoute(route) ? { kind, route } : null
   }
   return null
 }
@@ -190,6 +200,7 @@ export const buildCatchUpTargetUrl = (target: CatchUpTarget, baseUrl: string) =>
   const url = new URL(baseUrl)
   url.search = ''
   if (target.kind === 'app_route') {
+    if (!isCatchUpRoute(target.route)) return url
     const routedUrl = new URL(target.route, url)
     return routedUrl.origin === url.origin ? routedUrl : url
   } else if (target.kind === 'connections') {
@@ -214,16 +225,20 @@ export const buildCatchUpTargetUrl = (target: CatchUpTarget, baseUrl: string) =>
   return url
 }
 
+let relativeTime: Intl.RelativeTimeFormat | undefined
+
 export const formatCatchUpTime = (value: string, now = new Date()) => {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return ''
   const minutes = Math.round((date.getTime() - now.getTime()) / 60_000)
-  const formatter = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
+  const formatter = relativeTime ??= new Intl.RelativeTimeFormat(undefined, { numeric: 'auto', style: 'narrow' })
   if (Math.abs(minutes) < 60) return formatter.format(minutes, 'minute')
   const hours = Math.round(minutes / 60)
   if (Math.abs(hours) < 24) return formatter.format(hours, 'hour')
   return formatter.format(Math.round(hours / 24), 'day')
 }
+
+export type CatchUpTab = 'inbox' | 'summary'
 
 type CatchUpCache = {
   ownerId: string | null
@@ -231,6 +246,7 @@ type CatchUpCache = {
   scrollTop: number
   fetchedAt: number
   focusItemId: string | null
+  position?: { tab: CatchUpTab; filter: string }
 }
 
 let cache: CatchUpCache = {
@@ -257,7 +273,7 @@ export const readCatchUpCache = (ownerId: string | null) => {
 export const writeCatchUpCache = (
   ownerId: string | null,
   snapshot: CatchUpSnapshot | null,
-  options: Partial<Pick<CatchUpCache, 'scrollTop' | 'fetchedAt' | 'focusItemId'>> = {}
+  options: Partial<Pick<CatchUpCache, 'scrollTop' | 'fetchedAt' | 'focusItemId' | 'position'>> = {}
 ) => {
   if (!ownerId) {
     cache = emptyCache(null)
@@ -267,10 +283,20 @@ export const writeCatchUpCache = (
   cache = {
     ownerId,
     snapshot,
+    position: options.position ?? current.position,
     scrollTop: Math.max(0, options.scrollTop ?? current.scrollTop),
     fetchedAt: Math.max(0, options.fetchedAt ?? current.fetchedAt),
     focusItemId: options.focusItemId === undefined ? current.focusItemId : options.focusItemId,
   }
+}
+
+// A completed write may outlive its route. Never replace another account's
+// cache or overwrite a more recent snapshot with a captured one.
+export const updateCatchUpCache = (
+  ownerId: string,
+  change: (current: CatchUpCache) => Partial<CatchUpCache>,
+) => {
+  if (ownerId && cache.ownerId === ownerId) cache = { ...cache, ...change(cache) }
 }
 
 export const clearCatchUpCache = () => {

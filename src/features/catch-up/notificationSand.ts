@@ -1,6 +1,6 @@
 import { toCanvas } from 'html-to-image'
 
-export const NOTIFICATION_SAND_DURATION_MS = 980
+export const NOTIFICATION_SAND_DURATION_MS = 650
 export const SAND_LEFT_GUTTER_PX = 112
 export const SAND_RIGHT_GUTTER_PX = 24
 export const SAND_VERTICAL_GUTTER_PX = 32

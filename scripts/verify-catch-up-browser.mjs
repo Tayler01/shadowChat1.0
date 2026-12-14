@@ -5,7 +5,6 @@ import { createClient } from '@supabase/supabase-js'
 import { chromium, devices, webkit } from 'playwright'
 
 const repoRoot = process.cwd()
-const artifactDir = path.join(repoRoot, 'output', 'playwright', 'catch-up')
 
 const parseArgs = values => {
   const result = {}
@@ -30,18 +29,6 @@ const parseEnvFile = async filePath => {
   }))
 }
 
-const env = {
-  ...await parseEnvFile(path.join(repoRoot, '.env')),
-  ...await parseEnvFile(path.join(repoRoot, '.env.testing.local')),
-  ...process.env,
-}
-const args = parseArgs(process.argv.slice(2))
-const requestedBaseUrl = String(args.baseUrl || env.PLAYWRIGHT_BASE_URL || '').trim()
-const supabaseUrl = env.SUPABASE_URL || env.VITE_SUPABASE_URL
-const supabaseAnonKey = env.SUPABASE_ANON_KEY || env.VITE_SUPABASE_ANON_KEY
-const email = env.PLAYWRIGHT_ACCOUNT_1_EMAIL || env.PLAYWRIGHT_ACCOUNT1_EMAIL
-const password = env.PLAYWRIGHT_ACCOUNT_1_PASSWORD || env.PLAYWRIGHT_ACCOUNT1_PASSWORD
-
 const must = (condition, message) => {
   if (!condition) throw new Error(message)
 }
@@ -51,39 +38,6 @@ const isExpectedNavigationCancellation = value => (
   /(ERR_ABORTED|Load request cancelled|access control checks)/iu.test(value)
 )
 
-must(requestedBaseUrl, '--base-url or PLAYWRIGHT_BASE_URL is required.')
-const base = new URL(requestedBaseUrl)
-must(['http:', 'https:'].includes(base.protocol), 'The base URL must be HTTP(S).')
-must(!base.username && !base.password && !base.search && !base.hash, 'The base URL must be a credential-free origin.')
-const localOrigin = ['localhost', '127.0.0.1'].includes(base.hostname)
-const trialOrigin = base.hostname === 'shadowchat-2-0-wave-one.netlify.app'
-  || base.hostname.endsWith('--shadowchat-2-0-wave-one.netlify.app')
-must(localOrigin || trialOrigin, `Refusing non-trial frontend origin ${base.origin}.`)
-const baseUrl = base.origin
-
-must(supabaseUrl && supabaseAnonKey, 'Supabase URL and browser-safe anon key are required.')
-must(email && password, 'A controlled PLAYWRIGHT_ACCOUNT_1 account is required.')
-const projectRef = new URL(supabaseUrl).hostname.match(/^([a-z0-9-]+)\.supabase\.co$/iu)?.[1]
-must(projectRef, 'A hosted Supabase project is required for controlled authentication.')
-must(env.PLAYWRIGHT_EXPECTED_SUPABASE_PROJECT_REF, 'PLAYWRIGHT_EXPECTED_SUPABASE_PROJECT_REF is required.')
-must(projectRef === env.PLAYWRIGHT_EXPECTED_SUPABASE_PROJECT_REF, `Refusing unexpected Supabase project ${projectRef}.`)
-
-const client = createClient(supabaseUrl, supabaseAnonKey, {
-  auth: { persistSession: false, autoRefreshToken: false },
-})
-const auth = await client.auth.signInWithPassword({ email, password })
-if (auth.error) throw auth.error
-must(auth.data.session, 'The controlled account did not return a session.')
-const probe = await client.rpc('get_my_catch_up_v1', { section_limit: 1, lookback_hours: 24 })
-if (probe.error) throw new Error(`Catch-Up RPC probe failed: ${probe.error.message}`)
-must(probe.data?.source_linked === true && probe.data?.ai_generated === false, 'Catch-Up RPC provenance flags are invalid.')
-
-await mkdir(artifactDir, { recursive: true })
-const profiles = [
-  { name: 'pixel-chromium', engine: chromium, device: devices['Pixel 7'] },
-  { name: 'iphone-webkit', engine: webkit, device: devices['iPhone 13'] },
-]
-const results = []
 
 const dismissTransientUi = async page => {
   for (let attempt = 0; attempt < 12; attempt += 1) {
@@ -107,14 +61,9 @@ const dismissTransientUi = async page => {
   }
 }
 
-for (const profile of profiles) {
-  const browser = await profile.engine.launch({ headless: true })
-  const context = await browser.newContext({ ...profile.device, serviceWorkers: 'block' })
-  await context.addInitScript(({ storageKey, session }) => {
-    localStorage.setItem(storageKey, JSON.stringify(session))
-    localStorage.setItem(`shadowchat:phone-install-onboarding:seen:v2:${session.user.id}`, new Date().toISOString())
-  }, { storageKey: `sb-${projectRef}-auth-token`, session: auth.data.session })
-
+// The browser assertions also run against an isolated, intercepted loopback
+// context. Only the CLI below loads credentials or starts a hosted session.
+export async function verifyCatchUpBrowser({ profile, context, baseUrl, artifactDir, userId }) {
   const page = await context.newPage()
   const diagnostics = { consoleErrors: [], pageErrors: [], requestFailures: [], errorResponses: [] }
   let snapshotCalls = 0
@@ -151,14 +100,15 @@ for (const profile of profiles) {
     must(snapshotCalls === 0, `${profile.name} fetched Catch-Up before the surface was opened.`)
 
     await page.route('**/rest/v1/notification_events*', async route => {
-      if (route.request().method() !== 'GET') {
-        await route.continue()
+      const query = new URL(route.request().url()).searchParams
+      if (route.request().method() !== 'GET' || !query.get('select')?.includes('actor:users')) {
+        await route.fallback()
         return
       }
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        headers: { 'content-range': syntheticNotificationRead ? '*/0' : '0-0/1' },
+        headers: { 'access-control-expose-headers': 'content-range', 'content-range': syntheticNotificationRead ? '*/0' : '0-0/1' },
         body: JSON.stringify(syntheticNotificationRead ? [] : [{
           id: '00000000-0000-4000-8000-000000000123',
           type: 'shadow_pin_comment',
@@ -176,6 +126,8 @@ for (const profile of profiles) {
       })
     })
     await page.route('**/rest/v1/rpc/mark_my_notification_event_read*', async route => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      must(route.request().postDataJSON().target_event_id === '00000000-0000-4000-8000-000000000123', 'Read targeted a different event.')
       notificationReadCalls += 1
       syntheticNotificationRead = true
       await route.fulfill({ status: 200, contentType: 'application/json', body: 'true' })
@@ -183,7 +135,7 @@ for (const profile of profiles) {
 
     await page.goto(`${baseUrl}/?view=catchup`, { waitUntil: 'domcontentloaded' })
     await dismissTransientUi(page)
-    await page.getByRole('heading', { name: 'Your Catch-Up', level: 1 }).waitFor({ timeout: 20_000 })
+    await page.getByRole('heading', { name: 'Catch Up', level: 1 }).waitFor({ timeout: 20_000 })
     // The deliberate full-page transition from Settings cancels unrelated
     // background requests from that source page. Scope diagnostics to the
     // Catch-Up surface after it is visibly ready.
@@ -191,37 +143,51 @@ for (const profile of profiles) {
     diagnostics.pageErrors.length = 0
     diagnostics.requestFailures.length = 0
     diagnostics.errorResponses.length = 0
-    await page.getByText('Source-linked / No AI').waitFor()
-    await page.getByRole('button', { name: 'Refresh Catch-Up' }).waitFor()
+    const inbox = page.getByRole('tab', { name: /Inbox 1 unread/ })
+    const summaryTab = page.getByRole('tab', { name: 'Summary' })
+    await inbox.waitFor({ timeout: 20_000 })
+    await summaryTab.click()
+    await page.getByText(/Last 7 days.*Updated/i).waitFor({ timeout: 20_000 })
+    await page.getByText(/original source.*without AI/i).waitFor()
+    await page.screenshot({ path: path.join(artifactDir, `${profile.name}-summary.png`) })
+    await inbox.click()
+    const refresh = page.getByRole('button', { name: 'Refresh Catch-Up' })
+    await refresh.waitFor()
     must(new URL(page.url()).searchParams.get('view') === 'catchup', `${profile.name} did not preserve the Catch-Up route.`)
     must(snapshotCalls === 1, `${profile.name} expected one on-demand snapshot call, saw ${snapshotCalls}.`)
     must(acknowledgementCalls === 0, `${profile.name} acknowledged an event without opening a source.`)
 
     const beforeRefresh = snapshotCalls
-    await page.getByRole('button', { name: 'Refresh Catch-Up' }).click()
-    await page.waitForFunction(
-      count => window.performance.getEntriesByType('resource').filter(entry => entry.name.includes('/rpc/get_my_catch_up_v1')).length > count,
-      beforeRefresh - 1
-    ).catch(() => undefined)
-    await page.waitForTimeout(750)
+    const snapshotResponse = page.waitForResponse(response => response.url().includes('/rpc/get_my_catch_up_v1') && response.request().method() === 'POST')
+    await refresh.click()
+    must((await snapshotResponse).ok(), 'Snapshot refresh failed.')
+    await page.locator('[aria-label="Refresh Catch-Up"][aria-busy="false"]:visible').first().waitFor()
     must(snapshotCalls === beforeRefresh + 1, `${profile.name} refresh did not issue exactly one snapshot call.`)
     must(acknowledgementCalls === 0, `${profile.name} refresh acknowledged source data.`)
 
     const geometry = await page.evaluate(() => ({
       viewportWidth: document.documentElement.clientWidth,
       scrollWidth: document.documentElement.scrollWidth,
+      cardWidthsValid: [...document.querySelectorAll('[data-testid="catch-up-view"] [role="region"], [data-testid="catch-up-view"] article, [data-catch-up-item-id]')].every(element =>
+        element.scrollWidth <= element.clientWidth + 1 && element.getBoundingClientRect().right <= window.innerWidth + 1
+      ),
       refreshVisible: (() => {
-        const element = document.querySelector('[aria-label="Refresh Catch-Up"]')
+        const element = [...document.querySelectorAll('[aria-label="Refresh Catch-Up"]')].find(button => button.offsetWidth > 0)
         if (!(element instanceof HTMLElement)) return false
         const rect = element.getBoundingClientRect()
         return rect.top >= 0 && rect.right <= window.innerWidth + 1
       })(),
     }))
     must(geometry.scrollWidth <= geometry.viewportWidth + 1, `${profile.name} Catch-Up has horizontal overflow.`)
+    must(geometry.cardWidthsValid, `${profile.name} Catch-Up card or scroller has horizontal overflow.`)
     must(geometry.refreshVisible, `${profile.name} refresh control is outside the viewport.`)
 
     const notificationSurface = page.locator('[data-notification-swipe-id="notification:00000000-0000-4000-8000-000000000123"]')
     await notificationSurface.waitFor()
+    await notificationSurface.getByRole('button', { name: 'Mark Browser proof notification as read' }).waitFor()
+    await page.getByRole('combobox', { name: 'Filter notifications' }).selectOption('shadow_pin')
+    await page.getByRole('button', { name: 'Clear filter' }).click()
+    must(notificationReadCalls === 0, 'Filtering marked an event read.')
     const notificationDragSurface = notificationSurface.locator('[data-swipe-offset]')
     const notificationBox = await notificationSurface.boundingBox()
     must(notificationBox, `${profile.name} notification surface did not have measurable geometry.`)
@@ -301,8 +267,11 @@ for (const profile of profiles) {
       reversedOffset > fullSwipeOffset + (notificationBox.width * 0.35),
       `${profile.name} did not reverse the card continuously when the finger moved back.`
     )
-    await dispatchTouch('touchMove', [{ x: fullSwipeX, y: swipeY + 44, id: 1 }])
-    await dispatchTouch('touchEnd', [], [{ x: fullSwipeX, y: swipeY + 44, id: 1 }])
+    must(await notificationSurface.getAttribute('data-armed') === 'false', 'Reversing did not disarm the action.')
+    await dispatchTouch('touchMove', [{ x: swipeEndX, y: swipeY + 44, id: 1 }])
+    must(await notificationSurface.getAttribute('data-armed') === 'true', 'Swipe did not arm the read action.')
+    await page.screenshot({ path: path.join(artifactDir, `${profile.name}-reveal.png`) })
+    await dispatchTouch('touchEnd', [], [{ x: swipeEndX, y: swipeY + 44, id: 1 }])
     const swipeReleased = await page.getByRole('region', { name: 'Catch-Up content' })
       .getAttribute('data-horizontal-swipe-locked')
     must(swipeReleased === 'false', `${profile.name} did not release the vertical scroll lock after pointer up.`)
@@ -314,7 +283,6 @@ for (const profile of profiles) {
     )
     const sandCanvas = disintegration.locator('[data-notification-sand-canvas]')
     await sandCanvas.waitFor({ timeout: 2_000 })
-    await page.waitForTimeout(100)
     const sandSource = await sandCanvas.getAttribute('data-sand-source')
     const sandParticleCount = Number(await sandCanvas.getAttribute('data-sand-particle-count'))
     must(
@@ -325,8 +293,14 @@ for (const profile of profiles) {
       sandParticleCount > 1_000,
       `${profile.name} did not create a dense pixel-sourced sand field (particles=${sandParticleCount}).`
     )
-    await page.waitForTimeout(360)
-    const sandProgress = Number(await sandCanvas.getAttribute('data-sand-progress'))
+    const sandProgress = await sandCanvas.evaluate(canvas => new Promise(resolve => {
+      const check = () => {
+        const progress = Number(canvas.getAttribute('data-sand-progress'))
+        if (progress > 0.03 || !canvas.isConnected) resolve(progress)
+        else requestAnimationFrame(check)
+      }
+      check()
+    }))
     must(
       sandProgress > 0.03 && sandProgress < 0.98,
       `${profile.name} did not expose a visible in-progress full-card sand frame.`
@@ -337,12 +311,17 @@ for (const profile of profiles) {
     const pendingReadIds = await page.evaluate(userId => {
       const key = `shadowchat:pending-notification-reads:v1:${userId}`
       return JSON.parse(localStorage.getItem(key) || '[]')
-    }, auth.data.session.user.id)
+    }, userId)
     must(Array.isArray(pendingReadIds) && pendingReadIds.length === 0, `${profile.name} retained a confirmed notification read in its retry ledger.`)
 
+    await page.getByRole('tab', { name: /Inbox 0 unread/ }).waitFor()
+    // Finish the coordinator's coalesced badge/inbox readback before reloading.
+    await page.waitForTimeout(650)
+    await page.locator('[aria-label="Refresh Catch-Up"][aria-busy="false"]:visible').first().waitFor()
     await page.reload({ waitUntil: 'domcontentloaded' })
     await dismissTransientUi(page)
-    await page.getByRole('heading', { name: 'Your Catch-Up', level: 1 }).waitFor({ timeout: 20_000 })
+    await page.getByRole('heading', { name: 'Catch Up', level: 1 }).waitFor({ timeout: 20_000 })
+    await page.getByRole('tab', { name: /Inbox 0 unread/ }).waitFor()
     must(
       await page.locator('[data-notification-swipe-id="notification:00000000-0000-4000-8000-000000000123"]').count() === 0,
       `${profile.name} restored a notification after reload even though its read acknowledgement was confirmed.`
@@ -353,25 +332,88 @@ for (const profile of profiles) {
     must(diagnostics.pageErrors.length === 0, `${profile.name} page errors: ${JSON.stringify(diagnostics.pageErrors)}`)
     must(diagnostics.requestFailures.length === 0, `${profile.name} request failures: ${JSON.stringify(diagnostics.requestFailures)}`)
     must(diagnostics.errorResponses.length === 0, `${profile.name} error responses: ${JSON.stringify(diagnostics.errorResponses)}`)
-    results.push({ profile: profile.name, passed: true, snapshotCalls, acknowledgementCalls, notificationReadCalls, geometry, diagnostics })
+    return { profile: profile.name, passed: true, snapshotCalls, acknowledgementCalls, notificationReadCalls, geometry, diagnostics }
   } catch (error) {
     await page.screenshot({ path: path.join(artifactDir, `${profile.name}-failure.png`), fullPage: true }).catch(() => undefined)
-    results.push({ profile: profile.name, passed: false, error: error instanceof Error ? error.message : String(error), snapshotCalls, acknowledgementCalls, notificationReadCalls, diagnostics })
-  } finally {
-    await context.close()
-    await browser.close()
+    return { profile: profile.name, passed: false, error: error instanceof Error ? error.message : String(error), snapshotCalls, acknowledgementCalls, notificationReadCalls, diagnostics }
   }
 }
 
-await client.auth.signOut()
-const summary = {
-  generatedAt: new Date().toISOString(),
-  baseUrl,
-  supabaseProjectRef: projectRef,
-  passed: results.every(result => result.passed),
-  residue: 'This visual swipe proof intercepts notification reads and creates no user-state mutations. Run qa:catch-up:persistence separately for a real linked write-read-reload-cleanup proof.',
-  results,
+if (import.meta.main) {
+  const artifactDir = path.join(repoRoot, 'output', 'playwright', 'catch-up')
+  const env = {
+    ...await parseEnvFile(path.join(repoRoot, '.env')),
+    ...await parseEnvFile(path.join(repoRoot, '.env.testing.local')),
+    ...process.env,
+  }
+  const args = parseArgs(process.argv.slice(2))
+  const requestedBaseUrl = String(args.baseUrl || env.PLAYWRIGHT_BASE_URL || '').trim()
+  const supabaseUrl = env.SUPABASE_URL || env.VITE_SUPABASE_URL
+  const supabaseAnonKey = env.SUPABASE_ANON_KEY || env.VITE_SUPABASE_ANON_KEY
+  const email = env.PLAYWRIGHT_ACCOUNT_1_EMAIL || env.PLAYWRIGHT_ACCOUNT1_EMAIL
+  const password = env.PLAYWRIGHT_ACCOUNT_1_PASSWORD || env.PLAYWRIGHT_ACCOUNT1_PASSWORD
+
+  must(requestedBaseUrl, '--base-url or PLAYWRIGHT_BASE_URL is required.')
+  const base = new URL(requestedBaseUrl)
+  must(['http:', 'https:'].includes(base.protocol), 'The base URL must be HTTP(S).')
+  must(!base.username && !base.password && !base.search && !base.hash, 'The base URL must be a credential-free origin.')
+  const localOrigin = ['localhost', '127.0.0.1'].includes(base.hostname)
+  const trialOrigin = base.hostname === 'shadowchat-2-0-wave-one.netlify.app'
+    || base.hostname.endsWith('--shadowchat-2-0-wave-one.netlify.app')
+  must(localOrigin || trialOrigin, `Refusing non-trial frontend origin ${base.origin}.`)
+  const baseUrl = base.origin
+
+  must(supabaseUrl && supabaseAnonKey, 'Supabase URL and browser-safe anon key are required.')
+  must(email && password, 'A controlled PLAYWRIGHT_ACCOUNT_1 account is required.')
+  const projectRef = new URL(supabaseUrl).hostname.match(/^([a-z0-9-]+)\.supabase\.co$/iu)?.[1]
+  must(projectRef, 'A hosted Supabase project is required for controlled authentication.')
+  must(env.PLAYWRIGHT_EXPECTED_SUPABASE_PROJECT_REF, 'PLAYWRIGHT_EXPECTED_SUPABASE_PROJECT_REF is required.')
+  must(projectRef === env.PLAYWRIGHT_EXPECTED_SUPABASE_PROJECT_REF, `Refusing unexpected Supabase project ${projectRef}.`)
+
+  const client = createClient(supabaseUrl, supabaseAnonKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  })
+  const auth = await client.auth.signInWithPassword({ email, password })
+  if (auth.error) throw auth.error
+  must(auth.data.session, 'The controlled account did not return a session.')
+  const probe = await client.rpc('get_my_catch_up_v1', { section_limit: 1, lookback_hours: 24 })
+  if (probe.error) throw new Error(`Catch-Up RPC probe failed: ${probe.error.message}`)
+  must(probe.data?.source_linked === true && probe.data?.ai_generated === false, 'Catch-Up RPC provenance flags are invalid.')
+
+  await mkdir(artifactDir, { recursive: true })
+  const profiles = [
+    { name: 'pixel-chromium', engine: chromium, device: devices['Pixel 7'] },
+    { name: 'iphone-webkit', engine: webkit, device: devices['iPhone 13'] },
+  ]
+  const results = []
+
+  for (const profile of profiles) {
+    const browser = await profile.engine.launch({ headless: true })
+    const context = await browser.newContext({ ...profile.device, serviceWorkers: 'block' })
+    await context.addInitScript(({ storageKey, session }) => {
+      localStorage.setItem(storageKey, JSON.stringify(session))
+      localStorage.setItem(`shadowchat:phone-install-onboarding:seen:v2:${session.user.id}`, new Date().toISOString())
+    }, { storageKey: `sb-${projectRef}-auth-token`, session: auth.data.session })
+    try {
+      results.push(await verifyCatchUpBrowser({
+        profile, context, baseUrl, artifactDir, userId: auth.data.session.user.id,
+      }))
+    } finally {
+      await context.close()
+      await browser.close()
+    }
+  }
+
+  await client.auth.signOut()
+  const summary = {
+    generatedAt: new Date().toISOString(),
+    baseUrl,
+    supabaseProjectRef: projectRef,
+    passed: results.every(result => result.passed),
+    residue: 'This visual swipe proof intercepts notification reads and creates no user-state mutations. Run qa:catch-up:persistence separately for a real linked write-read-reload-cleanup proof.',
+    results,
+  }
+  await writeFile(path.join(artifactDir, 'summary.json'), `${JSON.stringify(summary, null, 2)}\n`, 'utf8')
+  must(summary.passed, `Catch-Up browser proof failed: ${path.join(artifactDir, 'summary.json')}`)
+  console.log(`Catch-Up browser proof passed: ${path.join(artifactDir, 'summary.json')}`)
 }
-await writeFile(path.join(artifactDir, 'summary.json'), `${JSON.stringify(summary, null, 2)}\n`, 'utf8')
-must(summary.passed, `Catch-Up browser proof failed: ${path.join(artifactDir, 'summary.json')}`)
-console.log(`Catch-Up browser proof passed: ${path.join(artifactDir, 'summary.json')}`)
