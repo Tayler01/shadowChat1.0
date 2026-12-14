@@ -171,6 +171,39 @@ test('preserves provider position and user-initiated controls without reinitiali
   expect(provider.off).toHaveBeenCalledTimes(1)
 })
 
+test('an unsettled resume cannot overwrite the bookmark with a transient zero on exit', async () => {
+  const { container, unmount } = setup()
+  await screen.findByText('Resume at 9:48')
+  click('Resume at 9:48')
+  const media = container.querySelector('video')!
+  Object.defineProperty(media, 'duration', { value: 600 })
+  jest.spyOn(media, 'play').mockResolvedValue(undefined)
+  fireEvent.loadedMetadata(media)
+  fireEvent.play(media)
+  media.currentTime = 0
+  fireEvent.timeUpdate(media)
+  fireEvent.seeked(media)
+  fireEvent.pause(media)
+  unmount()
+  expect(save).not.toHaveBeenCalled()
+})
+
+test('a confirmed resume allows an intentional backwards seek', async () => {
+  const { container } = setup()
+  await screen.findByText('Resume at 9:48')
+  click('Resume at 9:48')
+  const media = container.querySelector('video')!
+  Object.defineProperty(media, 'duration', { value: 600 })
+  jest.spyOn(media, 'play').mockResolvedValue(undefined)
+  fireEvent.loadedMetadata(media)
+  fireEvent.play(media)
+  media.currentTime = 589
+  fireEvent.timeUpdate(media)
+  await waitFor(() => expect(save).toHaveBeenCalledWith('one', 589, 600, expect.any(Object)))
+  click('Back 15 seconds')
+  await waitFor(() => expect(save).toHaveBeenLastCalledWith('one', 574, 600, expect.any(Object)))
+})
+
 test('coalesces progress while a save is pending and retries a failed pause', async () => {
   let finish!: () => void
   save.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve }))

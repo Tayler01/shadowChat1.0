@@ -126,6 +126,7 @@ export function ShadoTvStreamFrame({
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const lastProgressRef = useRef(0)
   const startedSource = useRef<string | null>(null)
+  const pendingResume = useRef(0)
   const premiereJoinedRef = useRef(false)
   const [playing, setPlaying] = useState(false)
   const premiereOffset = video ? getShadoTvPremiereOffset(video) : null
@@ -305,11 +306,18 @@ export function ShadoTvStreamFrame({
           const element = event.currentTarget
           if (listener) {
             const play = () => { void element.play().catch(() => undefined) }
-            listener.ready({ direct: element, play, pause: () => element.pause(), seek: time => { element.currentTime = time } })
+            listener.ready({
+              direct: element, play, pause: () => element.pause(),
+              seek: time => {
+                pendingResume.current = 0
+                element.currentTime = time
+              },
+            })
             // PrivateMediaVideo restores time and play state on signed URL rotation.
             if (startedSource.current === src) return
             startedSource.current = src
-            if (resumeAt > 0 && resumeAt < element.duration) element.currentTime = resumeAt
+            pendingResume.current = resumeAt > 0 && resumeAt < element.duration ? resumeAt : 0
+            if (pendingResume.current) element.currentTime = pendingResume.current
             play()
           } else if (premiereMode) syncDirectPremiere(element)
           else if (resumeAt > 0 && resumeAt < element.duration * 0.9) element.currentTime = resumeAt
@@ -320,7 +328,9 @@ export function ShadoTvStreamFrame({
         }}
         onPause={event => {
           setPlaying(false)
-          if (!event.currentTarget.ended) emit('pause', event.currentTarget.currentTime, event.currentTarget.duration)
+          if (!event.currentTarget.ended) {
+            emit('pause', pendingResume.current || event.currentTarget.currentTime, event.currentTarget.duration)
+          }
         }}
         onEnded={event => emit('complete', event.currentTarget.currentTime, event.currentTarget.duration)}
         onSeeking={event => {
@@ -328,6 +338,12 @@ export function ShadoTvStreamFrame({
         }}
         onTimeUpdate={event => {
           const element = event.currentTarget
+          // WebKit can report a temporary zero even after seeked, before it
+          // decodes the first resumed frame. Leaving then must keep the bookmark.
+          if (pendingResume.current) {
+            if (element.seeking || element.currentTime < pendingResume.current) return
+            pendingResume.current = 0
+          }
           listener?.time(element.currentTime, element.duration)
           if (premiereMode) syncDirectPremiere(element)
           if (shouldRecordShadoTvProgress(lastProgressRef.current, element.currentTime)) {
