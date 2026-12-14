@@ -1,0 +1,7 @@
+flame-r6b-real-fire-sheet (webp / png)
+Adapted from "Fire looped 1.gif" by Frank Vincentz, looping adaptation by Jahobr (14 January 2021).
+Source: https://commons.wikimedia.org/wiki/File:Fire_looped_1.gif
+Licence: Creative Commons Attribution-ShareAlike 3.0 Unported, https://creativecommons.org/licenses/by-sa/3.0/
+Changes: one flame cropped from the footage, one frame in every 2 kept, scaled to 176 x 184 px cells, violet tones
+recoloured to flame colours, transparency derived from brightness, edges faded, frames packed into one sheet.
+This adapted sheet is distributed under the same licence, CC BY-SA 3.0.

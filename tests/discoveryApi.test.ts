@@ -180,6 +180,7 @@ test('keeps Play ordering stable and exposes explicit experience and item routes
     'destination:shadow-mystery',
     'destination:shadow-war',
     'destination:shadow-checkers',
+    'destination:shadow-chess',
     'destination:shado-tv',
   ])
   expect(searchPlayDiscoveryCatalog('chicken', 5)).toEqual([])

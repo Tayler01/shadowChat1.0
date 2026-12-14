@@ -1,5 +1,13 @@
 # Real-Device Mobile Validation
 
+## December 13, 2026 · Shadow Chess
+
+Installed iPhone and Android checks remain open. Launch from the Game Room,
+rotate to landscape, join an invitation, return from the background and
+verify the same position. Test audio after the first gesture, a Stockfish
+reply and a checkmating capture. Browser emulation cannot measure frame
+delivery on a physical phone.
+
 ## October 29 build 24 release progress
 
 Native/web source `16e9983ba94348cbcdc5c64fde6734418903d27b` is frozen;

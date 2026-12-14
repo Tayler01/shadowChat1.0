@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
+import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -26,19 +27,38 @@ export const DEFAULT_BUILD_BUDGETS = Object.freeze({
   liveKitRawBytes: 600_000,
   liveKitGzipBytes: 160_000,
 
-  // Shadow Circuit's direct-module WebGL runtime, only reached after game launch.
+  // Shared Circuit/Chess direct-module WebGL runtime, only reached after game launch.
   // Measured and isolated separately; eager and ordinary chunk caps stay unchanged.
   babylonRawBytes: 1_650_000,
   babylonGzipBytes: 450_000,
 
-  // Runtime-only public assets keep the deploy near 75 MiB. Preserve source
-  // material outside public/ and keep enough headroom for intentional releases.
-  deployRawBytes: 100_000_000,
+  // Both on-demand profiles, game sound, optional opening, portal art, fire,
+  // engine, corresponding source and notices share the same overall ceiling.
+  // The opening's two stems are fetched only after starting the film.
+  shadowChessPrologueRawBytes: 560_000,
+  shadowChessAssetRawBytes: 15_500_000,
+  shadowChessAudioRawBytes: 3_500_000,
+  // Only the named optional music catalogue gets new space. Charge every
+  // byte of JS, geometry and other audio to the existing limits.
+  shadowChessScoreRawBytes: 7_150_000,
+  shadowChessTrackRawBytes: 1_780_000,
+  shadowChessEndingRawBytes: 185_000,
+  shadowChessModelRawBytes: 4_500_000,
+  shadowChessEngineRawBytes: 2_100_000,
+
+  // The v6 pair adds about 0.943 MB over v5 and fits the existing total cap.
+  // Keep bounded total headroom for the requested detail revision. Initial,
+  // ordinary JavaScript, rendering-runtime and engine caps are unchanged.
+  deployRawBytes: 118_300_000,
 })
 
 const PHASER_CHUNK_PATTERN = /^vendor-phaser-[A-Za-z0-9_-]+\.js$/
 const LIVEKIT_CHUNK_PATTERN = /^vendor-livekit-[A-Za-z0-9_-]+\.js$/
 const BABYLON_CHUNK_PATTERN = /^vendor-babylon-[A-Za-z0-9_-]+\.js$/
+const CHESS_ROOM_PATTERN = /^assets\/castle-(?:vigil(?:-v\d+)?(?:-phone)?|blockout)-[A-Za-z0-9_-]+\.glb$/i
+const CHESS_FIRE_PATTERN = /^assets\/flame-r\d+[a-z]?-real-fire-sheet-[A-Za-z0-9_-]+\.(?:png|webp)$/i
+const CHESS_PUBLIC_PREFIX = 'games/shadow-chess/'
+const CHESS_ENGINE_PREFIX = `${CHESS_PUBLIC_PREFIX}engine/`
 
 export function extractInitialAssetPaths(indexHtml) {
   const assetPaths = new Set(['index.html'])
@@ -60,7 +80,7 @@ export function extractInitialAssetPaths(indexHtml) {
       .split(/\s+/)
       .filter(Boolean)
 
-    if (relValues.includes('modulepreload') || relValues.includes('stylesheet')) {
+    if (relValues.includes('modulepreload') || relValues.includes('preload') || relValues.includes('stylesheet')) {
       addLocalAssetPath(assetPaths, getAttribute(tag, 'href'))
     }
   }
@@ -104,6 +124,71 @@ export function verifyBuildBudgets({
   const initialRawBytes = sumBy(initialAssets, 'rawBytes')
   const initialGzipBytes = sumBy(initialAssets, 'gzipBytes')
   const failures = []
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  const eagerFiles = new Set(initialPaths)
+  const visited = new Set()
+  const visit = (key) => {
+    if (visited.has(key)) return
+    visited.add(key)
+    const entry = manifest[key]
+    if (!entry) return
+    eagerFiles.add(entry.file)
+    for (const dependency of entry.imports ?? []) visit(dependency)
+  }
+  for (const [key, entry] of Object.entries(manifest)) if (entry.isEntry) visit(key)
+
+  // Iterate physical output files once: manifest aliases must not double-count
+  // an asset, while duplicate copies at different paths still cost deploy bytes.
+  const shadowChessAssets = allFiles.map(filePath => ({
+    filePath,
+    relativePath: path.relative(resolvedDistDir, filePath).replace(/\\/g, '/'),
+    rawBytes: statSync(filePath).size,
+  })).filter(asset => asset.relativePath.startsWith(CHESS_PUBLIC_PREFIX) || CHESS_ROOM_PATTERN.test(asset.relativePath) || CHESS_FIRE_PATTERN.test(asset.relativePath))
+  const shadowChessModels = shadowChessAssets.filter(asset => /\.glb$/i.test(asset.relativePath))
+  const shadowChessEngineAssets = shadowChessAssets.filter(asset => (
+    asset.relativePath.startsWith(CHESS_ENGINE_PREFIX)
+    && !asset.relativePath.startsWith(`${CHESS_ENGINE_PREFIX}source/`)
+    && /\.(?:js|wasm)$/i.test(asset.relativePath)
+  ))
+  const shadowChessAssetRawBytes = sumBy(shadowChessAssets, 'rawBytes')
+  const scoreFiles = shadowChessAssets.filter(asset => asset.relativePath.startsWith(`${CHESS_PUBLIC_PREFIX}scores/`))
+  const scoreDigests = new Set()
+  for (const asset of scoreFiles) {
+    const name = path.posix.basename(asset.relativePath)
+    const music = /^(epic|relaxed|battle|melancholy)\.mp3$/.test(name)
+    const ending = /^(victory|defeat)\.mp3$/.test(name)
+    if (asset.relativePath !== `${CHESS_PUBLIC_PREFIX}scores/${name}` || (!music && !ending && name !== 'PROVENANCE.md')) {
+      failures.push(`Unexpected Shadow Chess score asset: ${asset.relativePath}`)
+    }
+    checkLimit(failures, `Shadow Chess score ${name} (raw)`, asset.rawBytes,
+      music ? budgets.shadowChessTrackRawBytes : ending ? budgets.shadowChessEndingRawBytes : 8_192)
+    if (music || ending) {
+      const digest = createHash('sha256').update(readFileSync(asset.filePath)).digest('hex')
+      if (scoreDigests.has(digest)) failures.push(`Duplicate Shadow Chess music: ${name}`)
+      scoreDigests.add(digest)
+    }
+  }
+  const shadowChessScoreRawBytes = sumBy(scoreFiles, 'rawBytes')
+  checkLimit(failures, 'Shadow Chess optional scores (raw)', shadowChessScoreRawBytes, budgets.shadowChessScoreRawBytes)
+  const shadowChessEngineRawBytes = sumBy(shadowChessEngineAssets, 'rawBytes')
+  checkLimit(failures, 'Shadow Chess assets including corresponding source (raw)', shadowChessAssetRawBytes, budgets.shadowChessAssetRawBytes + shadowChessScoreRawBytes)
+  checkLimit(failures, 'Shadow Chess prologue (raw)', sumBy(shadowChessAssets.filter(asset => asset.relativePath.startsWith(`${CHESS_PUBLIC_PREFIX}prologue/`)), 'rawBytes'), budgets.shadowChessPrologueRawBytes)
+  checkLimit(failures, 'Shadow Chess audio (raw)', sumBy(shadowChessAssets.filter(asset => asset.relativePath.startsWith(`${CHESS_PUBLIC_PREFIX}audio/`)), 'rawBytes'), budgets.shadowChessAudioRawBytes)
+  checkLimit(failures, 'Shadow Chess engine JS/WASM (raw)', shadowChessEngineRawBytes, budgets.shadowChessEngineRawBytes)
+  const modelDigests = new Map()
+  const roomNames = new Map()
+  for (const asset of shadowChessModels) {
+    checkLimit(failures, `Shadow Chess 3D asset ${asset.relativePath} (raw)`, asset.rawBytes, budgets.shadowChessModelRawBytes)
+    const digest = createHash('sha256').update(readFileSync(asset.filePath)).digest('hex')
+    if (modelDigests.has(digest)) failures.push(`Duplicate Shadow Chess 3D asset: ${asset.relativePath} duplicates ${modelDigests.get(digest)}`)
+    modelDigests.set(digest, asset.relativePath)
+    const name = path.basename(asset.relativePath).match(/^(castle-(?:vigil(?:-v\d+)?(?:-phone)?|blockout))(?:-[A-Za-z0-9_-]+)?\.glb$/i)?.[1]
+    if (name && roomNames.has(name)) failures.push(`Multiple Shadow Chess outputs for ${name}: ${roomNames.get(name)}, ${asset.relativePath}`)
+    if (name) roomNames.set(name, asset.relativePath)
+  }
+  for (const asset of shadowChessEngineAssets) {
+    if (eagerFiles.has(asset.relativePath)) failures.push(`Shadow Chess worker engine became eager: ${asset.relativePath}`)
+  }
 
   checkLimit(failures, 'Initial HTML/preload payload (raw)', initialRawBytes, budgets.initialRawBytes)
   checkLimit(failures, 'Initial HTML/preload payload (gzip)', initialGzipBytes, budgets.initialGzipBytes)
@@ -148,23 +233,12 @@ export function verifyBuildBudgets({
     failures.push(`Expected at most one lazy Babylon chunk, found ${babylonAssets.length}`)
   } else if (babylonAssets.length === 1) {
     const babylonAsset = babylonAssets[0]
-    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-    const eagerFiles = new Set(initialPaths)
-    const visit = (key, seen = new Set()) => {
-      if (seen.has(key)) return
-      seen.add(key)
-      const entry = manifest[key]
-      if (!entry) return
-      eagerFiles.add(entry.file)
-      for (const dependency of entry.imports ?? []) visit(dependency, seen)
-    }
-    for (const [key, entry] of Object.entries(manifest)) if (entry.isEntry) visit(key)
     if (eagerFiles.has(babylonAsset.relativePath)) failures.push(`Lazy Babylon exception became eager: ${babylonAsset.relativePath}`)
     checkLimit(failures, `${babylonAsset.relativePath} (raw)`, babylonAsset.rawBytes, budgets.babylonRawBytes)
     checkLimit(failures, `${babylonAsset.relativePath} (gzip)`, babylonAsset.gzipBytes, budgets.babylonGzipBytes)
   }
 
-  checkLimit(failures, 'Total deploy payload (raw)', deployRawBytes, budgets.deployRawBytes)
+  checkLimit(failures, 'Total deploy payload (raw)', deployRawBytes, budgets.deployRawBytes + shadowChessScoreRawBytes)
 
   if (failures.length > 0) {
     throw new Error(`Build budget check failed:\n- ${failures.join('\n- ')}`)
@@ -186,10 +260,15 @@ export function verifyBuildBudgets({
     log(`  Lazy LiveKit exception: ${liveKitAsset.relativePath}, ${formatBytes(liveKitAsset.rawBytes)} raw / ${formatBytes(liveKitAsset.gzipBytes)} gzip`)
   }
   if (babylonAsset) log(`  Lazy Babylon exception: ${babylonAsset.relativePath}, ${formatBytes(babylonAsset.rawBytes)} raw / ${formatBytes(babylonAsset.gzipBytes)} gzip`)
+  if (shadowChessAssets.length) log(`  Shadow Chess assets: ${shadowChessAssets.length} files, ${formatBytes(shadowChessAssetRawBytes)} raw (engine ${formatBytes(shadowChessEngineRawBytes)}; corresponding source included)`)
+  if (scoreFiles.length) log(`  Included optional chess scores: ${scoreFiles.length} files, ${formatBytes(shadowChessScoreRawBytes)} raw`)
   log(`  Total deploy payload: ${allFiles.length} files, ${formatBytes(deployRawBytes)} raw`)
 
   return {
     deployRawBytes,
+    shadowChessAssetRawBytes,
+    shadowChessScoreRawBytes,
+    shadowChessEngineRawBytes,
     initialAssetPaths: initialPaths,
     initialGzipBytes,
     initialRawBytes,

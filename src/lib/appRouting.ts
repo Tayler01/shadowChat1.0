@@ -95,6 +95,7 @@ export type PlayExperience =
   | 'shadow-runner'
   | 'shadow-war'
   | 'shadow-checkers'
+  | 'shadow-chess'
   | 'shado-tv'
   | 'shadow-mystery'
   | 'shado-live'
@@ -111,6 +112,7 @@ const PLAY_EXPERIENCES = new Set<PlayExperience>([
   'shadow-runner',
   'shadow-war',
   'shadow-checkers',
+  'shadow-chess',
   'shado-tv',
   'shadow-mystery',
   'will-kirk',
@@ -151,6 +153,10 @@ export const resolvePlayRouteMutation = ({
   if (action === 'close-experience' && currentLayer === 'play-experience') return { method: 'back' }
 
   const url = new URL(currentUrl)
+  // A player can leave while the lazy chess screen is still loading.
+  if (url.searchParams.get('experience') === 'shadow-chess' && /^#chess-invite=[A-Za-z0-9_-]+$/.test(url.hash)) {
+    url.hash = ''
+  }
   url.searchParams.set('view', 'games')
   url.searchParams.delete('conversation')
   url.searchParams.delete('message')

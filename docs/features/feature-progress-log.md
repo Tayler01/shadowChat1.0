@@ -1,3 +1,17 @@
+## December 13, 2026 · Shadow Chess in the full web Game Room
+
+Open Shadow Chess from the Game Room. An account can play against the Stockfish
+19 Lite worker or choose Online and share an invitation link with another
+signed-in member. The recipient can sign in after opening the link. A match
+bookmark lets the player reopen the game on the same browser. The server
+confirms the player’s seat before sending the current position.
+
+The chess function validates moves against the stored game. The database
+orders commands by revision and records retries. Realtime signals when the
+client should request a fresh position. Unpaired games expire after a day.
+The five game scores and two ending themes follow the player’s Comfort choices.
+The mobile store edition and the other games retain their own release paths.
+
 ## October 26 streamlined release verification
 
 - Fixed a Windows-only module identity split in the edition resolver that

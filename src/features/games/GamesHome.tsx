@@ -7,6 +7,7 @@ import { createGameSoundtrackController, type GameSoundtrackController } from '.
 import { ShadowWarScreen } from './shadow-war/ShadowWarScreen'
 import { SHADOW_WAR_ASSETS } from './shadow-war/assets/manifest'
 import { ShadowCheckersExperience } from './shadow-checkers/ShadowCheckersExperience'
+import { ShadowChessPickerCard, ShadowChessLoading } from './shadow-chess/ShadowChessEntry'
 import { SHADOW_CHECKERS_ASSETS } from './shadow-checkers/assets/manifest'
 import { ShadowRunnerScreen } from './shadow-runner/ShadowRunnerScreen'
 import { SHADOW_RUNNER_ASSETS } from './shadow-runner/assets/manifest'
@@ -39,6 +40,10 @@ interface GamesHomeProps {
 }
 
 type SelectedEntertainment = PlayExperience | null
+
+const LazyShadowChess = lazy(() =>
+  import('./shadow-chess/ShadowChessScreen').then(module => ({ default: module.ShadowChessScreen }))
+)
 
 const LazyShadowCircuit = SHADOW_CIRCUIT_ENABLED
   ? lazy(() => import('./shadow-circuit/ShadowCircuitScreen').then(module => ({ default: module.ShadowCircuitScreen })))
@@ -155,6 +160,7 @@ export function GamesHome({
   const [selectedEntertainment, setSelectedEntertainment] = useState<SelectedEntertainment>(() => (
     initialExperience ?? readLocalPreviewEntertainment()
   ))
+  const previousExperience = useRef(initialExperience)
   const [musicPlaying, setMusicPlaying] = useState(false)
   const [audioBlocked, setAudioBlocked] = useState(false)
   const [masterSoundEnabled, setMasterSoundEnabled] = useState(true)
@@ -347,7 +353,11 @@ export function GamesHome({
   }, [onImmersiveChange, selectedEntertainment])
 
   useEffect(() => {
-    setSelectedEntertainment(initialExperience ?? readLocalPreviewEntertainment())
+    // Only the initial mount may take a preview shortcut. Clearing the route
+    // after a game should always take the player back to the picker.
+    if (previousExperience.current === initialExperience) return
+    previousExperience.current = initialExperience
+    setSelectedEntertainment(initialExperience ?? null)
   }, [initialExperience])
 
   useEffect(() => {
@@ -433,6 +443,12 @@ export function GamesHome({
           audioBlocked={audioBlocked}
           onToggleMusic={toggleMusic}
         />
+        </div>
+      ) : selectedEntertainment === 'shadow-chess' ? (
+        <div className="h-full min-h-0 overflow-hidden bg-black">
+          <Suspense fallback={<ShadowChessLoading reducedMotion={effectivePreferences.motion !== 'full'} onRetry={() => undefined} onExit={() => closeExperience('shadow-chess')} />}>
+            <LazyShadowChess onExit={() => closeExperience('shadow-chess')} />
+          </Suspense>
         </div>
       ) : selectedEntertainment === 'shadow-checkers' ? (
         <div className="h-full min-h-0 overflow-hidden bg-black">
@@ -673,6 +689,11 @@ export function GamesHome({
             </div>
           </div>
         </button>
+
+        <ShadowChessPickerCard
+          reducedMotion={effectivePreferences.motion !== 'full'}
+          onClick={() => { pauseMusic(); openExperience('shadow-chess') }}
+        />
 
         <button
           type="button"

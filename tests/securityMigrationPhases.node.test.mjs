@@ -251,18 +251,19 @@ test('foundation and activation preserve the complete pre-split SQL catalog', as
   assert.equal(canonicalSha(await readSql(immediateNativeWake)),
     'f84f129e1d65865f6fc14ab3ae72b216f394391a613753ac8f14415a76a3a822',
     'Separately reviewed immediate native wake changed; rerun its PostgreSQL and contention tests')
-  const reviewedNovemberMigrations = {
+  const reviewedSubsequentMigrations = {
     '20261101232759_creator_published_video_deletion.sql': '5c40f6496e2ad6714e0d592c027d8fcde07df9345cdd9a076fb623e872dfd027',
     '20261102010152_bounded_native_production_audience.sql': '90dce0e17fa43b6c273e0eb75b760250199a0d747d70a2fbe3a4a6a9b53b19c4',
     '20261102011356_account_deletion_notification_cleanup.sql': '5bc6b8df2c426fabe9d1b67d1fa0284e304a65bb0031e1903906cf3a96c3628a',
     '20261102020000_streamlined_final_policy_acknowledgement.sql': '5bced30e7d1b1d409f29485ec7ef1171c91efed321f35b931bc87ba5e8b0f66c',
     '20261117204157_shadow_pin_transient_upload_cleanup.sql': '0eef77b29e2d94e0bb63897fb2abdc83de7dd41e08c120cc9afc97c4225441ab',
+    '20261214000200_shadow_chess_authority.sql': '8a15c5de563b770353fad43ab7bf3be78b138b62b7009ea34f27d54b95064a77',
   }
-  for (const [name, digest] of Object.entries(reviewedNovemberMigrations)) {
+  for (const [name, digest] of Object.entries(reviewedSubsequentMigrations)) {
     assert.equal(canonicalSha(await readSql(name)), digest, `Reviewed SQL changed: ${name}`)
   }
   assert.deepEqual(securityEraFiles.filter(name=>name>securityActivationName),
-    [...followupNames, scopedNativeCapability, nativeRevocationProof, pendingEnrollmentSettlement, pendingEnrollmentLintAlignment, immediateNativeWake, ...Object.keys(reviewedNovemberMigrations)], 'Every migration after activation needs explicit follow-up review')
+    [...followupNames, scopedNativeCapability, nativeRevocationProof, pendingEnrollmentSettlement, pendingEnrollmentLintAlignment, immediateNativeWake, ...Object.keys(reviewedSubsequentMigrations)], 'Every migration after activation needs explicit follow-up review')
   for(const entry of followup.migrations)assert.equal(canonicalSha(await readSql(entry.path.split('/').at(-1))),entry.sha256,`Reviewed follow-up SQL changed: ${entry.path}`)
   const expectedFiles = [...manifest.map(({ name }) => name).filter(name => !name.startsWith('20261022231052_')),
     ...companionMigrations, securityActivationName].sort()

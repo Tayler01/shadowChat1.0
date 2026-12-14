@@ -1,5 +1,12 @@
 # Mobile Viewport Audit
 
+## December 13, 2026 · Shadow Chess
+
+For the landscape Game Room, check the portrait prompt, the move ribbon,
+the last ranks and the Skip button. Watch the destination square as the
+full-width battle returns to the playable board. Repeat with a quick reply
+and with reduced motion.
+
 ## October 5 Checkers fullscreen and camera follow-up
 
 The fullscreen element now remains mounted across mode selection, solo and

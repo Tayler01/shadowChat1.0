@@ -61,6 +61,11 @@ export default defineConfig(({ mode }) => {
             // Keep that tiny helper outside the lazy engine to avoid an eager edge.
             if (id.includes('vite/preload-helper')) return 'vite-preload-helper'
             if (!id.includes('node_modules')) {
+              // The opening and both endings share one cinematic chunk
+              // alongside the lazy chess scene, outside the chat entry.
+              if (/\/src\/features\/games\/shadow-chess\/visuals\/(?:storm-court|chronicle|epilogue(?:-standards|-wings)?)\.js$/.test(id.replace(/\\/g, '/'))) {
+                return 'chess-court'
+              }
               return undefined
             }
 
@@ -86,7 +91,15 @@ export default defineConfig(({ mode }) => {
               return 'vendor-phaser'
             }
 
-            if (shadowCircuitEnabled && packageName.startsWith('@babylonjs/')) {
+            // Chess also uses Babylon when Circuit is disabled; keep both games lazy.
+            if (packageName.startsWith('@babylonjs/')) {
+              const modulePath = id.replace(/\\/g, '/')
+              // Preserve the engine's native shader imports instead of pulling
+              // both WebGL and WebGPU shader libraries into its launch chunk.
+              if (modulePath.includes('/Shaders/') || modulePath.includes('/ShadersWGSL/')) return undefined
+              if (modulePath.includes('/loaders/')) return 'chess-gltf'
+              if (modulePath.includes('/Materials/PBR/')) return 'chess-pbr'
+              if (modulePath.includes('/Layers/')) return 'chess-effects'
               return 'vendor-babylon'
             }
 

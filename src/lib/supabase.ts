@@ -1628,6 +1628,13 @@ export interface GameSessionPresence {
   user?: BasicUser | null
 }
 
+// Chess is separate from game_sessions. Realtime exposes only these two
+// columns. Authoritative game state comes from the signed-in Edge request.
+export interface ShadowChessMatchRevision {
+  id: string
+  revision: number
+}
+
 export interface ShadowCheckersMatch {
   id: string
   session_id: string

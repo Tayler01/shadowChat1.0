@@ -13,6 +13,7 @@
     { "name": "shado-live-provider-webhook", "verifyJwt": false },
     { "name": "shado-live-reconcile", "verifyJwt": false },
     { "name": "shado-live-session", "verifyJwt": false },
+    { "name": "shadow-chess", "verifyJwt": false },
     { "name": "shadow-pin-import-image", "verifyJwt": true },
     { "name": "shadow-pin-video", "verifyJwt": false }
   ],

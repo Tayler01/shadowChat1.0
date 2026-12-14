@@ -16,6 +16,7 @@ export type ComfortTextScale = 100 | 115 | 130
 export type ComfortDensity = 'compact' | 'comfortable' | 'spacious'
 export type ComfortTouchTarget = 'standard' | 'large'
 export type ComfortAutoplay = 'muted' | 'never'
+export type ChessScore = 'vigil' | 'epic' | 'relaxed' | 'battle' | 'melancholy'
 export type InterfaceSoundStyle = 'glass' | 'soft'
 export type CelebrationSoundStyle = 'halo' | 'spark'
 export type HapticStyle = 'light' | 'standard'
@@ -38,6 +39,10 @@ export type ComfortPreferences = {
   soundVolume: number
   gameMusic: boolean
   gameSfx: boolean
+  chessBattles: boolean
+  chessOpening: boolean
+  chessEndings: boolean
+  chessScore: ChessScore
   haptics: boolean
   hapticStyle: HapticStyle
 }
@@ -93,6 +98,10 @@ export const DEFAULT_COMFORT_PREFERENCES: ComfortPreferences = Object.freeze({
   soundVolume: 0.8,
   gameMusic: true,
   gameSfx: true,
+  chessBattles: true,
+  chessOpening: true,
+  chessEndings: true,
+  chessScore: 'vigil',
   haptics: true,
   hapticStyle: 'standard',
 })
@@ -151,6 +160,7 @@ export const getComfortProfileLabel = (preset: ComfortPresetId | null | undefine
 const comfortValueKeys: ReadonlyArray<keyof ComfortPreferences> = [
   'preset', 'motion', 'transparency', 'contrast', 'textScale', 'density', 'touchTarget',
   'autoplay', 'uiSounds', 'celebrationSounds', 'gameMusic', 'gameSfx', 'haptics',
+  'chessBattles', 'chessOpening', 'chessEndings', 'chessScore',
   'inAppAlertSounds', 'uiSoundStyle', 'celebrationSoundStyle', 'soundVolume', 'hapticStyle',
 ]
 
@@ -166,6 +176,7 @@ const contrastValues = new Set<ComfortContrastPreference>(['system', 'standard',
 const textScaleValues = new Set<ComfortTextScale>([100, 115, 130])
 const densityValues = new Set<ComfortDensity>(['compact', 'comfortable', 'spacious'])
 const touchTargetValues = new Set<ComfortTouchTarget>(['standard', 'large'])
+const chessScores = new Set<ChessScore>(['vigil', 'epic', 'relaxed', 'battle', 'melancholy'])
 const autoplayValues = new Set<ComfortAutoplay>(['muted', 'never'])
 
 const isRecord = (value: unknown): value is Record<string, unknown> => (
@@ -226,6 +237,12 @@ export function parseComfortPreferences(raw: unknown): ComfortPreferences {
       ? Math.max(0, Math.min(1, value.soundVolume)) : base.soundVolume,
     gameMusic: typeof value.gameMusic === 'boolean' ? value.gameMusic : base.gameMusic,
     gameSfx: typeof value.gameSfx === 'boolean' ? value.gameSfx : base.gameSfx,
+    chessBattles: typeof value.chessBattles === 'boolean' ? value.chessBattles : base.chessBattles,
+    chessOpening: typeof value.chessOpening === 'boolean' ? value.chessOpening : base.chessOpening,
+    chessEndings: typeof value.chessEndings === 'boolean' ? value.chessEndings : base.chessEndings,
+    chessScore: typeof value.chessScore === 'string' && chessScores.has(value.chessScore as ChessScore)
+      ? value.chessScore as ChessScore
+      : base.chessScore,
     haptics: typeof value.haptics === 'boolean' ? value.haptics : base.haptics,
     hapticStyle: value.hapticStyle === 'light' || value.hapticStyle === 'standard' ? value.hapticStyle : base.hapticStyle,
   }

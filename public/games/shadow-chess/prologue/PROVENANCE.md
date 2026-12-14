@@ -1,0 +1,13 @@
+# Shadow Chess opening film · Sound credits
+
+The Queen and King are synthetic characters. The dialogue was rendered offline using [Hexgrad Kokoro-82M v1.0](https://huggingface.co/hexgrad/Kokoro-82M) and the [English voice presets](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md). The [preset files](https://huggingface.co/hexgrad/Kokoro-82M/tree/main/voices) carry the model repository’s [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) designation. The Queen blends `bf_emma`, `bf_isabella` and `af_nicole`. The King blends `bm_daniel`, `am_onyx`, `bm_lewis` and `bm_george`. No voice was cloned for this production.
+
+Production used the [ONNX model and style vectors](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0), [kokoro-onnx 0.6.1](https://pypi.org/project/kokoro-onnx/0.6.1/) ([MIT](https://github.com/thewh1teagle/kokoro-onnx/blob/main/LICENSE)) and [ONNX Runtime](https://github.com/microsoft/onnxruntime/blob/main/LICENSE) (MIT). Only the rendered audio ships. Model weights, preset vectors, inference software and training audio are excluded.
+
+For *A Hundred Winters*, five new takes use the same script, British English pronunciation and voice blends. Local ONNX inference used additional controls for phoneme length, pitch and vocal energy. The original model weights are unchanged. The sound edit added quiet synthetic breaths and early reflections, then brought the final reply closer. Rebuilding the room from its original effects stems removed the earlier speech and its reverberation.
+
+The score, weather, bell, hooves, wings, clash of the guards, falling signet ring and ceramic effects were composed or synthesized locally for Shadow Chess. The new orchestration layers an original modal melody over the earlier score. The simulated plucked gut strings have a second course of sympathetic harmonics, answered by independently bowed strings. The room mix adds a crosswind at the gate and a recurring metallic resonance for the sentry and his ring. The film uses the game's ceramic break and signet sounds, timed to the on-screen impacts and mixed into the uncompressed room master.
+
+The lightning over the keep is followed by a distant roll of thunder. Short pressure pulses arrive from several directions, with softer echoes from the stone walls and a brief wash of rain. These layers were synthesized locally and added to the lossless room master between 1.65 and 2.25 seconds. The voice performances, bell and separate score retain their original timing.
+
+The fire uses the [game hearth recordings](../audio/PROVENANCE.md), created with ElevenLabs Sound Effects v3 on December 11, 2026.

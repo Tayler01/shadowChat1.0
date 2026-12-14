@@ -1,3 +1,13 @@
+## December 13, 2026 · Shadow Chess
+
+In two isolated Chromium contexts, a desktop player and a landscape phone
+player signed in through the normal web app against a disposable local
+Supabase database. Black joined using an invitation opened before sign-in.
+Both browsers received updates, White restored all 64 squares after missing
+a move, and the final capture produced opposite verdicts. A third member
+could neither read the match nor reuse the invitation. The test removed its
+accounts and matches.
+
 ## October 30 YouTube Error153 follow-up publication
 
 - User's build26 screenshots confirmed Error153 in the feed and the duplicate

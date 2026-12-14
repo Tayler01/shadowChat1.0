@@ -5,7 +5,8 @@ import reactRefresh from 'eslint-plugin-react-refresh';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist', 'apps/streamlined/dist', 'apps/streamlined/dist-local-preview', 'output', '.agents', 'supabase/.temp', 'apps/mobile'] },
+  // The vendored upstream ESM must match the installed chess.js byte for byte.
+  { ignores: ['dist', 'apps/streamlined/dist', 'apps/streamlined/dist-local-preview', 'output', '.agents', 'supabase/.temp', 'apps/mobile', 'supabase/functions/shadow-chess/chess-1.4.0.mjs'] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ['**/*.{ts,tsx}'],

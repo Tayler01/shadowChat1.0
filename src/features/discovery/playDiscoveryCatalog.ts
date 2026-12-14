@@ -53,6 +53,14 @@ export const PLAY_DISCOVERY_CATALOG: readonly PlayDiscoveryEntry[] = [
     keywords: ['game', 'checkers', 'board game'],
     experience: 'shadow-checkers',
   },
+  {
+    id: 'destination:shadow-chess',
+    kind: 'destination',
+    title: 'Shadow Chess',
+    subtitle: 'Play against the computer or invite a friend to the castle.',
+    keywords: ['game', 'chess', 'board game', 'castle', 'stockfish'],
+    experience: 'shadow-chess',
+  },
 ] as const
 
 const normalizeSearchText = (value: string) => (

@@ -128,6 +128,13 @@ verify_jwt = false
 [functions.shado-live-reconcile]
 verify_jwt = false
 
+# Shadow Chess verifies every operation through Auth and checks active membership
+# before using the service-only game RPCs, including on read and reconnect.
+[functions.shadow-chess]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/shadow-chess/index.ts"
+
 # Account deletion validates the caller's Supabase user token in code, then
 # uses the service role to remove owned storage objects before deleting auth.
 # It is deliberately exempt from the shared Edge request ledger: deletion is

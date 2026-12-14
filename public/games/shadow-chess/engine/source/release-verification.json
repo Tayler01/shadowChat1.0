@@ -1,0 +1,18 @@
+[
+  {
+    "bytes": 28230,
+    "releaseSize": 28230,
+    "sha256": "ccb130d7ff29408531c47d859a49f91d59d4f482d05a53eb1a3231a4f624c91a",
+    "releaseDigest": "sha256:ccb130d7ff29408531c47d859a49f91d59d4f482d05a53eb1a3231a4f624c91a",
+    "name": "stockfish-19-lite-single.js",
+    "matches": true
+  },
+  {
+    "bytes": 1845971,
+    "releaseSize": 1845971,
+    "sha256": "ee4f115bdb2d32cadf96cada104a05b5ec257d7ad6f57582190b49bc71f096de",
+    "releaseDigest": "sha256:ee4f115bdb2d32cadf96cada104a05b5ec257d7ad6f57582190b49bc71f096de",
+    "name": "stockfish-19-lite-single.wasm",
+    "matches": true
+  }
+]

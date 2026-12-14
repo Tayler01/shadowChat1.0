@@ -15,6 +15,7 @@ export type PlayExperience =
   | 'shadow-mystery'
   | 'shadow-war'
   | 'shadow-checkers'
+  | 'shadow-chess'
 
 export type PlayDiscoveryEntryKind = 'destination' | 'video' | 'story'
 
