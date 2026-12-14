@@ -1,5 +1,9 @@
-// The launch portrait is a Cycles render of the room's original Tripo knight and king.
-const PICKER_IMAGE = "/games/shadow-chess/last-light.webp?r10";
+import { useState } from "react";
+
+// The picker has its own title artwork. Keep the unlettered Cycles portrait
+// behind the live status and retry buttons during launch.
+const PICKER_IMAGE = "/games/shadow-chess/picker-royal-v1.webp";
+const LAUNCH_IMAGE = "/games/shadow-chess/last-light.webp?r10";
 
 // `reducedMotion` comes from the app's shared Comfort preferences. When it is true no animation classes are
 // emitted at all; the motion-reduce: variants remain as a second guard for the OS setting.
@@ -10,41 +14,39 @@ export function ShadowChessPickerCard({
   onClick: () => void;
   reducedMotion?: boolean;
 }) {
+  const [imageFailed, setImageFailed] = useState(false);
   const imageMotion = reducedMotion
     ? ""
-    : " transition-transform duration-500 ease-out group-hover:scale-[1.04] motion-reduce:transition-none motion-reduce:group-hover:scale-100";
+    : " transition-transform duration-500 ease-out group-hover:scale-[1.025] motion-reduce:transition-none motion-reduce:group-hover:scale-100";
   return (
     <button
       type="button"
       onClick={onClick}
       aria-label="Open Shadow Chess"
+      aria-description="Solo against the computer or online with a friend"
       className="group relative block h-[8.25rem] w-full shrink-0 overflow-hidden rounded-[2rem] border border-[#d4a94a]/40 bg-[#0b0b10] text-left shadow-[0_18px_40px_-18px_rgba(0,0,0,0.9)] transition-colors duration-200 hover:border-[#d4a94a] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d4a94a] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b0b10] md:h-40"
     >
-      {/* Decorative: the accessible name comes from aria-label. If the image is missing, the obsidian base still reads. */}
-      <span
-        aria-hidden="true"
-        className={"absolute inset-y-0 right-0 w-full max-w-[60rem] bg-cover bg-[position:67%_33%]" + imageMotion}
-        style={{ backgroundImage: `url(${PICKER_IMAGE})` }}
-      />
-      <span
-        aria-hidden="true"
-        className="absolute inset-0 bg-gradient-to-r from-[#0b0b10] via-[#0b0b10]/35 to-transparent"
-      />
-      <span
-        aria-hidden="true"
-        className="absolute inset-x-6 bottom-0 h-px bg-gradient-to-r from-transparent via-[#d4a94a]/70 to-transparent"
-      />
-      <span aria-hidden="true" className="relative flex h-full flex-col justify-center gap-1 px-6 md:px-8">
-        <span className="text-[0.65rem] font-semibold uppercase tracking-[0.28em] text-[#d4a94a]/80">
-          Strategy
+      {imageFailed ? (
+        <span className="block text-center font-serif text-xl text-[#fae2aa]">Shadow Chess</span>
+      ) : (
+        <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center">
+          {/* Extend only the ambient colours into the extra space on wide screens. */}
+          <span
+            className="absolute -inset-8 bg-cover bg-center"
+            style={{ backgroundImage: `url(${PICKER_IMAGE})`, filter: "blur(22px) brightness(.4)" }}
+          />
+          <img
+            src={PICKER_IMAGE}
+            alt=""
+            width={1152}
+            height={384}
+            decoding="async"
+            onError={() => setImageFailed(true)}
+            className={"relative h-auto max-h-full w-auto max-w-full" + imageMotion}
+            style={{ maskImage: "linear-gradient(to right, transparent, black 7%, black 95%, transparent), linear-gradient(to bottom, transparent, black 4%, black 96%, transparent)", maskComposite: "intersect" }}
+          />
         </span>
-        <span className="font-serif text-xl font-semibold leading-tight tracking-wide text-[#fae2aa] sm:text-3xl">
-          Shadow Chess
-        </span>
-        <span className="max-w-[15rem] text-sm leading-snug text-[#efe7d6]/80 md:max-w-xs">
-          Solo or two players
-        </span>
-      </span>
+      )}
     </button>
   );
 }
@@ -67,7 +69,7 @@ export function ShadowChessLoading({
   return (
     <div
       className="flex h-full w-full flex-col items-center justify-center gap-4 overflow-auto bg-[#080b12] bg-cover bg-center px-6 text-center text-[#efe7d6]"
-      style={{ backgroundImage: `linear-gradient(#0608118f, #080b12ef), url(${PICKER_IMAGE})` }}
+      style={{ backgroundImage: `linear-gradient(#0608118f, #080b12ef), url(${LAUNCH_IMAGE})` }}
     >
       <svg aria-hidden="true" width="132" height="22" viewBox="0 0 132 22" className={"shrink-0 text-[#eac77c]" + flameMotion}>
         <path stroke="currentColor" fill="none" d="M1 11h47m36 0h47M58 11l8-10 8 10-8 10z"/>
