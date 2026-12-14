@@ -16,6 +16,7 @@ export class IntentBuffer {
     else this.pending = null
   }
   release(pointer: number) { if (this.owner === pointer) { this.owner = null; this.held = null } }
+  cancel(pointer: number) { if (this.owner === pointer) this.clear() }
   take() { const direction = this.pending ?? this.held; this.pending = null; return direction }
   clear() { this.owner = null; this.held = null; this.pending = null }
 }

@@ -29,33 +29,35 @@ export class CircuitAudio {
   private download:AbortController|null=null
   private decoding=false
   private originalSelected=false
-  loadMidi(bytes:ArrayBuffer){this.stopMusic();this.download?.abort();this.recordingGeneration++;this.originalSelected=false;this.recording=null;this.recordingBytes=null;this.decoding=false;this.song=parseMidi(bytes);this.songIndex=0;this.songPosition=0;if(this.active)this.startMusic()}
+  private outro:ReturnType<typeof setTimeout>|null=null
+  private recordingAsset?:{url:string;sha256:string;bytes:number}
+  loadMidi(bytes:ArrayBuffer){const song=parseMidi(bytes);this.stopMusic();this.download?.abort();this.recordingGeneration++;this.originalSelected=false;this.recording=null;this.recordingBytes=null;this.decoding=false;this.song=song;this.songIndex=0;this.songPosition=0;if(this.active)this.startMusic()}
   loadRecording(asset:{url:string;sha256:string;bytes:number}){
     this.stopMusic();this.download?.abort();this.download=new AbortController();this.recordingGeneration++
     this.originalSelected=true;this.recording=null;this.recordingPosition=0;this.decoding=false
-    this.recordingBytes=fetchAsset(asset,this.download.signal)
-    // A failed download leaves music silent instead of substituting a different composition.
-    void this.recordingBytes.catch(()=>undefined)
+    this.recordingAsset=asset;this.recordingBytes=null
     if(this.active)this.startMusic()
   }
   async unlock(options:AudioOptions) {
+    if(this.outro!==null)this.pause()
     this.configure(options);this.active=true
     if(!options.sfx&&!options.music)return
     const generation=this.generation
-    try {const Constructor=globalThis.AudioContext??(globalThis as unknown as {webkitAudioContext:typeof AudioContext}).webkitAudioContext;this.context??=new Constructor();await this.context.resume();if(generation!==this.generation){await this.context?.suspend();return}this.startMusic()}catch{/* Audio never gates simulation. */}
+    try {const Constructor=globalThis.AudioContext??(globalThis as unknown as {webkitAudioContext:typeof AudioContext}).webkitAudioContext;this.context??=new Constructor();await this.context.resume();if(generation!==this.generation){if(!this.active)await this.context?.suspend();return}this.startMusic()}catch{/* Audio never gates simulation. */}
   }
   configure(options:AudioOptions){
     if (this.options.volume !== options.volume) {
-      for (const [voice, info] of this.voices) if (!info.music) this.stopVoice(voice)
+      for (const voice of this.voices.keys()) this.stopVoice(voice)
     }
     this.options=options
+    if(this.recordingGain)this.recordingGain.gain.value=.45*(options.volume??.8)
     for(const [voice,info] of this.voices)if(info.music?!options.music:!options.sfx)this.stopVoice(voice)
     if(!options.music)this.stopMusic()
     else if(this.active)this.startMusic()
   }
   private tone(frequency:number,time:number,duration:number,volume:number,type:OscillatorType,music:boolean){
     const context=this.context;if(!context||this.voices.size>=64)return
-    if (!music) volume *= this.options.volume ?? .8
+    volume *= this.options.volume ?? .8
     if (!volume) return
     const voice=context.createOscillator(),gain=context.createGain()
     voice.type=type;voice.frequency.setValueAtTime(frequency,time)
@@ -70,16 +72,17 @@ export class CircuitAudio {
       if(this.recordingNode||this.decoding)return
       const context=this.context,generation=this.recordingGeneration
       if(!this.recording){
-        if(!this.recordingBytes)return
+        if(!this.recordingAsset)return
+        this.recordingBytes??=fetchAsset(this.recordingAsset,this.download?.signal)
         this.decoding=true
         void this.recordingBytes.then(bytes=>context.decodeAudioData(bytes.slice(0))).then(buffer=>{
           if(generation!==this.recordingGeneration)return
           this.recording=buffer;this.decoding=false;this.startMusic()
-        }).catch(()=>{if(generation===this.recordingGeneration)this.decoding=false})
+        }).catch(()=>{if(generation===this.recordingGeneration){this.decoding=false;this.recordingBytes=null}})
         return
       }
       const source=context.createBufferSource(),gain=context.createGain()
-      source.buffer=this.recording;source.loop=true;gain.gain.value=.45
+      source.buffer=this.recording;source.loop=true;gain.gain.value=.45*(this.options.volume??.8)
       source.connect(gain);gain.connect(context.destination)
       this.recordingNode=source;this.recordingGain=gain;this.recordingStart=context.currentTime-this.recordingPosition
       source.start(0,this.recordingPosition%this.recording.duration)
@@ -115,7 +118,16 @@ export class CircuitAudio {
     const context=this.context
     if(!context||context.state!=='running'||!this.options.sfx||!this.active)return
     const frequencies:Record<CircuitEvent['type'],number>={move:115,bump:75,chip:880,key:660,boot:520,door:330,push:95,button:440,teleport:1100,death:145,win:1046}
-    for(const event of events)this.tone(frequencies[event.type],context.currentTime,.18,event.type==='move'?.012:.04,event.type==='move'?'sine':'triangle',false)
+    for(const event of events){
+      const notes=event.type==='win'?[523,659,784,1046]:event.type==='death'?[294,220,147]:event.type==='door'?[330,494]:[frequencies[event.type]]
+      const step=event.type==='move'
+      notes.forEach((hz,i)=>this.tone(hz,context.currentTime+i*.085,step?.075:.22,step?.014:.052,step?'sine':'triangle',false))
+    }
+  }
+  finish(){
+    this.stopMusic()
+    this.active=false
+    this.outro=setTimeout(()=>this.pause(),550)
   }
   private stopVoice(voice:OscillatorNode){const info=this.voices.get(voice);try{voice.stop()}catch{/* Already ended. */}voice.disconnect();info?.gain.disconnect();this.voices.delete(voice)}
   private stopMusic(){
@@ -125,6 +137,6 @@ export class CircuitAudio {
     }
     if(this.timer!==null){clearInterval(this.timer);if(this.song&&this.context)this.songPosition=Math.max(0,this.context.currentTime-this.songStart)%this.song.duration}this.timer=null;for(const [voice,info] of this.voices)if(info.music)this.stopVoice(voice)
   }
-  pause(){this.generation++;this.active=false;this.stopMusic();for(const voice of this.voices.keys())this.stopVoice(voice);void this.context?.suspend().catch(()=>undefined)}
+  pause(){if(this.outro!==null){clearTimeout(this.outro);this.outro=null}this.generation++;this.active=false;this.stopMusic();for(const voice of this.voices.keys())this.stopVoice(voice);void this.context?.suspend().catch(()=>undefined)}
   dispose(){this.pause();this.download?.abort();this.recordingGeneration++;this.recording=null;this.recordingBytes=null;void this.context?.close().catch(()=>undefined);this.context=null}
 }

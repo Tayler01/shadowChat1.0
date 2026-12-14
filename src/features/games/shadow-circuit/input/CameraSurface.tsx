@@ -14,6 +14,7 @@ export function CameraSurface({ onChange, onReset, leftHanded }: {
   useEffect(() => {
     const element = surface.current
     const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey) return
       event.preventDefault()
       onChange({ zoomRatio: Math.exp(Math.max(-100,Math.min(100,event.deltaY))*.002) })
     }
@@ -36,7 +37,6 @@ export function CameraSurface({ onChange, onReset, leftHanded }: {
     onPointerCancel={event=>gesture.current.end(event.pointerId)}
     onLostPointerCapture={event=>gesture.current.end(event.pointerId)}
     onContextMenu={event=>event.preventDefault()}
-    onKeyUp={event=>{if(event.key.startsWith('Arrow'))event.stopPropagation()}}
     onKeyDown={event=>{
       const delta:Record<string,CameraDelta>={ArrowLeft:{turn:-.04},ArrowRight:{turn:.04},ArrowUp:{tilt:-.025},ArrowDown:{tilt:.025},'+':{zoomRatio:.96},'=':{zoomRatio:.96},'-':{zoomRatio:1.04}}
       if(event.key==='Home'){onReset();event.preventDefault();event.stopPropagation()}

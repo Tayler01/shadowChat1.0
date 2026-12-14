@@ -40,7 +40,9 @@ export async function loadProfile(owner:string):Promise<DeviceProfile> {
     const record=profile[field]
     if(record && (typeof record.state!=='string'||record.state.length>512000||await stateDigest(record.state)!==record.hash))profile[field]=null
   }
-  profile.checkpoint??=profile.previous
+  // Only recover a damaged checkpoint. A deliberately retired run must
+  // not make an unrelated older attempt reappear after a clear.
+  if(!profile.checkpoint&&profile.previous&&!profile.results.some(r=>r.runId===profile.previous?.runId))profile.checkpoint=profile.previous
   profile.settings={...DEFAULT_SETTINGS,...profile.settings}
   profile.unlocked=Array.isArray(profile.unlocked)?profile.unlocked.filter(value=>typeof value==='string').slice(0,10000):[]
   return profile
@@ -61,7 +63,10 @@ export function saveCheckpoint(owner:string,record:Omit<DeviceCheckpoint,'hash'|
   })
 }
 export function saveResult(owner:string,result:DeviceResult) {
-  return enqueue(owner,()=>changeProfile(owner,profile=>({...profile,checkpoint:profile.checkpoint?.runId===result.runId?null:profile.checkpoint,previous:profile.previous?.runId===result.runId?null:profile.previous,results:profile.results.some(r=>r.runId===result.runId)?profile.results:[...profile.results,result].slice(-10000)})))
+  return enqueue(owner,()=>changeProfile(owner,profile=>({...profile,checkpoint:profile.checkpoint?.runId===result.runId?null:profile.checkpoint,previous:profile.checkpoint?.runId===result.runId||profile.previous?.runId===result.runId?null:profile.previous,results:profile.results.some(r=>r.runId===result.runId)?profile.results:[...profile.results,result].slice(-10000)})))
+}
+export function retireRun(owner:string,runId:string){
+  return enqueue(owner,()=>changeProfile(owner,p=>p.checkpoint?.runId===runId?{...p,checkpoint:null,previous:null}:p))
 }
 export function saveSettings(owner:string,settings:CircuitSettings) { return enqueue(owner,()=>changeProfile(owner,profile=>({...profile,settings}))) }
 export function unlockLevel(owner:string,identity:string){return enqueue(owner,()=>changeProfile(owner,profile=>({...profile,unlocked:Array.from(new Set([...(profile.unlocked??[]),identity])).slice(-10000)})))}

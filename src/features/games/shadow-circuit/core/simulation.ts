@@ -212,7 +212,8 @@ export function step(level: CircuitLevel, previous: CircuitState, intent: Direct
   if (previous.outcome !== 'playing') return previous
   const state = cloneState(previous); state.events = []
   const player = playerOf(state)
-  if (!state.started && intent === null) return state
+  // A blocked first step still has a cooldown. Let it expire without starting the timer.
+  if (!state.started && intent === null && state.tick >= player.readyAt) return state
   if (state.tick >= player.readyAt) {
     const forced = forcedDirection(state, player)
     const direction = forced ?? intent

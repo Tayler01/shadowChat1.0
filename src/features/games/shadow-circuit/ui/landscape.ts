@@ -1,13 +1,18 @@
-type LockableOrientation=ScreenOrientation&{lock?:(orientation:'landscape')=>Promise<void>}
+// Both orientations are playable. Let the OS rotate naturally instead of
+// locking all players to landscape when the Play tile is tapped.
 let ownedFullscreen=false
+let generation=0
 export async function enterCircuitLandscape(){
-  if(typeof window==='undefined')return
-  // Called synchronously from the launcher gesture; iOS uses the rotate gate.
-  try{if(!document.fullscreenElement&&document.documentElement.requestFullscreen){await document.documentElement.requestFullscreen();ownedFullscreen=true}}catch{/* Browser/installed PWA may not need fullscreen. */}
-  try{await (screen.orientation as LockableOrientation|undefined)?.lock?.('landscape')}catch{/* Keep the rotate gate visible where locking is unsupported. */}
+  if(typeof window==='undefined'||window.innerWidth<=window.innerHeight||document.fullscreenElement)return
+  const attempt=++generation
+  try{
+    await document.documentElement.requestFullscreen()
+    ownedFullscreen=true
+    if(attempt!==generation)leaveCircuitLandscape()
+  }catch{/* Fullscreen is optional in a browser or installed PWA. */}
 }
 export function leaveCircuitLandscape(){
-  try{screen.orientation?.unlock?.()}catch{/* Unsupported orientation API. */}
-  if(ownedFullscreen&&document.fullscreenElement)void document.exitFullscreen().catch(()=>undefined)
+  generation++
+  if(ownedFullscreen&&document.fullscreenElement===document.documentElement)void document.exitFullscreen().catch(()=>undefined)
   ownedFullscreen=false
 }
