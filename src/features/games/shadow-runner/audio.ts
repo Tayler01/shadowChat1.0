@@ -101,7 +101,36 @@ export interface ShadowRunnerSfxStatus {
   contextState?: AudioContextState
 }
 
+export type RunnerCue = 'waypost' | 'gust' | 'ignition'
+
+// Short, deterministic mono cues share the effects mixer and its lifetime.
+// A decaying pair of bells answers a seal. Filtered wind leads a gust.
+function synthesizeCue(context: AudioContext, cue: RunnerCue) {
+  const rate = 22050
+  const buffer = context.createBuffer(1, rate * 1.4, rate)
+  const data = buffer.getChannelData(0)
+  let seed = 77
+  let wind = 0
+  for (let i = 0; i < data.length; i++) {
+    const t = i / rate
+    if (cue === 'gust') {
+      seed = Math.imul(1664525, seed) + 1013904223 | 0
+      wind = .91 * wind + .09 * seed / 2147483648
+      data[i] = wind * Math.sin(Math.PI * t / 1.4) ** 2
+    } else {
+      const note = cue === 'waypost' ? 587 : 392
+      const phase = 2 * Math.PI * note * t
+      const echo = Math.max(0, t - .18)
+      data[i] = .42 * (Math.sin(phase) * Math.exp(-4 * t)
+        + Math.sin(phase * 1.5) * Math.min(1, echo * 120) * Math.exp(-4 * echo))
+    }
+  }
+  return buffer
+}
+
 export interface ShadowRunnerSfxController {
+  cue?: (cue: RunnerCue) => void
+  silence?: () => void
   preload: (events?: readonly ShadowRunnerSoundEvent[]) => Promise<void>
   play: (event: ShadowRunnerSoundEvent, enabled?: boolean) => void
   setVolume: (value: number) => void
@@ -200,6 +229,25 @@ export function createShadowRunnerSfxController(): ShadowRunnerSfxController {
     }
   }
 
+  const sound = (audioContext: AudioContext, buffer: AudioBuffer, level: number) => {
+    const source = audioContext.createBufferSource()
+    const gain = audioContext.createGain()
+    source.buffer = buffer
+    gain.gain.value = level * volume
+    active.set(source, { gain, level })
+    source.onended = () => { active.delete(source); source.disconnect(); gain.disconnect() }
+    source.connect(gain)
+    gain.connect(audioContext.destination)
+    source.start()
+  }
+
+  const cue = (name: RunnerCue) => {
+    if (disposed || !volume || document.hidden || context?.state !== 'running') return
+    const buffer = buffers.get(name) ?? synthesizeCue(context, name)
+    buffers.set(name, buffer)
+    sound(context, buffer, name === 'gust' ? .35 : .22)
+  }
+
   const play = (event: ShadowRunnerSoundEvent, enabled = true) => {
     if (!enabled || !volume || disposed || document.visibilityState !== 'visible') return
 
@@ -222,16 +270,7 @@ export function createShadowRunnerSfxController(): ShadowRunnerSfxController {
       return
     }
 
-    const source = audioContext.createBufferSource()
-    const gain = audioContext.createGain()
-    source.buffer = buffer
-    const level = SHADOW_RUNNER_SOUND_VOLUME[event]
-    gain.gain.value = level * volume
-    active.set(source, { gain, level })
-    source.onended = () => { active.delete(source); source.disconnect(); gain.disconnect() }
-    source.connect(gain)
-    gain.connect(audioContext.destination)
-    source.start()
+    sound(audioContext, buffer, SHADOW_RUNNER_SOUND_VOLUME[event])
   }
 
   const dispose = () => {
@@ -261,6 +300,8 @@ export function createShadowRunnerSfxController(): ShadowRunnerSfxController {
   return {
     preload,
     play,
+    cue,
+    silence: stop,
     setVolume,
     dispose,
     getStatus,

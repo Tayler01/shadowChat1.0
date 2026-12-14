@@ -1,4 +1,6 @@
 import Phaser from 'phaser'
+import { createRouteArt, drawWindup } from './routeArt'
+import { RunnerIntent, trainingStep } from './routeSignals'
 import {
   createTiltBridgeGeometry, updateTiltBridgeGeometry, getTiltBridgeContactIndex,
   getTiltBridgeDownhillAcceleration, DEFAULT_TILT_BRIDGE_DECK,
@@ -18,7 +20,7 @@ import {
 import { getShadowRunnerWaypostAppearance, getShadowRunnerWaypostPlacement, SHADOW_RUNNER_WAYPOST_TEXTURE } from './runtimeWayposts'
 import { configureShadowRunnerPickupBody, syncShadowRunnerPickupBody } from './runtimePickupBodies'
 import { getShadowRunnerPlatformArtLayout, SHADOW_RUNNER_PLATFORM_CONTACTS, SHADOW_RUNNER_RELAY_MASONRY, usesShadowRunnerRelayMasonry, SHADOW_RUNNER_CAPTAIN_MASONRY, usesShadowRunnerCaptainMasonry } from './runtimePlatformArt'
-import type { ShadowRunnerSoundEvent } from '../audio'
+import type { RunnerCue, ShadowRunnerSoundEvent } from '../audio'
 import type { ShadowRunnerInputRef } from './input'
 import {
   getShadowRunnerOpeningBackdropLayout,
@@ -148,6 +150,7 @@ interface CreateShadowRunnerGameOptions {
   onReady?: () => void
   onLoadError?: (error: Error) => void
   onLoadProgress?: (progress: ShadowRunnerRuntimeLoadProgress) => void
+  onCue?: (name: RunnerCue) => void
   onSoundEvent?: (event: ShadowRunnerSoundEvent) => void
   onStoryMoment?: (momentId: string) => void
   reducedMotion?: boolean
@@ -591,6 +594,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
   private readonly onReady?: () => void
   private readonly onLoadError?: (error: Error) => void
   private readonly onLoadProgress?: (progress: ShadowRunnerRuntimeLoadProgress) => void
+  private readonly onCue?: (name: RunnerCue) => void
   private readonly onSoundEvent?: (event: ShadowRunnerSoundEvent) => void
   private reducedMotion: boolean
   private pauseRequested: boolean
@@ -665,6 +669,12 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
   private crouching = false
   private standingBlocked = false
   private spectralGrace = createShadowRunnerSpectralGrace()
+  private art?: ReturnType<typeof createRouteArt>
+  private tells?: Phaser.GameObjects.Graphics
+  private bossStatus?: ShadowRunnerHudState['boss']
+  private tappedJump = false
+  private tappedAttack = false
+  private readonly intent = new RunnerIntent()
   private jumpsUsed = 0
   private wasOnFloor = false
   private finishSparked = false
@@ -697,6 +707,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     this.onReady = options.onReady
     this.onLoadError = options.onLoadError
     this.onLoadProgress = options.onLoadProgress
+    this.onCue = options.onCue
     this.onSoundEvent = options.onSoundEvent
     this.reducedMotion = options.reducedMotion ?? false
     this.pauseRequested = options.startPaused ?? true
@@ -713,6 +724,8 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
 
   setPaused(paused: boolean) {
     this.pauseRequested = paused
+    this.intent.clear()
+    if (paused) this.input?.keyboard?.resetKeys()
     this.lastJumpPresses = this.controls.current.jumpPresses
     this.lastAttackPresses = this.controls.current.attackPresses
     this.consumeKeyboardActionPresses()
@@ -858,6 +871,8 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     this.checkpointWayposts = []
     this.activeTimeMs = 0
     this.frameDeltaMs = 0
+    this.intent.clear()
+    this.jumpsUsed = 0
     this.attackId = 0
     this.attackHitEnemyIds.clear()
     this.attackHitProjectile = false
@@ -944,6 +959,8 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
   update() {
     if (this.gameplayPaused || this.runtimeDisposed || this.loadFailure) return
     this.updateOpeningBackdrop()
+    this.tells?.clear()
+    this.art?.(this.cameras.main.scrollX, this.activeTimeMs, this.reducedMotion, this.player)
     const time = this.activeTimeMs
     if (!this.player) return
     if (this.respawnPending || this.state.defeated || this.state.outOfLives) {
@@ -1018,6 +1035,8 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     const shade = this.add.rectangle(0, 0, GAME_WIDTH, GAME_HEIGHT, 0x02040a, 0.2)
     shade.setOrigin(0)
     shade.setScrollFactor(0)
+    this.art = createRouteArt(this, this.level)
+    this.tells = this.add.graphics().setDepth(31)
 
   }
 
@@ -1043,7 +1062,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     this.anims.create({
       key: 'runner-run',
       frames: this.anims.generateFrameNumbers('shadow-runner-run', { start: 0, end: 5 }),
-      frameRate: 10,
+      frameRate: 13,
       repeat: -1,
     })
     this.anims.create({
@@ -1055,7 +1074,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     this.anims.create({
       key: 'runner-attack',
       frames: this.anims.generateFrameNumbers('shadow-runner-attack', { start: 0, end: 4 }),
-      frameRate: 13,
+      frameRate: 19,
       repeat: 0,
     })
     if (this.textures.exists('clockwork-sentry')) {
@@ -1469,7 +1488,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     this.anims.create({
       key: 'sword-slash',
       frames: this.anims.generateFrameNumbers('shadow-runner-sword-slash', { start: 0, end: 5 }),
-      frameRate: 20,
+      frameRate: 23,
       repeat: 0,
     })
     this.anims.create({
@@ -2001,6 +2020,12 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
       const spikeVisual = addStaticPlatform(this, this.spikes!, spike, { texture: 'shadow-runner-spike-row' })
       const spikeCollider = spikeVisual.getData('platformCollider') as Phaser.GameObjects.Rectangle | undefined
       spikeCollider?.setData('damage', spike.damage ?? 3)
+      // Ignore the transparent corners and tips on the repeating spike strip.
+      if (spikeCollider && spike.width > 16 && spike.height > 10) {
+        const body = spikeCollider.body as Phaser.Physics.Arcade.StaticBody
+        body.setSize(spike.width - 8, spike.height - 4, false)
+        body.setOffset(4, 4)
+      }
     })
 
     this.level.coins.forEach((coin, index) => {
@@ -2406,6 +2431,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     }
 
     const enemyState = this.state.enemies.find(current => current.id === enemyStart.id)
+    enemy.setData('state', enemyState)
     if (enemyState && !enemyState.activated) {
       enemy.setVelocity(0, 0)
       enemy.setData('sleeping', true)
@@ -2431,6 +2457,12 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
       s: Phaser.Input.Keyboard.KeyCodes.S,
     }) as Record<'a' | 'd' | 'w' | 'space' | 'z' | 'j' | 'shift' | 's', Phaser.Input.Keyboard.Key> | undefined
 
+    // Phaser clears JustDown on keyup. Latch taps shorter than one rendered frame.
+    this.input.keyboard?.on('keydown', (event: KeyboardEvent) => {
+      if (this.gameplayPaused || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return
+      if (['Space', 'ArrowUp', 'KeyW'].includes(event.code)) this.tappedJump = true
+      if (['KeyJ', 'KeyZ'].includes(event.code)) this.tappedAttack = true
+    })
     if (this.qaEnabled) {
       this.registerQaShortcuts()
     }
@@ -2875,6 +2907,9 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
   }
 
   private getEnemyState(enemy: Phaser.Physics.Arcade.Sprite): ShadowRunnerEnemyState | undefined {
+    // Sprites and simulation state are created together for each scene.
+    const state = enemy.getData('state') as ShadowRunnerEnemyState | undefined
+    if (state) return state
     const enemyId = this.getEnemyId(enemy)
     return this.state.enemies.find(current => current.id === enemyId)
   }
@@ -2934,7 +2969,10 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     const space = this.consumeActionKeyPress(this.keys?.space)
     const z = this.consumeActionKeyPress(this.keys?.z)
     const j = this.consumeActionKeyPress(this.keys?.j)
-    return { jump: up || w || space, attack: z || j }
+    const jump = up || w || space || this.tappedJump
+    const attack = z || j || this.tappedAttack
+    this.tappedJump = this.tappedAttack = false
+    return { jump, attack }
   }
 
   private updatePlayer(time: number) {
@@ -2947,7 +2985,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     const onFloor = onBridge || body.blocked.down || body.touching.down
     const left = input.left || Boolean(cursors?.left.isDown) || Boolean(keys?.a.isDown)
     const right = input.right || Boolean(cursors?.right.isDown) || Boolean(keys?.d.isDown)
-    const crouch = input.crouch || Boolean(keys?.shift.isDown) || Boolean(keys?.s.isDown)
+    const crouch = input.crouch || Boolean(cursors?.down?.isDown) || Boolean(keys?.shift.isDown) || Boolean(keys?.s.isDown)
     const keyboardPresses = this.consumeKeyboardActionPresses()
     const jumpPress = input.jumpPresses !== this.lastJumpPresses || keyboardPresses.jump
     const attackPress = input.attackPresses !== this.lastAttackPresses || keyboardPresses.attack
@@ -3002,15 +3040,15 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
 
     this.applyTiltPlatformInfluence()
 
-    if (jumpPress && !this.standingBlocked) {
-      this.tryJump(onFloor)
-    }
+    const action = this.intent.step(time, onFloor && body.velocity.y >= 0,
+      this.jumpsUsed < 2 + getShadowRunnerAetherExtraAirJumps(this.state, time),
+      this.standingBlocked, this.state.player.attackCooldownUntil, jumpPress, attackPress)
+    if (action.leap) this.tryJump(action.groundJump)
 
-    if (attackPress) {
-      if (this.deliveryState === 'ready' && onFloor && !jumpPress
-        && isShadowRunnerFinishOverlap(body, this.level.finish)) this.deliveryRequested = true
-      else this.tryAttack(time)
-    }
+    // Ignition is a new, deliberate press after arrival, independent of sword recovery.
+    if (this.deliveryState === 'ready' && onFloor && !action.leap
+      && isShadowRunnerFinishOverlap(body, this.level.finish)) this.deliveryRequested = attackPress
+    else if (action.strike) this.tryAttack(time)
 
     this.resolveAttackHit(time)
 
@@ -3142,6 +3180,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
 
       const renderState = active ? 'active' : telling ? 'telling' : 'idle'
       if (runtime.renderState !== renderState) {
+        if (telling && body.center.x >= zone.x - 90 && body.center.x <= zone.x + zone.width + 90) this.onCue?.('gust')
         runtime.renderState = renderState
         runtime.visual.clear()
         runtime.visual.fillStyle(
@@ -3792,6 +3831,12 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     })
   }
 
+  private warn(enemy: Phaser.Physics.Arcade.Sprite, state: ShadowRunnerEnemyState, elapsed: number,
+    duration: number, type: Parameters<typeof drawWindup>[6] = 'charge') {
+    if (!this.tells || elapsed < 0 || elapsed >= duration) return
+    drawWindup(this.tells, enemy.x, enemy.y, state.direction, elapsed, duration, type)
+  }
+
   private tryRelayLancerAttack(
     time: number,
     enemy: Phaser.Physics.Arcade.Sprite,
@@ -3811,6 +3856,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
       const striking = elapsed >= 320
       const attackIndex = Number(enemy.getData('lancerAttackIndex') ?? 0)
       const highSweep = attackIndex % 2 === 0
+      if (!striking) this.warn(enemy, enemyState, elapsed, 320, highSweep ? 'high' : 'low')
       enemy.setData('highThrust', striking && highSweep)
       enemy.setVelocityX(striking ? enemyState.direction * (highSweep ? 285 : 235) * chronoScale : 0)
       enemy.play(striking ? 'relay-lancer-strike' : 'relay-lancer-ready', true)
@@ -3863,6 +3909,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
           y: Number(enemy.getData('orbTargetY') ?? this.player.y),
         })
       } else if (!released) {
+        this.warn(enemy, enemyState, time - enemyState.lastShotAt, 420, 'cast')
         enemy.play('prism-caster-windup', true)
         enemy.setTint(0x89f7ff)
       }
@@ -3908,6 +3955,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     if (time < Number(enemy.getData('droneAttackUntil') ?? 0)) {
       const elapsed = time - enemyState.lastShotAt
       if (elapsed < DRONE_WARNING_MS) {
+        this.warn(enemy, enemyState, elapsed, DRONE_WARNING_MS, 'low')
         enemy.setVelocity(0, 0)
         enemy.play('gearwing-drone-tell', true)
         enemy.setTint(0xffd56a)
@@ -4024,6 +4072,8 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
 
       if (telling) {
         enemy.setVelocityX(0)
+        this.warn(enemy, enemyState, elapsed, attackType === 'sweep' ? 380 : 500,
+          attackType === 'orbs' ? 'cast' : attackType === 'sweep' ? 'high' : 'low')
         enemy.setTint(attackType === 'orbs' ? 0x89f7ff : 0xffd56a)
         enemy.play(
           attackType === 'orbs'
@@ -4156,6 +4206,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
       const elapsed = time - enemyState.lastShotAt
       if (elapsed < 300) {
         enemy.setVelocityX(0)
+        this.warn(enemy, enemyState, elapsed, 300)
         enemy.play('warden-guard', true)
       } else {
         enemy.setVelocityX(enemyState.direction * 215 * chronoScale)
@@ -4196,6 +4247,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
       const elapsed = time - enemyState.lastShotAt
       if (elapsed < 240) {
         enemy.setVelocityX(0)
+        this.warn(enemy, enemyState, elapsed, 240)
         enemy.play('rival-ready', true)
         enemy.setTint(0xff8f7c)
       } else {
@@ -4239,6 +4291,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     if (time < enemyState.attackUntil) {
       const elapsed = time - enemyState.lastShotAt
       const thrusting = elapsed >= 300
+      if (!thrusting) this.warn(enemy, enemyState, elapsed, 300, 'high')
       enemy.setData('highThrust', thrusting)
       enemy.setVelocityX(thrusting ? enemyState.direction * 270 * chronoScale : 0)
       enemy.play(thrusting ? 'pikeman-thrust' : 'pikeman-guard', true)
@@ -4286,6 +4339,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
         enemy.play('grenadier-throw', true)
         this.createStormBomb(enemy, enemyState.direction, config)
       } else if (!released) {
+        this.warn(enemy, enemyState, time - enemyState.lastShotAt, releaseAt - enemyState.lastShotAt, 'cast')
         enemy.play('grenadier-windup', true)
         enemy.setTint(0x91dfff)
       }
@@ -4340,7 +4394,8 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
 
     if (time < enemyState.attackUntil) {
       const elapsed = time - enemyState.lastShotAt
-      const telling = elapsed < 280
+      const telling = elapsed < 360
+      if (telling) this.warn(enemy, enemyState, elapsed, 360)
       if (telling) {
         enemy.setVelocityX(0)
         enemy.play('captain-command', true)
@@ -4369,7 +4424,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
 
     enemyState.direction = this.player.x >= enemy.x ? 1 : -1
     enemyState.lastShotAt = time
-    enemyState.attackUntil = time + 720 + chargeCount * 170
+    enemyState.attackUntil = time + 800 + chargeCount * 170
     enemy.setVelocityX(0)
     enemy.play('captain-command', true)
     enemy.setTint(0xf0d381)
@@ -4419,6 +4474,9 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     const effectiveCooldown = chronoScale < 1 ? cooldown / chronoScale : cooldown
     const canShoot = archerTelegraphed && dx <= range && dy <= 180 && time - enemyState.lastShotAt >= effectiveCooldown
 
+    if (archerTelegraphed && dx <= range && dy <= 180) {
+      this.warn(enemy, enemyState, time - enemyState.lastShotAt - effectiveCooldown + 340, 340, 'cast')
+    }
     if (canShoot) {
       enemyState.lastShotAt = time
       enemyState.attackUntil = time + 360
@@ -4453,6 +4511,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
 
     const chronoScale = getShadowRunnerChronoTimeScale(this.state, time)
     const effectiveCooldown = chronoScale < 1 ? cooldown / chronoScale : cooldown
+    if (dx <= range && dy <= 126) this.warn(enemy, enemyState, time - enemyState.lastShotAt - effectiveCooldown + 380, 380, 'cast')
     if (dx > range || dy > 126 || time - enemyState.lastShotAt < effectiveCooldown) return
 
     const direction = this.player.x >= enemy.x ? 1 : -1
@@ -4485,6 +4544,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
       return true
     }
 
+    if (dx <= range && dy <= 96) this.warn(enemy, enemyState, time - enemyState.lastShotAt - effectiveCooldown + 270, 270)
     if (dx > range || dy > 96 || time - enemyState.lastShotAt < effectiveCooldown) return false
 
     const direction = this.player.x >= enemy.x ? 1 : -1
@@ -4813,6 +4873,15 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
       const lifetimeMs = Number(projectile.getData('lifetimeMs') ?? ARCHER_PROJECTILE_LIFETIME_MS)
       const baseSpeedX = Number(projectile.getData('baseSpeedX') ?? projectile.body?.velocity.x ?? 0)
       projectile.setVelocityX(baseSpeedX * chronoScale)
+      // Show the lane just before an incoming arrow enters the camera.
+      if (this.tells && projectile.getData('projectileKind') === 'arrow' && !projectile.getData('reflectedByPlayer')) {
+        const direction = Math.sign(baseSpeedX)
+        const edge = this.cameras.main.scrollX + (direction < 0 ? GAME_WIDTH : 0)
+        const distance = (edge - projectile.x) * direction
+        if (distance > 0 && distance < 200) {
+          drawWindup(this.tells, edge - direction * 36, projectile.y + 34, direction, 200 - distance, 200, 'charge')
+        }
+      }
       if (projectile.getData('projectileKind') === 'storm-bomb') {
         projectile.setFrame(Math.floor((time - spawnedAt) / 90) % 2)
       } else if (projectile.getData('projectileKind') === 'relay-orb') {
@@ -5094,6 +5163,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     this.state.player.attackingUntil = time + 265
     this.state.player.attackCooldownUntil = time + 420
     consumeShadowRunnerSunsteelCharge(this.state, time, 280)
+    if (this.player?.anims) this.player.anims.timeScale = 1
     this.player?.play('runner-attack', true)
     this.playSound('sword-swing')
     this.playSwordSlash()
@@ -5113,7 +5183,10 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     const slashY = player.y - 46
 
     this.slashArc?.clear()
-    if (!this.slashSprite?.visible) {
+    if (this.slashSprite?.visible) {
+      this.slashSprite.setPosition(slashX, slashY)
+      this.slashSprite.setFlipX(facing < 0)
+    } else {
       this.slashArc?.lineStyle(5, 0xf0d381, 0.94)
       this.slashArc?.arc(slashX, slashY, 34, facing === 1 ? -0.9 : 2.2, facing === 1 ? 0.9 : 4.05)
       this.slashArc?.strokePath()
@@ -5348,6 +5421,11 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
 
     this.releasePlayerTiltContact()
     this.respawnPending = true
+    this.intent.clear()
+    this.bossStatus = undefined
+    this.tells?.clear()
+    this.slashSprite?.setVisible(false)
+    this.slashArc?.clear()
     this.deliveryState = 'locked'
     this.deliveryRequested = false
     this.deliveryFlame?.setVisible(false)
@@ -5395,6 +5473,10 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     if (!this.player || this.state.outOfLives) return
 
     this.releasePlayerTiltContact()
+    this.lastJumpPresses = this.controls.current.jumpPresses
+    this.lastAttackPresses = this.controls.current.attackPresses
+    this.consumeKeyboardActionPresses()
+    this.state.player.attackCooldownUntil = 0
     restoreShadowRunnerPlayer(this.state)
     this.state.player.lastDamagedAt = this.activeTimeMs
     this.jumpsUsed = 0
@@ -5418,6 +5500,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     )
     this.setPlayerStance(this.standingBlocked)
     this.player.clearTint()
+    this.cameras?.main?.centerOn?.(this.respawnPoint.x + 110, this.respawnPoint.y - 52)
     this.playSound('respawn')
     this.addDustPuff(this.player.x, this.player.y - 28)
     this.emitHud(true)
@@ -5505,7 +5588,8 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     this.respawnPoint = { x: checkpoint.x, y: checkpoint.y }
     restoreShadowRunnerPlayer(this.state)
     this.state.player.lastDamagedAt = this.activeTimeMs
-    this.showCheckpointToast(checkpoint.label)
+    this.showCheckpointToast(`Checkpoint  ·  ${checkpoint.label}`)
+    this.onCue?.('waypost')
     this.emitHud(true)
   }
 
@@ -5520,7 +5604,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
   private showCheckpointToast(label: string) {
     this.clearCheckpointToast()
 
-    const toast = this.add.text(GAME_WIDTH / 2, 174, `CHECKPOINT  -  ${label}`, {
+    const toast = this.add.text(GAME_WIDTH / 2, 156, label, {
       color: '#f6e6bb',
       fontFamily: 'ui-sans-serif, system-ui, sans-serif',
       fontSize: '20px',
@@ -5537,7 +5621,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     this.tweens.add({
       targets: toast,
       alpha: 1,
-      y: 188,
+      y: this.reducedMotion ? 156 : 166,
       duration: 180,
       hold: 900,
       yoyo: true,
@@ -5891,6 +5975,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     if (!this.player) return
 
     if (time < this.state.player.attackingUntil) return
+    this.player.anims.timeScale = crouching && moving ? .58 : 1
 
     if (!onFloor) {
       if (this.player.anims.currentAnim?.key !== 'runner-jump') {
@@ -5922,6 +6007,10 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     }
   }
 
+  private pulse(time: number, period: number) {
+    return this.reducedMotion ? 0 : Math.sin(time / period)
+  }
+
   private updateBoostAura(time: number) {
     if (!this.player || !this.boostAura) return
 
@@ -5932,8 +6021,8 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
 
     this.boostAura.setPosition(this.player.x, this.player.y - 54)
     this.boostAura.setFlipX(this.player.flipX)
-    this.boostAura.setScale(0.86 + Math.sin(time / 180) * 0.04)
-    this.boostAura.setAlpha(0.58 + Math.sin(time / 120) * 0.12)
+    this.boostAura.setScale(0.86 + this.pulse(time, 180) * 0.04)
+    this.boostAura.setAlpha(0.58 + this.pulse(time, 120) * 0.12)
   }
 
   private updateShieldAura(time: number) {
@@ -5945,7 +6034,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
 
     if (!active) return
 
-    const pulse = 1 + Math.sin(time / 130) * 0.035
+    const pulse = 1 + this.pulse(time, 130) * 0.035
     this.shieldAura.lineStyle(3, 0x8ad7ff, 0.72)
     this.shieldAura.strokeEllipse(this.player.x, this.player.y - 44, 74 * pulse, 92 * pulse)
     this.shieldAura.lineStyle(1, 0xf0d381, 0.56)
@@ -5961,7 +6050,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
 
     if (!active) return
 
-    const pulse = 1 + Math.sin(time / 150) * 0.05
+    const pulse = 1 + this.pulse(time, 150) * 0.05
     this.chronoAura.lineStyle(2, 0x70e8ff, 0.72)
     this.chronoAura.strokeCircle(this.player.x, this.player.y - 46, 46 * pulse)
     this.chronoAura.lineStyle(1, 0xf0d381, 0.5)
@@ -5979,7 +6068,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
 
     if (!active) return
 
-    const pulse = 1 + Math.sin(time / 90) * 0.045
+    const pulse = 1 + this.pulse(time, 90) * 0.045
     this.surgeAura.lineStyle(3, 0xf0d381, 0.62)
     this.surgeAura.strokeCircle(this.player.x, this.player.y - 46, 47 * pulse)
     this.surgeAura.lineStyle(2, 0xa9efff, 0.66)
@@ -6019,7 +6108,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     this.wraithlightAura.clear()
     if (!active) return
 
-    const pulse = 1 + Math.sin(time / 130) * 0.05
+    const pulse = 1 + this.pulse(time, 130) * 0.05
     this.wraithlightAura.lineStyle(2, 0x75ffd2, 0.62)
     this.wraithlightAura.strokeCircle(this.player.x, this.player.y - 44, 48 * pulse)
     this.wraithlightAura.fillStyle(0x43d9bd, 0.08)
@@ -6048,7 +6137,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     this.mirrorWardAura.clear()
     if (!active) return
 
-    const pulse = 1 + Math.sin(time / 105) * 0.04
+    const pulse = 1 + this.pulse(time, 105) * 0.04
     this.mirrorWardAura.lineStyle(3, 0xeefcff, 0.78)
     this.mirrorWardAura.strokeEllipse(this.player.x, this.player.y - 44, 78 * pulse, 98 * pulse)
     this.mirrorWardAura.lineStyle(2, 0x75ffd2, 0.58)
@@ -6064,7 +6153,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     this.galeMantleAura.clear()
     if (!active) return
 
-    const pulse = 1 + Math.sin(time / 95) * 0.05
+    const pulse = 1 + this.pulse(time, 95) * 0.05
     this.galeMantleAura.lineStyle(3, 0x9be8ff, 0.7)
     this.galeMantleAura.strokeEllipse(this.player.x, this.player.y - 44, 82 * pulse, 104 * pulse)
     this.galeMantleAura.lineStyle(1, 0xf4fbff, 0.52)
@@ -6080,7 +6169,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     this.sunsteelEdgeAura.clear()
     if (!active) return
 
-    const pulse = 1 + Math.sin(time / 88) * 0.045
+    const pulse = 1 + this.pulse(time, 88) * 0.045
     const facing = this.state.player.facing
     this.sunsteelEdgeAura.lineStyle(4, 0xffcb4f, 0.84)
     this.sunsteelEdgeAura.lineBetween(
@@ -6102,7 +6191,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     this.dawnfireAegisAura.clear()
     if (!active) return
 
-    const pulse = 1 + Math.sin(time / 92) * 0.045
+    const pulse = 1 + this.pulse(time, 92) * 0.045
     this.dawnfireAegisAura.lineStyle(4, 0xffd56a, 0.86)
     this.dawnfireAegisAura.strokeEllipse(this.player.x, this.player.y - 44, 82 * pulse, 108 * pulse)
     this.dawnfireAegisAura.lineStyle(2, 0xff7a36, 0.7)
@@ -6118,7 +6207,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
     this.aetherStepAura.clear()
     if (!active) return
 
-    const pulse = 1 + Math.sin(time / 82) * 0.05
+    const pulse = 1 + this.pulse(time, 82) * 0.05
     this.aetherStepAura.lineStyle(3, 0x8ff8ff, 0.76)
     this.aetherStepAura.strokeEllipse(this.player.x, this.player.y - 28, 76 * pulse, 36 * pulse)
     this.aetherStepAura.lineStyle(2, 0xd6ffff, 0.54)
@@ -6139,13 +6228,25 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
   }
 
   private updateHealthBars() {
+    this.bossStatus = undefined
     this.enemies.forEach((enemy, index) => {
       const enemyState = this.getEnemyState(enemy)
       const healthBar = this.enemyHealthBars[index]
       const healthFrame = this.enemyHealthFrames[index]
 
-      if (enemyState?.alive && enemyState.activated) {
+      if (enemyState?.alive && enemyState.activated
+        && Math.abs(enemy.x - this.cameras.main.scrollX - GAME_WIDTH / 2) < GAME_WIDTH / 2 + 80) {
+        if (enemyState.kind === 'moonlit-captain' || enemyState.kind === 'sentry-sovereign') {
+          this.bossStatus = {
+            name: enemyState.kind === 'moonlit-captain' ? 'Moonlit Captain' : 'Sentry Sovereign',
+            phase: enemy.getData('bossPhaseLabel') ?? '',
+            health: enemyState.health, total: enemyState.maxHealth, guard: enemyState.guard,
+          }
+        }
         this.drawHealthBar(healthBar, healthFrame, enemy.x, enemy.y - 74, enemyState.health, enemyState.maxHealth)
+        if (healthBar && enemyState.guard > 0) {
+          healthBar.fillStyle(0x80ebf6).fillRect(enemy.x - 29, enemy.y - 83, 58 * enemyState.guard / enemyState.maxGuard, 4)
+        }
       } else {
         healthBar?.clear()
         healthFrame?.setVisible(false)
@@ -6260,6 +6361,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
           this.state.objective = 'Deliver the true order'
         } else if (this.deliveryRequested) {
           this.deliveryState = 'igniting'
+          this.onCue?.('ignition')
           this.deliveryRequested = false
           this.deliveryStartedAt = this.activeTimeMs
           this.state.objective = 'The relay answers'
@@ -6310,6 +6412,12 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
   private emitHud(force = false) {
     const hud = getShadowRunnerHudState(this.state, this.level.coins.length, this.activeTimeMs)
     if (this.level.finishInteraction) hud.deliveryState = this.deliveryState
+    const start = this.level.playerStart.x
+    const x = this.player?.x ?? start
+    hud.travel = Math.max(0, Math.min(100, Math.floor(100 * (x - start) / (this.level.finish.x - start))))
+    hud.boss = this.bossStatus
+    hud.waypost = this.level.checkpoints?.[this.activeCheckpointIndex]?.label
+    if (this.level.id === 'tutorial') hud.lesson = trainingStep(x, hud.enemiesDefeated > 0, this.crouching)
     const signature = JSON.stringify(hud)
     if (!force && signature === this.lastHudSignature) return
 
@@ -6318,6 +6426,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
   }
 
   private addDustPuff(x: number, y: number) {
+    if (this.reducedMotion) return
     if (this.textures.exists('shadow-runner-landing-dust')) {
       const puff = this.add.sprite(x, y, 'shadow-runner-landing-dust')
       puff.setDepth(18)
@@ -6340,14 +6449,16 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
   }
 
   private addHitFlash(x: number, y: number) {
+    if (this.reducedMotion) return
     const flash = this.add.image(x, y, 'shadow-runner-hit-spark')
     flash.setDepth(30)
     flash.setDisplaySize(66, 58)
     this.tweens.add({
       targets: flash,
-      scale: 1.2,
+      displayWidth: 82,
+      displayHeight: 72,
       alpha: 0,
-      rotation: 0.9,
+      rotation: 0.45,
       duration: 190,
       ease: 'Quad.easeOut',
       onComplete: () => flash.destroy(),
@@ -6355,6 +6466,7 @@ class ShadowRunnerLevelScene extends Phaser.Scene {
   }
 
   private addCoinSparkle(x: number, y: number) {
+    if (this.reducedMotion) return
     const sparkle = this.add.sprite(x, y, 'shadow-runner-coin-sparkle')
     sparkle.setDepth(18)
     sparkle.setDisplaySize(56, 68)
