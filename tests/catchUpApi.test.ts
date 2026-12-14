@@ -317,6 +317,13 @@ test('applies private envelope copy without leaking the raw actor, body, or medi
   expect(JSON.stringify(page)).not.toContain('Secret raw message')
   expect(JSON.stringify(page)).not.toContain('Secret envelope message')
   expect(JSON.stringify(page)).not.toContain('Raw sender')
+  expect(mediaSelect).not.toHaveBeenCalled()
+
+  envelopeIn.mockResolvedValueOnce({
+    data: [{ event_id: 'event-private', privacy_level: 'private', schema_version: 2 }],
+    error: null,
+  })
+  expect(await fetchNotificationInbox()).toEqual({ items: [], totalCount: 1 })
 })
 
 test('rejects an unconfirmed notification read acknowledgement', async () => {

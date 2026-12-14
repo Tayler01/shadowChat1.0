@@ -116,6 +116,9 @@ export function NotificationSandDisintegration({
       if (!startedAt) startedAt = timestamp
       const rawProgress = clamp((timestamp - startedAt) / NOTIFICATION_SAND_DURATION_MS, 0, 1)
       const erosionProgress = easeInOutCubic(rawProgress)
+      // Continue from the released position, with no reset to the row origin.
+      const remaining = Math.max(0, width + originX)
+      outputCanvas.style.transform = `translate3d(${-remaining * rawProgress ** 2}px, 0, 0)`
       outputCanvas.setAttribute('data-sand-progress', erosionProgress.toFixed(3))
 
       const targetBucket = Math.min(
@@ -171,7 +174,7 @@ export function NotificationSandDisintegration({
       globalThis.cancelAnimationFrame(animationFrame)
       completed = true
     }
-  }, [snapshot])
+  }, [snapshot, originX])
 
   return (
     <div
