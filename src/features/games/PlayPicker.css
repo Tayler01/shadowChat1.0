@@ -1,0 +1,263 @@
+.play-home {
+  --play-gutter: 16px;
+  --play-width: 1152px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.play-filters,
+.play-gallery {
+  --theme-focus-ring: var(--theme-accent-readable);
+  width: 100%;
+  max-width: var(--play-width);
+  margin-inline: auto;
+  padding-inline: var(--play-gutter);
+}
+
+.play-filters {
+  display: flex;
+  flex: none;
+  padding-top: 6px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.play-filters button {
+  position: relative;
+  display: flex;
+  flex: auto;
+  align-items: center;
+  justify-content: center;
+  gap: .45em;
+  min-width: 44px;
+  min-height: max(48px, var(--comfort-control-min-size));
+  padding: 4px 6px;
+  color: var(--text-secondary);
+  font-size: .875rem;
+  font-weight: 600;
+  border-radius: var(--radius-xs);
+  --comfort-focus-offset: -3px;
+}
+
+.play-filters button[aria-pressed="true"] {
+  color: var(--theme-accent-readable);
+}
+
+.play-filters button[aria-pressed="true"]::after {
+  content: '';
+  position: absolute;
+  inset: auto 12px -1px;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: currentColor;
+}
+
+.play-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 8px;
+}
+
+.play-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 18px;
+  padding-block: var(--play-gutter);
+}
+
+.play-gallery li {
+  position: relative;
+  min-width: 0;
+}
+
+.play-gallery button {
+  position: static;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 2.75;
+  overflow: visible;
+  border-radius: var(--radius-md);
+  border: 1px solid rgb(var(--theme-accent-rgb) / .36);
+  background: #090807;
+  box-shadow: 0 4px 12px rgb(0 0 0 / .14);
+  transition: border-color 140ms;
+}
+
+/* Extend the native button over its caption, including the existing Chess button. */
+.play-gallery button::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
+.play-description {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 5px 0;
+  color: var(--text-secondary);
+  font-size: .875rem;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.play-description svg {
+  color: var(--theme-accent-readable);
+  width: 1.125em;
+  height: 1.125em;
+  flex: none;
+}
+
+.play-description svg:last-child {
+  color: var(--text-muted);
+  margin-left: auto;
+}
+
+.play-gallery button:active,
+.play-gallery button:focus-visible {
+  border-color: var(--theme-accent-readable);
+}
+
+.play-cover,
+.play-gallery [data-experience="shadow-chess"] button > span[aria-hidden] {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.play-art,
+.play-logo {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.play-logo {
+  width: 90%;
+  height: 94%;
+  object-fit: contain;
+  mask-image: linear-gradient(90deg, transparent, black 10% 90%, transparent),
+    linear-gradient(transparent, black 9% 91%, transparent);
+  mask-composite: intersect;
+}
+
+.play-gallery [data-experience="shadow-checkers"] .play-art,
+.play-gallery [data-experience="shado-tv"] .play-art {
+  opacity: .35;
+}
+
+.play-gallery [data-experience="shadow-war"] .play-art {
+  object-position: 70% 27%;
+  mask-image: linear-gradient(90deg, #0002, #0008 44%, black 73%);
+}
+
+.play-gallery .swr-title {
+  justify-self: start;
+  position: relative;
+  width: 55%;
+  margin-left: 3%;
+}
+
+/* WebKit on Windows can paint an opaque tile at the viewport origin for
+   offscreen CSS filters. The fitted Chess banner needs no blurred extension. */
+.play-gallery [data-experience="shadow-chess"] button > span[aria-hidden] > span {
+  display: none;
+}
+
+.play-gallery [data-experience="will-kirk"] .play-cover > span:not(.play-title) {
+  filter: none !important;
+  top: auto;
+  bottom: 6px;
+  max-width: 32%;
+}
+
+.play-title {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  background: var(--bg-elevated);
+  color: var(--theme-accent-readable);
+  font: 600 1.25rem Georgia, serif;
+}
+
+.play-count {
+  position: absolute;
+  font-weight: 700;
+  border-radius: var(--radius-pill);
+  top: 8px;
+  right: 8px;
+  padding: 0 6px;
+  min-width: 28px;
+  text-align: center;
+  line-height: 26px;
+  font-size: .8125rem;
+  background: var(--theme-accent-readable);
+  color: var(--text-inverse);
+  box-shadow: 0 0 0 2px var(--bg-shell);
+}
+
+@media (hover: hover) {
+  .play-gallery button:hover {
+    border-color: var(--theme-accent-strong);
+  }
+
+  .play-filters button:hover {
+    background: var(--theme-surface-hover);
+  }
+}
+
+@media (max-width: 767px) {
+  .play-home {
+    padding-bottom: calc(var(--shadowchat-mobile-nav-row-height) + var(--shadowchat-mobile-nav-home-spacer-height) + 1px);
+  }
+}
+
+@media (max-width: 359px) {
+  .play-filters button svg { display: none; }
+}
+
+@media (max-width: 435px) {
+  [data-comfort-text-scale="130"] .play-filters button svg { display: none; }
+}
+
+@media (min-width: 768px) {
+  .play-home {
+    --play-gutter: 24px;
+  }
+
+  .play-filters {
+    gap: 8px;
+  }
+
+  .play-filters button {
+    flex: none;
+    padding-inline: 16px;
+  }
+
+  .play-gallery {
+    gap: 28px 20px;
+  }
+
+  .play-description {
+    padding-top: 9px;
+    font-size: .9375rem;
+  }
+}
+
+@media (min-width: 1160px) {
+  .play-gallery:has(> li:nth-child(4):last-child) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
