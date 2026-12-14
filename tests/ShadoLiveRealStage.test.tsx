@@ -63,6 +63,20 @@ test('listener stage joins without any microphone control and raises a server-co
   expect(value.toggleHand).toHaveBeenCalledTimes(1)
 })
 
+test.each([
+  ['listener', 'listener-1', 'Jordan', 'Tayler'],
+  ['host', 'host-1', 'Tayler', 'Jordan'],
+] as const)('%s can report others but cannot report themselves or their own room', (role, id, self, other) => {
+  render(<ShadoLiveStage controller={controller(role)} currentUserId={id} onOpenProfile={jest.fn()} />)
+  fireEvent.click(screen.getByRole('tab', { name: 'Room' }))
+  expect(screen.queryByRole('button', { name: `Report ${self}` })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: `Report ${other}` })).toBeEnabled()
+  fireEvent.click(screen.getByRole('tab', { name: 'Safety' }))
+  const roomReport = screen.queryByRole('button', { name: 'Report this room' })
+  if (role === 'host') expect(roomReport).not.toBeInTheDocument()
+  else expect(roomReport).toBeEnabled()
+})
+
 test('host microphone, participant moderation, and end-room controls call authority methods', async () => {
   const value = controller('host')
   render(<ShadoLiveStage controller={value} currentUserId="host-1" onOpenProfile={jest.fn()} />)

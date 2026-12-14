@@ -38,13 +38,16 @@ describe('member reporting entry points', () => {
 
   test('Shado Live exposes room, participant, and message reports with self-report guards', () => {
     const stage = source('src/features/entertainment/shado-live/real/ShadoLiveStage.tsx')
+    const roster = source('src/features/entertainment/shado-live/real/RoomRoster.tsx')
     const messageRow = source('src/features/entertainment/shado-live/real/ShadoLiveMessageRow.tsx')
     expect(stage).toContain("type: 'live_room'")
-    expect(stage).toContain("type: 'live_participant'")
+    expect(stage).toContain('<RoomRoster')
+    expect(roster).toContain("type: 'live_participant'")
     expect(stage).toContain("type: 'live_message'")
     expect(stage).toContain('Report this room')
     expect(messageRow).toContain("label: 'Report message'")
-    expect(stage).toContain('participant.userId === currentUserId')
+    expect(roster).toContain('participant.userId === currentUserId')
+    expect(roster).toContain('!isCurrentUser && participant.participantId')
     expect(messageRow).toContain('message.senderId === currentUserId')
     expect(stage).toContain('!isHost')
   })
