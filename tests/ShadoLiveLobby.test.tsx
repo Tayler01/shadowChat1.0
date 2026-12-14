@@ -62,3 +62,20 @@ test('identifies the exact live room that owns unread Play updates', () => {
   expect(screen.getByTestId(`shado-live-unread-${hostGreenRoom.id}`)).toHaveTextContent('2 new')
   expect(screen.getByLabelText('2 unread updates for this live room')).toBeInTheDocument()
 })
+
+test('renders the supplied schedule without offering early entry, and resumes speakers muted', async () => {
+  const onResume = jest.fn().mockResolvedValue(undefined)
+  const scheduledAt = '2027-02-02T15:00:00Z'
+  const { container } = render(<ShadoLiveLobby
+    rooms={[
+      { ...hostGreenRoom, status: 'scheduled', scheduledAt },
+      { ...hostGreenRoom, id: 'speaker-room', myRole: 'speaker', status: 'live', canJoin: true },
+    ]}
+    backendState="idle" onCreate={jest.fn()} onJoin={jest.fn()} onResume={onResume}
+    onRefresh={jest.fn()} onOpenProfile={jest.fn()}
+  />)
+  expect(container.querySelector('time')).toHaveAttribute('datetime', new Date(scheduledAt).toISOString())
+  expect(screen.queryByRole('button', { name: 'Resume as host' })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Resume as speaker' }))
+  await waitFor(() => expect(onResume).toHaveBeenCalledWith('speaker-room'))
+})

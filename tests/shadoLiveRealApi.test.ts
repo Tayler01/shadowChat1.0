@@ -220,3 +220,18 @@ test('reconciles with only a stable UUID request id', async () => {
     body: { request_id: REQUEST_RECONCILE },
   })
 })
+
+test('the initial authorized session preserves the already hydrated message reactions', async () => {
+  const invoke = jest.fn().mockResolvedValue({ data: {
+    ok: true, roomId: ROOM_ID, action: 'join',
+    media: { server_url: 'wss://qa.invalid', participant_token: 'fixture', expires_at: '2027-01-01T00:00:00Z' },
+  }, error: null })
+  const rpc = jest.fn().mockResolvedValueOnce({ data: {
+    ...roomRow, messages: [{ messageId: MESSAGE_ID, sender: roomRow.host, body: 'Hello', createdAt: roomRow.startedAt }],
+  }, error: null }).mockResolvedValueOnce({
+    data: [{ message_id: MESSAGE_ID, emoji: '👍', reaction_count: 1, reacted_by_me: false }], error: null,
+  })
+  workingClient.mockResolvedValue({ rpc, functions: { invoke } } as never)
+  const session = await openShadoLiveSession({ action: 'join', roomId: ROOM_ID, requestId: REQUEST_JOIN })
+  expect(session.room.messages[0].reactions['👍']).toEqual({ count: 1, reactedByCurrentUser: false })
+})

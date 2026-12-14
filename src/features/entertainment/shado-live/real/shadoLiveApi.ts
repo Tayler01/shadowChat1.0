@@ -265,7 +265,9 @@ export const openShadoLiveSession = async ({
     throw new Error('Shado Live did not confirm the room session.')
   }
   const room = await getMyShadoLiveRoom(confirmedRoomId)
-  return normalizeShadoLiveSession({ room, media: record.media })
+  // Keep the canonical reaction summaries already loaded by getMyShadoLiveRoom.
+  const { media } = normalizeShadoLiveSession({ room, media: record.media })
+  return { room, media }
 }
 
 export const leaveShadoLiveSession = async (
