@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { ShadowMysteryScreen } from '../src/features/entertainment/shadow-mystery/ShadowMysteryScreen'
 import { getShadowMysteryStories, type ShadowMysteryStory } from '../src/features/entertainment/shadow-mystery/data'
 
+jest.mock('../src/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'fixture-reader' } }) }))
+
 const mockFetchCatalog = jest.fn()
 
 jest.mock('../src/features/entertainment/shadow-mystery/api', () => ({
@@ -69,6 +71,15 @@ test('Shadow Mystery opens an exact story slug and reacts to a warm route update
   fireEvent.click(screen.getByRole('button', { name: 'Back to Shadow Mystery' }))
   expect(onStoryRoute).toHaveBeenCalledWith('close-item', exactStory.slug)
   expect(screen.getByText('4 stories')).toBeInTheDocument()
+})
+
+test('a failed remote lookup can be retried without substituting a different case', async () => {
+  mockFetchCatalog.mockReset()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ stories: [publishedStory], loadedFromSupabase: true })
+  render(<ShadowMysteryScreen onExit={jest.fn()} initialStoryId={publishedStory.id} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+  expect(await screen.findByRole('heading', { name: publishedStory.title })).toBeInTheDocument()
 })
 
 test('Shadow Mystery does not substitute another story for an unknown exact item', async () => {

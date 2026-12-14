@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Archive, ArrowLeft, Camera, ChevronRight, Clock, MapPin } from 'lucide-react'
-import { motion } from 'framer-motion'
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react'
+import { ArrowLeft, ArrowUp, ArrowUpRight, BookOpen, ChevronRight, List, X } from 'lucide-react'
 import { SHADOW_MYSTERY_ASSETS } from './assets/manifest'
 import { fetchShadowMysteryCatalog } from './api'
 import { getShadowMysteryStories, type ShadowMysteryImage, type ShadowMysteryStory } from './data'
+import { useAuth } from '../../../hooks/useAuth'
+import { placeKey, readPlace, useReadingPlace } from './readingPlace'
+import './reader.css'
 
 interface ShadowMysteryScreenProps {
   onExit: () => void
@@ -11,354 +13,215 @@ interface ShadowMysteryScreenProps {
   onStoryRoute?: (action: 'push-item' | 'close-item', storyId?: string) => void
 }
 
-type ShadowMysteryView =
-  | { type: 'home' }
-  | { type: 'story'; storyId: string }
+const number = (index: number) => String(index + 1).padStart(2, '0')
+const banner = SHADOW_MYSTERY_ASSETS.pickerBanner
 
-function formatDate(value: string) {
-  const date = new Date(`${value}T12:00:00`)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleDateString(undefined, {
-    month: 'long',
-    day: 'numeric',
-    year: 'numeric',
-  })
+function Artwork({ src, alt = '', lazy = false }: { src: string; alt?: string; lazy?: boolean }) {
+  const [missing, setMissing] = useState('')
+  return !src || missing === src
+    ? <span className="sm-missing"><BookOpen aria-hidden />{alt}</span>
+    : <img src={src} alt={alt} loading={lazy ? 'lazy' : 'eager'} decoding="async" onError={() => setMissing(src)} />
 }
 
-function BackButton({ onClick, label }: { onClick: () => void; label: string }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={label}
-      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#d2b58a]/24 bg-black/32 text-[#e7c489] transition hover:border-[#e3b061]/55 hover:text-white focus:outline-none focus:ring-2 focus:ring-[#8f2f2f]/50"
-    >
-      <ArrowLeft className="h-5 w-5" />
-    </button>
-  )
+function Plate({ image }: { image: ShadowMysteryImage }) {
+  return <>
+    <div className={image.asset.includes('/real/') ? 'sm-print sm-photo' : 'sm-print'}><Artwork src={image.asset} alt={image.alt} lazy /></div>
+    <figcaption>
+      {image.caption}
+      {image.credit && <small>{[image.credit, image.license].filter(Boolean).join(' · ')}</small>}
+      {image.sourceUrl && <a href={image.sourceUrl} target="_blank" rel="noreferrer">
+        {image.sourceLabel || 'Image source'} <ArrowUpRight aria-hidden />
+      </a>}
+    </figcaption>
+  </>
 }
 
-function ShadowMysteryHeader({
-  title,
-  backgroundAsset,
-  onBack,
-  onExit,
-}: {
-  title: string
-  backgroundAsset: string
-  onBack?: () => void
-  onExit: () => void
+function Archive({ stories, reader, open, exit, position, retry }: {
+  stories: ShadowMysteryStory[]
+  reader: string
+  open: (id: string) => void
+  exit: () => void
+  position: MutableRefObject<{ y: number; id?: string }>
+  retry?: () => void
 }) {
-  return (
-    <header className="relative z-20 flex h-[calc(4rem+env(safe-area-inset-top))] shrink-0 items-end overflow-hidden border-b border-[#8a6328]/30 bg-[#050403]/95 px-3 pb-2 pt-[env(safe-area-inset-top)] shadow-[0_12px_34px_rgba(0,0,0,0.58)]">
-      <img
-        src={backgroundAsset}
-        alt=""
-        className="absolute inset-0 h-full w-full object-cover opacity-55"
-        width={1600}
-        height={686}
-        loading="eager"
-        decoding="async"
-      />
-      <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(5,4,3,0.92),rgba(5,4,3,0.5)_48%,rgba(5,4,3,0.92)),linear-gradient(180deg,rgba(0,0,0,0.05),rgba(0,0,0,0.62))]" />
-      <div className="relative flex w-full items-center justify-between gap-3">
-        <BackButton onClick={onBack ?? onExit} label={onBack ? 'Back to Shadow Mystery' : 'Back to Entertainment'} />
-        <div className="min-w-0 text-center">
-          <p className="text-[0.62rem] font-black uppercase tracking-[0.24em] text-[#c89561]">Shadow Mystery</p>
-          <p className="truncate text-sm font-black uppercase tracking-[0.12em] text-[#f1dbc0]">{title}</p>
-        </div>
-        <span className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-[#d2b58a]/20 bg-black/28 text-[#c89561]">
-          <Archive className="h-5 w-5" />
-        </span>
+  const list = useRef<HTMLElement>(null)
+  const [preview, setPreview] = useState(position.current.id)
+  const choice = stories.find(story => story.id === preview) ?? stories[0]
+  const opening = choice?.chapters[0]?.body[0] ?? ''
+  const select = (id: string) => {
+    position.current = { y: list.current!.scrollTop, id }
+    open(id)
+  }
+  useLayoutEffect(() => {
+    const page = list.current!
+    const { id, y } = position.current
+    page.scrollTop = y
+    const button = id ? Array.from(page.querySelectorAll('button')).find(b => b.dataset.story === id) : undefined
+    button?.focus({ preventScroll: true })
+  }, [position])
+
+  return <main className="sm-archive" ref={list}>
+    <div className="sm-shelf">
+      <div className="sm-marquee">
+        <h1><Artwork src={banner} alt="Shadow Mystery" /></h1>
+        <button className="sm-exit" type="button" aria-label="Back to Entertainment" onClick={exit}><ArrowLeft aria-hidden /> Play</button>
+        {choice && <div className="sm-excerpt">
+          <div className="sm-index"><i />Opening lines<i /></div>
+          <blockquote>{opening.length > 180 ? opening.slice(0, 175).trimEnd() + '…' : opening}</blockquote>
+          <button type="button" aria-label={`Open ${choice.title}`} onClick={() => select(choice.id)}>Open story <ChevronRight aria-hidden /></button>
+        </div>}
       </div>
-    </header>
-  )
-}
-
-function ImagePlate({ image, priority = false }: { image: ShadowMysteryImage; priority?: boolean }) {
-  return (
-    <figure className="my-6 overflow-hidden rounded-xl border border-[#b88452]/24 bg-[#090806] shadow-[0_18px_42px_rgba(0,0,0,0.42)]">
-      <img
-        src={image.asset}
-        alt={image.alt}
-        className="aspect-[16/10] w-full object-cover"
-        loading={priority ? 'eager' : 'lazy'}
-        decoding="async"
-      />
-      <figcaption className="border-t border-[#b88452]/18 bg-black/34 px-4 py-3 text-[0.75rem] font-semibold leading-5 text-[#dac5a3]/78">
-        {image.caption}
-        {image.credit && (
-          <span className="mt-1 block text-[0.65rem] uppercase tracking-[0.14em] text-[#c89561]/78">
-            Image: {image.credit}
-            {image.license ? `, ${image.license}` : ''}
-          </span>
-        )}
-      </figcaption>
-    </figure>
-  )
-}
-
-function StoryCard({ story, onOpen }: { story: ShadowMysteryStory; onOpen: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className="group relative w-full overflow-hidden rounded-2xl border border-[#b88452]/30 bg-[#070604] text-left shadow-[0_24px_62px_rgba(0,0,0,0.48)] transition hover:-translate-y-0.5 hover:border-[#d8b06f]/58 focus:outline-none focus:ring-2 focus:ring-[#8f2f2f]/55"
-    >
-      <div className="grid gap-0 sm:grid-cols-[13rem_1fr]">
-        <div className="relative min-h-[18rem] overflow-hidden sm:min-h-[19rem]">
-          <img
-            src={story.coverAsset}
-            alt=""
-            className="absolute inset-0 h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]"
-            width={900}
-            height={1125}
-            loading="eager"
-            decoding="async"
-          />
-          <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(0,0,0,0.04),rgba(0,0,0,0.72))]" />
-          <div className="absolute bottom-4 left-4 right-4">
-            <span className="inline-flex rounded-full border border-[#d8b06f]/35 bg-black/48 px-3 py-1 text-[0.62rem] font-black uppercase tracking-[0.18em] text-[#e5c28f]">
-              New case
-            </span>
-          </div>
-        </div>
-        <div className="relative flex min-h-[18rem] flex-col justify-between p-5 sm:min-h-[19rem]">
-          <div>
-            <div className="flex flex-wrap items-center gap-2 text-[0.68rem] font-black uppercase tracking-[0.16em] text-[#c89561]">
-              <span className="inline-flex items-center gap-1.5">
-                <MapPin className="h-3.5 w-3.5" />
-                {story.locationLabel}
+      <section aria-label="Case archive">
+        <div className="sm-index"><h2>Case archive</h2><i aria-hidden />{stories.length} {stories.length === 1 ? 'story' : 'stories'}</div>
+        {retry && <button type="button" className="sm-retry" onClick={retry}>Some stories unavailable · Retry catalog</button>}
+        {stories.map((story, index) => {
+          const mark = readPlace(placeKey(reader, story.id))
+          const progress = mark && mark.percent > 0
+          return <button key={story.id} type="button" data-story={story.id} className="sm-book"
+            onMouseEnter={() => setPreview(story.id)}
+            onFocus={() => setPreview(story.id)}
+            onClick={() => select(story.id)}>
+            <span className="sm-cover"><Artwork src={story.coverAsset} lazy={index > 2} /></span>
+            <span className="sm-entry">
+              <span className="sm-label">{story.locationLabel}</span>
+              <span className="sm-fiction">{story.title}</span>
+              <span className="sm-blurb">{story.deck}</span>
+              <span className="sm-time">
+                <BookOpen aria-hidden /> {story.readTimeMinutes} min read
+                {progress && <strong>{mark.percent === 100 ? 'Finished' : `Resume · ${mark.percent}%`}</strong>}
               </span>
-              <span>{formatDate(story.publishedAt)}</span>
-            </div>
-            <h2 className="mt-3 text-3xl font-black uppercase leading-8 text-[#f1dbc0] sm:text-4xl sm:leading-10">
-              {story.title}
-            </h2>
-            <p className="mt-3 text-sm font-semibold leading-6 text-[#dac5a3]/82">{story.deck}</p>
-          </div>
-          <div className="mt-5 flex items-center justify-between gap-3">
-            <span className="inline-flex items-center gap-2 text-xs font-black uppercase tracking-[0.16em] text-[#d8b06f]">
-              <Clock className="h-4 w-4" />
-              {story.readTimeMinutes} min read
             </span>
-            <span className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-[#d8b06f]/45 bg-[#7b2020]/24 text-[#f1dbc0]">
-              <ChevronRight className="h-5 w-5" />
-            </span>
-          </div>
-        </div>
-      </div>
-    </button>
-  )
+            <ChevronRight className="sm-chevron" aria-hidden />
+          </button>
+        })}
+      </section>
+    </div>
+  </main>
 }
 
-function HomeView({ stories, onOpenStory }: { stories: ShadowMysteryStory[]; onOpenStory: (storyId: string) => void }) {
-  return (
-    <main className="min-h-0 flex-1 overflow-y-auto px-4 pb-[calc(env(safe-area-inset-bottom)_+_1.25rem)] pt-4">
-      <section className="mx-auto max-w-5xl overflow-hidden rounded-2xl border border-[#b88452]/28 bg-[#050403] shadow-[0_24px_70px_rgba(0,0,0,0.5)]">
-        <img
-          src={SHADOW_MYSTERY_ASSETS.pickerBanner}
-          alt="Shadow Mystery"
-          className="aspect-[1672/941] w-full object-cover"
-          width={1672}
-          height={941}
-          loading="eager"
-          decoding="async"
-        />
-      </section>
-
-      <section className="mx-auto mt-5 grid max-w-5xl gap-4">
-        <div className="flex items-end justify-between gap-3">
-          <div>
-            <p className="text-[0.68rem] font-black uppercase tracking-[0.22em] text-[#c89561]">Case list</p>
-            <h2 className="mt-1 text-xl font-black uppercase text-[#f1dbc0]">Newest first</h2>
+function Reader({ story, reader, back }: { story: ShadowMysteryStory; reader: string; back: () => void }) {
+  const { page, chapter, percent } = useReadingPlace(placeKey(reader, story.id))
+  const contents = useRef<HTMLDialogElement>(null)
+  const chapters = story.chapters
+  const [returnY, setReturnY] = useState<number>()
+  const jump = (anchor: string) => {
+    contents.current?.close()
+    const root = page.current!
+    const target = Array.from(root.querySelectorAll<HTMLElement>('[data-place]')).find(el => el.dataset.place === anchor)
+    if (target) {
+      if (anchor === 'sources' && root.scrollTop < target.offsetTop - root.clientHeight) setReturnY(root.scrollTop)
+      else setReturnY(undefined)
+      root.scrollTop = target.offsetTop
+      target.focus({ preventScroll: true })
+    }
+  }
+  const date = new Date(story.publishedAt + 'T12:00:00')
+  return <>
+    <header className="sm-bar">
+      <button type="button" aria-label="Back to Shadow Mystery" onClick={back}><ArrowLeft aria-hidden /></button>
+      <span>{chapter ? `Chapter ${chapter} of ${chapters.length}` : percent === 100 ? 'Credits' : 'Shadow Mystery'}</span>
+      <button type="button" aria-label="Chapters and sources" aria-haspopup="dialog" onClick={() => contents.current?.showModal()}>
+        {percent}% <List aria-hidden />
+      </button>
+      <i style={{ width: percent + '%' }} />
+    </header>
+    <main className="sm-reader" ref={page} tabIndex={-1} aria-label={story.title}>
+      <article>
+        <div data-place="start" tabIndex={-1} className="sm-opener">
+          <div className="sm-scene"><Artwork src={story.headerAsset} /></div>
+          <div className="sm-intro">
+            <span className="sm-label">{story.locationLabel}</span>
+            <h1 className="sm-fiction">{story.title}</h1>
+            <p>{story.deck}</p>
+            <div className="sm-time">{story.readTimeMinutes} min read · {chapters.length} chapters · {Number.isNaN(+date) ? story.publishedAt : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</div>
           </div>
-          <span className="text-xs font-black uppercase tracking-[0.16em] text-[#d8b06f]/78">
-            {stories.length} {stories.length === 1 ? 'story' : 'stories'}
-          </span>
         </div>
-        {stories.map(story => (
-          <StoryCard key={story.id} story={story} onOpen={() => onOpenStory(story.id)} />
-        ))}
-      </section>
-    </main>
-  )
-}
-
-function StoryView({ story }: { story: ShadowMysteryStory }) {
-  return (
-    <main className="min-h-0 flex-1 overflow-y-auto pb-[calc(env(safe-area-inset-bottom)_+_1.25rem)]">
-      <article className="mx-auto max-w-4xl">
-        <section className="relative overflow-hidden border-b border-[#b88452]/22 bg-[#050403]">
-          <img
-            src={story.headerAsset}
-            alt=""
-            className="absolute inset-0 h-full w-full object-cover opacity-64"
-            width={1600}
-            height={686}
-            loading="eager"
-            decoding="async"
-          />
-          <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(5,4,3,0.34),rgba(5,4,3,0.96)),linear-gradient(90deg,rgba(5,4,3,0.92),rgba(5,4,3,0.48)_58%,rgba(5,4,3,0.76))]" />
-          <div className="relative px-4 py-7 sm:px-6 sm:py-10">
-            <div className="grid gap-5 sm:grid-cols-[13rem_1fr] sm:items-end">
-              <img
-                src={story.coverAsset}
-                alt=""
-                className="mx-auto w-full max-w-[13rem] rounded-xl border border-[#d8b06f]/26 object-cover shadow-[0_20px_54px_rgba(0,0,0,0.58)] sm:mx-0"
-                width={900}
-                height={1125}
-                loading="eager"
-                decoding="async"
-              />
-              <div>
-                <div className="flex flex-wrap items-center gap-2 text-[0.68rem] font-black uppercase tracking-[0.16em] text-[#c89561]">
-                  <span className="inline-flex items-center gap-1.5">
-                    <MapPin className="h-3.5 w-3.5" />
-                    {story.locationLabel}
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <Clock className="h-3.5 w-3.5" />
-                    {story.readTimeMinutes} min
-                  </span>
-                </div>
-                <h1 className="mt-3 text-4xl font-black uppercase leading-10 text-[#f1dbc0] sm:text-5xl sm:leading-[3.25rem]">
-                  {story.title}
-                </h1>
-                <p className="mt-3 text-sm font-black uppercase tracking-[0.16em] text-[#d8b06f]">{story.subtitle}</p>
-                <p className="mt-4 max-w-2xl text-base font-semibold leading-7 text-[#dac5a3]/86">{story.deck}</p>
-                <p className="mt-4 text-xs font-black uppercase tracking-[0.18em] text-[#c89561]/74">{formatDate(story.publishedAt)}</p>
-              </div>
+        <div className="sm-copy">
+          {chapters.map((part, i) => <section key={part.id} data-chapter={i + 1}>
+            <div data-place={part.id} tabIndex={-1} className="sm-heading">
+              <span className="sm-label">{number(i)}{part.kicker && '  /  ' + part.kicker}</span>
+              <h2 className="sm-fiction">{part.title}</h2>
             </div>
-          </div>
-        </section>
-
-        <div className="px-4 py-5 sm:px-6">
-          {story.chapters.map((chapter, chapterIndex) => (
-            <section key={chapter.id} className="border-b border-[#b88452]/16 py-6 last:border-b-0">
-              {chapter.kicker && (
-                <p className="text-[0.68rem] font-black uppercase tracking-[0.22em] text-[#c89561]">{chapter.kicker}</p>
-              )}
-              <h2 className="mt-2 text-2xl font-black uppercase leading-8 text-[#f1dbc0] sm:text-3xl">{chapter.title}</h2>
-              {chapter.image && <ImagePlate image={chapter.image} priority={chapterIndex === 0} />}
-              <div className="mt-4 space-y-4 text-[0.98rem] font-medium leading-8 text-[#ead9bf]/86">
-                {chapter.body.map((paragraph, index) => (
-                  <p key={`${chapter.id}-${index}`}>{paragraph}</p>
-                ))}
-              </div>
-            </section>
-          ))}
-
-          <section className="mt-6 rounded-xl border border-[#b88452]/22 bg-black/30 p-4">
-            <div className="flex items-center gap-2 text-[#c89561]">
-              <Camera className="h-4 w-4" />
-              <h2 className="text-xs font-black uppercase tracking-[0.2em]">Archive notes and image credits</h2>
-            </div>
-            <div className="mt-3 grid gap-2">
-              {story.sources.map(source => (
-                <a
-                  key={source.url}
-                  href={source.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="rounded-lg border border-white/10 bg-white/[0.035] p-3 text-left transition hover:border-[#d8b06f]/35"
-                >
-                  <span className="block text-sm font-black text-[#f1dbc0]">{source.label}</span>
-                  <span className="mt-1 block text-xs font-semibold leading-5 text-[#dac5a3]/70">{source.usage}</span>
-                </a>
-              ))}
-            </div>
+            {part.image && <figure data-place={part.id + '/image'}><Plate image={part.image} /></figure>}
+            {part.body.map((paragraph, j) => <p data-place={part.id + '/' + j} key={j}>{paragraph}</p>)}
+          </section>)}
+          <footer data-place="end">
+            <div className="sm-index"><i />The End<i /></div>
+            <button type="button" onClick={back}><ArrowLeft aria-hidden /> Case archive</button>
+            <button type="button" onClick={() => jump('start')}><ArrowUp aria-hidden /> Read again</button>
+          </footer>
+          <section data-place="sources" tabIndex={-1} className="sm-notes">
+            <h2 className="sm-fiction">Archive notes and image credits</h2>
+            <p>{story.subtitle}</p>
+            {returnY !== undefined && <button type="button" onClick={() => {
+              page.current!.scrollTop = returnY
+              page.current!.focus({ preventScroll: true })
+              setReturnY(undefined)
+            }}><ArrowUp aria-hidden /> Return to text</button>}
+            {story.sources.map((source, i) => <a key={i} href={source.url} target="_blank" rel="noreferrer">
+              <strong>{source.label} <ArrowUpRight aria-hidden /></strong>
+              {source.usage}
+            </a>)}
           </section>
         </div>
       </article>
     </main>
-  )
+    <dialog className="sm-menu" ref={contents} aria-label="Chapters and sources" onClick={event => {
+      if (event.target === event.currentTarget) contents.current?.close()
+    }}>
+      <div>
+        <header className="sm-index">Contents<i/><button type="button" aria-label="Close contents" onClick={() => contents.current?.close()}><X aria-hidden /></button></header>
+        <button type="button" onClick={() => jump('start')}><ArrowUp aria-hidden /> Beginning</button>
+        {chapters.map((part, i) => <button key={part.id} type="button" aria-current={chapter === i + 1 ? 'location' : undefined} onClick={() => jump(part.id)}>
+          <span>{number(i)}</span>{part.title}
+        </button>)}
+        <button type="button" onClick={() => jump('sources')}><BookOpen aria-hidden /> Sources &amp; credits</button>
+      </div>
+    </dialog>
+  </>
 }
 
 export function ShadowMysteryScreen({ onExit, initialStoryId, onStoryRoute }: ShadowMysteryScreenProps) {
-  const [view, setView] = useState<ShadowMysteryView>(() => (
-    initialStoryId ? { type: 'story', storyId: initialStoryId } : { type: 'home' }
-  ))
-  const fallbackStories = useMemo(() => getShadowMysteryStories(), [])
-  const [stories, setStories] = useState<ShadowMysteryStory[]>(fallbackStories)
-  const story = view.type === 'story'
-    ? stories.find(candidate => candidate.id === view.storyId || candidate.slug === view.storyId)
-    : undefined
-  const backgroundAsset = story?.headerAsset ?? SHADOW_MYSTERY_ASSETS.pickerBanner
+  const reader = useAuth().user?.id ?? 'preview'
+  const [id, setId] = useState(initialStoryId)
+  const [stories, setStories] = useState(getShadowMysteryStories)
+  const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const position = useRef<{ y: number; id?: string }>({ y: 0 })
+  const story = stories.find(item => item.id === id || item.slug === id)
+    ?? stories.find(item => id && item.legacyStoryId === id)
 
   useEffect(() => {
+    if (status !== 'loading') return
     let active = true
-    void fetchShadowMysteryCatalog()
-      .then(catalog => {
-        if (active) setStories(catalog.stories)
-      })
-      .catch(() => {
-        // The bundled case archive remains a complete offline/deployment fallback.
-      })
-    return () => {
-      active = false
-    }
-  }, [])
+    void fetchShadowMysteryCatalog().then(catalog => {
+      if (active) {
+        setStories(catalog.stories)
+        setStatus(catalog.incomplete ? 'failed' : 'ready')
+      }
+    }).catch(() => {
+      if (active) setStatus('failed')
+    })
+    return () => { active = false }
+  }, [status])
+  useEffect(() => { setId(initialStoryId) }, [initialStoryId])
 
-  useEffect(() => {
-    setView(initialStoryId ? { type: 'story', storyId: initialStoryId } : { type: 'home' })
-  }, [initialStoryId])
-
-  const openStory = (storyId: string) => {
-    setView({ type: 'story', storyId })
-    onStoryRoute?.('push-item', storyId)
+  const back = () => {
+    setId(undefined)
+    onStoryRoute?.('close-item', id)
   }
-
-  const goBack = () => {
-    if (view.type === 'home') {
-      onExit()
-      return
-    }
-    setView({ type: 'home' })
-    onStoryRoute?.('close-item', view.storyId)
-  }
-
-  return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      className="relative flex h-full min-h-0 flex-col overflow-hidden bg-[#050403] text-white"
-    >
-      <img
-        src={backgroundAsset}
-        alt=""
-        className="absolute inset-0 h-full w-full object-cover opacity-[0.12]"
-        width={1600}
-        height={686}
-        loading="eager"
-        decoding="async"
-      />
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_52%_0%,rgba(143,47,47,0.16),transparent_34%),linear-gradient(180deg,rgba(8,7,5,0.88),rgba(0,0,0,0.97))]" />
-      <ShadowMysteryHeader
-        title={story?.title ?? 'Case archive'}
-        backgroundAsset={backgroundAsset}
-        onBack={view.type === 'home' ? undefined : goBack}
-        onExit={onExit}
-      />
-      <div className="relative z-10 flex min-h-0 flex-1 flex-col">
-        {view.type === 'story' ? (
-          story ? (
-            <StoryView story={story} />
-          ) : (
-            <main className="min-h-0 flex-1 overflow-y-auto px-4 pb-[calc(env(safe-area-inset-bottom)_+_1.25rem)] pt-4">
-              <section className="mx-auto max-w-3xl rounded-xl border border-[#b88452]/24 bg-black/34 p-5">
-                <p className="text-[0.68rem] font-black uppercase tracking-[0.22em] text-[#c89561]">Unavailable</p>
-                <h1 className="mt-2 text-2xl font-black uppercase text-[#f1dbc0]">Case not found</h1>
-                <p className="mt-3 text-sm font-semibold leading-6 text-[#dac5a3]/78">
-                  This story is not visible in the published archive.
-                </p>
-              </section>
-            </main>
-          )
-        ) : (
-          <HomeView stories={stories} onOpenStory={openStory} />
-        )}
-      </div>
-    </motion.div>
-  )
+  const retry = () => setStatus('loading')
+  return <div className="sm-library">
+    {!id ? <Archive reader={reader} stories={stories} position={position} exit={onExit}
+      retry={status === 'failed' ? retry : undefined} open={next => {
+        setId(next)
+        onStoryRoute?.('push-item', next)
+      }} />
+      : story ? <Reader key={story.id} story={story} reader={reader} back={back} />
+      : <main className="sm-unavailable">
+        <button type="button" aria-label="Back to Shadow Mystery" onClick={back}><ArrowLeft aria-hidden /> Case archive</button>
+        {status === 'loading' ? <p role="status">Looking up this story…</p>
+          : status === 'failed' ? <><h1>Archive unavailable</h1><button type="button" onClick={retry}>Try again</button></>
+          : <><h1>Case not found</h1><p>This story is not visible in the published archive.</p></>}
+      </main>}
+  </div>
 }
