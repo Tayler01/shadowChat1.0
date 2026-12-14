@@ -38,6 +38,15 @@ test('still rejects paused Boards chunks', async () => {
   })
 })
 
+test('rejects the rebuilt inbox even if its summary is split out of the shared bundle', async () => {
+  for (const marker of ['Catch-Up content', 'mark_all_my_notification_events_read']) {
+    await verifyAssets({ 'index-example.js': marker }, result => {
+      assert.equal(result.status, 1)
+      assert.ok(result.stderr.includes(marker), result.stderr)
+    })
+  }
+})
+
 test('still detects paused feature code in shared chunks', async () => {
   await verifyAssets({ 'index-example.js': 'get_board_badge_counts()' }, result => {
     assert.equal(result.status, 1)

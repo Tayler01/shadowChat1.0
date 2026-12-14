@@ -76,9 +76,11 @@ const checks = [
     enabled: isEnabled('VITE_FEATURE_CATCH_UP'),
     filenamePatterns: [/catchupview/iu],
     contentPatterns: [
-      'Your Catch-Up',
+      'Catch-Up content',
+      'Refresh Catch-Up',
       'get_my_catch_up_v1',
-      'Source-linked / No AI',
+      'acknowledge_my_catch_up_events',
+      'mark_all_my_notification_events_read',
     ],
   },
 ]
