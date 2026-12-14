@@ -1,3 +1,4 @@
+import { portrait } from './armies'
 import type { ShadowWarAbilityKey, ShadowWarCard } from './types'
 
 export interface ShadowWarCardDefinition {
@@ -19,8 +20,8 @@ export const SHADOW_WAR_CARD_DEFINITIONS: readonly ShadowWarCardDefinition[] = [
     archetype: 'Recon',
     abilityKey: 'intel',
     description: 'If Scout loses its lane, draw 1 extra card next round.',
-    shortRules: 'Lose lane: +1 draw next round',
-    imageUrl: '/games/shadow-war/cards/scout.webp',
+    shortRules: 'Lose this lane to draw an extra card next round.',
+    imageUrl: portrait('scotland', 'scout'),
   },
   {
     cardId: 'spy',
@@ -29,8 +30,8 @@ export const SHADOW_WAR_CARD_DEFINITIONS: readonly ShadowWarCardDefinition[] = [
     archetype: 'Infiltrator',
     abilityKey: 'sabotage',
     description: 'If Spy faces rank 8, 9, or 10, reduce that enemy by 3.',
-    shortRules: 'Counters ranks 8-10 by -3',
-    imageUrl: '/games/shadow-war/cards/spy.webp',
+    shortRules: 'Enemy rank 8–10 loses 3',
+    imageUrl: portrait('scotland', 'spy'),
   },
   {
     cardId: 'squire',
@@ -39,8 +40,8 @@ export const SHADOW_WAR_CARD_DEFINITIONS: readonly ShadowWarCardDefinition[] = [
     archetype: 'Support',
     abilityKey: 'rally',
     description: 'Gives +1 to the weakest adjacent friendly lane with lower base rank.',
-    shortRules: '+1 to a weaker adjacent lane',
-    imageUrl: '/games/shadow-war/cards/squire.webp',
+    shortRules: 'Give +1 to your weakest neighbor below rank 3.',
+    imageUrl: portrait('scotland', 'squire'),
   },
   {
     cardId: 'archer',
@@ -49,8 +50,8 @@ export const SHADOW_WAR_CARD_DEFINITIONS: readonly ShadowWarCardDefinition[] = [
     archetype: 'Marksman',
     abilityKey: 'volley',
     description: 'Gives +1 to the lane on the right, or Center if played Right.',
-    shortRules: '+1 pressure to right/center',
-    imageUrl: '/games/shadow-war/cards/archer.webp',
+    shortRules: 'Boost the next lane right by 1. From right, boost center.',
+    imageUrl: portrait('scotland', 'archer'),
   },
   {
     cardId: 'shieldbearer',
@@ -59,8 +60,8 @@ export const SHADOW_WAR_CARD_DEFINITIONS: readonly ShadowWarCardDefinition[] = [
     archetype: 'Defender',
     abilityKey: 'guard',
     description: 'If this lane would lose by 1 or 2, it becomes contested.',
-    shortRules: 'Narrow loss becomes contested',
-    imageUrl: '/games/shadow-war/cards/shieldbearer.webp',
+    shortRules: 'Losing by 1 or 2 ties this lane.',
+    imageUrl: portrait('scotland', 'shieldbearer'),
   },
   {
     cardId: 'knight',
@@ -69,8 +70,8 @@ export const SHADOW_WAR_CARD_DEFINITIONS: readonly ShadowWarCardDefinition[] = [
     archetype: 'Vanguard',
     abilityKey: 'stable',
     description: 'Reliable raw strength with no timing risk.',
-    shortRules: 'Reliable strength',
-    imageUrl: '/games/shadow-war/cards/knight.webp',
+    shortRules: 'Six strength anywhere. No bonus.',
+    imageUrl: portrait('scotland', 'knight'),
   },
   {
     cardId: 'captain',
@@ -80,7 +81,7 @@ export const SHADOW_WAR_CARD_DEFINITIONS: readonly ShadowWarCardDefinition[] = [
     abilityKey: 'command',
     description: 'Gives +1 to the weakest friendly lane this round.',
     shortRules: '+1 to weakest friendly lane',
-    imageUrl: '/games/shadow-war/cards/captain.webp',
+    imageUrl: portrait('scotland', 'captain'),
   },
   {
     cardId: 'champion',
@@ -90,7 +91,7 @@ export const SHADOW_WAR_CARD_DEFINITIONS: readonly ShadowWarCardDefinition[] = [
     abilityKey: 'duelist',
     description: 'Gains +2 when facing an enemy with higher base rank.',
     shortRules: '+2 versus stronger enemy',
-    imageUrl: '/games/shadow-war/cards/champion.webp',
+    imageUrl: portrait('scotland', 'champion'),
   },
   {
     cardId: 'warlord',
@@ -99,8 +100,8 @@ export const SHADOW_WAR_CARD_DEFINITIONS: readonly ShadowWarCardDefinition[] = [
     archetype: 'Overlord',
     abilityKey: 'dominate',
     description: 'If Warlord has raw advantage, gives +1 to the weakest adjacent friendly lane.',
-    shortRules: 'Raw advantage buffs adjacent lane',
-    imageUrl: '/games/shadow-war/cards/warlord.webp',
+    shortRules: 'Beat their base rank to give your weakest neighbor +1.',
+    imageUrl: portrait('scotland', 'warlord'),
   },
   {
     cardId: 'sovereign',
@@ -109,17 +110,63 @@ export const SHADOW_WAR_CARD_DEFINITIONS: readonly ShadowWarCardDefinition[] = [
     archetype: 'Crown',
     abilityKey: 'crown',
     description: 'Highest raw power, but vulnerable to Spy sabotage.',
-    shortRules: 'Huge power, Spy-vulnerable',
-    imageUrl: '/games/shadow-war/cards/sovereign.webp',
+    shortRules: 'Highest base rank. Save for Sudden War or lead with 10.',
+    imageUrl: portrait('scotland', 'sovereign'),
   },
 ] as const
+
+// Both modes share the same 20-card base deck. Extra ranks belong only to the
+// unranked Crossing deck, never to server-issued hands or placements.
+export const CROSSING_RECRUITS: readonly ShadowWarCardDefinition[] = [
+  {
+    cardId: 'herald',
+    name: 'Herald',
+    rank: 3,
+    archetype: 'Support',
+    abilityKey: 'call',
+    description: 'Give each neighboring ally +2. In the center, both flanks gain strength.',
+    shortRules: '+2 to each neighbor',
+    imageUrl: portrait('scotland', 'herald'),
+  },
+  {
+    cardId: 'falconer',
+    name: 'Falconer',
+    rank: 4,
+    archetype: 'Hunter',
+    abilityKey: 'hunt',
+    description: 'Gain +6 against a base rank of 8 or higher. A lone Sovereign ties you.',
+    shortRules: '+6 against ranks 8–10',
+    imageUrl: portrait('scotland', 'falconer'),
+  },
+  {
+    cardId: 'warden',
+    name: 'Warden',
+    rank: 5,
+    archetype: 'Guardian',
+    abilityKey: 'bastion',
+    description: 'Gain +4 at the center. No bonus on the flanks.',
+    shortRules: '+4 in the center',
+    imageUrl: portrait('scotland', 'warden'),
+  },
+  {
+    cardId: 'rider',
+    name: 'Rider',
+    rank: 6,
+    archetype: 'Cavalry',
+    abilityKey: 'flank',
+    description: 'Gain +2 on the left or right. No bonus in the center.',
+    shortRules: '+2 on either flank',
+    imageUrl: portrait('scotland', 'rider'),
+  },
+]
+export const WAR_ROSTER = [...SHADOW_WAR_CARD_DEFINITIONS, ...CROSSING_RECRUITS]
 
 export const SHADOW_WAR_TARGET_SCORE = 5
 export const SHADOW_WAR_HAND_SIZE = 5
 export const SHADOW_WAR_DECK_COPIES = 2
 
 export const getShadowWarCardDefinition = (cardId: string) =>
-  SHADOW_WAR_CARD_DEFINITIONS.find(card => card.cardId === cardId) ?? null
+  WAR_ROSTER.find((card) => card.cardId === cardId) ?? null
 
 export const createCardInstance = (
   cardId: string,

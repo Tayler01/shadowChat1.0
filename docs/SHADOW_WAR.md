@@ -1,32 +1,36 @@
 # Shadow War
 
-## Documentation Status - June 1, 2026
+## Bannockburn, 1314
 
-Reviewed during the June 1, 2026 documentation refresh. This feature guide is current for the shipped product surface, with any known hardening or polish follow-ups tracked in [FULL_CODEBASE_AUDIT_NEXT_STEPS_2026-06-01.md](C:/repos/chat2.0/docs/FULL_CODEBASE_AUDIT_NEXT_STEPS_2026-06-01.md:1).
-
-Shadow War is the first game in the Shadow Chat Entertainment area. The top-level
-`Entertainment` navigation item opens a selector page; choosing Shadow War enters a
-full-screen immersive game shell that hides Shadow Chat sidebars, mobile
-navigation, and chat chrome while the duel is active. The selector structure is
-ready for future games without nesting games inside Boards.
+Local rebuild candidate, December 14, 2026. Release status is tracked separately.
+Choose **Play → Shadow War**. The game fills the Game Room on phones and desktop.
+The opening and final scenes can be skipped. Comfort motion, contrast and autoplay
+preferences take precedence. The shield pair opens the armorial gallery. Tap a
+card to turn it over and choose the opposing army to compare the same rank.
 
 ## Game Rules
 
-- 2 players total, 1v1.
-- Each player receives a private 20-card warband deck: two copies of ranks 1 through 10.
-- Cards are original medieval/fantasy units, not playing cards and not tarot.
-- Each round, players secretly place one card in each lane: Left, Center, Right.
-- When both players lock, the server reveals the moves and resolves lane strength.
-- Best 2 of 3 lanes wins the round.
-- If lane wins are tied, the match enters Sudden War: each player secretly locks
-  one unplayed reserve card from hand, both reserve cards reveal together, and
-  the higher strength wins the round. If the reserve cards also tie, the round is
-  recorded as a draw and the next round begins without scoring.
-- First to 5 round wins completes the match.
-- Queue support lets extra players wait behind an active duel; the winner can invite the next queued challenger.
-- Rematch is available only when there is no queued challenger waiting.
-
-The TypeScript rules engine in `src/features/games/shadow-war/engine` documents and tests the deterministic rules. The SQL resolver mirrors the release ability set for server-owned play: Scout bonus draw, Spy sabotage, Squire rally, Archer pressure, Shieldbearer guard, Captain command, Champion duelist, Warlord adjacent pressure, player-selected Sudden War, server-side scoring, and match completion.
+- Lay three different cards from a private hand, one per front. Swap or lift a deployed
+  card until locking. Suggest creates an editable formation. Unplayed cards remain in reserve.
+- Add support and matchup effects to printed rank. The inset jewel shows the adjustment.
+  The post-battle report shows final strength. A Shieldbearer can turn a narrow loss into a tie.
+- Win two or three fronts for one point. Any result without a majority, including one win
+  and two ties, goes to Sudden War. Each player chooses an unused card. Higher printed rank
+  wins the point, equal ranks score nothing. No support or upgrades apply to the reserve.
+- Refill to five, plus a card per defeated Scout. Draw before returning the current round's
+  spent units to discard. Shuffle earlier discards back in when needed.
+- **Solo** lets you choose Scotland or England, three opponent levels, and first to three
+  or five. Each side gets the classic 20 cards plus a Herald, Falconer, Warden and Rider.
+  The opponent chooses from its own hand before your order. Marshal samples plausible
+  formations from a separate deck. One unfinished solo game is saved per account in the
+  current tab. Only sealed orders survive leaving the board.
+- From round two both solo players have one Valor charge per game, regardless of score.
+  Tap Valor, then a deployed rank 1–6 for +2 on that front. A gold jewel marks it.
+  Undo before locking to save the charge. The two factions have identical mechanics.
+- **Online Classic** preserves the existing server contract. First seat is Scotland, second
+  is England. Both use two copies of ranks 1–10 and race to five. No Valor. The server owns
+  hidden orders, scoring, queue and outcomes. Once completed, a waiting challenger takes
+  priority. Otherwise the host opens one rematch and the second player joins it.
 
 ## Database
 
@@ -39,6 +43,10 @@ Follow-up fix migration:
   to Supabase Realtime.
 - `supabase/migrations/20260511231811_shadow_war_sudden_war_phase.sql`
   adds the player-selected Sudden War phase and reserve-card RPC.
+
+The active round resolver also incorporates the function update in
+`supabase/migrations/20260709215933_database_function_lint_cleanup.sql`.
+This edition introduces no database change.
 
 Tables:
 
@@ -69,90 +77,49 @@ RPCs:
 - Non-players can read lobby information and queue, but cannot submit active match moves.
 - Realtime is enabled for `game_sessions`, `shadow_war_matches`, `shadow_war_player_states`, `shadow_war_moves`, and `game_session_queue`.
 
-## Assets
+## Art, history and sound
 
-Initial generated art sheet:
+The previous soundtrack is preserved in `source-assets/shadow-war/chronicles-of-a-hero.mp3`.
+The new assets live under `public/games/shadow-war/crossing/`. The game resolves
+portraits by unit and army, regardless of legacy URLs in existing hands. The same
+engraved arms appear on card backs, face shields, score markers and the army selector.
+All 28 unit illustrations, heraldic panels and scene paintings are original generated art.
+The deck devices represent the ruling houses. Period styling, individual soldiers,
+card abilities and the three fronts are artistic choices.
 
-- `public/games/shadow-war/shadow-war-asset-sheet.png`
-- `public/games/shadow-war/cards/*.webp`
-- `public/games/shadow-war/card-back.webp`
-- `public/games/shadow-war/shadow-war-banner.webp`
-- `public/games/shadow-war/shadow-war-logo.webp`
-- `public/games/shadow-war/battlefield-table.webp`
-- `public/games/shadow-war/audio/chronicles-of-a-hero.mp3`
+- [Bruce of Annandale](https://scotarmigers.org/bruce/) supplies the red saltire and
+  chief on gold. The [royal arms of Scotland](https://www.royal.uk/royal-banner-royal-arms-scotland) are distinct.
+- [English royal arms](https://www.heraldica.org/topics/britain/royalarm.htm) supply the
+  three gold lions on red used before Edward III quartered the arms of France.
+- [Historic Environment Scotland](https://portal.historicenvironment.scot/apex/f?p=1505%3A300%3A%3A%3A%3A%3AVIEWTYPE%2CVIEWREF%3Adesignation%2CBTL4) and
+  [National Trust for Scotland](https://www.nts.org.uk/schools/learning-at-bannockburn/locations) inform the chronicle.
+- The portraits interpret the [proposed reconstruction of Robert I](https://www.gla.ac.uk/news/archiveofnews/2016/december/headline_503481_en.html)
+  and [Edward II’s Gloucester effigy](https://historicengland.org.uk/images-books/photos/item/AA80/00093).
+  The historical result remains separate from how a match ends.
 
-Manifest:
+Three Bridges, Dawn and Ashes are original compositions rendered with FluidSynth and
+[GeneralUser GS 2.0.3](https://schristiancollins.com/generaluser.php). Only recordings
+are included. The SoundFont and player are not shipped. Seven additional cues use
+procedural synthesis. The game uses foreground Web Audio with separate shared music
+and effects preferences. Backgrounding or exiting releases the audio context.
 
-- `src/features/games/shadow-war/assets/manifest.ts`
+## Local testing
 
-The current UI uses the generated banner as the immersive header itself,
-optimized WebP card faces during match play, a dark generated battlefield
-backdrop, and the provided `Chronicles of a Hero` MP3 as the in-game soundtrack.
-The game selector click starts the soundtrack through the shared foreground-only
-Web Audio soundtrack controller when the browser allows it; if playback is
-blocked, the in-game music button retries playback. The controller avoids a
-persistent hidden `<audio>` element and closes on background/pagehide so iPhone
-does not treat game music as lock-screen media.
-Code-native labels remain layered over the art for accessibility and reliable
-small-screen readability.
+Run the focused suites with `npx jest --runInBand shadowWar`, then the standard
+lint, typecheck and build checks in the repository guide. Check the real Play
+picker, guide, seat-specific arms, cinematic skips, optional sound, save/resume,
+Valor undo, reports, reserves and rematches in WebKit and Chromium. Rotate the viewport
+after selecting a unit. Verify short landscape layouts and desktop separately.
 
-## Local Testing
-
-Recommended checks:
-
-```powershell
-npx jest --runInBand tests/shadowWarEngine.test.ts tests/Navigation.test.tsx
-npx jest --runInBand tests/ShadowWarCardView.test.tsx
-npx jest --runInBand tests/ShadowWarMatch.test.tsx
-npm run typecheck
-npm run lint
-npm run build
-```
-
-For visual QA, use a production-style preview and open the Entertainment tab on mobile-sized viewports:
-
-```powershell
-npm run build
-npx vite preview --host 127.0.0.1 --port 4174
-```
-
-After the Shadow War migration is applied to an approved Supabase target, run the
-database-backed multiplayer smoke test with three stable test accounts:
-
-```powershell
-npm run qa:shadow-war
-```
-
-The script uses `PLAYWRIGHT_ACCOUNT_1_*`, `PLAYWRIGHT_ACCOUNT_2_*`, and
-`PLAYWRIGHT_ACCOUNT_3_*` credentials from `.env.testing.local` or the process
-environment. It creates a duel, joins player two, queues player three, verifies
-hidden placements are not visible before reveal, verifies hidden Sudden War
-reserve cards, blocks duplicate/non-player moves, verifies queue leave/requeue
-behavior, blocks immediate rematch while a queued challenger is waiting, resolves
-a full match, and starts the next queued challenger.
-
-If a stable third test account is not yet configured, create one through
-Supabase Auth admin for the run and pass it through process environment
-variables. Do not commit test-account passwords.
-
-For a two-account core pass before the third queue account exists:
-
-```powershell
-npm run qa:shadow-war:core
-```
-
-For a foreground two-account browser playthrough of the immersive UI:
-
-```powershell
-node scripts/shadow-war-visual-playtest.mjs --headed --slow-mo=80 --no-reuse-server --run-name=shadow-war-immersive-visual
-```
-
-The visual playtest cleans up stale active Shadow War sessions for the two test
-accounts, opens the Entertainment selector, enters Shadow War, verifies the soundtrack
-asset is mounted, creates and joins a duel, plays a full match through the UI,
-and saves screenshots under `output/playwright/<run-name>/`.
+For online acceptance, exercise two independent signed-in clients on an approved test
+backend, including visibility changes, reconnect after locking, and both command seats.
+A third account is required for full queue handoff. Local PostgreSQL fixtures can verify
+the resolver and role separation but do not establish hosted Realtime delivery.
+The older visual playtest targets the previous lobby and audio controller. Do not use
+its session cleanup against a live community.
 
 ## Known Follow-Ups
 
-- Add richer next-challenger invitation status and both-player rematch consent.
-- Add Playwright two-account E2E coverage once a test Supabase project is available for game tables.
+- The rematch host restriction is enforced in this UI. Strong cross-version deduplication
+  and mutual consent would require a separate server change.
+- Validate the installed PWA on physical devices and the hosted queue with approved test accounts.

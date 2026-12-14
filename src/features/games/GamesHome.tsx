@@ -1,10 +1,12 @@
 import circuitPickerBanner from './shadow-circuit/assets/branding/picker-banner.webp'
 import { enterCircuitLandscape, leaveCircuitLandscape } from './shadow-circuit/ui/landscape'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { Film, Gamepad2, Volume2, VolumeX } from 'lucide-react'
+import { Film, Gamepad2 } from 'lucide-react'
 import { motion } from 'framer-motion'
 import { createGameSoundtrackController, type GameSoundtrackController } from './gameSoundtrack'
 import { ShadowWarScreen } from './shadow-war/ShadowWarScreen'
+import { WarTitle } from './shadow-war/components/WarInsignia'
+import { createWarSound } from './shadow-war/sound'
 import { SHADOW_WAR_ASSETS } from './shadow-war/assets/manifest'
 import { ShadowCheckersExperience } from './shadow-checkers/ShadowCheckersExperience'
 import { ShadowChessPickerCard, ShadowChessLoading } from './shadow-chess/ShadowChessEntry'
@@ -252,12 +254,15 @@ export function GamesHome({
     onImmersiveChange?.(false)
   }
 
+  const [warSound] = useState(createWarSound)
+  useEffect(() => () => warSound.suspend(), [warSound])
   const enterShadowWar = () => {
-    void playMusic(SHADOW_WAR_ASSETS.music)
+    warSound.configure(effectivePreferences.gameMusic, effectivePreferences.gameSfx)
     openExperience('shadow-war')
   }
 
   const exitShadowWar = () => {
+    warSound.suspend()
     pauseMusic()
     setAudioBlocked(false)
     closeExperience('shadow-war')
@@ -355,10 +360,7 @@ export function GamesHome({
       pauseMusic()
       return
     }
-    const source = selectedEntertainment === 'shadow-runner'
-      ? SHADOW_RUNNER_ASSETS.music
-      : SHADOW_WAR_ASSETS.music
-    void playMusic(source)
+    if (selectedEntertainment === 'shadow-runner') void playMusic(SHADOW_RUNNER_ASSETS.music)
   }
 
   const toggleMasterSound = () => {
@@ -460,12 +462,7 @@ export function GamesHome({
         </div>
       ) : selectedEntertainment === 'shadow-war' ? (
         <div className="h-full min-h-0 overflow-hidden bg-black">
-        <ShadowWarScreen
-          onExit={exitShadowWar}
-          musicPlaying={musicPlaying}
-          audioBlocked={audioBlocked}
-          onToggleMusic={toggleMusic}
-        />
+          <ShadowWarScreen onExit={exitShadowWar} audio={warSound} />
         </div>
       ) : selectedEntertainment === 'shadow-chess' ? (
         <div className="h-full min-h-0 overflow-hidden bg-black">
@@ -681,36 +678,9 @@ export function GamesHome({
           className={pickerCardClass}
         >
           <ExperienceUnreadBadge count={unreadForExperience('shadow-war')} label="Shadow War" />
-          <img
-            src={SHADOW_WAR_ASSETS.pickerBattlefield}
-            alt=""
-            className="absolute inset-0 h-full w-full object-cover opacity-[0.76]"
-            loading="eager"
-            decoding="async"
-            fetchPriority="high"
-            width={720}
-            height={1280}
-          />
-          <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(0,0,0,0.94),rgba(0,0,0,0.58)_52%,rgba(0,0,0,0.32)),radial-gradient(circle_at_78%_28%,rgba(215,170,70,0.24),transparent_34%)]" />
-          <div className="absolute inset-x-6 top-4 h-px bg-gradient-to-r from-transparent via-[#f0d381]/55 to-transparent" />
-          <div className="absolute inset-x-6 bottom-4 h-px bg-gradient-to-r from-transparent via-[#8a6328]/60 to-transparent" />
-          <div className={pickerCardContentClass}>
-            <div className="min-w-0 flex-1">
-              <img
-                src={SHADOW_WAR_ASSETS.logo}
-                alt="Shadow War"
-                className="mx-auto h-auto w-full max-w-[30rem] object-contain drop-shadow-[0_8px_24px_rgba(0,0,0,0.85)] md:mx-0"
-                loading="eager"
-                decoding="async"
-                fetchPriority="high"
-                width={960}
-                height={240}
-              />
-            </div>
-            <div className="hidden rounded-full border border-[rgba(255,255,255,0.12)] bg-[rgba(255,255,255,0.04)] p-3 text-[#f0d381] md:block">
-              {musicPlaying ? <Volume2 className="h-5 w-5" /> : <VolumeX className="h-5 w-5" />}
-            </div>
-          </div>
+          <img src={SHADOW_WAR_ASSETS.pickerBattlefield} alt="" className="absolute inset-0 h-full w-full object-cover object-[70%_27%]" decoding="async" width={1774} height={887} />
+          <div className="absolute inset-0 bg-[linear-gradient(90deg,#050910e6,rgba(0,3,7,.5)_44%,transparent_73%)]" />
+          <div className="relative w-[58%] max-w-[26rem] p-2 sm:p-5"><WarTitle /></div>
         </button>
 
         <ShadowChessPickerCard

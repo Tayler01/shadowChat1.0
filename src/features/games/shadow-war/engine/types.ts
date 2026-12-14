@@ -12,6 +12,10 @@ export type ShadowWarAbilityKey =
   | 'duelist'
   | 'dominate'
   | 'crown'
+  | 'call'
+  | 'hunt'
+  | 'bastion'
+  | 'flank'
 
 export interface ShadowWarCard {
   instanceId: string
@@ -53,7 +57,9 @@ export interface ShadowWarSuddenWarResult {
   winner: ShadowWarPlayerSlot | 'contested'
 }
 
+export type ValorOrders = Partial<Record<ShadowWarPlayerSlot, ShadowWarLane>>
 export interface ShadowWarRoundResolution {
+  valor?: ValorOrders
   laneResults: ShadowWarLaneResult[]
   roundWinner: ShadowWarPlayerSlot | 'draw' | null
   needsSuddenWar: boolean

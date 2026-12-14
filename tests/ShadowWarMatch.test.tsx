@@ -93,14 +93,24 @@ describe('ShadowWarMatch completed state', () => {
   it('allows rematch and disables next challenger when nobody is queued', () => {
     renderCompletedMatch()
 
-    expect(screen.getByText('Winner is recorded. Run it back or wait for the next challenger.')).toBeInTheDocument()
+    expect(
+      screen.getByText('Winner is recorded. Run it back or wait for the next challenger.')
+    ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Rematch' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled()
   })
 
   it('does not allow the loser to start the next challenger', () => {
-    renderCompletedMatch([queuedChallenger()], completedSession({ winner_id: 'player-two', loser_id: 'player-one' }))
+    renderCompletedMatch(
+      [queuedChallenger()],
+      completedSession({ winner_id: 'player-two', loser_id: 'player-one' })
+    )
 
     expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled()
   })
+})
+it('allows only the host to initiate a new match so the second seat cannot create a duplicate', () => {
+  renderCompletedMatch([], completedSession({ player_one_id: 'player-two', player_two_id: 'player-one' }))
+  expect(screen.getByRole('button', { name: 'Rematch' })).toBeDisabled()
+  expect(screen.getByText(/Waiting for the host/)).toBeInTheDocument()
 })

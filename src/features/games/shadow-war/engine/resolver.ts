@@ -6,6 +6,7 @@ import type {
   ShadowWarPlacementInput,
   ShadowWarPlayerSlot,
   ShadowWarRoundResolution,
+  ValorOrders,
 } from './types'
 
 export const SHADOW_WAR_LANES: readonly ShadowWarLane[] = ['left', 'center', 'right'] as const
@@ -18,16 +19,21 @@ const getAdjacentLanes = (lane: ShadowWarLane) => {
 }
 
 const createStrengthMap = (placement: ShadowWarPlacement) =>
-  Object.fromEntries(SHADOW_WAR_LANES.map(lane => [lane, placement[lane].rank])) as Record<ShadowWarLane, number>
+  Object.fromEntries(SHADOW_WAR_LANES.map((lane) => [lane, placement[lane].rank])) as Record<
+    ShadowWarLane,
+    number
+  >
 
 const findWeakestLane = (
   placement: ShadowWarPlacement,
   candidates: readonly ShadowWarLane[] = SHADOW_WAR_LANES,
   predicate: (card: ShadowWarCard) => boolean = () => true
 ) => {
-  return candidates
-    .filter(lane => predicate(placement[lane]))
-    .sort((a, b) => placement[a].rank - placement[b].rank || getLaneIndex(a) - getLaneIndex(b))[0] ?? null
+  return (
+    candidates
+      .filter((lane) => predicate(placement[lane]))
+      .sort((a, b) => placement[a].rank - placement[b].rank || getLaneIndex(a) - getLaneIndex(b))[0] ?? null
+  )
 }
 
 const applyBuff = (
@@ -46,10 +52,10 @@ export const getPlacementFromHand = (
   hand: ShadowWarCard[],
   placement: ShadowWarPlacementInput
 ): ShadowWarPlacement => {
-  const cardsById = new Map(hand.map(card => [card.instanceId, card]))
-  const selectedIds = SHADOW_WAR_LANES.map(lane => placement[lane])
+  const cardsById = new Map(hand.map((card) => [card.instanceId, card]))
+  const selectedIds = SHADOW_WAR_LANES.map((lane) => placement[lane])
 
-  selectedIds.forEach(id => {
+  selectedIds.forEach((id) => {
     if (!id || !cardsById.has(id)) {
       throw new Error('Each lane must use a card from your hand.')
     }
@@ -90,9 +96,13 @@ const applyDirectEffects = (
   enemyStrengths: Record<ShadowWarLane, number>,
   notes: string[]
 ) => {
-  SHADOW_WAR_LANES.forEach(lane => {
+  SHADOW_WAR_LANES.forEach((lane) => {
     const card = ownPlacement[lane]
     const enemy = enemyPlacement[lane]
+
+    if (card.abilityKey === 'hunt' && enemy.rank >= 8) {
+      applyBuff(ownStrengths, lane, 6, notes, `${owner} Falconer hunt`)
+    }
 
     if (card.abilityKey === 'sabotage' && enemy.rank >= 8) {
       enemyStrengths[lane] -= 3
@@ -109,18 +119,30 @@ const applyDirectEffects = (
 const applyFormationEffects = (
   owner: ShadowWarPlayerSlot,
   ownPlacement: ShadowWarPlacement,
-  enemyPlacement: ShadowWarPlacement,
+  enemyPlacement: ShadowWarPlacement | null,
   ownStrengths: Record<ShadowWarLane, number>,
   notes: string[]
 ) => {
-  SHADOW_WAR_LANES.forEach(lane => {
+  SHADOW_WAR_LANES.forEach((lane) => {
     const card = ownPlacement[lane]
+
+    if (card.abilityKey === 'call') {
+      getAdjacentLanes(lane).forEach((target) =>
+        applyBuff(ownStrengths, target, 2, notes, `${owner} Herald call`)
+      )
+    }
+    if (card.abilityKey === 'bastion' && lane === 'center') {
+      applyBuff(ownStrengths, lane, 4, notes, `${owner} Warden bastion`)
+    }
+    if (card.abilityKey === 'flank' && lane !== 'center') {
+      applyBuff(ownStrengths, lane, 2, notes, `${owner} Rider flank`)
+    }
 
     if (card.abilityKey === 'rally') {
       const target = findWeakestLane(
         ownPlacement,
         getAdjacentLanes(lane),
-        candidate => candidate.rank < card.rank
+        (candidate) => candidate.rank < card.rank
       )
       applyBuff(ownStrengths, target, 1, notes, `${owner} Squire rally`)
     }
@@ -135,11 +157,18 @@ const applyFormationEffects = (
       applyBuff(ownStrengths, target, 1, notes, `${owner} Captain command`)
     }
 
-    if (card.abilityKey === 'dominate' && card.rank > enemyPlacement[lane].rank) {
+    if (card.abilityKey === 'dominate' && enemyPlacement && card.rank > enemyPlacement[lane].rank) {
       const target = findWeakestLane(ownPlacement, getAdjacentLanes(lane))
       applyBuff(ownStrengths, target, 1, notes, `${owner} Warlord pressure`)
     }
   })
+}
+
+/** Only unconditional effects. Preview never receives the opponent's cards. */
+export function formationPreview(placement: ShadowWarPlacement) {
+  const strengths = createStrengthMap(placement)
+  applyFormationEffects('player_one', placement, null, strengths, [])
+  return strengths
 }
 
 const determineLaneWinner = (
@@ -175,20 +204,25 @@ const determineLaneWinner = (
 }
 
 const pickRoundWinner = (laneWinners: Array<ShadowWarPlayerSlot | 'contested'>): ShadowWarPlayerSlot | null => {
-  const playerOneWins = laneWinners.filter(winner => winner === 'player_one').length
-  const playerTwoWins = laneWinners.filter(winner => winner === 'player_two').length
+  const playerOneWins = laneWinners.filter((winner) => winner === 'player_one').length
+  const playerTwoWins = laneWinners.filter((winner) => winner === 'player_two').length
 
   if (playerOneWins >= 2) return 'player_one'
   if (playerTwoWins >= 2) return 'player_two'
-  if (playerOneWins === playerTwoWins) return null
-  return playerOneWins > playerTwoWins ? 'player_one' : 'player_two'
+  // A single win and two held crossings still require a reserve.
+  return null
 }
+
+export const VALOR_BONUS = 2
+export const acceptsValor = (card: ShadowWarCard) => card.rank >= 1 && card.rank <= 6
 
 export const resolveRound = ({
   playerOnePlacement,
   playerTwoPlacement,
   suddenWar,
+  valor,
 }: {
+  valor?: ValorOrders
   playerOnePlacement: ShadowWarPlacement
   playerTwoPlacement: ShadowWarPlacement
   suddenWar?: {
@@ -200,12 +234,42 @@ export const resolveRound = ({
   const playerOneStrengths = createStrengthMap(playerOnePlacement)
   const playerTwoStrengths = createStrengthMap(playerTwoPlacement)
 
-  applyDirectEffects('player_one', playerOnePlacement, playerTwoPlacement, playerOneStrengths, playerTwoStrengths, notes)
-  applyDirectEffects('player_two', playerTwoPlacement, playerOnePlacement, playerTwoStrengths, playerOneStrengths, notes)
+  applyDirectEffects(
+    'player_one',
+    playerOnePlacement,
+    playerTwoPlacement,
+    playerOneStrengths,
+    playerTwoStrengths,
+    notes
+  )
+  applyDirectEffects(
+    'player_two',
+    playerTwoPlacement,
+    playerOnePlacement,
+    playerTwoStrengths,
+    playerOneStrengths,
+    notes
+  )
   applyFormationEffects('player_one', playerOnePlacement, playerTwoPlacement, playerOneStrengths, notes)
   applyFormationEffects('player_two', playerTwoPlacement, playerOnePlacement, playerTwoStrengths, notes)
 
-  const laneResults = SHADOW_WAR_LANES.map(lane => {
+  // An upgrade never changes the printed rank used by counters and support.
+  for (const who of ['player_one', 'player_two'] as const) {
+    const lane = valor?.[who]
+    if (lane === undefined) continue
+    const own = who === 'player_one' ? playerOnePlacement : playerTwoPlacement
+    if (!SHADOW_WAR_LANES.includes(lane) || !acceptsValor(own[lane]))
+      throw new Error('Valor requires a deployed rank 1–6.')
+    applyBuff(
+      who === 'player_one' ? playerOneStrengths : playerTwoStrengths,
+      lane,
+      VALOR_BONUS,
+      notes,
+      who + ' Valor'
+    )
+  }
+
+  const laneResults = SHADOW_WAR_LANES.map((lane) => {
     const laneNotes: string[] = []
     const winner = determineLaneWinner(
       lane,
@@ -227,36 +291,41 @@ export const resolveRound = ({
     }
   })
 
-  let roundWinner: ShadowWarPlayerSlot | 'draw' | null = pickRoundWinner(laneResults.map(result => result.winner))
+  let roundWinner: ShadowWarPlayerSlot | 'draw' | null = pickRoundWinner(
+    laneResults.map((result) => result.winner)
+  )
   let needsSuddenWar = roundWinner === null
-  const suddenWarResult = suddenWar && needsSuddenWar
-    ? {
-        playerOneCard: suddenWar.playerOneCard ?? null,
-        playerTwoCard: suddenWar.playerTwoCard ?? null,
-        playerOneStrength: suddenWar.playerOneCard?.rank ?? 0,
-        playerTwoStrength: suddenWar.playerTwoCard?.rank ?? 0,
-        winner: (suddenWar.playerOneCard?.rank ?? 0) > (suddenWar.playerTwoCard?.rank ?? 0)
-          ? 'player_one' as const
-          : (suddenWar.playerTwoCard?.rank ?? 0) > (suddenWar.playerOneCard?.rank ?? 0)
-            ? 'player_two' as const
-            : 'contested' as const,
-      }
-    : undefined
+  const suddenWarResult =
+    suddenWar && needsSuddenWar
+      ? {
+          playerOneCard: suddenWar.playerOneCard ?? null,
+          playerTwoCard: suddenWar.playerTwoCard ?? null,
+          playerOneStrength: suddenWar.playerOneCard?.rank ?? 0,
+          playerTwoStrength: suddenWar.playerTwoCard?.rank ?? 0,
+          winner:
+            (suddenWar.playerOneCard?.rank ?? 0) > (suddenWar.playerTwoCard?.rank ?? 0)
+              ? ('player_one' as const)
+              : (suddenWar.playerTwoCard?.rank ?? 0) > (suddenWar.playerOneCard?.rank ?? 0)
+                ? ('player_two' as const)
+                : ('contested' as const),
+        }
+      : undefined
 
   if (suddenWarResult) {
     roundWinner = suddenWarResult.winner === 'contested' ? 'draw' : suddenWarResult.winner
     needsSuddenWar = false
   }
 
-  const playerOneScoutBonus = laneResults.filter(result =>
-    result.playerOneCard.abilityKey === 'intel' && result.winner === 'player_two'
+  const playerOneScoutBonus = laneResults.filter(
+    (result) => result.playerOneCard.abilityKey === 'intel' && result.winner === 'player_two'
   ).length
-  const playerTwoScoutBonus = laneResults.filter(result =>
-    result.playerTwoCard.abilityKey === 'intel' && result.winner === 'player_one'
+  const playerTwoScoutBonus = laneResults.filter(
+    (result) => result.playerTwoCard.abilityKey === 'intel' && result.winner === 'player_one'
   ).length
 
   return {
     laneResults,
+    ...(valor?.player_one || valor?.player_two ? { valor } : {}),
     roundWinner,
     needsSuddenWar,
     suddenWar: suddenWarResult,
