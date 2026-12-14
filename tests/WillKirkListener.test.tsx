@@ -100,6 +100,7 @@ test('a stale catalog offers retry, preserves playback and removes revoked media
   await screen.findByRole('alert')
   expect(container.querySelector('video')).toBe(media)
   fetchCatalog.mockResolvedValue(catalog(last))
+  history.mockReturnValueOnce(new Promise(() => {}))
   click('Try again')
   await waitFor(() => expect(container.querySelector('video')).toBeNull())
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
@@ -121,6 +122,20 @@ test('a pending unlock stays noninteractive until the server releases it, then b
   fetchCatalog.mockResolvedValue(catalog({ ...upcoming, status: 'released', embedUrl: '/three.mp4' }))
   await act(async () => { await jest.advanceTimersByTimeAsync(5000) })
   expect(screen.getByRole('button', { name: 'Play Fishing Trip' })).toBeInTheDocument()
+})
+
+test('slow listening history does not leave the library stuck on a loading screen', async () => {
+  jest.restoreAllMocks()
+  jest.useFakeTimers()
+  jest.setSystemTime(Date.UTC(2026, 0, 5))
+  history.mockReturnValueOnce(new Promise(() => {}))
+  setup()
+  await act(async () => { await jest.advanceTimersByTimeAsync(351) })
+  expect(screen.getByRole('button', { name: 'Play The Great Escape' })).toBeInTheDocument()
+  await act(async () => { await jest.advanceTimersByTimeAsync(6000) })
+  expect(screen.getByRole('alert')).toHaveTextContent('Saved places couldn’t load')
+  await act(async () => { click('Try again') })
+  expect(screen.getByText('Resume at 9:48')).toBeInTheDocument()
 })
 
 test('preserves provider position and user-initiated controls without reinitializing on refresh', async () => {

@@ -7,6 +7,15 @@ import { buildChapters } from './library'
 type Point = Pick<ShadoTvWatchProgress, 'positionSeconds' | 'durationSeconds'> & { complete: boolean }
 type Library = { stories: ShadoTvVideo[]; checked: number }
 
+// A slow history query must not stall release checks on a bad connection.
+function bounded<T>(request: Promise<T>, ms: number) {
+  let timer: number | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = window.setTimeout(() => reject(new Error('Library timed out')), ms)
+  })
+  return Promise.race([request, timeout]).finally(() => window.clearTimeout(timer))
+}
+
 // A locked row stays locked until a new server result supplies released media.
 function delayUntilCheck(stories: ShadoTvVideo[], now: number) {
   let delay = 60_000
@@ -29,6 +38,7 @@ export function useStoryLibrary(listenerId?: string) {
   const pending = useRef(new Map<string, ShadoTvWatchProgress>())
   const writing = useRef(new Set<string>())
   const revision = useRef(0)
+  const displayed = useRef(false)
   const mounted = useRef(false)
   const retry = useCallback(() => setAttempt(n => n + 1), [])
 
@@ -86,7 +96,7 @@ export function useStoryLibrary(listenerId?: string) {
       loading = true
       try {
         for (const id of pending.current.keys()) void flush(id)
-        const next = await fetchShadoTvCatalog(WILL_KIRK_SLUG)
+        const next = await bounded(fetchShadoTvCatalog(WILL_KIRK_SLUG), 20_000)
         if (cancelled) return
         if (!next.loadedFromSupabase) throw new Error('Story library unavailable')
         const checked = Date.now()
@@ -96,11 +106,15 @@ export function useStoryLibrary(listenerId?: string) {
         // Avoid briefly showing the wrong cover before the saved place arrives.
         // A slow history request must not hold the entire library off screen.
         const library = { stories: lastStories, checked }
-        reveal = window.setTimeout(() => { if (!cancelled) setCatalog(library) }, 350)
+        // Apply removals immediately on refresh, independent of history availability.
+        if (displayed.current) setCatalog(library)
+        else reveal = window.setTimeout(() => {
+          if (!cancelled) { displayed.current = true; setCatalog(library) }
+        }, 350)
         const before = revision.current
         const busy = new Set(pending.current.keys())
         try {
-          const saved = await fetchShadoTvWatchProgress(published, listenerId)
+          const saved = await bounded(fetchShadoTvWatchProgress(published, listenerId), 6_000)
           if (cancelled) return
           setHistoryUnavailable(false)
           if (before === revision.current) {
@@ -117,7 +131,7 @@ export function useStoryLibrary(listenerId?: string) {
           if (!cancelled) setHistoryUnavailable(true)
         } finally {
           window.clearTimeout(reveal)
-          if (!cancelled) setCatalog(library)
+          if (!cancelled) { displayed.current = true; setCatalog(library) }
         }
       } catch {
         if (!cancelled) setError(true)
