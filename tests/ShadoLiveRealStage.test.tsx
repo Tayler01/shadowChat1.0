@@ -1,3 +1,5 @@
+import { HostReviewDialog } from '../src/features/entertainment/shado-live/real/RoomTools'
+import { canCommand, rosterFor, sessionMode } from '../src/features/entertainment/shado-live/real/roomSession'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ShadoLiveStage } from '../src/features/entertainment/shado-live/real/ShadoLiveStage'
 import type { ShadoLiveRoomController } from '../src/features/entertainment/shado-live/real/useShadoLiveRoom'
@@ -67,6 +69,7 @@ test('host microphone, participant moderation, and end-room controls call author
 
   fireEvent.click(screen.getByRole('button', { name: 'Unmute microphone' }))
   expect(value.toggleMicrophone).toHaveBeenCalledTimes(1)
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Unmute microphone' })).toBeEnabled())
 
   fireEvent.click(screen.getByRole('tab', { name: 'Room' }))
   fireEvent.click(screen.getByRole('button', { name: 'Promote' }))
@@ -188,4 +191,65 @@ test('offers an audio retry when the provider connection fails', () => {
 
   fireEvent.click(screen.getByRole('button', { name: 'Retry audio' }))
   expect(value.reconnectMedia).toHaveBeenCalledTimes(1)
+})
+
+test('a quiet open mic, muted speaker and speaking participant have distinct states', () => {
+  const value = controller('speaker')
+  const person = value.room!.participants[1]
+  person.role = 'speaker'
+  person.hostMuted = true
+  value.media.participants[0].speaking = false
+  value.media.participants.push({ ...value.media.participants[0], identity: person.userId, speaking: true })
+  const stage = () => <ShadoLiveStage controller={value} currentUserId={person.userId} onOpenProfile={jest.fn()} />
+  const { rerender } = render(stage())
+  expect(screen.getByText('Host · Mic open')).toBeInTheDocument()
+  expect(screen.getByText('Speaker · Host muted')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Microphone muted by host' })).toBeDisabled()
+  value.media = { ...value.media, participants: [{ ...value.media.participants[0], speaking: true }] }
+  rerender(stage())
+  expect(screen.getByText('Host · Speaking')).toBeInTheDocument()
+})
+
+test('review blocks stale removal and cancel never issues the host command', () => {
+  const value = controller('host')
+  const close = jest.fn()
+  const review = { action: 'remove' as const, target: 'listener-1', version: 4, roomId: 'room-1' }
+  const dialog = () => <HostReviewDialog review={review} controller={value} onClose={close} />
+  const { rerender } = render(dialog())
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(close).toHaveBeenCalled()
+  expect(value.remove).not.toHaveBeenCalled()
+  value.room!.version += 1
+  rerender(dialog())
+  expect(screen.getByText('Room changed')).toBeInTheDocument()
+  expect(screen.queryByText('Confirm removal')).not.toBeInTheDocument()
+})
+
+test('the participant queue prioritizes requests and respects capacity and host identity', () => {
+  const current = room('host')
+  expect(rosterFor(current, 'jOr').requests.map(item => item.userId)).toEqual(['listener-1'])
+  expect(canCommand(current, 'promote', 'listener-1')).toBe(true)
+  expect(canCommand(current, 'remove', current.hostId)).toBe(false)
+  expect(canCommand({ ...current, speakerLimit: 0 }, 'promote', 'listener-1')).toBe(false)
+  expect(canCommand({ ...current, myRole: 'speaker' }, 'end')).toBe(false)
+})
+
+test('a provider grant alone cannot bypass the room state or grant a listener a mic', () => {
+  const value = controller('listener')
+  const input = { ...value, verifying: false, media: { ...value.media, microphoneAllowed: true } }
+  expect(sessionMode(input).canUnmute).toBe(false)
+  const speaker = { ...input, room: room('speaker') }
+  expect(sessionMode(speaker).canUnmute).toBe(true)
+  expect(sessionMode({ ...speaker, verifying: true })).toMatchObject({ phase: 'verifying', canUnmute: false })
+  expect(sessionMode({ ...speaker, backendState: 'failed' })).toMatchObject({ phase: 'stale', canUnmute: false })
+  expect(sessionMode({ ...speaker, terminal: { reason: 'removed' } }).controlsEnabled).toBe(false)
+})
+
+test('focus mode keeps drafts and returns to the same panel', () => {
+  render(<ShadoLiveStage controller={controller('listener')} currentUserId="listener-1" onOpenProfile={jest.fn()} />)
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Unsent' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Focus on stage' }))
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Show room tools' }))
+  expect(screen.getByRole('textbox')).toHaveValue('Unsent')
 })

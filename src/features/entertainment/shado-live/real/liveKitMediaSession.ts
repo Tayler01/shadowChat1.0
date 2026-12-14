@@ -244,7 +244,11 @@ class LiveKitShadoLiveMediaSession implements ShadoLiveMediaSessionController {
 
   private handleMediaDeviceError = (error: unknown) => {
     const failure = this.liveKit?.MediaDeviceFailure.getFailure(error)
-    const message = failure === this.liveKit?.MediaDeviceFailure.PermissionDenied
+    if (this.room?.localParticipant.isMicrophoneEnabled) {
+      this.updateSnapshot({ microphoneEnabled: true, error: 'Microphone still on. Try muting again or leave the room.' })
+      return
+    }
+    const message = (error instanceof Error && error.name === 'NotAllowedError') || failure === this.liveKit?.MediaDeviceFailure.PermissionDenied
       ? 'Microphone permission was denied. You remain muted.'
       : failure === this.liveKit?.MediaDeviceFailure.NotFound
         ? 'No microphone is available. You remain muted.'
@@ -296,16 +300,23 @@ class LiveKitShadoLiveMediaSession implements ShadoLiveMediaSessionController {
     this.setState('connecting')
 
     try {
-      this.liveKit = await import('livekit-client')
+      const liveKit = await import('livekit-client')
+      if (this.intentionalDisconnect) return
+      this.liveKit = liveKit
       this.room = new this.liveKit.Room({
         adaptiveStream: false,
         dynacast: true,
         disconnectOnPageLeave: true,
       }) as unknown as RoomLike
       this.setupEvents()
-      await this.room.connect(credentials.serverUrl, credentials.participantToken, {
+      const room = this.room
+      await room.connect(credentials.serverUrl, credentials.participantToken, {
         autoSubscribe: true,
       })
+      if (room !== this.room) {
+        await room.disconnect(true).catch(() => undefined)
+        return
+      }
       this.setState('connected')
       this.refreshParticipants()
       if (this.audioPlaybackRequested) {
@@ -339,17 +350,22 @@ class LiveKitShadoLiveMediaSession implements ShadoLiveMediaSessionController {
 
   setMicrophoneEnabled = async (enabled: boolean) => {
     const room = this.room
-    if (!room || this.snapshot.state !== 'connected') throw new Error('The media room is not ready.')
+    if (!room || (enabled && this.snapshot.state !== 'connected')) throw new Error('The media room is not ready.')
     if (enabled && !canPublishMicrophone(room.localParticipant)) {
       throw new Error('The server has not authorized you to speak.')
     }
     try {
       await room.localParticipant.setMicrophoneEnabled(enabled)
+      if (enabled && (this.room !== room || !canPublishMicrophone(room.localParticipant))) {
+        await room.localParticipant.setMicrophoneEnabled(false)
+      }
+      if (this.room !== room) return
       this.refreshParticipants()
       this.updateSnapshot({ error: null })
     } catch (caught) {
+      if (room !== this.room) return
       this.handleMediaDeviceError(caught)
-      throw caught
+      throw new Error(this.snapshot.error ?? 'Microphone unavailable.')
     }
   }
 

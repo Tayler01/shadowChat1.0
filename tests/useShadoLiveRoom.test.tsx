@@ -188,3 +188,147 @@ test('clears an unavailable linked room once and refreshes the lobby', async () 
   expect(result.current.notice).toMatch(/ended or is no longer available/i)
   expect(mockListRooms.mock.calls.length).toBeGreaterThanOrEqual(2)
 })
+
+test('a late room refresh cannot reopen a departed session or roll back a new one', async () => {
+  const { result } = renderHook(() => useShadoLiveRoom())
+  await act(async () => result.current.joinRoom(liveRoom().id))
+  let resolve!: (room: ShadoLiveRoom) => void
+  mockGetRoom.mockReturnValueOnce(new Promise(done => { resolve = done }))
+  const stale = result.current.refreshRoom()
+  await act(async () => result.current.leaveRoom())
+  expect(result.current.room).toBeNull()
+  await act(async () => result.current.joinRoom(liveRoom().id))
+  await act(async () => {
+    resolve({ ...liveRoom(), status: 'ended' })
+    await stale
+  })
+  expect(result.current.room?.status).toBe('live')
+  expect(result.current.terminal).toBeNull()
+  expect(mockCreateMedia.mock.results[0].value.disconnect).toHaveBeenCalledTimes(1)
+})
+
+test('recovery locks commands until the new connection is verified, then tears down on lost access', async () => {
+  const { result } = renderHook(() => useShadoLiveRoom())
+  await act(async () => result.current.joinRoom(liveRoom().id))
+  const { onSnapshot } = mockCreateMedia.mock.calls[0][0]
+  const snapshot = result.current.media
+  let resolve!: (room: ShadoLiveRoom) => void
+  mockGetRoom.mockReturnValueOnce(new Promise(done => { resolve = done }))
+  await act(async () => {
+    onSnapshot({ ...snapshot, state: 'reconnecting' })
+    onSnapshot(snapshot)
+  })
+  expect(result.current.controlsEnabled).toBe(false)
+  await act(async () => resolve(liveRoom()))
+  expect(result.current.controlsEnabled).toBe(true)
+  mockGetRoom.mockRejectedValueOnce({ code: 'room_unavailable' })
+  await act(async () => { await result.current.refreshRoom() })
+  expect(result.current.controlsEnabled).toBe(false)
+  expect(result.current.terminal?.reason).toBe('ineligible')
+  expect(mockCreateMedia.mock.results[0].value.disconnect).toHaveBeenCalled()
+})
+
+test('an outstanding resume cannot connect after leave', async () => {
+  const { result } = renderHook(() => useShadoLiveRoom())
+  await act(async () => result.current.joinRoom(liveRoom().id))
+  let resolve!: (session: Awaited<ReturnType<typeof openShadoLiveSession>>) => void
+  mockOpenSession.mockReturnValueOnce(new Promise(done => { resolve = done }))
+  let retry!: Promise<void>
+  act(() => { retry = result.current.reconnectMedia() })
+  await act(async () => result.current.leaveRoom())
+  await act(async () => {
+    resolve({ room: liveRoom(), media: null })
+    await retry
+  })
+  expect(result.current.room).toBeNull()
+  expect(mockCreateMedia).toHaveBeenCalledTimes(1)
+})
+
+test('retry keeps one history entry and browser Back disconnects without a second pop', async () => {
+  const listener = { ...liveRoom(), myRole: 'listener' as const }
+  mockGetRoom.mockResolvedValue(listener)
+  mockOpenSession.mockResolvedValue({ room: listener, media: {
+    serverUrl: 'wss://qa.invalid', participantToken: 'fixture', expiresAt: '2027-01-01T00:00:00Z',
+  } })
+  const onRoomRoute = jest.fn()
+  const { result, rerender } = renderHook(({ initialRoomId }: { initialRoomId?: string }) =>
+    useShadoLiveRoom({ initialRoomId, onRoomRoute }), { initialProps: { initialRoomId: undefined as string | undefined } })
+  await act(async () => result.current.joinRoom(liveRoom().id))
+  rerender({ initialRoomId: liveRoom().id })
+  await act(async () => result.current.reconnectMedia())
+  expect(onRoomRoute).toHaveBeenCalledTimes(1)
+  rerender({ initialRoomId: undefined })
+  await waitFor(() => expect(result.current.room).toBeNull())
+  expect(mockCreateMedia.mock.results[1].value.disconnect).toHaveBeenCalledTimes(1)
+  expect(onRoomRoute).toHaveBeenCalledTimes(1)
+})
+
+test('Back as host requests review rather than ending the room', async () => {
+  const onHostBack = jest.fn()
+  const { result, rerender } = renderHook(({ initialRoomId }: { initialRoomId?: string }) =>
+    useShadoLiveRoom({ initialRoomId, onHostBack }), { initialProps: { initialRoomId: undefined as string | undefined } })
+  await act(async () => result.current.createRoom('Midnight Radio'))
+  rerender({ initialRoomId: liveRoom().id })
+  rerender({ initialRoomId: undefined })
+  expect(onHostBack).toHaveBeenCalledWith(expect.objectContaining({ id: liveRoom().id }))
+  expect(result.current.room).not.toBeNull()
+  expect(mockCreateMedia.mock.results[0].value.disconnect).not.toHaveBeenCalled()
+})
+
+test('simultaneous join taps claim one session and one media connection', async () => {
+  const { result } = renderHook(() => useShadoLiveRoom())
+  await act(async () => {
+    const first = result.current.joinRoom(liveRoom().id)
+    await expect(result.current.joinRoom(liveRoom().id)).rejects.toThrow('Finish the current room action')
+    await first
+  })
+  expect(mockOpenSession).toHaveBeenCalledTimes(1)
+  expect(mockCreateMedia).toHaveBeenCalledTimes(1)
+})
+
+test('host mute and demotion revoke publishing even before the provider grant changes', async () => {
+  const { result } = renderHook(() => useShadoLiveRoom())
+  await act(async () => result.current.joinRoom(liveRoom().id))
+  const person = {
+    userId: liveRoom().hostId, participantId: 'local', providerIdentity: liveRoom().hostId,
+    displayName: 'Member', username: null, avatarUrl: null, role: 'speaker' as const,
+    hostMuted: true, handRaised: false, joinedAt: null,
+  }
+  const session = mockCreateMedia.mock.results[0].value
+  const { onSnapshot } = mockCreateMedia.mock.calls[0][0]
+  act(() => onSnapshot({ ...result.current.media, microphoneEnabled: true }))
+  mockGetRoom.mockResolvedValue({ ...liveRoom(), myRole: 'speaker', participants: [person] })
+  await act(async () => { await result.current.refreshRoom() })
+  expect(session.setMicrophoneEnabled).toHaveBeenCalledWith(false)
+  act(() => onSnapshot({ ...result.current.media, microphoneEnabled: false }))
+  await expect(result.current.toggleMicrophone()).rejects.toThrow('not authorized')
+  mockGetRoom.mockResolvedValue({ ...liveRoom(), myRole: 'listener' })
+  await act(async () => { await result.current.refreshRoom() })
+  await expect(result.current.toggleMicrophone()).rejects.toThrow('not authorized')
+  expect(session.setMicrophoneEnabled).not.toHaveBeenCalledWith(true)
+})
+
+test('disconnects instead of leaving a live track after a failed mute', async () => {
+  const { result } = renderHook(() => useShadoLiveRoom())
+  await act(async () => result.current.createRoom('Midnight Radio'))
+  const session = mockCreateMedia.mock.results[0].value
+  session.setMicrophoneEnabled.mockRejectedValueOnce(new Error('Device error'))
+  act(() => mockCreateMedia.mock.calls[0][0].onSnapshot({ ...result.current.media, microphoneEnabled: true }))
+  await act(async () => result.current.toggleMicrophone())
+  expect(session.disconnect).toHaveBeenCalledTimes(1)
+  expect(result.current.mode?.phase).toBe('interrupted')
+  expect(result.current.error).toMatch(/could not be muted/)
+})
+
+test('a provider outage is retryable but removal is terminal', async () => {
+  const { result } = renderHook(() => useShadoLiveRoom())
+  await act(async () => result.current.joinRoom(liveRoom().id))
+  act(() => mockCreateMedia.mock.calls[0][0].onTerminal('failed', 'Network interrupted'))
+  expect(result.current.mode?.phase).toBe('interrupted')
+  expect(result.current.terminal).toBeNull()
+  await act(async () => result.current.reconnectMedia())
+  act(() => mockCreateMedia.mock.calls[1][0].onTerminal('removed', 'Removed'))
+  expect(result.current.terminal?.reason).toBe('removed')
+  expect(result.current.mode?.phase).toBe('closed')
+  expect(result.current.controlsEnabled).toBe(false)
+})

@@ -59,6 +59,7 @@ export interface ShadoLiveRoom {
   hostUsername: string | null
   hostAvatarUrl: string | null
   listenerCount: number
+  speakerCount?: number
   speakerLimit: number
   recordingEnabled: boolean
   canJoin: boolean
@@ -283,6 +284,7 @@ export const normalizeShadoLiveRoom = (value: unknown): ShadoLiveRoom | null => 
       ? readNullableString(host, 'avatar_thumbnail_url', 'avatarThumbnailUrl', 'avatar_url', 'avatarUrl')
       : null,
     listenerCount: readCount(record, 0, 'listener_count', 'listenerCount'),
+    speakerCount: readCount(record, participants.filter(person => person.role === 'speaker').length, 'speaker_count', 'speakerCount'),
     speakerLimit: Math.max(1, readCount(record, 3, 'speaker_limit', 'speakerLimit')),
     recordingEnabled: readBoolean(record, false, 'recording_enabled', 'recordingEnabled'),
     canJoin: readBoolean(record, statusValue === 'live', 'can_join', 'canJoin'),

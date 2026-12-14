@@ -189,7 +189,6 @@ export function ShadoLiveMessageRow({
         <Avatar
           src={avatarUrl || undefined}
           alt={message.senderDisplayName}
-          fallback={message.senderDisplayName}
           userId={message.senderId}
           size="md"
         />
@@ -266,7 +265,7 @@ export function ShadoLiveMessageRow({
         actions={actions}
         containerRef={scrollContainerRef}
         className="absolute right-0 top-2"
-        buttonClassName="text-[var(--text-muted)] md:opacity-0 md:group-hover:opacity-70"
+        buttonClassName="text-[#cec2af] min-w-11"
         portalClassName="z-[121]"
         menuLabel={`Options for ${message.senderDisplayName}'s Shado Live message`}
         buttonLabel={`Message actions for ${message.senderDisplayName}`}
