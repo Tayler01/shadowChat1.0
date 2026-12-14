@@ -37,6 +37,7 @@ export function RunnerActionButton({ action, label, disabled = false, onAction, 
         if (disabled) return
         if (event.key !== ' ' && event.key !== 'Enter') return
         event.preventDefault()
+        event.stopPropagation()
         if (event.repeat) return
         setPressed(true)
         onAction(action, true)
@@ -44,6 +45,7 @@ export function RunnerActionButton({ action, label, disabled = false, onAction, 
       onKeyUp={event => {
         if (event.key !== ' ' && event.key !== 'Enter') return
         event.preventDefault()
+        event.stopPropagation()
         release()
       }}
       onBlur={release}

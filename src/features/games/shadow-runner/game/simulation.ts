@@ -30,6 +30,10 @@ export interface ShadowRunnerDawnfireProperties {
 }
 
 export interface ShadowRunnerHudState {
+  lesson?: ReturnType<typeof import('./routeSignals').trainingStep>
+  travel?: number
+  boss?: { name: string; phase: string; health: number; total: number; guard: number }
+  waypost?: string
   deliveryState?: 'locked' | 'ready' | 'igniting' | 'delivered'
   lives: number
   maxLives: number

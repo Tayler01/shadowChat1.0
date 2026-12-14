@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { RunnerDialogSuspensionContext } from '../src/features/games/shadow-runner/components/runnerDialogSuspension'
 import { ShadowRunnerGame } from '../src/features/games/shadow-runner/ShadowRunnerGame'
 import { createShadowRunnerPhaserGame } from '../src/features/games/shadow-runner/game/createShadowRunnerPhaserGame'
 import { SHADOW_RUNNER_LEVEL_CONFIGS, type ShadowRunnerPlayableLevelId } from '../src/features/games/shadow-runner/game/levels'
@@ -157,4 +158,22 @@ test('earned moments open a paused journal and stale scenes cannot add discoveri
   await ready(1)
   act(() => createGame.mock.calls[0][0].onStoryMoment?.('tutorial-waiting-gate'))
   expect(discover).toHaveBeenCalledTimes(1)
+})
+
+test('a viewport-only rotation stays paused until the player resumes', async () => {
+  const game = (rotating: boolean) => (
+    <RunnerDialogSuspensionContext.Provider value={rotating}>
+      <ShadowRunnerGame levelId="tutorial" suspended={rotating} />
+    </RunnerDialogSuspensionContext.Provider>
+  )
+  const view = render(game(false))
+  await ready()
+  fireEvent.click(screen.getByRole('button', { name: 'Begin delivery' }))
+  view.rerender(game(true))
+  expect(setPaused).toHaveBeenLastCalledWith(true)
+  view.rerender(game(false))
+  expect(setPaused).toHaveBeenLastCalledWith(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+  expect(setPaused).toHaveBeenLastCalledWith(false)
+  expect(createGame).toHaveBeenCalledTimes(1)
 })

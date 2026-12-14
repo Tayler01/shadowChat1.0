@@ -75,7 +75,21 @@ function runtime(levelId: ShadowRunnerPlayableLevelId = 'tutorial', reducedMotio
   scene.cameras = { main: { scrollX: 0, shakeEffect: { reset: jest.fn() }, flashEffect: { reset: jest.fn() } } }
   scene.physics = { world: { pause: jest.fn(), resume: jest.fn() } }
   scene.sys = { isActive: () => false, isPaused: () => false }
+  const paint = () => ({
+    setScrollFactor: jest.fn().mockReturnThis(),
+    setDepth: jest.fn().mockReturnThis(),
+    setPosition: jest.fn().mockReturnThis(),
+    setVisible: jest.fn().mockReturnThis(),
+    lineStyle: jest.fn().mockReturnThis(),
+    lineBetween: jest.fn().mockReturnThis(),
+    fillStyle: jest.fn().mockReturnThis(),
+    fillRect: jest.fn().mockReturnThis(),
+    fillTriangle: jest.fn().mockReturnThis(),
+    clear: jest.fn().mockReturnThis(),
+  })
   scene.add = {
+    graphics: jest.fn(paint),
+    ellipse: jest.fn(paint),
     image: jest.fn((x, y, key, frame) => new (Phaser.GameObjects.Image as any)(x, y, key, frame)),
     rectangle: jest.fn((x, y, width, height) => new (Phaser.GameObjects.Rectangle as any)(x, y, width, height)),
   }
@@ -85,6 +99,26 @@ function runtime(levelId: ShadowRunnerPlayableLevelId = 'tutorial', reducedMotio
   scene.platforms = { add: (object: any) => { object.body = new StaticBody(world, object); colliders.push(object) } }
   return { scene, game, source, cached, colliders, onLoadError, onReady }
 }
+
+test.each(['tutorial', 'level-9'] as const)('%s batches atmosphere once and hides it in calm mode', level => {
+  const { scene, colliders } = runtime(level)
+  scene.createBackground()
+  const [far, near] = scene.add.graphics.mock.results.map((result: { value: unknown }) => result.value)
+  const callCount = scene.add.graphics.mock.calls.length
+  for (const layer of [far, near]) {
+    expect(level === 'level-9' ? layer.lineBetween : layer.fillRect).toHaveBeenCalled()
+  }
+  scene.art(0, 0, false)
+  scene.art(500, 1000, false)
+  expect(far.setPosition.mock.calls[1]).not.toEqual(near.setPosition.mock.calls[1])
+  scene.art(800, 1300, true)
+  for (const layer of [far, near]) {
+    expect(layer.setVisible).toHaveBeenLastCalledWith(false)
+    expect(layer.setPosition).toHaveBeenCalledTimes(2)
+  }
+  expect(scene.add.graphics).toHaveBeenCalledTimes(callCount)
+  expect(colliders).toEqual([])
+})
 
 describe('Opening walkway raster composition', () => {
   test.each(openingPlatforms)('$id $width x $height keeps uniform stone scale and covers the authored rectangle', platform => {

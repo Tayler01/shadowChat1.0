@@ -6,14 +6,17 @@ import {
   BookOpen,
   Play,
   RotateCcw,
+  Music,
   Volume2,
 } from 'lucide-react'
 import { useComfortPreferences } from '../../../hooks/useComfortPreferences'
-import type { ShadowRunnerSoundEvent } from './audio'
+import type { RunnerCue, ShadowRunnerSoundEvent } from './audio'
 import { createShadowRunnerInputState, releaseShadowRunnerInputs, setShadowRunnerAction, type ShadowRunnerAction } from './game/input'
+import { routeTips } from './game/routeSignals'
 import { RunnerControls } from './components/RunnerControls'
 import { RunnerHud } from './components/RunnerHud'
 import { RunnerDialog } from './components/RunnerDialog'
+import { RunnerDialogSuspensionContext } from './components/runnerDialogSuspension'
 import { RunnerFinale } from './components/RunnerFinale'
 import { SHADOW_RUNNER_STORY } from './game/campaignStory'
 import { getShadowRunnerCampaignMoment, getShadowRunnerDiscoveredMoments } from './game/campaignMoments'
@@ -44,6 +47,11 @@ export interface ShadowRunnerLevelCompletionSummary {
 interface ShadowRunnerGameProps {
   levelId: ShadowRunnerPlayableLevelId
   suspended?: boolean
+  onCue?: (name: RunnerCue) => void
+  onPlayingChange?: (playing: boolean) => void
+  musicEnabled?: boolean
+  musicAllowed?: boolean
+  onToggleMusic?: () => void
   soundEffectsEnabled?: boolean
   soundEffectsAllowed?: boolean
   onBackToTitle?: () => void
@@ -147,6 +155,7 @@ type ShadowRunnerPhaserGameHandle = {
 export function ShadowRunnerGame({
   levelId,
   suspended = false,
+  onCue, onPlayingChange, musicEnabled, musicAllowed, onToggleMusic,
   soundEffectsEnabled = true,
   soundEffectsAllowed = true,
   onBackToTitle,
@@ -162,6 +171,8 @@ export function ShadowRunnerGame({
   const gameMountRef = React.useRef<HTMLDivElement | null>(null)
   const gameRef = React.useRef<ShadowRunnerPhaserGameHandle | null>(null)
   const inputRef = React.useRef(createShadowRunnerInputState())
+  const cueRef = React.useRef(onCue)
+  cueRef.current = onCue
   const onSoundEventRef = React.useRef(onSoundEvent)
   onSoundEventRef.current = onSoundEvent
   const story = SHADOW_RUNNER_STORY[levelId]
@@ -184,7 +195,7 @@ export function ShadowRunnerGame({
   const [loadError, setLoadError] = React.useState<string | null>(null)
   const [loadProgress, setLoadProgress] = React.useState<ShadowRunnerRuntimeLoadProgress | null>(null)
   const [pauseOpen, setPauseOpen] = React.useState(false)
-  const [confirmExit, setConfirmExit] = React.useState<null | 'title'>(null)
+  const [confirmExit, setConfirmExit] = React.useState<null | 'title' | 'restart'>(null)
   const [restartToken, setRestartToken] = React.useState(0)
   const [routeIntroVisible, setRouteIntroVisible] = React.useState(true)
   const [finaleBeatIndex, setFinaleBeatIndex] = React.useState(0)
@@ -192,8 +203,17 @@ export function ShadowRunnerGame({
   const completionReportedRef = React.useRef(false)
   const readyRef = React.useRef(false)
   const sceneUiReady = ready && !loadError
+  const rotating = React.useContext(RunnerDialogSuspensionContext)
   const menuOpen = pauseOpen || confirmExit !== null || journalOpen
   const overlayOpen = suspended || !sceneUiReady || routeIntroVisible || menuOpen || hud.defeated || hud.outOfLives
+
+  // A visual viewport change can trip the shared gate without an innerWidth resize.
+  // Latch the interruption so rotating back cannot release held movement into play.
+  React.useEffect(() => {
+    if (rotating && sceneUiReady && !hud.defeated && !hud.outOfLives) setPauseOpen(true)
+  }, [rotating, sceneUiReady, hud.defeated, hud.outOfLives])
+
+  React.useEffect(() => { onPlayingChange?.(!overlayOpen) }, [overlayOpen, onPlayingChange])
 
   const clearPressedActions = React.useCallback(() => {
     releaseShadowRunnerInputs(inputRef.current)
@@ -254,6 +274,7 @@ export function ShadowRunnerGame({
             if (!knownStoryRef.current.includes(id)) setNoticeMomentId(id)
             storyCallbackRef.current?.(levelId, id)
           },
+          onCue: cue => cueRef.current?.(cue),
           onSoundEvent: event => onSoundEventRef.current?.(event),
           reducedMotion: reducedMotionRef.current,
         }) as ShadowRunnerPhaserGameHandle
@@ -379,6 +400,7 @@ export function ShadowRunnerGame({
     onSoundEvent?.('level-select')
     setJournalOpen(false)
     setRouteIntroVisible(false)
+    setReady(false)
     setRestartToken(current => current + 1)
   }, [clearPressedActions, onSoundEvent])
 
@@ -407,6 +429,12 @@ export function ShadowRunnerGame({
       onClick: () => setJournalOpen(true),
     },
     {
+      id: 'restart',
+      label: 'Restart route',
+      icon: <RotateCcw size={16} />,
+      onClick: () => setConfirmExit('restart'),
+    },
+    {
       id: 'main-menu',
       label: 'Quit Level',
       icon: <Home className="h-4 w-4 stroke-[3]" />,
@@ -429,17 +457,17 @@ export function ShadowRunnerGame({
     },
     {
       id: 'confirm',
-      label: 'Main Menu',
-      icon: <Home className="h-4 w-4 stroke-[3]" />,
+      label: confirmExit === 'restart' ? 'Restart' : 'Main Menu',
+      icon: confirmExit === 'restart' ? <RotateCcw size={16} /> : <Home className="h-4 w-4 stroke-[3]" />,
       tone: 'danger',
-      onClick: () => {
+      onClick: confirmExit === 'restart' ? restartLevel : () => {
         onSoundEvent?.('menu-back')
         setConfirmExit(null)
         setPauseOpen(false)
         onBackToTitle?.()
       },
     },
-  ], [onBackToTitle, onSoundEvent])
+  ], [onBackToTitle, onSoundEvent, confirmExit, restartLevel])
 
   const routeFailedActions = React.useMemo<ShadowRunnerScrollMenuAction[]>(() => [
     {
@@ -500,6 +528,7 @@ export function ShadowRunnerGame({
     >
 
 
+      <div aria-hidden="true" className="runner-wings" style={{ backgroundImage: `url(${levelConfig.backgroundAsset})` }} />
       <div
         onContextMenu={event => event.preventDefault()}
         ref={gameMountRef}
@@ -522,6 +551,7 @@ export function ShadowRunnerGame({
         <RunnerDialog title={levelConfig.title} eyebrow={story.act} image={story.transitionAsset ?? levelConfig.backgroundAsset}>
           <p className="runner-delivery">{story.delivery}</p>
           <p>{story.briefing}</p>
+          <p className="runner-route-tip">{routeTips[levelId]}</p>
           <div className="runner-dialog-actions">
             <button type="button" className="runner-command" onClick={() => setRouteIntroVisible(false)}><Play size={18} />Begin delivery</button>
             <button type="button" className="runner-command secondary" onClick={onBackToMap ?? onBackToTitle}><Map size={18} />Return to Map</button>
@@ -554,17 +584,26 @@ export function ShadowRunnerGame({
           actions={pauseActions}
           onClose={closePauseMenu}
         >
-          <label className="runner-option runner-pause-sound"><Volume2 size={18} aria-hidden="true" />
-            <span>Sound effects{!soundEffectsAllowed && <small>Off in Comfort</small>}</span><input type="checkbox" checked={soundEffectsEnabled && soundEffectsAllowed}
-              disabled={!onToggleSoundEffects || !soundEffectsAllowed} onChange={onToggleSoundEffects} />
-          </label>
+          <div className="runner-mix">
+            {onToggleMusic && <label className="runner-option"><Music size={18} aria-hidden="true" />
+              <span>Music{!musicAllowed && <small>Off in Comfort</small>}</span>
+              <input type="checkbox" checked={Boolean(musicEnabled)} disabled={!musicAllowed} onChange={onToggleMusic} />
+            </label>}
+            <label className="runner-option"><Volume2 size={18} aria-hidden="true" />
+              <span>Sound effects{!soundEffectsAllowed && <small>Off in Comfort</small>}</span>
+              <input type="checkbox" checked={soundEffectsEnabled && soundEffectsAllowed}
+                disabled={!onToggleSoundEffects || !soundEffectsAllowed} onChange={onToggleSoundEffects} />
+            </label>
+          </div>
+          <p className="runner-keymap">← → Move · Space Jump twice · ↓ Crouch · J Strike · Esc Pause</p>
+          <p className="runner-route-tip">{hud.waypost && `Last checkpoint · ${hud.waypost}. `}{routeTips[levelId]}</p>
         </ShadowRunnerScrollMenu>
       )}
 
       {sceneUiReady && confirmExit && !suspended && (
         <ShadowRunnerScrollMenu
-          title="Quit Level?"
-          subtitle="Return to Shadow Runner menu"
+          title={confirmExit === 'restart' ? 'Restart route?' : 'Quit Level?'}
+          subtitle={confirmExit === 'restart' ? 'Start over and lose this run’s checkpoints' : 'Return to Shadow Runner menu'}
           actions={confirmActions}
           onClose={() => setConfirmExit(null)}
         />
@@ -575,7 +614,10 @@ export function ShadowRunnerGame({
           title="Route Failed"
           subtitle={story.failure}
           actions={routeFailedActions}
-        />
+        >
+          <p className="runner-route-tip">{routeTips[levelId]}</p>
+          <p>Last position · {hud.travel}% of the route · {hud.coins} coins</p><p>Retry starts at the beginning.</p>
+        </ShadowRunnerScrollMenu>
       )}
 
       {sceneUiReady && hud.defeated && levelConfig.finale && !finaleComplete && !menuOpen && !suspended && (
@@ -585,7 +627,7 @@ export function ShadowRunnerGame({
       )}
 
       {sceneUiReady && hud.defeated && (!levelConfig.finale || finaleComplete) && !menuOpen && !suspended && (
-        <RunnerDialog title={hud.perfectRoute ? 'Perfect Route' : hud.fullClear ? 'Full Clear' : 'Level Complete'} eyebrow={levelConfig.title}>
+        <RunnerDialog title={hud.perfectRoute ? 'Perfect Route' : hud.fullClear ? 'Full Clear' : 'Level Complete'} eyebrow={levelConfig.title} image={levelConfig.backgroundAsset}>
           <p className="runner-delivery">{hud.completionLine}</p><p>{story.dispatch}</p>
           <dl className="runner-results-grid">
             <div><dt>Score</dt><dd>{hud.score.toLocaleString()}</dd></div>
@@ -594,10 +636,12 @@ export function ShadowRunnerGame({
             {hud.totalMasteryItems > 0 && <div><dt>{hud.masteryLabel}</dt><dd>{hud.masteryItems}/{hud.totalMasteryItems}</dd></div>}
           </dl>
           <p className="runner-note">{hud.perfectRoute ? 'Every coin, opponent and relic. No lives lost.' : hud.fullClear ? 'Every coin, opponent and relic recovered.' : 'The message arrived. The hidden routes are still waiting.'}</p>
-          {levelConfig.finale && <button type="button" className="runner-command secondary" onClick={() => { setFinaleBeatIndex(0); setFinaleComplete(false) }}><Play size={18} />Replay ending</button>}
-          <div className="runner-dialog-actions">{levelCompleteActions.map(action => (
-            <button key={action.id} type="button" className={action.id === 'next-route' ? 'runner-command' : 'runner-command secondary'} onClick={action.onClick}>{action.icon}{action.label}</button>
-          ))}</div>
+          <div className="runner-dialog-actions">
+            {levelConfig.finale && <button type="button" className="runner-command secondary" onClick={() => { setFinaleBeatIndex(0); setFinaleComplete(false) }}><Play size={18} />Replay ending</button>}
+            {levelCompleteActions.map(action => (
+              <button key={action.id} type="button" className={action.id === 'next-route' ? 'runner-command' : 'runner-command secondary'} onClick={action.onClick}>{action.icon}{action.label}</button>
+            ))}
+          </div>
         </RunnerDialog>
       )}
     </div>

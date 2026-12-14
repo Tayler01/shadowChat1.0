@@ -123,6 +123,7 @@ export function ShadowRunnerScreen(props: ShadowRunnerScreenProps) {
 function ShadowRunnerAccountSession({ ownerId, onExit, musicPlaying = false, onPlayMusic, onPauseMusic }: ShadowRunnerScreenProps & { ownerId: string | null }) {
   const { effectivePreferences, isReducedMotion } = useComfortPreferences()
   const orientationGateActive = useRotateGate()
+  const [playing, setPlaying] = React.useState(false)
   const [screen, setScreen] = React.useState<'title' | 'levels' | 'play'>('title')
   const [activeLevelId, setActiveLevelId] = React.useState<ShadowRunnerPlayableLevelId>('tutorial')
   const [titleOptionsOpen, setTitleOptionsOpen] = React.useState(false)
@@ -154,12 +155,15 @@ function ShadowRunnerAccountSession({ ownerId, onExit, musicPlaying = false, onP
   React.useEffect(() => { writeShadowRunnerAudioPreference(SHADOW_RUNNER_MUSIC_ENABLED_STORAGE_KEY, musicEnabled) }, [musicEnabled])
   React.useEffect(() => { writeShadowRunnerAudioPreference(SHADOW_RUNNER_SFX_ENABLED_STORAGE_KEY, soundEffectsEnabled) }, [soundEffectsEnabled])
 
+  const wantsMusic = musicEnabled && effectivePreferences.gameMusic && !showRotateGate
+    && (screen !== 'play' || (playing && !saveDetailsOpen))
   React.useEffect(() => {
-    if (screen === 'play' || !musicEnabled || !effectivePreferences.gameMusic) onPauseMusic?.()
-    else onPlayMusic?.()
-  }, [musicEnabled, effectivePreferences.gameMusic, onPauseMusic, onPlayMusic, screen])
+    if (wantsMusic) onPlayMusic?.()
+    else onPauseMusic?.()
+  }, [wantsMusic, onPauseMusic, onPlayMusic])
 
   const playSound = React.useCallback((event: ShadowRunnerSoundEvent) => {
+    if (event === 'pause') sfxControllerRef.current?.silence?.()
     sfxControllerRef.current?.play(event, effectiveSoundEffectsEnabled)
   }, [effectiveSoundEffectsEnabled])
   const toggleSoundEffects = React.useCallback(() => {
@@ -168,6 +172,7 @@ function ShadowRunnerAccountSession({ ownerId, onExit, musicPlaying = false, onP
   const startRoute = React.useCallback((id: ShadowRunnerPlayableLevelId) => {
     playSound('level-select')
     setTitleOptionsOpen(false)
+    setPlaying(false)
     setActiveLevelId(id)
     setScreen('play')
   }, [playSound])
@@ -178,6 +183,7 @@ function ShadowRunnerAccountSession({ ownerId, onExit, musicPlaying = false, onP
     <section className="runner-session" data-runner-reduced-motion={isReducedMotion}>
       <div className="runner-session-stage">
         {showRotateGate && <RunnerDialog title="Rotate Phone" eyebrow="Shadow Runner" suspended={false}>
+          <img src={SHADOW_RUNNER_ASSETS.rebuild.eastGateMoonriseBackground} className="runner-rotate-art" alt="" />
           <p>Turn your phone sideways to continue.</p>
           <div className="runner-dialog-actions">
             {screen === 'play' && <button type="button" className="runner-command" onClick={() => setScreen('levels')}><ArrowLeft size={18} />Return to Map</button>}
@@ -187,6 +193,9 @@ function ShadowRunnerAccountSession({ ownerId, onExit, musicPlaying = false, onP
         <div className={showRotateGate ? 'runner-session-content hidden' : 'runner-session-content'}>
           {screen === 'play' ? (
             <ShadowRunnerGame key={activeLevelId} levelId={activeLevelId} soundEffectsEnabled={effectiveSoundEffectsEnabled} soundEffectsAllowed={effectivePreferences.gameSfx} suspended={showRotateGate || saveDetailsOpen}
+              onCue={cue => sfxControllerRef.current?.cue?.(cue)}
+              onPlayingChange={setPlaying} musicEnabled={musicEnabled && effectivePreferences.gameMusic}
+              musicAllowed={effectivePreferences.gameMusic} onToggleMusic={() => setMusicEnabled(value => !value)}
               onToggleSoundEffects={toggleSoundEffects} onSoundEvent={playSound}
               discoveredStoryIds={campaignProgress.discoveredStoryIds} onStoryDiscover={campaignProgress.discover}
               onBackToTitle={() => setScreen('title')} onBackToMap={() => setScreen('levels')}
@@ -205,7 +214,7 @@ function ShadowRunnerAccountSession({ ownerId, onExit, musicPlaying = false, onP
         {titleOptionsOpen && <RunnerDialog title="Options" eyebrow="Shadow Runner" onClose={() => setTitleOptionsOpen(false)}>
           <label className="runner-option"><Music size={20} /><span>Music{!effectivePreferences.gameMusic && <small>Off in Comfort</small>}</span>
             <input type="checkbox" checked={musicEnabled && effectivePreferences.gameMusic} disabled={!effectivePreferences.gameMusic}
-              onChange={event => { setMusicEnabled(event.target.checked); if (event.target.checked) onPlayMusic?.(); else onPauseMusic?.() }} /></label>
+              onChange={event => setMusicEnabled(event.target.checked)} /></label>
           {musicEnabled && effectivePreferences.gameMusic && !musicPlaying && <button type="button" className="runner-command secondary" onClick={onPlayMusic}><Music size={18} />Start Music</button>}
           <label className="runner-option"><Volume2 size={20} /><span>Sound effects{!effectivePreferences.gameSfx && <small>Off in Comfort</small>}</span>
             <input type="checkbox" checked={effectiveSoundEffectsEnabled} disabled={!effectivePreferences.gameSfx} onChange={toggleSoundEffects} /></label>
