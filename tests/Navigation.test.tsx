@@ -187,7 +187,7 @@ test('sidebar navigation omits paused boards by default', () => {
   )
 
   expect(screen.queryByText('Boards')).not.toBeInTheDocument()
-  expect(screen.getByText('Entertainment')).toBeInTheDocument()
+  expect(screen.getByText('Play')).toBeInTheDocument()
   expect(screen.queryByText('Activity')).not.toBeInTheDocument()
   expect(screen.queryByText('Profile')).toBeNull()
 
@@ -199,7 +199,7 @@ test('sidebar navigation omits paused boards by default', () => {
   expect(window.sessionStorage.getItem('shadowchat:settings-section')).toBeNull()
   expect(onViewChange).toHaveBeenCalledWith('settings')
 
-  fireEvent.click(screen.getByText('Entertainment'))
+  fireEvent.click(screen.getByText('Play'))
   expect(onViewChange).toHaveBeenCalledWith('games')
 })
 

@@ -680,7 +680,7 @@ async function waitForSettingsView(page) {
 }
 
 async function waitForGamesView(page) {
-  await page.getByRole('heading', { name: 'Entertainment' }).waitFor({ timeout: DEFAULT_TIMEOUT_MS })
+  await page.getByRole('group', { name: 'Filter Play' }).waitFor({ timeout: DEFAULT_TIMEOUT_MS })
   await page.getByRole('button', { name: 'Open Shado TV' }).waitFor({ timeout: DEFAULT_TIMEOUT_MS })
   await page.getByRole('button', { name: 'Open Shadow War' }).waitFor({ timeout: DEFAULT_TIMEOUT_MS })
 }
@@ -773,15 +773,16 @@ async function isBoardsNavigationAvailable(page) {
 }
 
 async function goToGames(page) {
-  if (!(await page.getByRole('button', { name: /^Entertainment$/ }).isVisible().catch(() => false))) {
+  const play = page.getByRole('button', { name: /^(?:Open )?Play(?:,|$)/ })
+  if (!(await play.isVisible().catch(() => false))) {
     const back = page.getByRole('button', { name: 'Back' }).first()
     if (await back.isVisible().catch(() => false)) {
       await back.click()
       await waitForChatView(page).catch(() => {})
     }
   }
-  if (await page.getByRole('button', { name: /^Entertainment$/ }).isVisible().catch(() => false)) {
-    await page.getByRole('button', { name: /^Entertainment$/ }).click()
+  if (await play.isVisible().catch(() => false)) {
+    await play.click()
   } else {
     await navigateByViewParam(page, 'games')
   }

@@ -79,7 +79,7 @@ export function Sidebar({
     }] : []),
     {
       id: 'games' as const,
-      label: 'Entertainment',
+      label: 'Play',
       icon: Gamepad2,
       badge: badgeState.games || null,
     },
