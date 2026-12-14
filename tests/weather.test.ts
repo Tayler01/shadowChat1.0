@@ -106,6 +106,7 @@ test('maps Open-Meteo forecast responses into app weather data', async () => {
     precipitationProbabilityMax: 55,
   })
   expect(forecast.hourly).toHaveLength(2)
+  expect(forecast.hourly[0].isDay).toBe(true)
   expect(forecast.current).toMatchObject({
     dewPoint: 55,
     visibility: 10,
@@ -113,6 +114,42 @@ test('maps Open-Meteo forecast responses into app weather data', async () => {
     uvIndex: 4.3,
   })
   expect(forecast.daily[0].sunrise).toBe('2026-05-02T05:52')
+})
+
+test('keeps current UV in the observed hour while forecasting ahead across sunset in metric units', async () => {
+  fetchMock.mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      timezone: 'Asia/Tokyo',
+      current: { time: '2026-12-14T16:45', is_day: 1, temperature_2m: 8, visibility: 12500 },
+      hourly: {
+        time: ['2026-12-14T16:00', '2026-12-14T17:00', '2026-12-14T18:00'],
+        is_day: [1, 0, 0], weather_code: [2, 0, 2], uv_index: [1.6, 0, 0],
+        temperature_2m: [8, 7, 5],
+      },
+      daily: { time: [] },
+    }),
+  })
+  const result = await fetchDetailedWeatherForecast({
+    user_id: 'user-1', location_name: 'Test', latitude: 0.01, longitude: 0.01, temperature_unit: 'celsius',
+  })
+  const params = new URL(fetchMock.mock.calls[0][0]).searchParams
+  expect(params.get('wind_speed_unit')).toBe('kmh')
+  expect(params.get('precipitation_unit')).toBe('mm')
+  expect(params.get('timezone')).toBe('auto')
+  expect(params.get('hourly')?.split(',')).toContain('is_day')
+  expect(result).toMatchObject({ windSpeedUnit: 'km/h', precipitationUnit: 'mm', visibilityUnit: 'km' })
+  expect(result.current).toMatchObject({ uvIndex: 1.6, visibility: 12.5, dewPoint: NaN })
+  expect(result.hourly[0]).toMatchObject({
+    time: '2026-12-14T17:00', isDay: false, condition: { label: 'Clear night' }, precipitationProbability: null,
+  })
+})
+
+test('a missing observation is never displayed as zero degrees', async () => {
+  fetchMock.mockResolvedValue({ ok: true, json: async () => ({ current: { time: '2026-12-14T17:00' }, daily: {}, hourly: {} }) })
+  await expect(fetchDetailedWeatherForecast({
+    user_id: 'user-1', location_name: 'Test', latitude: 0.01, longitude: 0.01, temperature_unit: 'celsius',
+  })).rejects.toThrow('incomplete')
 })
 
 test('keeps the compact navigation forecast small until the full page is opened', async () => {
@@ -191,6 +228,11 @@ test('maps National Weather Service alerts and treats unavailable coverage as em
 
   fetchMock.mockResolvedValueOnce({ ok: false })
   await expect(fetchWeatherAlerts(preference)).resolves.toEqual([])
+  fetchMock.mockResolvedValueOnce({ ok: false })
+  await expect(fetchWeatherAlerts(preference, { throwOnError: true })).rejects.toThrow()
+  const calls = fetchMock.mock.calls.length
+  await expect(fetchWeatherAlerts({ ...preference, country_code: 'JP' }, { throwOnError: true })).resolves.toEqual([])
+  expect(fetchMock).toHaveBeenCalledTimes(calls)
 })
 
 test('combines observed and forecast RainViewer frames', async () => {
