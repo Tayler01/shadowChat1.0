@@ -28,9 +28,11 @@ const forecastCacheByPreferenceKey = new Map<string, ForecastCacheEntry>()
 const forecastRequestByPreferenceKey = new Map<string, Promise<WeatherForecast>>()
 
 const getPreferenceCacheKey = (preference: WeatherPreference) => [
+  preference.user_id,
   preference.location_name,
   preference.latitude,
   preference.longitude,
+  preference.timezone,
   preference.temperature_unit,
 ].join(':')
 
@@ -71,10 +73,12 @@ function useWeatherForecastState(enabled = true): WeatherForecastState {
     error: preferenceError,
     refresh: refreshPreference,
   } = useWeatherPreference({ enabled })
-  const cachedForecast = preference
-    ? getFreshForecastCache(getPreferenceCacheKey(preference))?.forecast ?? null
-    : null
-  const [forecast, setForecast] = useState<WeatherForecast | null>(cachedForecast)
+  const key = preference && getPreferenceCacheKey(preference)
+  const [reading, setReading] = useState<{ key: string; forecast: WeatherForecast } | null>(null)
+  // A retained reading is useful on refresh, but only for this exact place and unit.
+  const forecast = key && reading?.key === key
+    ? reading.forecast
+    : key ? getFreshForecastCache(key)?.forecast ?? null : null
   const [loadingForecast, setLoadingForecast] = useState(false)
   const [forecastError, setForecastError] = useState<string | null>(null)
   const forecastRequestIdRef = useRef(0)
@@ -89,7 +93,8 @@ function useWeatherForecastState(enabled = true): WeatherForecastState {
     forecastRequestIdRef.current = requestId
 
     if (!nextPreference) {
-      setForecast(null)
+      setReading(null)
+      setLoadingForecast(false)
       setForecastError(null)
       return
     }
@@ -97,7 +102,7 @@ function useWeatherForecastState(enabled = true): WeatherForecastState {
     const cacheKey = getPreferenceCacheKey(nextPreference)
     const cached = getFreshForecastCache(cacheKey)
     if (!options.force && cached) {
-      setForecast(cached.forecast)
+      setReading({ key: cacheKey, forecast: cached.forecast })
       setForecastError(null)
       setLoadingForecast(false)
       return
@@ -107,7 +112,7 @@ function useWeatherForecastState(enabled = true): WeatherForecastState {
     try {
       const nextForecast = await loadWeatherForecast(nextPreference, options.force)
       if (requestId === forecastRequestIdRef.current) {
-        setForecast(nextForecast)
+        setReading({ key: cacheKey, forecast: nextForecast })
         setForecastError(null)
       }
     } catch (err) {

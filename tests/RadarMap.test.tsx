@@ -182,6 +182,65 @@ test('preloads the next frame, advances at least twice as fast, and keeps radar 
   expect(leaflet.__map.layers.size).toBeLessThanOrEqual(3)
 })
 
+test('pause cancels a preloaded frame and keeps the displayed frame selected', async () => {
+  render(<RadarMap latitude={0.01} longitude={0.01} locationName="Test Harbor" />)
+  await waitFor(() => expect(leaflet.__layers).toHaveLength(2))
+  act(() => {
+    leaflet.__layers[1].emit('load')
+    jest.advanceTimersByTime(100)
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Play radar animation' }))
+  await waitFor(() => expect(leaflet.__layers).toHaveLength(3))
+  act(() => { leaflet.__layers[2].emit('load') })
+  fireEvent.click(screen.getByRole('button', { name: 'Pause radar animation' }))
+  act(() => { jest.advanceTimersByTime(1_000) })
+  expect(leaflet.__map.layers.has(leaflet.__layers[2])).toBe(false)
+  expect(leaflet.__map.layers.has(leaflet.__layers[1])).toBe(true)
+  expect(screen.getByRole('slider')).toHaveValue('1')
+})
+
+test('a first frame timeout stops loading, ignores late tiles and allows retry', async () => {
+  render(<RadarMap latitude={0.01} longitude={0.01} locationName="Test Harbor" />)
+  await waitFor(() => expect(leaflet.__layers).toHaveLength(2))
+  const first = leaflet.__layers[1]
+  act(() => jest.advanceTimersByTime(7001))
+  expect(screen.getByRole('status')).toHaveTextContent(/Refresh radar to retry/)
+  expect(screen.queryByText(/Loading the first/)).toBeNull()
+  expect(leaflet.__map.layers.size).toBe(1)
+  act(() => {
+    first.emit('load')
+    jest.advanceTimersByTime(500)
+  })
+  expect(first.setOpacity).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh weather radar' }))
+  await waitFor(() => expect(leaflet.__layers).toHaveLength(3))
+  act(() => {
+    leaflet.__layers[2].emit('load')
+    jest.advanceTimersByTime(100)
+  })
+  expect(screen.getByText(/Observed/)).toBeInTheDocument()
+})
+
+test('failed radar refresh stops playback and clears both prior and pending layers', async () => {
+  render(<RadarMap latitude={0.01} longitude={0.01} locationName="Test Harbor" timezone="Asia/Tokyo" />)
+  await waitFor(() => expect(leaflet.__layers).toHaveLength(2))
+  act(() => {
+    leaflet.__layers[1].emit('load')
+    jest.advanceTimersByTime(100)
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Play radar animation' }))
+  await waitFor(() => expect(leaflet.__layers).toHaveLength(3))
+  act(() => { leaflet.__layers[2].emit('load') })
+  mockManifest.mockRejectedValueOnce(new Error('Radar unavailable'))
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh weather radar' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('Radar unavailable')
+  act(() => jest.advanceTimersByTime(10_000))
+  expect(leaflet.__map.layers.size).toBe(1)
+  expect(leaflet.__layers).toHaveLength(3)
+  expect(leaflet.__layers[2].setOpacity).not.toHaveBeenCalled()
+  expect(screen.queryByText(/Observed/)).toBeNull()
+})
+
 test('pauses frame work while the page is hidden and resumes preloading when visible', async () => {
   render(<RadarMap latitude={36.17} longitude={-86.78} locationName="Nashville" />)
 

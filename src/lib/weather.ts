@@ -74,6 +74,7 @@ export interface WeatherCurrentConditions {
 
 export interface WeatherHourlyForecast {
   time: string
+  isDay?: boolean
   temperature: number
   apparentTemperature: number
   precipitationProbability: number | null
@@ -371,6 +372,7 @@ async function fetchWeatherForecastForScope(
       'wind_gusts_10m',
       'relative_humidity_2m',
       'uv_index',
+      'is_day',
     ].join(','))
   }
   const dailyFields = [
@@ -406,14 +408,27 @@ async function fetchWeatherForecastForScope(
     throw new Error('Weather response was incomplete')
   }
 
-  const currentCode = toNumber(payload.current.weather_code)
+  if (detailed && (!Number.isFinite(payload.current.temperature_2m) || !payload.current.time)) {
+    throw new Error('Weather response was incomplete')
+  }
+  const currentCode = toNumber(payload.current.weather_code, NaN)
   const isDay = payload.current.is_day !== 0
   const currentTime = String(payload.current.time || '')
   const hourlyTimes = Array.isArray(payload.hourly?.time) ? payload.hourly.time : []
-  const firstCurrentHour = Math.max(0, hourlyTimes.findIndex((time: string) => time >= currentTime))
-  const rawVisibility = toNumber(payload.current.visibility)
+  const nextHour = hourlyTimes.findIndex((time: string) => time >= currentTime)
+  const firstCurrentHour = nextHour === -1 ? hourlyTimes.length : nextHour
+  const rawVisibility = toNumber(payload.current.visibility, NaN)
   const dailyTimes = Array.isArray(payload.daily.time) ? payload.daily.time : []
-  const currentHourIndex = firstCurrentHour
+  // Forecast hours start at the next whole hour. Current UV belongs to this hour.
+  const currentHourIndex = hourlyTimes.indexOf(`${currentTime.slice(0, 13)}:00`)
+  const hourlyDaylight = (time: string, index: number) => {
+    const daylight = payload.hourly?.is_day?.[index]
+    if (daylight === 0 || daylight === 1) return daylight === 1
+    const day = dailyTimes.indexOf(time.slice(0, 10))
+    const sunrise = payload.daily.sunrise?.[day]
+    const sunset = payload.daily.sunset?.[day]
+    return sunrise && sunset ? time >= sunrise && time < sunset : undefined
+  }
 
   return {
     timezone: payload.timezone || preference.timezone || 'Local',
@@ -424,43 +439,45 @@ async function fetchWeatherForecastForScope(
     current: {
       time: currentTime,
       temperature: toNumber(payload.current.temperature_2m),
-      apparentTemperature: toNumber(payload.current.apparent_temperature),
-      relativeHumidity: toNumber(payload.current.relative_humidity_2m),
-      precipitation: toNumber(payload.current.precipitation),
+      apparentTemperature: toNumber(payload.current.apparent_temperature, NaN),
+      relativeHumidity: toNumber(payload.current.relative_humidity_2m, NaN),
+      precipitation: toNumber(payload.current.precipitation, NaN),
       weatherCode: currentCode,
       isDay,
-      windSpeed: toNumber(payload.current.wind_speed_10m),
-      windGusts: toNumber(payload.current.wind_gusts_10m),
-      dewPoint: toNumber(payload.current.dew_point_2m),
+      windSpeed: toNumber(payload.current.wind_speed_10m, NaN),
+      windGusts: toNumber(payload.current.wind_gusts_10m, NaN),
+      dewPoint: toNumber(payload.current.dew_point_2m, NaN),
       visibility: rawVisibility / (metric ? 1000 : 1609.344),
-      pressure: toNumber(payload.current.surface_pressure),
-      uvIndex: toNumber(payload.hourly?.uv_index?.[currentHourIndex]),
+      pressure: toNumber(payload.current.surface_pressure, NaN),
+      uvIndex: toNumber(payload.hourly?.uv_index?.[currentHourIndex], NaN),
       condition: getWeatherCondition(currentCode, isDay),
     },
     hourly: hourlyTimes.slice(firstCurrentHour, firstCurrentHour + 24).map((time: string, offset: number) => {
       const index = firstCurrentHour + offset
-      const weatherCode = toNumber(payload.hourly?.weather_code?.[index])
+      const weatherCode = toNumber(payload.hourly?.weather_code?.[index], NaN)
+      const isDay = hourlyDaylight(time, index)
       return {
         time,
-        temperature: toNumber(payload.hourly?.temperature_2m?.[index]),
-        apparentTemperature: toNumber(payload.hourly?.apparent_temperature?.[index]),
+        isDay,
+        temperature: toNumber(payload.hourly?.temperature_2m?.[index], NaN),
+        apparentTemperature: toNumber(payload.hourly?.apparent_temperature?.[index], NaN),
         precipitationProbability: toNullableNumber(payload.hourly?.precipitation_probability?.[index]),
-        precipitation: toNumber(payload.hourly?.precipitation?.[index]),
+        precipitation: toNumber(payload.hourly?.precipitation?.[index], NaN),
         weatherCode,
-        windSpeed: toNumber(payload.hourly?.wind_speed_10m?.[index]),
-        windGusts: toNumber(payload.hourly?.wind_gusts_10m?.[index]),
-        relativeHumidity: toNumber(payload.hourly?.relative_humidity_2m?.[index]),
-        condition: getWeatherCondition(weatherCode, true),
+        windSpeed: toNumber(payload.hourly?.wind_speed_10m?.[index], NaN),
+        windGusts: toNumber(payload.hourly?.wind_gusts_10m?.[index], NaN),
+        relativeHumidity: toNumber(payload.hourly?.relative_humidity_2m?.[index], NaN),
+        condition: getWeatherCondition(weatherCode, isDay),
       }
     }),
     daily: dailyTimes.map((date: string, index: number) => {
-      const weatherCode = toNumber(payload.daily.weather_code?.[index])
+      const weatherCode = toNumber(payload.daily.weather_code?.[index], NaN)
       return {
         date,
         weatherCode,
         condition: getWeatherCondition(weatherCode, true),
-        temperatureMax: toNumber(payload.daily.temperature_2m_max?.[index]),
-        temperatureMin: toNumber(payload.daily.temperature_2m_min?.[index]),
+        temperatureMax: toNumber(payload.daily.temperature_2m_max?.[index], NaN),
+        temperatureMin: toNumber(payload.daily.temperature_2m_min?.[index], NaN),
         precipitationProbabilityMax: toNullableNumber(payload.daily.precipitation_probability_max?.[index]),
         precipitationSum: toNullableNumber(payload.daily.precipitation_sum?.[index]),
         rainSum: toNullableNumber(payload.daily.rain_sum?.[index]),
@@ -483,7 +500,10 @@ export function fetchDetailedWeatherForecast(preference: WeatherPreference): Pro
   return fetchWeatherForecastForScope(preference, true)
 }
 
-export async function fetchWeatherAlerts(preference: WeatherPreference): Promise<WeatherAlert[]> {
+export async function fetchWeatherAlerts(
+  preference: WeatherPreference,
+  options?: { throwOnError?: boolean }
+): Promise<WeatherAlert[]> {
   if (preference.country_code && preference.country_code.toUpperCase() !== 'US') return []
   const url = new URL(NWS_ALERTS_ENDPOINT)
   url.searchParams.set('point', `${preference.latitude},${preference.longitude}`)
@@ -492,10 +512,11 @@ export async function fetchWeatherAlerts(preference: WeatherPreference): Promise
     const response = await fetch(url.toString(), {
       headers: { Accept: 'application/geo+json' },
     })
-    if (!response.ok) return []
+    if (!response.ok) throw new Error('Unable to check NWS alerts')
 
     const payload = await response.json()
-    const features = Array.isArray(payload.features) ? payload.features : []
+    if (!Array.isArray(payload.features)) throw new Error('Incomplete NWS response')
+    const features = payload.features
     return features.map((feature: Record<string, unknown>) => {
       const properties = (feature.properties || {}) as Record<string, unknown>
       return {
@@ -511,7 +532,8 @@ export async function fetchWeatherAlerts(preference: WeatherPreference): Promise
         web: optionalText(properties['@id'] || feature.id),
       }
     })
-  } catch {
+  } catch (error) {
+    if (options?.throwOnError) throw error
     return []
   }
 }
