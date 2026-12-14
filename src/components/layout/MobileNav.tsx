@@ -56,8 +56,9 @@ export function MobileNav({
   const badgeState = useAppBadgeState()
   const activity = useOptionalActivity()
   const { status: resetStatus } = useOptionalClientReset()
-  const [page, setPage] = useState<0 | 1>(() => currentView === 'games' || currentView === 'weather' || currentView === 'discover' ? 1 : 0)
-  const [toolsMounted, setToolsMounted] = useState(() => currentView === 'games' || currentView === 'weather' || currentView === 'discover')
+  const toolsViewOpen = currentView === 'games' || currentView === 'weather' || currentView === 'discover' || currentView === 'settings'
+  const [page, setPage] = useState<0 | 1>(toolsViewOpen ? 1 : 0)
+  const [toolsMounted, setToolsMounted] = useState(toolsViewOpen)
   const [pressedTab, setPressedTab] = useState<string | null>(null)
   const [tabInput, setTabInput] = useState<'keyboard' | 'pointer'>('keyboard')
   const primaryPageRef = useRef<HTMLUListElement>(null)
@@ -86,6 +87,8 @@ export function MobileNav({
   ])
 
   useEffect(() => {
+    // Searching Discover, Settings or Weather must not hide the selected tab.
+    if (toolsViewOpen) return
     const resetForKeyboard = () => {
       if (document.documentElement.dataset.shadowchatKeyboard === 'open') setPage(0)
     }
@@ -96,13 +99,12 @@ export function MobileNav({
     })
     resetForKeyboard()
     return () => observer.disconnect()
-  }, [])
+  }, [toolsViewOpen])
 
   useEffect(() => {
-    if (currentView !== 'games' && currentView !== 'weather' && currentView !== 'discover') return
-    setToolsMounted(true)
-    setPage(1)
-  }, [currentView])
+    if (toolsViewOpen) setToolsMounted(true)
+    setPage(toolsViewOpen ? 1 : 0)
+  }, [currentView, toolsViewOpen])
 
   useEffect(() => {
     if (primaryPageRef.current) primaryPageRef.current.inert = page === 1
@@ -190,7 +192,6 @@ export function MobileNav({
     setTabInput('keyboard')
   }
 
-  const toolsViewOpen = currentView === 'games' || currentView === 'weather' || currentView === 'discover' || currentView === 'settings'
   const tabState = (id: string, selected = false) => ({
     'data-tab': id,
     'data-tab-selected': selected ? 'true' : undefined,
@@ -326,7 +327,7 @@ export function MobileNav({
             ) : null}
           </li>
           <li className="mobile-nav-tab" {...tabState('settings', currentView === 'settings')}>
-            <button type="button" onClick={() => openSettingsMain(changeView)} className={pageButtonClass} aria-label="Open app preferences" aria-current={currentView === 'settings' ? 'page' : undefined}>
+            <button type="button" onClick={() => openSettingsMain(onViewChange)} className={pageButtonClass} aria-label="Open app preferences" aria-current={currentView === 'settings' ? 'page' : undefined}>
               <span className="mb-1 flex h-8 w-8 items-center justify-center rounded-full bg-[var(--nav-icon-bg)]"><Settings className="h-[1.15rem] w-[1.15rem]" /></span>
               <span>Settings</span>
             </button>

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { MobileNav } from '../src/components/layout/MobileNav'
 import { Sidebar } from '../src/components/layout/Sidebar'
 import { MobileAppHeader } from '../src/components/layout/MobileAppHeader'
@@ -147,6 +147,32 @@ test('weather route keeps its existing utility icon visible and current', async 
   expect(onViewChange).toHaveBeenCalledWith('weather')
 })
 
+test('the keyboard does not move the active tool off screen while searching', async () => {
+  render(<MobileNav currentView="settings" onViewChange={jest.fn()} />)
+  try {
+    await act(async () => { document.documentElement.dataset.shadowchatKeyboard = 'open' })
+    expect(screen.getByRole('button', { name: 'Open app preferences' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByTestId('mobile-nav-pages')).toHaveClass('-translate-x-1/2')
+  } finally {
+    delete document.documentElement.dataset.shadowchatKeyboard
+  }
+})
+
+test('settings stays selected on the tools page and resets a detail section on re-entry', () => {
+  const onViewChange = jest.fn()
+  const { rerender } = render(<MobileNav currentView="settings" onViewChange={onViewChange} />)
+  const button = screen.getByRole('button', { name: 'Open app preferences' })
+  expect(button).toHaveAttribute('aria-current', 'page')
+  window.sessionStorage.setItem('shadowchat:settings-section', 'account')
+  fireEvent.click(button)
+  expect(window.sessionStorage.getItem('shadowchat:settings-section')).toBeNull()
+  expect(onViewChange).toHaveBeenCalledWith('settings')
+  expect(screen.getByTestId('mobile-nav-pages')).toHaveClass('-translate-x-1/2')
+
+  rerender(<MobileNav currentView="catchup" onViewChange={onViewChange} />)
+  expect(screen.getByRole('button', { name: /Catch-Up/ })).toHaveAttribute('aria-current', 'page')
+})
+
 test('sidebar navigation omits paused boards by default', () => {
   const onViewChange = jest.fn()
   render(
@@ -164,6 +190,14 @@ test('sidebar navigation omits paused boards by default', () => {
   expect(screen.getByText('Entertainment')).toBeInTheDocument()
   expect(screen.queryByText('Activity')).not.toBeInTheDocument()
   expect(screen.queryByText('Profile')).toBeNull()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Weather' }))
+  expect(onViewChange).toHaveBeenCalledWith('weather')
+  expect(screen.getByRole('button', { name: 'Toggle dark mode' })).toHaveAttribute('aria-pressed', 'true')
+  window.sessionStorage.setItem('shadowchat:settings-section', 'account')
+  fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+  expect(window.sessionStorage.getItem('shadowchat:settings-section')).toBeNull()
+  expect(onViewChange).toHaveBeenCalledWith('settings')
 
   fireEvent.click(screen.getByText('Entertainment'))
   expect(onViewChange).toHaveBeenCalledWith('games')

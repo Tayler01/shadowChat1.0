@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import React, { createContext, useContext, useEffect, useState } from 'react'
+import React, { createContext, useContext, useLayoutEffect, useRef, useState } from 'react'
 
 export type ColorScheme =
   | 'original'
@@ -18,6 +18,7 @@ interface ThemeContextValue {
   scheme: ColorScheme
   setScheme: (scheme: ColorScheme) => void
   mode: ThemeMode
+  toggleMode: () => void
 }
 
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined)
@@ -54,7 +55,7 @@ export const colorSchemes: Record<
     end: '#9a7421',
     accent: '#d7aa46',
     mode: 'dark',
-    preview: '/themes/obsidian-gold/backdrop.webp',
+    preview: '/themes/obsidian-gold/preview.webp',
     backdrop: '/themes/obsidian-gold/backdrop.webp',
     texture: '/themes/obsidian-gold/texture.webp',
   },
@@ -120,7 +121,7 @@ export const colorSchemes: Record<
     end: '#8ce9ce',
     accent: '#2fbf9b',
     mode: 'light',
-    preview: '/themes/mint-fizz/backdrop.webp',
+    preview: '/themes/mint-fizz/preview.webp',
     backdrop: '/themes/mint-fizz/backdrop.webp',
     texture: '/themes/mint-fizz/texture.webp',
   },
@@ -131,7 +132,7 @@ export const colorSchemes: Record<
     end: '#596676',
     accent: '#c8d2dd',
     mode: 'dark',
-    preview: '/themes/silver-halo/backdrop.webp',
+    preview: '/themes/silver-halo/preview.webp',
     backdrop: '/themes/silver-halo/backdrop.webp',
     texture: '/themes/silver-halo/texture.webp',
   },
@@ -154,23 +155,35 @@ function normalizeScheme(value: string | null): ColorScheme {
     return 'original'
   }
 
-  if (value in colorSchemes) {
+  if (Object.prototype.hasOwnProperty.call(colorSchemes, value)) {
     return value as ColorScheme
   }
 
-  return legacySchemeMap[value] || 'original'
+  return Object.prototype.hasOwnProperty.call(legacySchemeMap, value) ? legacySchemeMap[value] : 'original'
+}
+
+function readScheme(key: string): ColorScheme {
+  try {
+    return normalizeScheme(window.localStorage.getItem(key))
+  } catch {
+    return 'original'
+  }
 }
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [scheme, setScheme] = useState<ColorScheme>(() => {
-    if (typeof window !== 'undefined') {
-      return normalizeScheme(localStorage.getItem('colorScheme'))
-    }
-    return 'original'
-  })
+  const [scheme, setScheme] = useState<ColorScheme>(() => readScheme('colorScheme'))
+  const mode = colorSchemes[scheme].mode
+  const lastUsed = useRef<Partial<Record<ThemeMode, ColorScheme>>>({})
 
-  useEffect(() => {
-    const mode = colorSchemes[scheme].mode
+  const toggleMode = () => {
+    const target = mode === 'dark' ? 'light' : 'dark'
+    const previous = lastUsed.current[target] ?? readScheme('colorScheme:' + target)
+    const fallback = target === 'light' ? 'moonstone-light' : 'original'
+    setScheme(colorSchemes[previous].mode === target ? previous : fallback)
+  }
+
+  useLayoutEffect(() => {
+    lastUsed.current[mode] = scheme
     document.documentElement.dataset.scheme = scheme
     document.documentElement.dataset.themeMode = mode
     document.documentElement.classList.remove(
@@ -182,11 +195,22 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       'light'
     )
     document.documentElement.classList.add(scheme, mode)
-    localStorage.setItem('colorScheme', scheme)
-  }, [scheme])
+    const browserBar = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+    if (browserBar) {
+      const shell = getComputedStyle(document.documentElement).getPropertyValue('--theme-shell').trim()
+      if (shell) browserBar.content = shell
+    }
+
+    try {
+      window.localStorage.setItem('colorScheme', scheme)
+      window.localStorage.setItem('colorScheme:' + mode, scheme)
+    } catch {
+      // A storage restriction must not prevent switching during this visit.
+    }
+  }, [scheme, mode])
 
   return (
-    <ThemeContext.Provider value={{ scheme, setScheme, mode: colorSchemes[scheme].mode }}>
+    <ThemeContext.Provider value={{ scheme, setScheme, mode, toggleMode }}>
       {children}
     </ThemeContext.Provider>
   )

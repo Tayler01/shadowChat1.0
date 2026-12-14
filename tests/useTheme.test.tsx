@@ -13,12 +13,16 @@ test('defaults to original scheme', () => {
   expect(document.documentElement.classList.contains('original')).toBe(true);
 });
 
-test('lists original first and uses backdrop previews for art themes', () => {
+test('keeps Original artwork-free and gives each art theme a lightweight preview', () => {
   expect(Object.keys(colorSchemes)[0]).toBe('original');
   expect(colorSchemes.original.label).toBe('Original');
   expect(colorSchemes['obsidian-gold'].label).toBe('Obsidian Gold');
-  expect(colorSchemes['mint-fizz'].preview).toBe(colorSchemes['mint-fizz'].backdrop);
-  expect(colorSchemes['silver-halo'].preview).toBe(colorSchemes['silver-halo'].backdrop);
+  expect(colorSchemes.original.preview).toBe('');
+  for (const [key, theme] of Object.entries(colorSchemes)) {
+    if (key === 'original') continue;
+    expect(theme.preview).toBe(`/themes/${key}/preview.webp`);
+    expect(theme.preview).not.toBe(theme.backdrop);
+  }
 });
 
 test('changing scheme updates document.classList', () => {
@@ -30,6 +34,59 @@ test('changing scheme updates document.classList', () => {
 
   expect(document.documentElement.classList.contains('aurora-veil')).toBe(true);
   expect(document.documentElement.classList.contains('original')).toBe(false);
+});
+
+test.each(Object.keys(colorSchemes))('switches mode and restores %s', scheme => {
+  localStorage.setItem('colorScheme', scheme);
+  const { result } = renderHook(() => useTheme(), { wrapper: ThemeProvider });
+  const originalMode = result.current.mode;
+
+  act(() => result.current.toggleMode());
+  expect(result.current.mode).not.toBe(originalMode);
+  act(() => result.current.toggleMode());
+
+  expect(result.current.scheme).toBe(scheme);
+  expect(localStorage.getItem('colorScheme')).toBe(scheme);
+});
+
+test('remembers chosen light and dark themes across reloads', () => {
+  const initial = renderHook(() => useTheme(), { wrapper: ThemeProvider });
+  act(() => initial.result.current.setScheme('neon-circuit'));
+  act(() => initial.result.current.setScheme('mint-fizz'));
+  initial.unmount();
+
+  const { result } = renderHook(() => useTheme(), { wrapper: ThemeProvider });
+  expect(result.current.scheme).toBe('mint-fizz');
+  act(() => result.current.toggleMode());
+  expect(result.current.scheme).toBe('neon-circuit');
+  act(() => result.current.toggleMode());
+  expect(result.current.scheme).toBe('mint-fizz');
+});
+
+test.each(['constructor', 'toString', 'unknown'])('uses a safe theme for an unrecognized preference %s', value => {
+  localStorage.setItem('colorScheme', value);
+  localStorage.setItem('colorScheme:light', 'original');
+  const { result } = renderHook(() => useTheme(), { wrapper: ThemeProvider });
+  expect(result.current.scheme).toBe('original');
+  act(() => result.current.toggleMode());
+  expect(result.current.scheme).toBe('moonstone-light');
+});
+
+test('keeps switching available when device storage is unavailable', () => {
+  const deny = () => { throw new Error('Storage unavailable'); };
+  const read = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(deny);
+  const write = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(deny);
+  try {
+    const { result } = renderHook(() => useTheme(), { wrapper: ThemeProvider });
+    act(() => result.current.setScheme('blush-bloom'));
+    act(() => result.current.toggleMode());
+    expect(result.current.mode).toBe('dark');
+    act(() => result.current.toggleMode());
+    expect(result.current.scheme).toBe('blush-bloom');
+  } finally {
+    read.mockRestore();
+    write.mockRestore();
+  }
 });
 
 test('supports additional color schemes', () => {

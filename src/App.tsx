@@ -192,7 +192,7 @@ function App() {
   useSessionResumeRecovery()
   useAdminRoleNotifications()
   useChannelBanExpirySweep()
-  const { scheme, setScheme, mode } = useTheme()
+  const { mode, toggleMode } = useTheme()
   const [currentView, setCurrentView] = useState<View>(() => getInitialLocationState().view)
   const [activationEnrollment, setActivationEnrollment] = useState<'checking' | 'enrolled' | 'unenrolled'>('checking')
   const [boardsResetKey, setBoardsResetKey] = useState(0)
@@ -307,11 +307,6 @@ function App() {
       delete root.dataset.shadowchatMobilePlatform
     }
   }, [isDesktop])
-
-
-  const toggleDarkMode = () => {
-    setScheme(scheme === 'moonstone-light' ? 'original' : 'moonstone-light')
-  }
 
   const toggleSidebar = () => {
     setSidebarOpen((prev) => !prev)
@@ -650,6 +645,7 @@ function App() {
     if (typeof window === 'undefined') return
 
     const url = new URL(window.location.href)
+    if (currentView !== 'settings') url.searchParams.delete('settingsSection')
 
     if (currentView === 'chat') {
       if (threadTarget) {
@@ -900,7 +896,7 @@ function App() {
           currentView={currentView}
           onViewChange={handleViewChange}
           isDarkMode={isDarkMode}
-          onToggleDarkMode={toggleDarkMode}
+          onToggleDarkMode={toggleMode}
           isOpen={sidebarOpen}
           onClose={closeSidebar}
           boardsEnabled={BOARDS_FEATURE_ENABLED}

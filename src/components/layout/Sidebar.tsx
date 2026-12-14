@@ -1,4 +1,4 @@
-import { Bell, Gamepad2, Images, ListChecks, MessageSquare, Users, Newspaper, Search, Settings, Moon, Sun, X } from 'lucide-react';
+import { Bell, CloudSun, Gamepad2, Images, ListChecks, MessageSquare, Users, Newspaper, Search, Settings, Moon, Sun, X } from 'lucide-react';
 import { useOptionalActivity } from '../../features/activity/ActivityContext';
 import { formatActivityBadge } from '../../features/activity/activityModel';
 import { ACTIVITY_FEATURE_ENABLED, CATCH_UP_FEATURE_ENABLED } from '../../config/featureFlags';
@@ -10,6 +10,7 @@ import { useAuth } from '../../hooks/useAuth';
 import { useAppBadgeState } from '../../hooks/useAppBadgeState';
 import { useDirectMessages } from '../../hooks/useDirectMessages';
 import { getPresenceStateLabel, usePresenceForUser } from '../../hooks/usePresence';
+import { openSettingsMain } from '../../lib/settingsNavigation';
 import type { AppView } from '../../types/navigation';
 
 interface SidebarProps {
@@ -95,6 +96,12 @@ export function Sidebar({
       badge: null,
     },
     {
+      id: 'weather' as const,
+      label: 'Weather',
+      icon: CloudSun,
+      badge: null,
+    },
+    {
       id: 'settings' as const,
       label: 'Settings',
       icon: Settings,
@@ -128,26 +135,27 @@ export function Sidebar({
       </div>
 
       {/* Navigation */}
-      <nav className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-5">
+      <nav aria-label="Main navigation" className="min-h-0 flex-1 space-y-1 overflow-y-auto px-4 py-3">
         {navItems.map((item) => (
           <button
             key={item.id}
-            onClick={() => onViewChange(item.id)}
+            type="button"
+            onClick={() => item.id === 'settings' ? openSettingsMain(onViewChange) : onViewChange(item.id)}
             aria-label={`${item.label}${item.badge ? `, ${item.badge} unread` : ''}`}
             aria-current={currentView === item.id ? 'page' : undefined}
             className={`
-              flex w-full items-center space-x-3 rounded-[var(--radius-md)] px-3 py-3
+              flex min-h-[var(--comfort-control-min-size)] w-full items-center gap-3 rounded-[var(--radius-md)] px-3 py-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--theme-accent-readable)]
               border transition-[background-color,border-color,box-shadow,color] duration-[var(--dur-med)]
               ${currentView === item.id
                 ? 'theme-selected-row text-[var(--theme-accent-readable)]'
-                : 'border-transparent text-[var(--text-secondary)] hover:border-[rgba(255,255,255,0.06)] hover:bg-[rgba(255,255,255,0.03)] hover:text-[var(--text-primary)]'
+                : 'border-transparent text-[var(--text-secondary)] hover:border-[var(--border-subtle)] hover:bg-[var(--theme-surface-hover)] hover:text-[var(--text-primary)]'
               }
             `}
           >
-            <span className={`rounded-[var(--radius-sm)] p-2 ${currentView === item.id ? 'bg-[var(--theme-accent-soft)]' : 'bg-[rgba(255,255,255,0.03)]'}`}>
+            <span className={`shrink-0 rounded-[var(--radius-sm)] p-2 ${currentView === item.id ? 'bg-[var(--theme-accent-soft)]' : 'bg-[var(--nav-icon-bg)]'}`}>
               <item.icon className="h-4 w-4" />
             </span>
-            <span className="font-medium">{item.label}</span>
+            <span className="min-w-0 break-words font-medium">{item.label}</span>
             {item.badge && (
               <span aria-hidden="true" className="theme-unread-badge ml-auto min-w-[20px] rounded-full px-2 py-1 text-center text-xs">
                 {formatActivityBadge(item.badge)}
@@ -166,8 +174,11 @@ export function Sidebar({
             <span className="text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)]">Signed in</span>
             <button
               onClick={onToggleDarkMode}
-              className="rounded-[var(--radius-sm)] p-2 text-[var(--text-muted)] transition-colors hover:bg-[var(--theme-surface-hover)] hover:text-[var(--theme-accent-readable)]"
+              type="button"
+              className="inline-flex h-11 min-h-[var(--comfort-control-min-size)] w-11 min-w-[var(--comfort-control-min-size)] items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--theme-surface-hover)] hover:text-[var(--theme-accent-readable)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--theme-accent-readable)]"
               aria-label="Toggle dark mode"
+              aria-pressed={isDarkMode}
+              title={isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'}
             >
               {isDarkMode ? (
                 <Sun className="w-4 h-4" />
