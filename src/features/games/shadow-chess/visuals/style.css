@@ -687,6 +687,9 @@
   position: absolute; z-index: 6;
   top: calc(8px + env(safe-area-inset-top,0px)); left: calc(8px + env(safe-area-inset-left,0px));
 }
+/* Nested sheets have their own Back action. Keep the Game Room exit
+   from sitting over Replay opening on a short landscape screen. */
+.sc[data-menu="1"]:has(.sc-sheet:not([data-kind="menu"])) .sc-top [data-act="exit"] { display: none; }
 .sc[data-menu="1"] .sc-stage { grid-column: 1 / -1; grid-row: 1 / -1; }
 .sc[data-menu="1"] .sc-curtain {
   background: linear-gradient(90deg,#0b0608f7 0%,#120709df 24%,#16090999 41%,transparent 64%),
