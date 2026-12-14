@@ -77,7 +77,8 @@
 .weather-scene {
   isolation: isolate;
   position: relative;
-  overflow: hidden;
+  /* Restoring focus to the city must not scroll the wider artwork sideways. */
+  overflow: clip;
   padding: 1rem 1.125rem 1.25rem;
   color: #fffaf0;
   background: #131a25;
