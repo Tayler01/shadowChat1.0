@@ -31,7 +31,7 @@ const PROVIDER_ERROR_MESSAGES: Record<DiscoveryProvider, string> = {
   play: 'Play search is temporarily unavailable.',
 }
 
-const providersForScope = (scope: DiscoveryScope): readonly DiscoveryProvider[] => {
+export const providersForScope = (scope: DiscoveryScope): readonly DiscoveryProvider[] => {
   if (scope === 'all') return PROVIDER_ORDER
   if (scope === 'library') return []
   return [scope]

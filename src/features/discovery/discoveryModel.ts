@@ -6,6 +6,12 @@ export const DISCOVERY_MIN_QUERY_LENGTH = 2
 export const DISCOVERY_DEFAULT_SOURCE_LIMIT = 8
 export const DISCOVERY_MAX_SOURCE_LIMIT = 20
 
+export function authorLabel(item: MessageLibraryItem) {
+  const { display_name: name, username } = item.author
+  if (typeof name === 'string' && name) return name
+  return typeof username === 'string' && username ? '@' + username : 'Member'
+}
+
 export type DiscoveryScope = 'all' | 'messages' | 'people' | 'pins' | 'play' | 'library'
 export type DiscoveryProvider = 'messages' | 'people' | 'pins' | 'play'
 export type PlayExperience =
