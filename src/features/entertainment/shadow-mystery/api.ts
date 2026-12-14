@@ -115,6 +115,7 @@ export interface ShadowMysteryAdminStory {
 export interface ShadowMysteryCatalog {
   stories: ShadowMysteryStory[]
   loadedFromSupabase: boolean
+  incomplete?: boolean
 }
 
 export interface ShadowMysteryStoryValues {
@@ -380,7 +381,7 @@ async function hydrateAdminStories(
   })
 }
 
-async function fetchStoryRows(admin: boolean) {
+async function fetchStoryRows(admin: boolean, onStories?: (stories: ShadowMysteryStoryRow[]) => void) {
   const client = await getWorkingClient()
   const { data: { user } } = await client.auth.getUser()
   if (!user) return null
@@ -395,6 +396,7 @@ async function fetchStoryRows(admin: boolean) {
   const { data: storyData, error: storyError } = await storyQuery
   if (storyError) throw storyError
   const stories = (storyData ?? []) as ShadowMysteryStoryRow[]
+  onStories?.(stories)
   if (stories.length === 0) {
     return { client, stories, chapters: [], images: [], sources: [] }
   }
@@ -439,6 +441,7 @@ function toPublishedStory(story: ShadowMysteryAdminStory): ShadowMysteryStory | 
   }
   return {
     id: story.id,
+    legacyStoryId: story.legacyStoryId,
     slug: story.slug,
     title: story.title,
     subtitle: story.subtitle,
@@ -458,26 +461,30 @@ export async function fetchShadowMysteryCatalog(): Promise<ShadowMysteryCatalog>
     return { stories: getShadowMysteryStories(), loadedFromSupabase: false }
   }
 
-  const rows = await fetchStoryRows(false)
-  if (!rows) return { stories: getShadowMysteryStories(), loadedFromSupabase: false }
-  const adminStories = await hydrateAdminStories(
-    rows.client,
-    rows.stories,
-    rows.chapters,
-    rows.images,
-    rows.sources
-  )
-  const publishedStories = adminStories
-    .map(toPublishedStory)
-    .filter((story): story is ShadowMysteryStory => Boolean(story))
-
-  return {
-    stories: mergeShadowMysteryStories(
-      publishedStories,
-      SHADOW_MYSTERY_STORIES,
-      adminStories.map(story => story.legacyStoryId)
-    ),
-    loadedFromSupabase: true,
+  // Once a publication is known, a later chapter or artwork failure must
+  // never put its superseded edition back on the shelf.
+  const replaced: Array<string | null | undefined> = []
+  try {
+    const rows = await fetchStoryRows(false, stories => {
+      for (const story of stories) {
+        if (story.status === 'published') replaced.push(story.legacy_story_id, story.slug)
+      }
+    })
+    if (!rows) return { stories: getShadowMysteryStories(), loadedFromSupabase: false }
+    const hydrated = await hydrateAdminStories(rows.client, rows.stories, rows.chapters, rows.images, rows.sources)
+    const published = hydrated.map(toPublishedStory).filter((story): story is ShadowMysteryStory => Boolean(story))
+    return {
+      stories: mergeShadowMysteryStories(published, SHADOW_MYSTERY_STORIES, replaced),
+      loadedFromSupabase: true,
+      incomplete: published.length < hydrated.length,
+    }
+  } catch (error) {
+    if (!replaced.length) throw error
+    return {
+      stories: mergeShadowMysteryStories([], SHADOW_MYSTERY_STORIES, replaced),
+      loadedFromSupabase: false,
+      incomplete: true,
+    }
   }
 }
 
