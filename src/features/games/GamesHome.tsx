@@ -1,15 +1,12 @@
 import circuitPickerBanner from './shadow-circuit/assets/branding/picker-banner.webp'
 import { enterCircuitLandscape, leaveCircuitLandscape } from './shadow-circuit/ui/landscape'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { Film, Gamepad2 } from 'lucide-react'
-import { motion } from 'framer-motion'
+import { PlayPicker, type PickerPosition } from './PlayPicker'
 import { createGameSoundtrackController, type GameSoundtrackController } from './gameSoundtrack'
 import { ShadowWarScreen } from './shadow-war/ShadowWarScreen'
-import { WarTitle } from './shadow-war/components/WarInsignia'
 import { createWarSound } from './shadow-war/sound'
-import { SHADOW_WAR_ASSETS } from './shadow-war/assets/manifest'
 import { ShadowCheckersExperience } from './shadow-checkers/ShadowCheckersExperience'
-import { ShadowChessPickerCard, ShadowChessLoading } from './shadow-chess/ShadowChessEntry'
+import { ShadowChessLoading } from './shadow-chess/ShadowChessEntry'
 import { SHADOW_CHECKERS_ASSETS } from './shadow-checkers/assets/manifest'
 import { ShadowRunnerScreen } from './shadow-runner/ShadowRunnerScreen'
 import { SHADOW_RUNNER_ASSETS } from './shadow-runner/assets/manifest'
@@ -18,13 +15,8 @@ import {
   readShadowRunnerAudioPreference,
 } from './shadow-runner/audio'
 import { ShadoTvScreen } from '../entertainment/shado-tv/ShadoTvScreen'
-import { SHADO_TV_ASSETS } from '../entertainment/shado-tv/assets/manifest'
 import { ShadowMysteryScreen } from '../entertainment/shadow-mystery/ShadowMysteryScreen'
-import { SHADOW_MYSTERY_ASSETS } from '../entertainment/shadow-mystery/assets/manifest'
 import { WillKirkScreen } from '../entertainment/will-kirk/WillKirkScreen'
-import { WillKirkNewEpisodeBadge } from '../entertainment/will-kirk/WillKirkNewEpisodeBadge'
-import { WILL_KIRK_ASSETS } from '../entertainment/will-kirk/assets/manifest'
-import { SHADO_LIVE_ASSETS } from '../entertainment/shado-live/assets/manifest'
 import { SHADO_LIVE_PROTOTYPE_ENABLED, SHADO_LIVE_REAL_ENABLED, SHADOW_CIRCUIT_ENABLED } from '../../config/featureFlags'
 import { MobileAppHeader } from '../../components/layout/MobileAppHeader'
 import { useAppBadgeState } from '../../hooks/useAppBadgeState'
@@ -136,19 +128,6 @@ function releaseShadowRunnerLandscapeMode() {
   }
 }
 
-function ExperienceUnreadBadge({ count, label }: { count: number; label: string }) {
-  if (count <= 0) return null
-  return (
-    <span
-      className="absolute right-3 top-3 z-20 inline-flex min-h-7 min-w-7 items-center justify-center rounded-full border border-[#f4d985]/65 bg-[#171108]/92 px-2 text-xs font-bold text-[#f4d985] shadow-[0_8px_24px_rgba(0,0,0,0.55)] backdrop-blur-sm"
-      aria-label={`${count} unread ${label} ${count === 1 ? 'update' : 'updates'}`}
-      data-testid={`play-unread-${label}`}
-    >
-      {count > 99 ? '99+' : count}
-    </span>
-  )
-}
-
 export function GamesHome({
   currentView,
   onViewChange,
@@ -163,6 +142,7 @@ export function GamesHome({
     initialExperience ?? readLocalPreviewEntertainment()
   ))
   const previousExperience = useRef(initialExperience)
+  const pickerPosition = useRef<PickerPosition | null>(null)
   const [musicPlaying, setMusicPlaying] = useState(false)
   const [audioBlocked, setAudioBlocked] = useState(false)
   const [masterSoundEnabled, setMasterSoundEnabled] = useState(true)
@@ -247,8 +227,14 @@ export function GamesHome({
     onImmersiveChange?.(true)
   }
 
+  const enterShadowCircuit = () => {
+    void enterCircuitLandscape()
+    pauseMusic({ closeContext: true })
+    setAudioBlocked(false)
+    openExperience('shadow-circuit')
+  }
+
   const closeExperience = (experience: PlayExperience) => {
-    if(experience==='shadow-circuit')leaveCircuitLandscape()
     setSelectedEntertainment(null)
     onPlayRoute?.('close-experience', experience)
     onImmersiveChange?.(false)
@@ -274,12 +260,6 @@ export function GamesHome({
     openExperience('shadow-checkers')
   }
 
-  const exitShadowCheckers = () => {
-    pauseMusic()
-    setAudioBlocked(false)
-    closeExperience('shadow-checkers')
-  }
-
   const enterShadowRunner = () => {
     void requestShadowRunnerLandscapeMode()
 
@@ -292,12 +272,15 @@ export function GamesHome({
     openExperience('shadow-runner')
   }
 
-  const exitShadowRunner = () => {
-    releaseShadowRunnerLandscapeMode()
-    pauseMusic()
-    setAudioBlocked(false)
-    closeExperience('shadow-runner')
-  }
+  // Browser Back and invite navigation can replace a game without firing its Exit button.
+  useEffect(() => {
+    if (selectedEntertainment === 'shadow-circuit') return leaveCircuitLandscape
+    if (selectedEntertainment !== 'shadow-runner' && selectedEntertainment !== 'shadow-checkers') return
+    return () => {
+      if (selectedEntertainment === 'shadow-runner') releaseShadowRunnerLandscapeMode()
+      pauseMusic({ closeContext: true })
+    }
+  }, [selectedEntertainment, pauseMusic])
 
   const enterShadoTv = () => {
     pauseMusic()
@@ -437,8 +420,6 @@ export function GamesHome({
     }
   }, [stopMusicForBackground, playMusic])
 
-  const pickerCardClass = 'group relative h-[8.25rem] w-full shrink-0 overflow-hidden rounded-[2rem] border border-[rgba(215,170,70,0.42)] bg-[#050403] text-left shadow-[0_24px_60px_rgba(0,0,0,0.48)] transition-[border-color,box-shadow,transform] duration-300 hover:-translate-y-0.5 hover:border-[rgba(239,202,114,0.68)] focus:outline-none focus:ring-2 focus:ring-[rgba(239,202,114,0.55)] md:h-[10rem]'
-  const pickerCardContentClass = 'relative flex h-full items-center gap-4 px-5 py-4 md:px-8'
   const unreadForExperience = (experience: PlayExperience) => badgeState.gameDestinations
     .filter(destination => destination.experience === experience)
     .reduce((total, destination) => total + destination.unreadCount, 0)
@@ -454,7 +435,7 @@ export function GamesHome({
       ) : selectedEntertainment === 'shadow-runner' ? (
         <div className="h-full min-h-0 overflow-hidden bg-black">
           <ShadowRunnerScreen
-            onExit={exitShadowRunner}
+            onExit={() => closeExperience('shadow-runner')}
             musicPlaying={musicPlaying}
             onPlayMusic={playShadowRunnerMusic}
             onPauseMusic={pauseMusic}
@@ -473,7 +454,7 @@ export function GamesHome({
       ) : selectedEntertainment === 'shadow-checkers' ? (
         <div className="h-full min-h-0 overflow-hidden bg-black">
           <ShadowCheckersExperience
-            onExit={exitShadowCheckers}
+            onExit={() => closeExperience('shadow-checkers')}
             initialMatchId={initialItem}
             onMatchRoute={(action, matchId) => onPlayRoute?.(action, 'shadow-checkers', matchId)}
             musicPlaying={musicPlaying}
@@ -533,200 +514,31 @@ export function GamesHome({
           </Suspense>
         </div>
       ) : (
-        <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      className="theme-app-surface flex h-full min-h-0 flex-col pb-[calc(env(safe-area-inset-bottom)_+_4.2rem)] text-sm md:pb-0"
-    >
-      <MobileAppHeader
-        currentView={currentView}
-        onViewChange={onViewChange}
-        title="Entertainment"
-        logo
-        className="hidden md:flex"
-      />
-
-      <main className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-4 overflow-y-auto px-4 pb-5 pt-[calc(env(safe-area-inset-top)+1rem)] md:p-6">
-        {SHADOW_CIRCUIT_ENABLED && <button type="button" aria-label="Open Shadow Circuit" className={pickerCardClass} onClick={() => {
-          void enterCircuitLandscape()
-          pauseMusic({ closeContext: true })
-          setAudioBlocked(false)
-          openExperience('shadow-circuit')
-        }}>
-          <img src={circuitPickerBanner} alt="Shadow Circuit" className="absolute inset-0 h-full w-full object-cover object-center" loading="eager" decoding="async" width={1920} height={720}/>
-        </button>}
-        {SHADO_LIVE_ENABLED && <button
-          type="button"
-          aria-label={SHADO_LIVE_REAL_ENABLED ? 'Open Shado Live' : 'Open Shado Live prototype'}
-          onClick={enterShadoLive}
-          className={pickerCardClass}
-        >
-          <ExperienceUnreadBadge count={unreadForExperience('shado-live')} label="Shado Live" />
-          <img
-            src={SHADO_LIVE_ASSETS.pickerBanner}
-            alt="Shado Live"
-            className="absolute inset-0 h-full w-full object-cover object-center"
-            loading="eager"
-            decoding="async"
-            fetchPriority="high"
-            width={1920}
-            height={720}
+        <div className="theme-app-surface play-home">
+          <MobileAppHeader
+            currentView={currentView}
+            onViewChange={onViewChange}
+            title="Play"
+            logo
+            className="hidden md:flex"
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/20 via-transparent to-black/10" />
-          <span className="absolute bottom-2.5 right-3 rounded-full border border-[#d7aa46]/35 bg-black/70 px-2.5 py-1 text-[0.58rem] font-semibold uppercase tracking-[0.14em] text-[#f0d381] backdrop-blur-sm md:bottom-3 md:right-4">
-            {SHADO_LIVE_REAL_ENABLED ? 'Live audio beta' : 'Interactive preview'}
-          </span>
-        </button>}
-
-        <button
-          type="button"
-          aria-label="Open Will & Kirk"
-          onClick={enterWillKirk}
-          className={pickerCardClass}
-        >
-          <WillKirkNewEpisodeBadge />
-          <img
-            src={WILL_KIRK_ASSETS.pickerBanner}
-            alt="Will & Kirk"
-            className="absolute inset-0 h-full w-full object-cover"
-            loading="eager"
-            decoding="async"
-            fetchPriority="high"
-            width={1920}
-            height={720}
+          <PlayPicker
+            position={pickerPosition}
+            reducedMotion={effectivePreferences.motion !== 'full'}
+            unread={unreadForExperience}
+            launch={{
+              'shadow-circuit': enterShadowCircuit,
+              'shado-live': enterShadoLive,
+              'will-kirk': enterWillKirk,
+              'shadow-runner': enterShadowRunner,
+              'shado-tv': enterShadoTv,
+              'shadow-mystery': enterShadowMystery,
+              'shadow-war': enterShadowWar,
+              'shadow-chess': enterShadowChess,
+              'shadow-checkers': enterShadowCheckers,
+            }}
           />
-        </button>
-
-        <button
-          type="button"
-          aria-label="Open Shadow Runner"
-          onClick={enterShadowRunner}
-          className={pickerCardClass}
-        >
-          <img
-            src={SHADOW_RUNNER_ASSETS.pickerBanner}
-            alt="Shadow Runner"
-            className="absolute inset-0 h-full w-full object-cover"
-            loading="eager"
-            decoding="async"
-            fetchPriority="high"
-            width={1920}
-            height={720}
-          />
-        </button>
-
-        <button
-          type="button"
-          aria-label="Open Shado TV"
-          onClick={enterShadoTv}
-          className={pickerCardClass}
-        >
-          <img
-            src={SHADO_TV_ASSETS.pickerBanner}
-            alt=""
-            className="absolute inset-0 h-full w-full object-cover opacity-[0.86]"
-            loading="eager"
-            decoding="async"
-            fetchPriority="high"
-            width={1440}
-            height={810}
-          />
-          <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(0,0,0,0.92),rgba(0,0,0,0.52)_54%,rgba(0,0,0,0.2)),radial-gradient(circle_at_76%_22%,rgba(215,170,70,0.28),transparent_34%)]" />
-          <div className="absolute inset-x-6 top-4 h-px bg-gradient-to-r from-transparent via-[#f0d381]/55 to-transparent" />
-          <div className="absolute inset-x-6 bottom-4 h-px bg-gradient-to-r from-transparent via-[#8a6328]/60 to-transparent" />
-          <div className={pickerCardContentClass}>
-            <div className="min-w-0 flex-1">
-              <img
-                src={SHADO_TV_ASSETS.logoMarquee}
-                alt="Shado TV"
-                className="mx-auto h-auto w-full max-w-[21rem] object-contain drop-shadow-[0_8px_24px_rgba(0,0,0,0.85)] md:mx-0 md:max-w-[23rem]"
-                loading="eager"
-                decoding="async"
-                fetchPriority="high"
-                width={1400}
-                height={560}
-              />
-            </div>
-            <div className="hidden rounded-full border border-[rgba(255,255,255,0.12)] bg-[rgba(255,255,255,0.04)] p-3 text-[#f0d381] md:block">
-              <Film className="h-5 w-5" />
-            </div>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          aria-label="Open Shadow Mystery"
-          onClick={enterShadowMystery}
-          className={pickerCardClass}
-        >
-          <img
-            src={SHADOW_MYSTERY_ASSETS.pickerBanner}
-            alt="Shadow Mystery"
-            className="absolute inset-0 h-full w-full object-cover"
-            loading="eager"
-            decoding="async"
-            fetchPriority="high"
-            width={1672}
-            height={941}
-          />
-        </button>
-
-        <button
-          type="button"
-          aria-label="Open Shadow War"
-          onClick={enterShadowWar}
-          className={pickerCardClass}
-        >
-          <ExperienceUnreadBadge count={unreadForExperience('shadow-war')} label="Shadow War" />
-          <img src={SHADOW_WAR_ASSETS.pickerBattlefield} alt="" className="absolute inset-0 h-full w-full object-cover object-[70%_27%]" decoding="async" width={1774} height={887} />
-          <div className="absolute inset-0 bg-[linear-gradient(90deg,#050910e6,rgba(0,3,7,.5)_44%,transparent_73%)]" />
-          <div className="relative w-[58%] max-w-[26rem] p-2 sm:p-5"><WarTitle /></div>
-        </button>
-
-        <ShadowChessPickerCard
-          reducedMotion={effectivePreferences.motion !== 'full'}
-          onClick={enterShadowChess}
-        />
-
-        <button
-          type="button"
-          aria-label="Open Shadow Checkers"
-          onClick={enterShadowCheckers}
-          className={pickerCardClass}
-        >
-          <ExperienceUnreadBadge count={unreadForExperience('shadow-checkers')} label="Shadow Checkers" />
-          <img
-            src={SHADOW_CHECKERS_ASSETS.pickerArt}
-            alt=""
-            className="absolute inset-0 h-full w-full object-cover opacity-[0.86]"
-            loading="lazy"
-            decoding="async"
-            width={720}
-            height={1280}
-          />
-          <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(0,0,0,0.94),rgba(0,0,0,0.56)_52%,rgba(0,0,0,0.24)),radial-gradient(circle_at_78%_28%,rgba(215,170,70,0.24),transparent_34%)]" />
-          <div className="absolute inset-x-6 top-4 h-px bg-gradient-to-r from-transparent via-[#f0d381]/55 to-transparent" />
-          <div className="absolute inset-x-6 bottom-4 h-px bg-gradient-to-r from-transparent via-[#8a6328]/60 to-transparent" />
-          <div className={pickerCardContentClass}>
-            <div className="min-w-0 flex-1">
-              <img
-                src={SHADOW_CHECKERS_ASSETS.pickerLogo}
-                alt="Shadow Checkers"
-                className="mx-auto h-auto w-full max-w-[30rem] object-contain drop-shadow-[0_8px_24px_rgba(0,0,0,0.85)] md:mx-0"
-                loading="lazy"
-                decoding="async"
-                width={960}
-                height={320}
-              />
-            </div>
-            <div className="hidden rounded-full border border-[rgba(255,255,255,0.12)] bg-[rgba(255,255,255,0.04)] p-3 text-[#f0d381] md:block">
-              <Gamepad2 className="h-5 w-5" />
-            </div>
-          </div>
-        </button>
-
-      </main>
-        </motion.div>
+        </div>
       )}
     </>
   )

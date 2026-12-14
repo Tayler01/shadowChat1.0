@@ -14,6 +14,8 @@ jest.mock('../src/hooks/useComfortPreferences', () => ({
   useComfortPreferences: () => ({ effectivePreferences: { gameMusic: mockMusicEnabled }, updatePreferences: jest.fn() }),
 }))
 jest.mock('../src/hooks/useAppBadgeState', () => ({ useAppBadgeState: () => ({ gameDestinations: [] }) }))
+jest.mock('../src/components/layout/MobileAppHeader', () => ({ MobileAppHeader: () => null }))
+jest.mock('../src/features/entertainment/will-kirk/WillKirkNewEpisodeBadge', () => ({ WillKirkNewEpisodeBadge: () => null }))
 jest.mock('../src/features/games/shadow-checkers/ShadowCheckersExperience', () => ({
   ShadowCheckersExperience: (props: { musicPlaying: boolean; onToggleMasterSound: () => void }) => <>
     <span>{props.musicPlaying ? 'playing' : 'quiet'}</span>
@@ -30,6 +32,18 @@ beforeEach(() => {
 
 const props = { currentView: 'games' as const, onViewChange: jest.fn(), initialExperience: 'shadow-checkers' as const }
 const settle = async () => { await act(async () => { await Promise.resolve() }) }
+
+test('browser Back stops game music and picker gestures cannot resume it', async () => {
+  const view = render(<GamesHome {...props} />)
+  await settle()
+  expect(mockSoundtrack.play).toHaveBeenCalledTimes(1)
+  view.rerender(<GamesHome currentView="games" onViewChange={props.onViewChange} />)
+  expect(screen.getByRole('button', { name: 'Open Shadow Checkers' })).toBeInTheDocument()
+  expect(mockSoundtrack.stop).toHaveBeenCalled()
+  mockSoundtrack.isPlaying.mockReturnValue(false)
+  act(() => window.dispatchEvent(new Event('pointerup')))
+  expect(mockSoundtrack.play).toHaveBeenCalledTimes(1)
+})
 
 test('parent callback changes do not dispose a playing soundtrack', async () => {
   const first = jest.fn(), second = jest.fn()
