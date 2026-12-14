@@ -22,7 +22,7 @@ export function CheckersNotice({ notice, onDismiss }: {
   }, [notice, onDismiss])
   const solid = effectivePreferences.transparency === 'solid'
   const highContrast = effectivePreferences.contrast === 'high'
-  return <div className="pointer-events-none absolute inset-x-3 top-[calc(env(safe-area-inset-top)+3.25rem)] z-[150] flex justify-center" aria-live="polite" aria-atomic="true">
+  return <div className="sc-feedback pointer-events-none absolute inset-x-3 top-[calc(env(safe-area-inset-top)+3.25rem)] z-[150] flex justify-center" aria-live="polite" aria-atomic="true">
     <AnimatePresence initial={false} mode="wait">
       {notice && <motion.div key={notice.id}
         initial={{ opacity: 0, y: isReducedMotion ? 0 : -5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}

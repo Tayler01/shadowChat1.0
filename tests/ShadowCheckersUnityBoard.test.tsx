@@ -19,6 +19,27 @@ test('rejects messages from another frame and releases Unity for accessible cont
   expect(screen.queryByRole('button', { name: /player_|board square|move here/i })).not.toBeInTheDocument()
 })
 
+test('instant board never loads Unity and teaches only the current interaction', () => {
+  const state = createInitialBoard()
+  const table = (selectedPieceId?: string, showHints = true, disabled = false) => (
+    <ComfortProvider><ShadowCheckersUnityBoard initialFlat state={state} viewerSlot="player_one"
+      selectedPieceId={selectedPieceId} showHints={showHints} disabled={disabled}
+      legalMoves={getLegalMoves(state, 'player_one', selectedPieceId)} /></ComfortProvider>
+  )
+  const view = render(table())
+  expect(view.container.querySelector('iframe')).toBeNull()
+  const note = () => view.container.querySelector('.sc-notation')?.textContent
+  expect(note()).toBe('Tap a piece to begin')
+  view.rerender(table('p1-5-2'))
+  expect(note()).toBe('Choose a marked square')
+  view.rerender(table('p1-5-4', false))
+  expect(note()).toBe('Choose a landing')
+  view.rerender(table())
+  expect(note()).toBe('Tap a piece to begin')
+  view.rerender(table(undefined, true, true))
+  expect(note()).toBe('No clock')
+})
+
 function renderAccessibleBoard(props: Partial<React.ComponentProps<typeof ShadowCheckersUnityBoard>> = {}) {
   const controls = createRef<ShadowCheckersBoardControls>()
   const view = render(<ComfortProvider><ShadowCheckersUnityBoard ref={controls} state={createInitialBoard()} viewerSlot="player_one" legalMoves={[]} {...props} /></ComfortProvider>)

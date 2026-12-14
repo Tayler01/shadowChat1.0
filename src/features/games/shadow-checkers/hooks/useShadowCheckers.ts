@@ -80,7 +80,7 @@ export function useShadowCheckers(
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [pageVisible, setPageVisible] = useState(() => document.visibilityState === 'visible')
-  const channelRef = useRef<RealtimeChannel | null>(null)
+  const [connection, setConnection] = useState(0)
   const refreshTimerRef = useRef<number | null>(null)
   const matchRefreshTimerRef = useRef<number | null>(null)
   const selectedMatchIdRef = useRef<string | null>(initialMatchId ?? null)
@@ -238,32 +238,26 @@ export function useShadowCheckers(
     selectedMatchId,
   ])
 
-  const resetChannel = useCallback(async () => {
-    await refresh().catch(() => emptySnapshot)
-    const activeChannel = channelRef.current
-    const realtimeClient = getRealtimeClient()
-    if (activeChannel && realtimeClient?.removeChannel) {
-      realtimeClient.removeChannel(activeChannel)
-    }
-    channelRef.current = null
-  }, [refresh])
-
-  useRealtimeRecovery(() => {
-    void resetChannel()
-  })
+  // Rebind through the owning effect. Removing a channel alone leaves a
+  // mounted table permanently silent after the recovery read.
+  useRealtimeRecovery(useCallback(() => {
+    setConnection(value => value + 1)
+  }, []), 0)
 
   useEffect(() => {
-    if (!user) return
+    if (!currentUserId) return
 
+    let disposed = false
     let channel: RealtimeChannel | null = null
     let currentClient: any = null
 
     const subscribe = async () => {
       currentClient = await getWorkingClient().catch(() => getRealtimeClient())
       currentClient = currentClient || getRealtimeClient()
-      if (!currentClient?.channel) return
+      if (disposed || !currentClient?.channel) return
 
       const refreshSoon = () => {
+        if (disposed) return
         if (refreshTimerRef.current !== null) {
           window.clearTimeout(refreshTimerRef.current)
         }
@@ -274,6 +268,7 @@ export function useShadowCheckers(
       }
 
       const refreshMatchSoon = () => {
+        if (disposed) return
         if (matchRefreshTimerRef.current !== null) window.clearTimeout(matchRefreshTimerRef.current)
         matchRefreshTimerRef.current = window.setTimeout(() => {
           matchRefreshTimerRef.current = null
@@ -299,17 +294,19 @@ export function useShadowCheckers(
         .on('postgres_changes', { event: '*', schema: 'public', table: 'shadow_checkers_chat_messages' }, refreshSoon)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'shadow_checkers_stats' }, refreshSoon)
         .subscribe((status: string) => {
+          if (disposed) return
+          if (status === 'SUBSCRIBED' && connection > 0) refreshSoon()
           if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
             void runRealtimeRecovery('channel-error')
           }
         })
-
-      channelRef.current = channel
     }
 
+    if (connection > 0) void refresh().catch(() => {})
     void subscribe()
 
     return () => {
+      disposed = true
       if (channel && currentClient?.removeChannel) {
         currentClient.removeChannel(channel)
       }
@@ -321,9 +318,8 @@ export function useShadowCheckers(
         window.clearTimeout(matchRefreshTimerRef.current)
         matchRefreshTimerRef.current = null
       }
-      channelRef.current = null
     }
-  }, [refresh, refreshCurrentMatch, user])
+  }, [connection, currentUserId, refresh, refreshCurrentMatch])
 
   const runAction = useCallback(async <T,>(
     label: string,

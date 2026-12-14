@@ -5,7 +5,8 @@ import { useDialogAccessibility } from '../../../hooks/useDialogAccessibility'
 import { useLandscapeGate } from '../shared/useLandscapeGate'
 import { SHADOW_CHECKERS_ASSETS } from './assets/manifest'
 import { ShadowCheckersUnityBoard, type ShadowCheckersBoardControls } from './components/ShadowCheckersUnityBoard'
-import { applyMove, createInitialBoard, getLegalMoves, resign } from './engine/checkers'
+import { advanceSolo, newSoloRecord, writeSolo, type SoloRecord } from './engine/soloRecord'
+import { getLegalMoves, resign } from './engine/checkers'
 import { type ShadowCheckersAiDifficulty, SHADOW_CHECKERS_AI_LEVELS } from './engine/checkersAi'
 import { chooseShadowCheckersAiMoveAsync, disposeSharedShadowCheckersAiClient } from './engine/checkersAiClient'
 import type { CheckersBoardState, CheckersMove, CheckersPiece } from './engine/types'
@@ -40,6 +41,9 @@ const GATE_SECONDARY = `min-h-11 w-full rounded-lg border border-[#b9934c]/45 bg
 const GATE_DANGER = `min-h-11 w-full rounded-lg border border-red-300/35 bg-red-950/60 px-5 py-2 text-sm font-semibold text-red-100 ${GATE_FOCUS}`
 
 interface ShadowCheckersSoloScreenProps {
+  autosave?: boolean
+  resume?: SoloRecord
+  initialFlat?: boolean
   difficulty: ShadowCheckersAiDifficulty
   onLeaveMode: () => void
   // Asks the host for fullscreen landscape. Optional so a directly embedded
@@ -90,6 +94,9 @@ function formatReason(reason: CheckersBoardState['winReason']) {
 
 export function ShadowCheckersSoloScreen({
   difficulty,
+  resume,
+  autosave = false,
+  initialFlat = false,
   onLeaveMode,
   onRequestLandscape,
   musicPlaying = false,
@@ -99,9 +106,23 @@ export function ShadowCheckersSoloScreen({
   onToggleMasterSound,
   onToggleMusic,
 }: ShadowCheckersSoloScreenProps) {
-  const rotateGate = useLandscapeGate()
+  const [flat, setFlat] = React.useState(initialFlat)
+  const portrait = useLandscapeGate()
+  const rotateGate = portrait && !flat
+  const [hidden, setHidden] = React.useState(() => document.hidden)
+  React.useEffect(() => {
+    const visibility = () => setHidden(document.hidden)
+    document.addEventListener('visibilitychange', visibility)
+    return () => document.removeEventListener('visibilitychange', visibility)
+  }, [])
   const { effectivePreferences, updatePreferences } = useComfortPreferences()
-  const [state, setState] = React.useState(createInitialBoard)
+  const [record, setRecord] = React.useState(() => resume ?? newSoloRecord())
+  const { state, draw } = record
+  const complete = Boolean(state.winner || draw)
+  const [canSave, setCanSave] = React.useState(true)
+  React.useEffect(() => {
+    setCanSave(autosave && writeSolo({ record, difficulty, flat }))
+  }, [record, difficulty, flat, autosave])
   const [round, setRound] = React.useState(1)
   const [selectedPieceId, setSelectedPieceId] = React.useState<string | null>(null)
   const [helperMoves, setHelperMoves] = React.useState<CheckersMove[]>([])
@@ -145,7 +166,7 @@ export function ShadowCheckersSoloScreen({
   stateRef.current = state
 
   const level = SHADOW_CHECKERS_AI_LEVELS.find(candidate => candidate.id === difficulty) ?? SHADOW_CHECKERS_AI_LEVELS[1]
-  const humanTurn = state.turn === 'player_one' && !state.winner
+  const humanTurn = state.turn === 'player_one' && !complete
   const humanMoves = React.useMemo(() => humanTurn && !aiThinking ? getLegalMoves(state, 'player_one') : [], [aiThinking, humanTurn, state])
   // With an origin selected, offer only that piece's moves. Without one, keep
   // quick taps only for destinations a single piece can reach.
@@ -174,7 +195,7 @@ export function ShadowCheckersSoloScreen({
     if (hintTimer.current !== null) window.clearTimeout(hintTimer.current)
   }, [])
 
-  const showResult = Boolean(state.winner && presentedBoard === state && !resultDismissed)
+  const showResult = Boolean(complete && presentedBoard === state && !resultDismissed)
   // The portrait pause owns focus while it is up, so the result steps aside
   // and takes focus again when play resumes.
   const resultDialogRef = useDialogAccessibility<HTMLElement>({
@@ -198,7 +219,7 @@ export function ShadowCheckersSoloScreen({
 
   const resetGame = React.useCallback(() => {
     cancelSearch()
-    setState(createInitialBoard())
+    setRecord(newSoloRecord())
     setRound(value => value + 1)
     setSelectedPieceId(null)
     setHelperMoves([])
@@ -213,8 +234,8 @@ export function ShadowCheckersSoloScreen({
   // A game that has ended, or has no move played yet, has nothing to lose, so
   // only a game in progress asks before restarting. A concession that the
   // game has already overtaken is dropped rather than left on screen.
-  const gameInProgress = !state.winner && state.moveNumber > 0
-  const confirming = menuOpen && !(pendingConfirm === 'concede' && state.winner) ? pendingConfirm : null
+  const gameInProgress = !complete && state.moveNumber > 0
+  const confirming = menuOpen && !(pendingConfirm === 'concede' && complete) ? pendingConfirm : null
 
   // Return to play: closes the menu and any open question, changing nothing.
   const closeMenu = React.useCallback(() => {
@@ -230,7 +251,7 @@ export function ShadowCheckersSoloScreen({
 
   const concedeFromMenu = () => {
     cancelSearch()
-    setState(current => resign(current, 'player_one'))
+    setRecord(current => ({ ...current, state: resign(current.state, 'player_one') }))
     setPresentedBoard(null)
     closeMenu()
   }
@@ -251,8 +272,9 @@ export function ShadowCheckersSoloScreen({
   }, [cancelSearch, onLeaveMode])
 
   React.useEffect(() => {
-    if (rotateGate) cancelSearch()
-  }, [cancelSearch, rotateGate])
+    if (rotateGate || hidden) cancelSearch()
+    else if (complete) setMenuOpen(false)
+  }, [cancelSearch, complete, hidden, rotateGate])
 
   // Only a game in progress has something to lose, so only that asks first.
   const confirmingLeave = rotateGate && leaveAsked && gameInProgress
@@ -323,7 +345,7 @@ export function ShadowCheckersSoloScreen({
   }
 
   React.useEffect(() => {
-    if (rotateGate || state.winner || state.turn !== 'player_two' || presentedBoard !== state || startedForMove.current === state.moveNumber) return
+    if (rotateGate || hidden || complete || state.turn !== 'player_two' || presentedBoard !== state || startedForMove.current === state.moveNumber) return
     startedForMove.current = state.moveNumber
     const controller = new AbortController()
     const generation = ++generationRef.current
@@ -336,11 +358,11 @@ export function ShadowCheckersSoloScreen({
       const legal = getLegalMoves(state, 'player_two')
       const selected = choice && legal.find(move => sameMove(move, choice.move))
       if (!selected) throw new Error('The computer could not find a legal move.')
-      const next = applyMove(state, 'player_two', selected.pieceId, selected.path).state
+      const next = advanceSolo(record, selected)
       requestRef.current = null
       setAiThinking(false)
       setPresentedBoard(null)
-      setState(next)
+      setRecord(next)
     }).catch(error => {
       if (controller.signal.aborted || generation !== generationRef.current) return
       requestRef.current = null
@@ -348,7 +370,7 @@ export function ShadowCheckersSoloScreen({
       setAiThinking(false)
       setAiError(error instanceof Error ? error.message : 'The computer move failed.')
     })
-  }, [aiRetryNonce, difficulty, presentedBoard, rotateGate, state])
+  }, [aiRetryNonce, complete, difficulty, hidden, presentedBoard, record, rotateGate, state])
 
   const selectPiece = (piece: CheckersPiece) => {
     if (!humanTurn || aiThinking) return
@@ -376,7 +398,7 @@ export function ShadowCheckersSoloScreen({
   }
 
   const selectMove = (move: CheckersMove) => {
-    if (!humanTurn || aiThinking) return false
+    if (!humanTurn || aiThinking || stateRef.current !== state || document.hidden) return false
     const legal = getLegalMoves(state, 'player_one', move.pieceId).find(candidate => sameMove(candidate, move))
     if (!legal) return false
     // Callback-boundary guard: a board may only commit the selected piece, or,
@@ -388,13 +410,14 @@ export function ShadowCheckersSoloScreen({
       return false
     }
     cancelSearch()
-    const next = applyMove(state, 'player_one', legal.pieceId, legal.path).state
+    const next = advanceSolo(record, legal)
     setSelectedPieceId(null)
     setHelperMoves([])
     clearTableHint()
     setPresentedBoard(null)
     setResultDismissed(false)
-    setState(next)
+    stateRef.current = next.state
+    setRecord(next)
   }
 
   return (
@@ -403,33 +426,36 @@ export function ShadowCheckersSoloScreen({
         <section className="relative min-h-0 flex-1 overflow-hidden">
           <ShadowCheckersUnityBoard
             key={round}
+            initialFlat={flat}
+            onBoardChange={setFlat}
+            soloLevel={level.label}
             ref={boardControls}
             fill
-            paused={rotateGate}
+            paused={rotateGate || hidden}
             masterSoundEnabled={masterSoundEnabled}
             state={state}
             viewerSlot="player_one"
             selectedPieceId={selectedPieceId}
             legalMoves={legalMoves}
-            helperMoves={helperMoves}
+            helperMoves={captureRequired && showHints ? (selectedPieceId ? legalMoves : humanMoves) : helperMoves}
             highlightedMove={highlightedMove}
             onSelectPiece={selectPiece}
             onSelectMove={selectMove}
             onInvalidDestination={rejectDestination}
             onPresentationComplete={setPresentedBoard}
-            disabled={rotateGate || aiThinking || !humanTurn || Boolean(state.winner)}
+            disabled={rotateGate || hidden || aiThinking || !humanTurn}
             showHints={showHints}
             boardSkin="cinematic"
           />
 
-          <div className="pointer-events-none absolute left-1/2 top-[max(.45rem,env(safe-area-inset-top))] z-30 -translate-x-1/2">
+          <div className="sc-solo-turn pointer-events-none absolute left-1/2 top-[max(.45rem,env(safe-area-inset-top))] z-30 -translate-x-1/2">
             <p role="status" aria-live="polite" data-table-hint={visibleHint ? 'true' : undefined} className="shadow-checkers-status-pill w-max max-w-[46vw] rounded-2xl border border-[#b9934c]/35 bg-black/76 px-3 py-1.5 text-center text-xs leading-tight text-[#f0d381] shadow-lg backdrop-blur-sm">
-              {state.winner ? 'Game complete' : aiThinking ? <><Loader2 className="mr-1 inline h-3 w-3 animate-spin" />{level.label} is thinking</> : humanTurn ? visibleHint ?? (captureRequired ? 'Your move · Capture required' : 'Your move · Silver') : 'Computer move · Black'}
+              {complete ? draw ? 'Draw' : 'Game complete' : aiThinking ? <><Loader2 className="mr-1 inline h-3 w-3 animate-spin" />{level.label} is thinking</> : humanTurn ? visibleHint ?? (captureRequired ? 'Your move · Capture required' : 'Your move · Silver') : 'Computer move · Black'}
             </p>
           </div>
 
           <div ref={menuRef} className="absolute right-[max(.4rem,env(safe-area-inset-right))] top-[max(.3rem,env(safe-area-inset-top))] z-[60]" onKeyDown={event => { if (event.key === 'Escape' && menuOpen) { event.stopPropagation(); if (confirming) setPendingConfirm(null); else closeMenu() } }}>
-            <button ref={menuToggleRef} type="button" aria-label="Open solo game menu" aria-expanded={menuOpen} onClick={() => { if (menuOpen) closeMenu(); else setMenuOpen(true) }} className="shadow-checkers-menu-trigger relative z-[96] flex h-11 w-11 items-center justify-center rounded-full border border-[#b9934c]/45 bg-black/76 text-[#f0d381] shadow-lg backdrop-blur-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f0d381]"><MoreHorizontal className="h-5 w-5" /></button>
+            <button ref={menuToggleRef} type="button" aria-label="Open solo game menu" aria-expanded={menuOpen} onClick={() => { if (menuOpen) closeMenu(); else setMenuOpen(true) }} hidden={showResult} className="shadow-checkers-menu-trigger relative z-[96] flex h-11 w-11 items-center justify-center rounded-full border border-[#b9934c]/45 bg-black/76 text-[#f0d381] shadow-lg backdrop-blur-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f0d381]"><MoreHorizontal className="h-5 w-5" /></button>
             {menuOpen && <>
               <button type="button" tabIndex={-1} aria-label="Close solo game menu" className="fixed inset-0 z-[90] cursor-default bg-transparent" onClick={closeMenu} />
               <div role="region" aria-label="Solo game menu" data-confirming={confirming ?? undefined} className="shadow-checkers-solo-menu absolute right-0 top-[calc(100%+.35rem)] z-[95] overflow-y-auto rounded-xl border border-[#b9934c]/35 bg-black/95 py-1 text-[13px] shadow-2xl">
@@ -446,13 +472,14 @@ export function ShadowCheckersSoloScreen({
                     <div role="group" aria-labelledby="shadow-checkers-solo-menu-game">
                       <p id="shadow-checkers-solo-menu-game" className={MENU_GROUP_TITLE}>Game</p>
                       <button type="button" onClick={leaveMode} className={MENU_ROW}><LogOut className={MENU_ICON} />Choose game mode</button>
+                      {autosave && gameInProgress && <p className="px-3 text-xs text-[#d9c79f]">{canSave ? 'Saved in this tab' : 'Storage unavailable'}</p>}
                       <button ref={restartRef} type="button" onClick={() => { if (gameInProgress) setPendingConfirm('restart'); else restartFromMenu() }} className={MENU_ROW}><RotateCcw className={MENU_ICON} />Restart game</button>
-                      {!state.winner && <button ref={concedeRef} type="button" onClick={() => setPendingConfirm('concede')} className={`${MENU_ROW} text-red-100 hover:bg-red-950/45`}><X className="h-4 w-4 shrink-0" />Concede game</button>}
+                      {!complete && <button ref={concedeRef} type="button" onClick={() => setPendingConfirm('concede')} className={`${MENU_ROW} text-red-100 hover:bg-red-950/45`}><X className="h-4 w-4 shrink-0" />Concede game</button>}
                     </div>
                     <div role="group" aria-labelledby="shadow-checkers-solo-menu-table">
                       <p id="shadow-checkers-solo-menu-table" className={MENU_GROUP_TITLE}>Table</p>
-                      <button type="button" onClick={() => { boardControls.current?.openCameraHelp(); setMenuOpen(false) }} className={MENU_ROW}><HelpCircle className={MENU_ICON} />Camera help</button>
-                      <button type="button" onClick={() => { boardControls.current?.toggleAccessibleBoard(); setMenuOpen(false) }} className={MENU_ROW}><Accessibility className={MENU_ICON} />Toggle accessible board</button>
+                      {!flat && <button type="button" onClick={() => { boardControls.current?.openCameraHelp(); setMenuOpen(false) }} className={MENU_ROW}><HelpCircle className={MENU_ICON} />Camera help</button>}
+                      <button type="button" aria-label={flat ? 'Toggle accessible board · Switch to 3D' : 'Toggle accessible board · Switch to 2D'} onClick={() => { boardControls.current?.toggleAccessibleBoard(); setMenuOpen(false) }} className={MENU_ROW}><Accessibility className={MENU_ICON} />{flat ? 'Switch to 3D' : 'Toggle accessible board'}</button>
                       <button type="button" aria-pressed={showLastMove} onClick={() => setShowLastMove(value => !value)} className={MENU_ROW}><Eye className={MENU_ICON} />Last Move: {showLastMove ? 'Shown' : 'Hidden'}</button>
                       <button type="button" aria-pressed={showHints} onClick={() => setShowHints(value => !value)} className={MENU_ROW}><Eye className={MENU_ICON} />Move Hints: {showHints ? 'On' : 'Off'}</button>
                     </div>
@@ -460,7 +487,7 @@ export function ShadowCheckersSoloScreen({
                       <p id="shadow-checkers-solo-menu-sound" className={MENU_GROUP_TITLE}>Sound</p>
                       <button type="button" aria-pressed={masterSoundEnabled} onClick={onToggleMasterSound} className={MENU_ROW}>{masterSoundEnabled ? <Volume2 className={MENU_ICON} /> : <VolumeX className={MENU_ICON} />}Master Sound: {masterSoundEnabled ? 'On' : 'Off'}</button>
                       <button type="button" aria-pressed={effectivePreferences.gameSfx} onClick={() => updatePreferences({ gameSfx: !effectivePreferences.gameSfx })} className={MENU_ROW}><Volume2 className={MENU_ICON} />Piece Sounds: {effectivePreferences.gameSfx ? 'On' : 'Off'}</button>
-                      <button type="button" aria-pressed={musicEnabled} onClick={onToggleMusic} className={MENU_ROW}><Music className={MENU_ICON} />Music: {musicEnabled ? 'On' : 'Off'}{musicPlaying && masterSoundEnabled ? ' · Playing' : ''}</button>
+                      <button type="button" aria-pressed={musicEnabled} onClick={onToggleMusic} className={MENU_ROW}><Music className={MENU_ICON} />Music: {musicEnabled ? 'On' : 'Off'}{musicPlaying && masterSoundEnabled ? ' · Playing' : audioBlocked && musicEnabled ? ' · Tap to retry' : ''}</button>
                     </div>
                   </div>
                 </>}
@@ -471,13 +498,14 @@ export function ShadowCheckersSoloScreen({
           {aiError && <div role="alert" className="shadow-checkers-solo-alert absolute bottom-3 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-red-300/35 bg-red-950/92 px-3 py-2 text-xs text-red-100"><span>{aiError}</span><button type="button" onClick={() => { startedForMove.current = null; setAiError(null); setAiRetryNonce(value => value + 1) }} className="min-h-11 min-w-11 shrink-0 font-semibold text-[#f0d381]">Retry</button></div>}
 
           {showResult && <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/70 p-3 backdrop-blur-[2px]">
-            <section ref={resultDialogRef} role="dialog" aria-modal="true" aria-label="Solo game result" className="relative grid w-full max-w-2xl grid-cols-[1fr_1.1fr] overflow-hidden rounded-[1.1rem] border border-[#f0d381]/35 bg-black shadow-[0_28px_80px_rgba(0,0,0,.8)]">
-              <img src={state.winner === 'player_one' ? SHADOW_CHECKERS_ASSETS.victory : SHADOW_CHECKERS_ASSETS.defeat} alt="" className="h-full min-h-44 w-full object-cover" />
+            <section ref={resultDialogRef} role="dialog" aria-modal="true" aria-label="Solo game result" className="sc-result relative grid max-h-full w-full max-w-2xl grid-cols-[1fr_1.1fr] overflow-y-auto rounded-[1.1rem] border border-[#f0d381]/35 bg-black shadow-[0_28px_80px_rgba(0,0,0,.8)]">
+              <img src={draw ? SHADOW_CHECKERS_ASSETS.background : state.winner === 'player_one' ? SHADOW_CHECKERS_ASSETS.victory : SHADOW_CHECKERS_ASSETS.defeat} alt="" className="h-full min-h-44 w-full object-cover" />
               <div className="flex flex-col justify-center p-4 text-center">
                 <button ref={resultDismissRef} type="button" aria-label="Dismiss result" onClick={() => setResultDismissed(true)} className="absolute right-2 top-2 flex h-11 w-11 items-center justify-center text-[#f0d381]"><X className="h-5 w-5" /></button>
                 <p className="text-[10px] font-semibold uppercase tracking-[.18em] text-[#b9a16f]">Solo · {level.label}</p>
-                <h2 className="mt-1 font-serif text-2xl text-[#f6e0a2]">{state.winner === 'player_one' ? 'Victory' : 'Defeat'}</h2>
-                <p className="mt-1 text-sm text-[#d9c79f]">{formatReason(state.winReason)} · {state.moveNumber} moves</p>
+                <h2 className="mt-1 font-serif text-2xl text-[#f6e0a2]">{draw ? 'Draw' : state.winner === 'player_one' ? 'Victory' : 'Defeat'}</h2>
+                <p className="mt-1 text-sm text-[#d9c79f]">{draw || formatReason(state.winReason)} · {state.moveNumber} moves</p>
+                <p className="mt-2 text-xs text-[#f0d381]">You took {state.stats.player_one.captures} · Crowned {state.stats.player_one.kings}</p>
                 <div className="mt-3 grid grid-cols-2 gap-2">
                   <button type="button" onClick={resetGame} className="min-h-11 rounded-lg border border-[#f0d381]/60 bg-[#d7aa46] px-3 text-sm font-bold text-[#120d08]">Play again</button>
                   <button type="button" onClick={leaveMode} className="min-h-11 rounded-lg border border-[#b9934c]/35 px-3 text-sm text-[#f0d381]">Choose mode</button>
@@ -495,7 +523,7 @@ export function ShadowCheckersSoloScreen({
               place for both views, so a double tap cannot fall through. */}
           <div className="flex min-h-[6.75rem] w-full flex-col items-center justify-center gap-2">
             <h2 id="shadow-checkers-solo-gate-title" className="font-serif text-2xl text-[#f0d381]">{confirmingLeave ? 'Leave this game?' : 'Rotate your phone'}</h2>
-            <p id="shadow-checkers-solo-gate-detail" className="text-sm leading-snug text-[#d9c79f]">{confirmingLeave ? 'This game’s progress is lost if you leave. Turn your phone sideways to keep playing instead.' : `Your game against ${level.label} is paused with every piece in place. Turn sideways to keep playing.`}</p>
+            <p id="shadow-checkers-solo-gate-detail" className="text-sm leading-snug text-[#d9c79f]">{confirmingLeave ? canSave ? 'Your game is saved in this tab. Return to the game modes?' : 'This game’s progress is lost if you leave. Turn your phone sideways to keep playing instead.' : `Your game against ${level.label} is paused with every piece in place. Turn sideways to keep playing.`}</p>
           </div>
           {confirmingLeave ? <>
             {/* The safe choice sits where “Choose game mode” was pressed. */}

@@ -133,8 +133,20 @@ export function ShadowCheckersBoard({
             type="button"
             data-checkers-square={`${square.row}-${square.col}`}
             data-checkers-piece-id={piece?.id}
+            data-capture={helper && !ownPiece && piece ? true : undefined}
+            data-forced={helper && ownPiece ? true : undefined}
             data-checkers-playable={square.playable ? 'true' : 'false'}
             disabled={disabled || (!piece && !legalMove && !canClickInvalidDestination)}
+            onKeyDown={event => {
+              const step = ({ ArrowRight: 1, ArrowLeft: -1, ArrowUp: -8, ArrowDown: 8 } as Record<string, number>)[event.key]
+              if (!step) return
+              event.preventDefault()
+              const cells = event.currentTarget.parentElement?.querySelectorAll('button')
+              let index = square.visualRow * 8 + square.visualCol
+              while (cells?.[index += step]) {
+                if (!cells[index].disabled) { cells[index].focus({ preventScroll: true }); break }
+              }
+            }}
             onClick={() => {
               if (routes) {
                 onChooseRoute?.(routes, { row: square.row, col: square.col })
@@ -150,8 +162,8 @@ export function ShadowCheckersBoard({
             className={cn(
               'relative min-h-0 touch-manipulation overflow-visible focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white',
               square.playable
-                ? isCinematic ? 'bg-black/[0.01]' : 'bg-[radial-gradient(circle_at_50%_35%,rgba(98,80,48,0.95),rgba(34,26,16,0.98))]'
-                : isCinematic ? 'bg-black/[0.01]' : 'bg-[linear-gradient(135deg,#06080b,#12151a)]',
+                ? isCinematic ? 'bg-black/[0.01]' : 'sc-dark'
+                : isCinematic ? 'bg-black/[0.01]' : 'sc-light',
               legalMove && showHints && LANDING_MARKER,
               legalMove && showHints && (piece ? LANDING_MARKER_OCCUPIED : LANDING_MARKER_EMPTY),
               lastPath && 'shadow-[inset_0_0_0_3px_rgba(111,183,255,0.72),0_0_22px_rgba(111,183,255,0.28)]',
@@ -183,27 +195,14 @@ export function ShadowCheckersBoard({
               />
             )}
             {piece && !isCinematic && (
-              <span
-                className={cn(
-                  'absolute left-1/2 top-1/2 flex h-[78%] w-[78%] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-[1.5px] transition-transform duration-200',
-                  'shadow-[0_3px_6px_rgba(0,0,0,0.7),inset_0_2px_3px_rgba(255,255,255,0.22),inset_0_-3px_5px_rgba(0,0,0,0.42)]',
-                  piece.owner === 'player_one'
-                    ? 'border-white/90 bg-[radial-gradient(circle_at_35%_24%,#ffffff,#c9d1da_45%,#6b7480_100%)] text-[#14171c]'
-                    : 'border-[#b4bdc8]/85 bg-[radial-gradient(circle_at_35%_24%,#3b414a,#0d0f13_55%,#000000_100%)] text-[#eef1f5]',
-                  selected && 'scale-110 ring-2 ring-[#f0d381]'
-                )}
-              >
-                {piece.king ? (
-                  <Crown aria-hidden="true" className="h-[64%] w-[64%]" fill="currentColor" strokeWidth={2} />
-                ) : (
-                  <span
-                    className={cn(
-                      'absolute inset-[18%] rounded-full border',
-                      piece.owner === 'player_one' ? 'border-black/30' : 'border-white/30'
-                    )}
-                  />
-                )}
+              <span className="sc-travel" aria-hidden="true">
+                <span className="sc-stone" data-side={piece.owner} data-king={piece.king}>
+                  {piece.king && <Crown fill="currentColor" strokeWidth={1.5} />}
+                </span>
               </span>
+            )}
+            {showHints && !piece && legalMove && legalMove.captures.length > 1 && (
+              <span aria-hidden="true" className="sc-chain">×{legalMove.captures.length}</span>
             )}
           </button>
         )
@@ -219,7 +218,7 @@ export function ShadowCheckersBoard({
           'relative aspect-square rounded-[1.25rem] border shadow-[0_34px_80px_rgba(0,0,0,0.72),inset_0_0_0_1px_rgba(255,239,184,0.08)]',
           isCinematic
             ? 'overflow-hidden border-[#f0d381]/55 bg-cover bg-center'
-            : 'border-[#d7aa46]/45 bg-[#050505] p-[3.2%] [transform:rotateX(10deg)]'
+            : 'sc-rim'
         )}
         style={isCinematic ? { backgroundImage: `url(${SHADOW_CHECKERS_ASSETS.boardCinematic})` } : undefined}
       >

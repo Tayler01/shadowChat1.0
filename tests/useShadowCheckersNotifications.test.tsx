@@ -1,4 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
+import { useRealtimeRecovery } from '../src/hooks/useRealtimeRecovery'
 import { useShadowCheckers } from '../src/features/games/shadow-checkers/hooks/useShadowCheckers'
 
 const mockTriggerTurnPush = jest.fn(async (_matchId: string) => ({ deliveredCount: 1 }))
@@ -106,6 +107,19 @@ describe('Shadow Checkers notification integration', () => {
     mockCreate.mockImplementation(async () => ({ sessionId: 'session-1', matchId: 'match-1' }))
     channel.on.mockReturnValue(channel)
     channel.subscribe.mockReturnValue(channel)
+  })
+
+  test('a recovered table resubscribes and receives the next authoritative turn', async () => {
+    const { result } = renderHook(() => useShadowCheckers('match-1'))
+    await waitFor(() => expect(channel.subscribe).toHaveBeenCalledTimes(1))
+    const recover = jest.mocked(useRealtimeRecovery).mock.calls[0][0]
+    act(() => recover({ ok: true } as Parameters<typeof recover>[0]))
+    await waitFor(() => expect(channel.subscribe).toHaveBeenCalledTimes(2))
+    const callbacks = channel.on.mock.calls.filter(call => call[1]?.table === 'shadow_checkers_matches')
+    mockFetchMatch.mockImplementation(async () => ({ ...activeMatch, move_count: 5, current_turn_user_id: 'player-two' }))
+    act(() => callbacks[1][2]({ new: { id: 'match-1' } }))
+    await waitFor(() => expect(result.current.activeMatch?.move_count).toBe(5))
+    expect(result.current.activeMatch?.current_turn_user_id).toBe('player-two')
   })
 
   test('a prior account refresh cannot overwrite the current viewer queue', async () => {

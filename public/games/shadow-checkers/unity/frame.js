@@ -7,7 +7,14 @@
   let pageSuspended = false
   let disposed = false
   const isPaused = () => paused || pageSuspended || disposed || document.hidden
-  const updateAudio = () => window.ShadowStudyAudio.configure(Boolean(snapshot?.soundEnabled), Boolean(snapshot?.ambienceEnabled), isPaused() || !started, snapshot?.soundVolume)
+  const updateAudio = () => {
+    const mix = [Boolean(snapshot?.soundEnabled), Boolean(snapshot?.ambienceEnabled), isPaused() || !started]
+    // Older snapshots omit volume. Keep the mixer's default on those frames
+    // and preserve an explicit zero from Comfort.
+    const volume = snapshot?.soundVolume
+    if (Number.isFinite(volume)) mix.push(volume)
+    window.ShadowStudyAudio.configure(...mix)
+  }
   const updatePresentation = () => {
     if (disposed) return
     updateAudio()
