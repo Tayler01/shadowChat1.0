@@ -1,7 +1,8 @@
 import { PrivateMediaImage } from '../ui/PrivateMediaImage'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { BarChart3, Captions, Clapperboard, Eye, EyeOff, Film, Image, Plus, RotateCcw, Save, Trash2, Upload, Video } from 'lucide-react'
+import { BarChart3, Captions, Eye, EyeOff, Film, Image, Plus, RotateCcw, Save, Trash2, Upload, Video } from 'lucide-react'
 import { Button } from '../ui/Button'
+import './AdminPanels.css'
 import {
   createShadoTvContentItem,
   createShadoTvChannel,
@@ -93,6 +94,7 @@ export function ShadoTvStudio() {
     label: string
   } | null>(null)
 
+  const catalogUnavailable = Boolean(error) && !channels.length
   const selectedVideo = useMemo(
     () => videos.find(video => video.id === selectedVideoId) ?? null,
     [selectedVideoId, videos]
@@ -318,7 +320,7 @@ export function ShadoTvStudio() {
     const label = getSectionLabel(section)
 
     return (
-      <div className="mt-5 grid gap-4 xl:grid-cols-[18rem_1fr]">
+      <div className="mt-5 grid gap-4 xl:grid-cols-[minmax(12rem,27%)_minmax(0,1fr)]">
         <aside className="space-y-3">
           <div className="space-y-2">
             {contentItemsForTab.length === 0 ? (
@@ -330,10 +332,11 @@ export function ShadoTvStudio() {
                 <button
                   key={item.id}
                   type="button"
+                  aria-pressed={selectedContentId === item.id}
                   onClick={() => setSelectedContentId(item.id)}
                   className={`w-full rounded-[var(--radius-md)] border p-3 text-left transition ${
                     selectedContentId === item.id
-                      ? 'border-[var(--border-glow)] bg-[rgba(215,170,70,0.08)]'
+                      ? 'border-[var(--border-glow)] bg-[var(--theme-accent-softer)]'
                       : 'border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] hover:border-[var(--border-glow)]'
                   }`}
                 >
@@ -412,24 +415,27 @@ export function ShadoTvStudio() {
   }
 
   return (
-    <div className="glass-panel rounded-[var(--radius-lg)] p-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <div className="flex items-center gap-3">
-            <Clapperboard className="h-5 w-5 text-[var(--text-muted)]" />
-            <h2 className="text-lg font-semibold text-[var(--text-primary)]">Shado TV Studio</h2>
-          </div>
-          <p className="mt-2 text-sm leading-6 text-[var(--text-muted)]">
-            Manage Crimp & Shrimp episodes, trailers, launch dates, visibility, covers, and Bunny uploads.
-          </p>
+    <div className="sc-admin">
+      <h2 className="sc-admin-title text-lg font-semibold">Shado TV Studio</h2>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="sc-admin-tabs flex-1" role="group" aria-label="Studio section">
+          {([
+            ['episodes', 'Episodes'],
+            ['cast', 'Cast'],
+            ['updates', 'Updates'],
+          ] as const).map(([tab, label]) => (
+            <button key={tab} type="button" aria-pressed={activeTab === tab} onClick={() => setActiveTab(tab)}>
+              {label}
+            </button>
+          ))}
         </div>
         {activeTab === 'episodes' ? (
-          <Button type="button" onClick={() => void createEpisode()} disabled={Boolean(saving)} className="w-full justify-center sm:w-auto">
+          <Button type="button" onClick={() => void createEpisode()} disabled={loading || catalogUnavailable || Boolean(saving)} className="w-full justify-center sm:w-auto">
             <Plus className="mr-2 h-4 w-4" />
             Add Episode
           </Button>
         ) : activeContentSection ? (
-          <Button type="button" onClick={() => void createContentItem(activeContentSection)} disabled={Boolean(saving)} className="w-full justify-center sm:w-auto">
+          <Button type="button" onClick={() => void createContentItem(activeContentSection)} disabled={loading || catalogUnavailable || Boolean(saving)} className="w-full justify-center sm:w-auto">
             <Plus className="mr-2 h-4 w-4" />
             Add {getSectionLabel(activeContentSection)}
           </Button>
@@ -437,43 +443,27 @@ export function ShadoTvStudio() {
       </div>
 
       {message && (
-        <div className="mt-4 rounded-[var(--radius-md)] border border-[rgba(215,170,70,0.24)] bg-[rgba(215,170,70,0.08)] p-3 text-sm text-[var(--text-gold)]">
+        <div role="status" className="mt-4 rounded-[var(--radius-md)] border border-[rgba(215,170,70,0.24)] bg-[var(--theme-accent-softer)] p-3 text-sm text-[var(--text-gold)]">
           {message}
         </div>
       )}
       {error && (
-        <div className="mt-4 rounded-[var(--radius-md)] border border-[rgba(190,52,85,0.35)] bg-[rgba(87,14,28,0.18)] p-3 text-sm text-red-100">
-          {error}
+        <div role="alert" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border border-[var(--state-danger)] bg-[var(--state-danger-soft)] p-3 text-sm text-[var(--text-primary)]">
+          <span>{error}</span>
+          {catalogUnavailable && (
+            <Button type="button" size="sm" variant="secondary" onClick={() => void refresh()} disabled={loading || Boolean(saving)}>
+              Try again
+            </Button>
+          )}
         </div>
       )}
 
-      <div className="mt-5 flex flex-wrap gap-2">
-        {([
-          ['episodes', 'Episodes'],
-          ['cast', 'Cast'],
-          ['updates', 'Updates'],
-        ] as const).map(([tab, label]) => (
-          <button
-            key={tab}
-            type="button"
-            onClick={() => setActiveTab(tab)}
-            className={`rounded-[var(--radius-sm)] border px-4 py-2 text-sm font-medium transition-colors ${
-              activeTab === tab
-                ? 'border-[var(--border-glow)] bg-[rgba(215,170,70,0.12)] text-[var(--text-gold)]'
-                : 'border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] text-[var(--text-secondary)] hover:border-[var(--border-glow)] hover:text-[var(--text-gold)]'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
       {loading ? (
-        <div className="mt-4 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4 text-sm text-[var(--text-muted)]">
+        <div role="status" className="mt-4 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4 text-sm text-[var(--text-muted)]">
           Loading Shado TV Studio.
         </div>
       ) : activeTab === 'episodes' ? (
-        <div className="mt-5 grid gap-4 xl:grid-cols-[18rem_1fr]">
+        <div className="mt-5 grid gap-4 xl:grid-cols-[minmax(12rem,27%)_minmax(0,1fr)]">
           <aside className="space-y-3">
             <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-3">
               <p className="text-xs uppercase tracking-[0.16em] text-[var(--text-muted)]">Series channel</p>
@@ -486,6 +476,7 @@ export function ShadoTvStudio() {
                     type="button"
                     size="sm"
                     variant="secondary"
+                    aria-label={seriesChannel.visibilityStatus === 'published' ? 'Hide series' : 'Publish series'}
                     disabled={Boolean(saving) || Boolean(seriesChannel.deletedAt)}
                     onClick={() => void runAction(
                       `channel-${seriesChannel.id}`,
@@ -522,10 +513,11 @@ export function ShadoTvStudio() {
                   <button
                     key={video.id}
                     type="button"
+                    aria-pressed={selectedVideoId === video.id}
                     onClick={() => setSelectedVideoId(video.id)}
                     className={`grid w-full grid-cols-[3.5rem_1fr] gap-3 rounded-[var(--radius-md)] border p-3 text-left transition ${
                       selectedVideoId === video.id
-                        ? 'border-[var(--border-glow)] bg-[rgba(215,170,70,0.08)]'
+                        ? 'border-[var(--border-glow)] bg-[var(--theme-accent-softer)]'
                         : 'border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] hover:border-[var(--border-glow)]'
                     }`}
                   >
@@ -569,7 +561,7 @@ export function ShadoTvStudio() {
                   </div>
                 </div>
 
-                <div className="grid gap-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4 md:grid-cols-2 xl:grid-cols-4">
+                <div className="grid gap-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4 sm:grid-cols-2">
                   <label>
                     <span className="mb-2 block text-sm font-medium text-[var(--text-primary)]">Release state</span>
                     <select value={editValues.releaseStatus} onChange={event => setEditField('releaseStatus', event.target.value as ShadoTvVideoUpdateValues['releaseStatus'])} className="obsidian-input w-full rounded-[var(--radius-md)] px-3.5 py-3 text-sm">
@@ -596,7 +588,7 @@ export function ShadoTvStudio() {
                   </label>
                 </div>
 
-                <div className="grid gap-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4 md:grid-cols-3">
+                <div className="grid gap-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] p-4">
                   <label>
                     <span className="mb-2 block text-sm font-medium text-[var(--text-primary)]">Trailer release</span>
                     <input type="datetime-local" value={editValues.trailerReleaseAt} onChange={event => setEditField('trailerReleaseAt', event.target.value)} className="obsidian-input w-full rounded-[var(--radius-md)] px-3.5 py-3 text-sm" />
@@ -611,13 +603,13 @@ export function ShadoTvStudio() {
                   </label>
                 </div>
 
-                <div className="grid gap-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4 sm:grid-cols-2 lg:grid-cols-5">
-                  <div className="sm:col-span-2 lg:col-span-1">
+                <div className="grid gap-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] grid-cols-2 p-4 sm:grid-cols-4">
+                  <div className="col-span-full">
                     <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
                       <BarChart3 className="h-4 w-4 text-[var(--text-gold)]" />
                       Watch analytics
                     </div>
-                    <p className="mt-1 text-xs leading-5 text-[var(--text-muted)]">Aggregate operator view. Viewer identities stay out of this panel.</p>
+                    <p className="mt-1 text-xs leading-5 text-[var(--text-muted)]">Totals only. Viewer identities stay private.</p>
                   </div>
                   {[
                     ['Plays', selectedAnalytics?.plays ?? 0],
@@ -626,15 +618,15 @@ export function ShadoTvStudio() {
                     ['Premiere joins', selectedAnalytics?.premiereJoins ?? 0],
                   ].map(([label, value]) => (
                     <div key={label} className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-black/15 p-3">
-                      <span className="block text-[0.65rem] uppercase tracking-[0.14em] text-[var(--text-muted)]">{label}</span>
+                      <span className="block text-xs text-[var(--text-muted)]">{label}</span>
                       <strong className="mt-1 block text-xl text-[var(--text-primary)]">{value}</strong>
                     </div>
                   ))}
                 </div>
 
-                <div className="grid gap-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4 md:grid-cols-[1fr_auto] md:items-center">
+                <div className="grid gap-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4 md:grid-cols-2 md:items-center">
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[var(--text-primary)]">Bunny video pipeline</p>
+                    <p className="text-sm font-semibold text-[var(--text-primary)]">Episode and trailer uploads</p>
                     <p className="mt-1 text-xs leading-5 text-[var(--text-muted)]">
                       Episode upload: {selectedVideo.uploadStatus ?? 'none'}
                       {selectedVideo.provider === 'bunny_stream' ? ' / Bunny linked' : ' / no episode stream linked'}
@@ -646,7 +638,7 @@ export function ShadoTvStudio() {
                           <span>{uploadProgress.label}</span>
                           <span>{uploadProgress.percentage}%</span>
                         </div>
-                        <div className="h-2 overflow-hidden rounded-full bg-[rgba(255,255,255,0.08)]">
+                        <div role="progressbar" aria-label={uploadProgress.label} aria-valuenow={uploadProgress.percentage} className="h-2 overflow-hidden rounded-full bg-[var(--bg-panel-soft)]">
                           <div className="h-full rounded-full bg-[var(--text-gold)] transition-[width]" style={{ width: `${uploadProgress.percentage}%` }} />
                         </div>
                       </div>
@@ -654,12 +646,12 @@ export function ShadoTvStudio() {
                     {(selectedVideo.embedUrl || selectedVideo.trailerAssetUrl) && (
                       <div className="mt-3 flex flex-wrap gap-2 text-xs">
                         {selectedVideo.embedUrl && (
-                          <a href={selectedVideo.embedUrl} target="_blank" rel="noreferrer" className="text-[var(--text-gold)] underline-offset-4 hover:underline">
+                          <a href={selectedVideo.embedUrl} target="_blank" rel="noreferrer" className="inline-flex items-center text-[var(--text-gold)] underline-offset-4 hover:underline">
                             Open episode embed
                           </a>
                         )}
                         {selectedVideo.trailerAssetUrl && (
-                          <a href={selectedVideo.trailerAssetUrl} target="_blank" rel="noreferrer" className="text-[var(--text-gold)] underline-offset-4 hover:underline">
+                          <a href={selectedVideo.trailerAssetUrl} target="_blank" rel="noreferrer" className="inline-flex items-center text-[var(--text-gold)] underline-offset-4 hover:underline">
                             Open trailer embed
                           </a>
                         )}
@@ -689,12 +681,12 @@ export function ShadoTvStudio() {
                     <div>
                       <p className="text-sm font-semibold text-[var(--text-primary)]">Caption tracks</p>
                       <p className="mt-1 text-xs leading-5 text-[var(--text-muted)]">
-                        Upload WebVTT. Bunny episodes receive the same track through the provider API; direct video uses the private signed copy.
+                        Upload a WebVTT file. Bunny receives a copy for hosted episodes. Direct video uses the private signed copy.
                       </p>
                     </div>
                   </div>
 
-                  <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_7rem_auto] sm:items-end">
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2 sm:items-end">
                     <label>
                       <span className="mb-2 block text-xs font-medium text-[var(--text-secondary)]">Track label</span>
                       <input
@@ -740,11 +732,14 @@ export function ShadoTvStudio() {
                           className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-red-100 transition hover:bg-red-950/30"
                           aria-label={`Delete ${track.label} captions`}
                           disabled={Boolean(saving)}
-                          onClick={() => void runAction(
-                            `delete-caption-${track.id}`,
-                            () => deleteShadoTvCaption(selectedVideo.id, track),
-                            'Caption track deleted.'
-                          )}
+                          onClick={() => {
+                            if (!window.confirm(`Delete ${track.label} (${track.languageCode}) captions from “${selectedVideo.title}”? This cannot be undone.`)) return
+                            void runAction(
+                              `delete-caption-${track.id}`,
+                              () => deleteShadoTvCaption(selectedVideo.id, track),
+                              'Caption track deleted.'
+                            )
+                          }}
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>

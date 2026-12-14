@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
-import { Archive, Check, ExternalLink, ListChecks, RefreshCw, XCircle } from 'lucide-react'
+import { Archive, Check, ExternalLink, RefreshCw, XCircle } from 'lucide-react'
 import { Button } from '../ui/Button'
+import './AdminPanels.css'
 import { useAutomationApprovals } from '../../hooks/useAutomationApprovals'
 import type {
   AutomationApprovalPacket,
@@ -22,7 +23,7 @@ const statusLabel: Record<AutomationApprovalPacketStatus, string> = {
 
 const statusClass: Record<AutomationApprovalPacketStatus, string> = {
   pending: 'border-[var(--border-subtle)] bg-[rgba(255,255,255,0.035)] text-[var(--text-muted)]',
-  ready_for_review: 'border-[rgba(215,170,70,0.22)] bg-[rgba(215,170,70,0.08)] text-[var(--text-gold)]',
+  ready_for_review: 'border-[rgba(215,170,70,0.22)] bg-[var(--theme-accent-softer)] text-[var(--text-gold)]',
   approved: 'border-emerald-300/25 bg-emerald-400/10 text-emerald-100',
   rejected: 'border-[rgba(190,52,85,0.35)] bg-[rgba(87,14,28,0.18)] text-red-100',
   archived: 'border-[var(--border-subtle)] bg-[rgba(255,255,255,0.025)] text-[var(--text-muted)]',
@@ -285,16 +286,13 @@ export function AdminAutomationApprovals() {
   }
 
   return (
-    <div className="glass-panel rounded-[var(--radius-lg)] p-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex items-start gap-3">
-          <ListChecks className="mt-0.5 h-5 w-5 text-[var(--text-muted)]" />
-          <div>
-            <h2 className="text-lg font-semibold text-[var(--text-primary)]">Automation Approvals</h2>
-            <p className="mt-1 max-w-2xl text-sm leading-6 text-[var(--text-muted)]">
-              Review-only packets for scans, builds, docs, and batch handoffs. Approval records intent; it does not run or ship code.
-            </p>
-          </div>
+    <div className="sc-admin">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-1 basis-48">
+          <h2 className="sc-admin-title text-lg font-semibold">Automation Approvals</h2>
+          <p className="text-sm leading-6 text-[var(--text-secondary)]">
+            Approval records your decision only. It won’t run or ship code.
+          </p>
         </div>
         <Button
           type="button"
@@ -310,40 +308,18 @@ export function AdminAutomationApprovals() {
       </div>
 
       {error && (
-        <div className="mt-4 rounded-[var(--radius-md)] border border-[rgba(190,52,85,0.35)] bg-[rgba(87,14,28,0.18)] p-3 text-sm text-red-100">
+        <div role="alert" className="mt-4 rounded-[var(--radius-md)] border border-[rgba(190,52,85,0.35)] bg-[rgba(87,14,28,0.18)] p-3 text-sm text-red-100">
           {error}
         </div>
       )}
 
-      <div className="mt-4 flex flex-wrap gap-2">
-        <button
-          type="button"
-          aria-pressed={filter === 'open'}
-          onClick={() => setFilter('open')}
-          className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
-            filter === 'open'
-              ? 'border-[rgba(215,170,70,0.3)] bg-[rgba(215,170,70,0.1)] text-[var(--text-gold)]'
-              : 'border-[var(--border-subtle)] bg-[rgba(255,255,255,0.025)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-          }`}
-        >
-          Open
-        </button>
-        <button
-          type="button"
-          aria-pressed={filter === 'all'}
-          onClick={() => setFilter('all')}
-          className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
-            filter === 'all'
-              ? 'border-[rgba(215,170,70,0.3)] bg-[rgba(215,170,70,0.1)] text-[var(--text-gold)]'
-              : 'border-[var(--border-subtle)] bg-[rgba(255,255,255,0.025)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-          }`}
-        >
-          All
-        </button>
+      <div className="sc-admin-tabs mt-4 sm:w-fit" role="group" aria-label="Show packets">
+        <button type="button" aria-pressed={filter === 'open'} onClick={() => setFilter('open')}>Open</button>
+        <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>All</button>
       </div>
 
       {loading ? (
-        <div className="mt-4 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4 text-sm text-[var(--text-muted)]">
+        <div role="status" className="mt-4 text-sm text-[var(--text-muted)]">
           Loading automation approvals.
         </div>
       ) : packets.length === 0 ? (
@@ -351,7 +327,7 @@ export function AdminAutomationApprovals() {
           No automation approval packets yet.
         </div>
       ) : (
-        <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(16rem,22rem)_1fr]">
+        <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(14rem,32%)_minmax(0,1fr)]">
           <div className="space-y-2">
             {visiblePackets.length === 0 ? (
               <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4 text-sm text-[var(--text-muted)]">
@@ -362,6 +338,7 @@ export function AdminAutomationApprovals() {
                 <button
                   key={packet.id}
                   type="button"
+                  aria-pressed={selectedPacket?.id === packet.id}
                   onClick={() => setSelectedPacketId(packet.id)}
                   className={`w-full rounded-[var(--radius-md)] border p-3 text-left transition-colors ${
                     selectedPacket?.id === packet.id
@@ -369,7 +346,7 @@ export function AdminAutomationApprovals() {
                       : 'border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] hover:border-[var(--border-glow)]'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className={`rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-[0.12em] ${statusClass[packet.status]}`}>
                       {statusLabel[packet.status]}
                     </span>

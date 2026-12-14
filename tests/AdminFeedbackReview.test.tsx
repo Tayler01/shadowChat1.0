@@ -198,7 +198,7 @@ test('hides feedback build controls from sub-admins', () => {
   expect(screen.queryByRole('button', { name: /start feedback build/i })).not.toBeInTheDocument()
 })
 
-test('shows build runs with logs and approve action', () => {
+test('shows build logs, keeps the merge confirmation separate, and archives only on confirmation', async () => {
   mockUseAdminFeedback.mockReturnValue({
     ...mockUseAdminFeedback(),
     buildRuns: [
@@ -251,5 +251,104 @@ test('shows build runs with logs and approve action', () => {
   const dialog = screen.getByRole('dialog')
   expect(within(dialog).getByText('Generated Codex prompt')).toBeInTheDocument()
   expect(within(dialog).getByText('Lint, typecheck, and build passed.')).toBeInTheDocument()
-  expect(within(dialog).getByRole('button', { name: /approve & merge/i })).toBeInTheDocument()
+  fireEvent.click(within(dialog).getByRole('button', { name: /approve & merge/i }))
+  expect(screen.getByRole('dialog')).toHaveAccessibleName('Approve merge?')
+  expect(mockApproveMerge).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(screen.getByRole('dialog')).toHaveAccessibleName('Feedback build run')
+  expect(mockApproveMerge).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: /approve & merge/i }))
+  fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+  await waitFor(() => expect(screen.getByRole('dialog')).toHaveAccessibleName('Feedback build run'))
+  expect(mockApproveMerge).toHaveBeenCalledWith('run-1')
+  jest.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
+  expect(mockArchiveBuildRun).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(mockArchiveBuildRun).toHaveBeenCalledWith('run-1')
+})
+
+test('keeps one dialog active, traps Tab and returns keyboard focus after two Escapes', async () => {
+  render(<AdminFeedbackReview />)
+  const trigger = screen.getByRole('button', { name: /app crashes after upload/i })
+  trigger.focus()
+  fireEvent.click(trigger)
+  const closeDetail = screen.getByLabelText('Close feedback submission')
+  await waitFor(() => expect(closeDetail).toHaveFocus())
+
+  fireEvent.click(screen.getByLabelText('Start feedback build'))
+  const form = screen.getByRole('dialog', { name: 'Start feedback build' })
+  const closeForm = within(form).getByLabelText('Close feedback build form')
+  await waitFor(() => expect(closeForm).toHaveFocus())
+  fireEvent.keyDown(closeForm, { key: 'Tab', shiftKey: true })
+  expect(within(form).getByRole('button', { name: 'Send to Codex' })).toHaveFocus()
+  fireEvent.keyDown(document, { key: 'Tab' })
+  expect(closeForm).toHaveFocus()
+  fireEvent.click(within(form).getByRole('button', { name: 'Send to Codex' }))
+  expect(within(form).getByRole('alert')).toHaveTextContent('at least 20 characters')
+  expect(mockStartBuildRun).not.toHaveBeenCalled()
+  fireEvent.keyDown(document, { key: 'Escape' })
+  expect(screen.getByRole('dialog')).toHaveAccessibleName('App crashes after upload')
+  await waitFor(() => expect(screen.getByLabelText('Close feedback submission')).toHaveFocus())
+  fireEvent.keyDown(document, { key: 'Escape' })
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(trigger).toHaveFocus()
+})
+
+test('preserves search and filter on return and cancels deleting a submission', () => {
+  jest.spyOn(window, 'confirm').mockReturnValueOnce(false)
+  render(<AdminFeedbackReview />)
+  const search = screen.getByLabelText('Search feedback')
+  fireEvent.change(search, { target: { value: 'drafts' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Suggestions' }))
+  fireEvent.click(screen.getByRole('button', { name: /add saved drafts/i }))
+  fireEvent.click(screen.getByLabelText('Delete feedback submission'))
+  expect(mockDeleteSubmission).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByLabelText('Close feedback submission'))
+  expect(search).toHaveValue('drafts')
+  expect(screen.getByRole('button', { name: 'Suggestions' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.queryByText('App crashes after upload')).not.toBeInTheDocument()
+})
+
+test('hides build drafts and their actions immediately if full-admin access changes', () => {
+  const { rerender } = render(<AdminFeedbackReview />)
+  fireEvent.click(screen.getByRole('button', { name: /app crashes after upload/i }))
+  fireEvent.click(screen.getByLabelText('Start feedback build'))
+  expect(screen.getByLabelText(/companion prompt/i)).toBeInTheDocument()
+  mockUseAdminAccess.mockReturnValue({ isAdmin: false, isOperator: true })
+  rerender(<AdminFeedbackReview />)
+  expect(screen.queryByLabelText(/companion prompt/i)).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /start feedback build/i })).not.toBeInTheDocument()
+  expect(mockStartBuildRun).not.toHaveBeenCalled()
+})
+
+test('retry uses the failed run and respects updated recognition and screenshot choices', async () => {
+  const feedback = mockUseAdminFeedback()
+  mockUseAdminFeedback.mockReturnValue({
+    ...feedback,
+    buildRuns: [{
+      id: 'run-2',
+      feedback_submission_id: 'feedback-1',
+      status: 'failed',
+      current_stage: 'failed',
+      recognition_enabled: true,
+      companion_prompt: 'Please retry the original upload fix.',
+      included_attachments: feedback.submissions[0].attachments,
+    }],
+  })
+  render(<AdminFeedbackReview />)
+  fireEvent.click(screen.getByRole('button', { name: 'Feedback Builds' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Failed' }))
+  fireEvent.change(screen.getByLabelText('Search feedback builds'), { target: { value: 'run-2' } })
+  fireEvent.click(screen.getByRole('button', { name: /app crashes after upload/i }))
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(screen.getByLabelText('Companion prompt')).toHaveValue('Please retry the original upload fix.')
+  fireEvent.click(screen.getByRole('checkbox', { name: /recognize submitter/i }))
+  fireEvent.click(screen.getByRole('checkbox', { name: /crash.png/i }))
+  fireEvent.click(screen.getByRole('button', { name: 'Queue Retry' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(mockRetryBuildRun).toHaveBeenCalledWith(expect.objectContaining({
+    previousRunId: 'run-2', recognitionEnabled: false, includedAttachments: [],
+  }))
 })

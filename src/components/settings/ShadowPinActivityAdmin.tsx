@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Bar,
   BarChart,
@@ -10,7 +10,6 @@ import {
 } from 'recharts'
 import {
   AlertTriangle,
-  BarChart3,
   CalendarDays,
   ChevronRight,
   Image as ImageIcon,
@@ -21,6 +20,7 @@ import {
   UserRound,
 } from 'lucide-react'
 import { Button } from '../ui/Button'
+import './AdminPanels.css'
 import { Avatar } from '../ui/Avatar'
 import { UserRoleBadge } from '../ui/UserRoleBadge'
 import { fetchShadowPinActivityDashboard } from '../../features/shadow-pin/api/shadowPinActivityApi'
@@ -64,9 +64,9 @@ const chartTabs: Array<{ id: ShadowPinActivityTab; label: string; icon: typeof U
   { id: 'pins', label: 'Pins', icon: ImageIcon },
 ]
 
-const userTableGrid = 'grid-cols-[minmax(14rem,1.4fr)_repeat(7,minmax(5rem,0.7fr))]'
-const categoryTableGrid = 'grid-cols-[minmax(14rem,1.4fr)_repeat(7,minmax(5rem,0.7fr))]'
-const pinTableGrid = 'grid-cols-[minmax(14rem,1.4fr)_repeat(6,minmax(5rem,0.7fr))]'
+const userTableGrid = 'grid-cols-[minmax(11rem,1.4fr)_repeat(7,minmax(4.5rem,0.7fr))]'
+const categoryTableGrid = userTableGrid
+const pinTableGrid = 'grid-cols-[minmax(11rem,1.4fr)_repeat(6,minmax(4.5rem,0.7fr))]'
 
 const getRange = (preset: RangePreset) => {
   const end = new Date()
@@ -118,8 +118,8 @@ const formatDelta = (current: number, previous: number) => {
 }
 
 const formatChartName = (value: string) => {
-  if (value.length <= 18) return value
-  return `${value.slice(0, 17)}...`
+  if (value.length <= 13) return value
+  return `${value.slice(0, 12)}…`
 }
 
 const eventLabels: Record<string, string> = {
@@ -150,9 +150,9 @@ function EmptyState({ label }: { label: string }) {
 
 function MetricPill({ label, value }: { label: string; value: string }) {
   return (
-    <span className="inline-flex flex-col rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] px-3 py-2">
-      <span className="text-[10px] uppercase tracking-[0.14em] text-[var(--text-muted)]">{label}</span>
-      <span className="mt-1 text-sm font-semibold text-[var(--text-primary)]">{value}</span>
+    <span className="inline-flex flex-col border-b border-[var(--border-subtle)] py-2">
+      <span className="text-sm text-[var(--text-muted)]">{label}</span>
+      <span className="mt-1 font-semibold tabular-nums text-[var(--text-primary)]">{value}</span>
     </span>
   )
 }
@@ -165,7 +165,7 @@ function SpreadsheetHeader({
   gridClass: string
 }) {
   return (
-    <div className={`grid w-full gap-3 rounded-t-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.045)] px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)] ${gridClass}`}>
+    <div className={`sc-activity-head grid w-full gap-3 rounded-t-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.045)] px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)] ${gridClass}`}>
       {columns.map(column => (
         <span key={column}>{column}</span>
       ))}
@@ -194,9 +194,12 @@ export function ShadowPinActivityAdmin() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
+  const timelineHeading = useRef<HTMLHeadingElement>(null)
+  const requestId = useRef(0)
   const range = useMemo(() => getRange(preset), [preset])
 
   const load = useCallback(async () => {
+    const request = ++requestId.current
     setLoading(true)
     try {
       const nextData = await fetchShadowPinActivityDashboard({
@@ -209,17 +212,20 @@ export function ShadowPinActivityAdmin() {
         filterImageId: selectedImageId,
         actionFilter,
       })
+      if (request !== requestId.current) return
       setData(nextData)
       setError(null)
     } catch (err) {
+      if (request !== requestId.current) return
       setError(err instanceof Error ? err.message : 'Unable to load Shadow Pin activity')
     } finally {
-      setLoading(false)
+      if (request === requestId.current) setLoading(false)
     }
   }, [actionFilter, range.compareEnd, range.compareStart, range.end, range.start, selectedCategoryId, selectedImageId, selectedUserId])
 
   useEffect(() => {
     void load()
+    return () => { requestId.current += 1 }
   }, [load])
 
   const totals = useMemo(() => ({
@@ -256,17 +262,20 @@ export function ShadowPinActivityAdmin() {
     setSelectedUserId(userId)
     setSelectedImageId(null)
     setShowTimeline(true)
+    timelineHeading.current?.focus()
   }
 
   const openCategoryDrilldown = (categoryId: string) => {
     setSelectedCategoryId(categoryId)
     setSelectedImageId(null)
     setShowTimeline(true)
+    timelineHeading.current?.focus()
   }
 
   const openPinDrilldown = (imageId: string) => {
     setSelectedImageId(imageId)
     setShowTimeline(true)
+    timelineHeading.current?.focus()
   }
 
   const clearFilters = () => {
@@ -281,15 +290,12 @@ export function ShadowPinActivityAdmin() {
   const selectedPin = data.pins.find(pin => pin.image_id === selectedImageId)
 
   return (
-    <div className="space-y-4">
-      <div className="glass-panel rounded-[var(--radius-lg)] p-5">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+    <div className="sc-admin space-y-4">
+      <div>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
-            <div className="mb-3 flex items-center gap-3">
-              <BarChart3 className="h-5 w-5 text-[var(--text-gold)]" />
-              <h2 className="text-lg font-semibold text-[var(--text-primary)]">Shadow Pin Activity</h2>
-            </div>
-            <p className="max-w-2xl text-sm leading-6 text-[var(--text-muted)]">
+            <h2 className="sc-admin-title text-lg font-semibold">Shadow Pin Activity</h2>
+            <p className="text-sm leading-6 text-[var(--text-secondary)]">
               Activity score combines visits, views, hearts, shares, posts, edits, deletes, and active time.
             </p>
           </div>
@@ -299,29 +305,20 @@ export function ShadowPinActivityAdmin() {
           </Button>
         </div>
 
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div className="sc-admin-tabs mt-4" role="group" aria-label="Activity date range">
           {rangePresets.map(option => (
-            <button
-              key={option.id}
-              type="button"
-              onClick={() => setPreset(option.id)}
-              className={`rounded-full border px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.12em] transition-colors ${
-                preset === option.id
-                  ? 'border-[rgba(215,170,70,0.4)] bg-[rgba(215,170,70,0.16)] text-[var(--text-gold)]'
-                  : 'border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] text-[var(--text-muted)] hover:border-[var(--border-glow)]'
-              }`}
-            >
+            <button key={option.id} type="button" aria-pressed={preset === option.id} onClick={() => setPreset(option.id)}>
               {option.label}
             </button>
           ))}
         </div>
 
         <div className="mt-4 flex flex-wrap gap-2 text-xs text-[var(--text-muted)]">
-          <span className="inline-flex items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] px-3 py-1.5">
+          <span className="inline-flex items-center gap-2">
             <CalendarDays className="h-3.5 w-3.5" />
             {range.start.toLocaleDateString()} - {range.end.toLocaleDateString()}
           </span>
-          <span className="rounded-full border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] px-3 py-1.5">
+          <span className="text-[var(--text-secondary)]">
             Compared to {range.compareStart.toLocaleDateString()} - {range.compareEnd.toLocaleDateString()}
           </span>
         </div>
@@ -339,7 +336,7 @@ export function ShadowPinActivityAdmin() {
         </div>
       )}
 
-      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         <MetricPill label="Visits" value={formatNumber(totals.visits)} />
         <MetricPill label="Active Time" value={formatDuration(totals.activeSeconds)} />
         <MetricPill label="Score" value={formatNumber(totals.score)} />
@@ -348,7 +345,7 @@ export function ShadowPinActivityAdmin() {
         <MetricPill label="Posts" value={formatNumber(totals.posts)} />
       </div>
 
-      <div className="grid gap-3 rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-3 lg:grid-cols-[1fr_1fr_auto]">
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
         <label>
           <span className="mb-2 block text-xs uppercase tracking-[0.14em] text-[var(--text-muted)]">User</span>
           <select
@@ -398,32 +395,29 @@ export function ShadowPinActivityAdmin() {
         </div>
       )}
 
-      <div className="glass-panel rounded-[var(--radius-lg)] p-5">
-        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap gap-2">
+      <div>
+        <div className="mb-4">
+          <div className="sc-admin-tabs" role="group" aria-label="Group activity by">
             {chartTabs.map(tab => {
               const Icon = tab.icon
               return (
                 <button
                   key={tab.id}
                   type="button"
+                  aria-pressed={activeTab === tab.id}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex items-center gap-2 rounded-full border px-3 py-2 text-sm font-semibold transition-colors ${
-                    activeTab === tab.id
-                      ? 'border-[rgba(215,170,70,0.42)] bg-[rgba(215,170,70,0.14)] text-[var(--text-gold)]'
-                      : 'border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] text-[var(--text-secondary)] hover:border-[var(--border-glow)]'
-                  }`}
+                  className="inline-flex items-center justify-center gap-2"
                 >
-                  <Icon className="h-4 w-4" />
+                  <Icon className="hidden h-4 w-4 sm:block" />
                   {tab.label}
                 </button>
               )
             })}
           </div>
-          <span className="text-xs uppercase tracking-[0.14em] text-[var(--text-muted)]">Weighted score</span>
+          <h3 className="mt-4 font-medium text-[var(--text-primary)]">Weighted score</h3>
         </div>
 
-        <div className="h-72 min-h-72">
+        <div style={{ height: `${Math.max(5, chartData.length * 2 + 2)}rem` }}>
           {loading ? (
             <div className="flex h-full items-center justify-center text-sm text-[var(--text-muted)]">
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -433,47 +427,46 @@ export function ShadowPinActivityAdmin() {
             <EmptyState label="No chart data for this range." />
           ) : (
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData} margin={{ top: 8, right: 6, left: -18, bottom: 36 }}>
-                <CartesianGrid stroke="rgba(255,255,255,0.08)" vertical={false} />
-                <XAxis
+              <BarChart data={chartData} layout="vertical" margin={{ top: 0, right: 10, left: 0, bottom: 0 }}>
+                <CartesianGrid stroke="var(--border-subtle)" horizontal={false} />
+                <XAxis type="number" tick={{ fill: 'var(--text-muted)', fontSize: 12 }} tickLine={false} axisLine={false} />
+                <YAxis
+                  type="category"
                   dataKey="name"
+                  width={114}
                   interval={0}
-                  angle={-28}
-                  textAnchor="end"
-                  height={58}
-                  tick={{ fill: 'rgba(238,232,218,0.72)', fontSize: 11 }}
+                  tick={{ fill: 'var(--text-secondary)', fontSize: 12 }}
                   tickLine={false}
-                  axisLine={{ stroke: 'rgba(255,255,255,0.12)' }}
+                  axisLine={false}
                 />
-                <YAxis tick={{ fill: 'rgba(238,232,218,0.72)', fontSize: 11 }} tickLine={false} axisLine={false} />
                 <Tooltip
-                  cursor={{ fill: 'rgba(215,170,70,0.08)' }}
+                  cursor={{ fill: 'var(--theme-accent-softer)' }}
                   contentStyle={{
-                    background: 'rgba(8,9,12,0.96)',
-                    border: '1px solid rgba(215,170,70,0.22)',
+                    background: 'var(--theme-elevated)',
+                    border: '1px solid var(--border-glow)',
                     borderRadius: 8,
                     color: 'var(--text-primary)',
                   }}
                 />
-                <Bar dataKey="score" fill="#d7aa46" radius={[5, 5, 0, 0]} />
+                <Bar dataKey="score" fill="var(--theme-accent-readable)" radius={[0, 4, 4, 0]} maxBarSize={20} isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           )}
         </div>
       </div>
 
-      <div className="glass-panel rounded-[var(--radius-lg)] p-5">
+      <div className="sc-admin-activity">
         {activeTab === 'users' && (
           <div className="-mx-2 overflow-x-auto px-2 pb-1">
             {data.users.length === 0 ? <EmptyState label="No user activity for this range." /> : data.users.map(user => (
-              <div key={user.user_id} className="min-w-[840px]">
+              <div key={user.user_id} className="min-w-0">
                 {user === data.users[0] && (
                   <SpreadsheetHeader columns={['User', 'Score', 'Visits', 'Active', 'Views', 'Posts', 'Hearts', 'Delta']} gridClass={userTableGrid} />
                 )}
                 <button
                   type="button"
                   onClick={() => openUserDrilldown(user.user_id)}
-                  className={`grid w-full gap-3 border-x border-b border-[var(--border-subtle)] bg-[rgba(255,255,255,0.025)] p-3 text-left text-sm transition-colors hover:border-[var(--border-glow)] hover:bg-[rgba(215,170,70,0.055)] ${userTableGrid}`}
+                  className={`sc-activity-row grid w-full gap-3 border-x border-b border-[var(--border-subtle)] bg-[rgba(255,255,255,0.025)] p-3 text-left text-sm transition-colors hover:border-[var(--border-glow)] hover:bg-[var(--theme-accent-softer)] ${userTableGrid}`}
                 >
                   <span className="flex min-w-0 items-center gap-3">
                     <Avatar src={user.avatar_url ?? undefined} alt={user.display_name || user.username} size="sm" />
@@ -504,14 +497,14 @@ export function ShadowPinActivityAdmin() {
         {activeTab === 'categories' && (
           <div className="-mx-2 overflow-x-auto px-2 pb-1">
             {data.categories.length === 0 ? <EmptyState label="No category activity for this range." /> : data.categories.map(category => (
-              <div key={category.category_id} className="min-w-[840px]">
+              <div key={category.category_id} className="min-w-0">
                 {category === data.categories[0] && (
                   <SpreadsheetHeader columns={['Category', 'Score', 'Visits', 'Active', 'Users', 'Views', 'Posts', 'Delta']} gridClass={categoryTableGrid} />
                 )}
                 <button
                   type="button"
                   onClick={() => openCategoryDrilldown(category.category_id)}
-                  className={`grid w-full gap-3 border-x border-b border-[var(--border-subtle)] bg-[rgba(255,255,255,0.025)] p-3 text-left text-sm transition-colors hover:border-[var(--border-glow)] hover:bg-[rgba(215,170,70,0.055)] ${categoryTableGrid}`}
+                  className={`sc-activity-row grid w-full gap-3 border-x border-b border-[var(--border-subtle)] bg-[rgba(255,255,255,0.025)] p-3 text-left text-sm transition-colors hover:border-[var(--border-glow)] hover:bg-[var(--theme-accent-softer)] ${categoryTableGrid}`}
                 >
                   <span className="flex min-w-0 items-center gap-3">
                     {category.thumbnail_url ? <img src={category.thumbnail_url} alt="" className="h-11 w-11 rounded-[var(--radius-sm)] object-cover" /> : <span className="h-11 w-11 rounded-[var(--radius-sm)] bg-[rgba(255,255,255,0.06)]" />}
@@ -536,14 +529,14 @@ export function ShadowPinActivityAdmin() {
         {activeTab === 'pins' && (
           <div className="-mx-2 overflow-x-auto px-2 pb-1">
             {data.pins.length === 0 ? <EmptyState label="No pin activity for this range." /> : data.pins.map(pin => (
-              <div key={pin.image_id} className="min-w-[780px]">
+              <div key={pin.image_id} className="min-w-0">
                 {pin === data.pins[0] && (
                   <SpreadsheetHeader columns={['Pin', 'Score', 'Views', 'Opens', 'Hearts', 'Shares', 'Delta']} gridClass={pinTableGrid} />
                 )}
                 <button
                   type="button"
                   onClick={() => openPinDrilldown(pin.image_id)}
-                  className={`grid w-full gap-3 border-x border-b border-[var(--border-subtle)] bg-[rgba(255,255,255,0.025)] p-3 text-left text-sm transition-colors hover:border-[var(--border-glow)] hover:bg-[rgba(215,170,70,0.055)] ${pinTableGrid}`}
+                  className={`sc-activity-row grid w-full gap-3 border-x border-b border-[var(--border-subtle)] bg-[rgba(255,255,255,0.025)] p-3 text-left text-sm transition-colors hover:border-[var(--border-glow)] hover:bg-[var(--theme-accent-softer)] ${pinTableGrid}`}
                 >
                   <span className="flex min-w-0 items-center gap-3">
                     {pin.thumbnail_url ? <img src={pin.thumbnail_url} alt="" className="h-11 w-11 rounded-[var(--radius-sm)] object-cover" /> : <span className="h-11 w-11 rounded-[var(--radius-sm)] bg-[rgba(255,255,255,0.06)]" />}
@@ -571,31 +564,22 @@ export function ShadowPinActivityAdmin() {
       <div className="glass-panel rounded-[var(--radius-lg)] p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h3 className="flex items-center gap-2 text-base font-semibold text-[var(--text-primary)]">
+            <h3 ref={timelineHeading} tabIndex={-1} className="flex items-center gap-2 text-base font-semibold text-[var(--text-primary)]">
               <Search className="h-4 w-4 text-[var(--text-gold)]" />
               Activity Timeline
             </h3>
             <p className="mt-1 text-sm text-[var(--text-muted)]">Rows follow the selected filters and action type.</p>
           </div>
-          <Button type="button" variant="secondary" onClick={() => setShowTimeline(value => !value)} className="w-full justify-center sm:w-auto">
+          <Button type="button" variant="secondary" aria-expanded={showTimeline} onClick={() => setShowTimeline(value => !value)} className="w-full justify-center sm:w-auto">
             {showTimeline ? 'Hide Timeline' : 'Show Timeline'}
           </Button>
         </div>
 
         {showTimeline && (
           <div className="mt-4 space-y-3">
-            <div className="flex flex-wrap gap-2">
+            <div className="sc-admin-tabs" role="group" aria-label="Activity type">
               {actionFilters.map(filter => (
-                <button
-                  key={filter.id}
-                  type="button"
-                  onClick={() => setActionFilter(filter.id)}
-                  className={`rounded-full border px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.12em] ${
-                    actionFilter === filter.id
-                      ? 'border-[rgba(215,170,70,0.4)] bg-[rgba(215,170,70,0.14)] text-[var(--text-gold)]'
-                      : 'border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] text-[var(--text-muted)]'
-                  }`}
-                >
+                <button key={filter.id} type="button" aria-pressed={actionFilter === filter.id} onClick={() => setActionFilter(filter.id)}>
                   {filter.label}
                 </button>
               ))}

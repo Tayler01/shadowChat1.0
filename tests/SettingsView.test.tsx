@@ -1,4 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import toast from 'react-hot-toast'
+import { openSettingsMain } from '../src/lib/settingsNavigation'
 import { SettingsView } from '../src/components/settings/SettingsView'
 import { BridgePairingAdminPanel } from '../src/components/settings/BridgePairingAdminPanel'
 import { NewsSourcesAdminPanel } from '../src/components/settings/NewsSourcesAdminPanel'
@@ -8,6 +10,15 @@ const mockSetSourceEnabled = jest.fn()
 const mockDeleteSource = jest.fn()
 const mockRefreshNewsAdmin = jest.fn()
 const mockUpdateSubAdmin = jest.fn()
+const mockRefresh = jest.fn()
+const mockSignOut = jest.fn()
+const mockEnable = jest.fn()
+const mockDisable = jest.fn()
+const mockDeviceSettings = jest.fn()
+const mockRefreshBadge = jest.fn()
+let mockUserId = 'admin-1'
+let mockPush: Record<string, unknown>
+let mockPreferences: Record<string, unknown>
 const mockUpdatePreference = jest.fn()
 const mockUpdatePreferences = jest.fn()
 const mockDeleteAccount = jest.fn()
@@ -93,6 +104,8 @@ jest.mock('../src/hooks/useNotificationTonePreferences', () => ({
   }),
 }))
 
+jest.mock('../src/lib/appBadge', () => ({ requestAppBadgeRefresh: () => mockRefreshBadge() }))
+
 jest.mock('../src/hooks/usePushNotifications', () => ({
   usePushNotifications: () => ({
     supported: true,
@@ -132,6 +145,7 @@ jest.mock('../src/hooks/usePushNotifications', () => ({
       quiet_hours_end: null,
       quiet_hours_timezone: 'America/New_York',
       mute_until: null,
+      ...mockPreferences,
     },
     subscribed: true,
     loading: false,
@@ -140,12 +154,13 @@ jest.mock('../src/hooks/usePushNotifications', () => ({
     nativeStage: 'idle',
     error: '',
     nativeApp: false,
-    enablePush: jest.fn(),
-    disablePush: jest.fn(),
-    openDeviceNotificationSettings: jest.fn(),
+    enablePush: mockEnable,
+    disablePush: mockDisable,
+    openDeviceNotificationSettings: mockDeviceSettings,
     updatePreference: mockUpdatePreference,
     updatePreferences: mockUpdatePreferences,
-    refreshState: jest.fn(),
+    refreshState: mockRefresh,
+    ...mockPush,
   }),
 }))
 
@@ -158,9 +173,9 @@ jest.mock('../src/hooks/usePwaInstallPrompt', () => ({
 
 jest.mock('../src/hooks/useAuth', () => ({
   useAuth: () => ({
-    signOut: jest.fn(),
+    signOut: mockSignOut,
     deleteAccount: mockDeleteAccount,
-    user: { id: 'admin-1', username: 'caleb', display_name: 'Caleb', admin_role: 'admin' },
+    user: { id: mockUserId, username: 'caleb', display_name: 'Caleb', admin_role: 'admin' },
   }),
 }))
 
@@ -270,6 +285,10 @@ jest.mock('react-hot-toast', () => {
 
 beforeEach(() => {
   jest.clearAllMocks()
+  window.history.replaceState(null, '', '/')
+  mockUserId = 'admin-1'
+  mockPreferences = {}
+  mockPush = {}
   mockUseAdminAccess.mockReturnValue(buildAdminAccessState())
   window.scrollTo = jest.fn()
   window.sessionStorage.clear()
@@ -481,22 +500,22 @@ test('preserved ESP pairing panel approves a code when re-enabled', async () => 
   expect(screen.getByText(/bridge-device-1/i)).toBeInTheDocument()
 })
 
-test('settings admin panel opens feedback review', () => {
+test('settings admin panel opens feedback review', async () => {
   render(<SettingsView onToggleSidebar={jest.fn()} />)
 
   fireEvent.click(screen.getByRole('button', { name: /admin/i }))
   fireEvent.click(screen.getByRole('button', { name: /feedback review/i }))
 
-  expect(screen.getByTestId('admin-feedback-review')).toBeInTheDocument()
+  expect(await screen.findByTestId('admin-feedback-review')).toBeInTheDocument()
 })
 
-test('settings admin panel opens automation approvals', () => {
+test('settings admin panel opens automation approvals', async () => {
   render(<SettingsView onToggleSidebar={jest.fn()} />)
 
   fireEvent.click(screen.getByRole('button', { name: /admin/i }))
   fireEvent.click(screen.getByRole('button', { name: /automation approvals/i }))
 
-  expect(screen.getByTestId('admin-automation-approvals')).toBeInTheDocument()
+  expect(await screen.findByTestId('admin-automation-approvals')).toBeInTheDocument()
 })
 
 test('settings hides automation approvals from sub-admins', () => {
@@ -516,13 +535,13 @@ test('settings hides automation approvals from sub-admins', () => {
   expect(screen.queryByRole('button', { name: /automation approvals/i })).not.toBeInTheDocument()
 })
 
-test('settings admin panel opens invites', () => {
+test('settings admin panel opens invites', async () => {
   render(<SettingsView onToggleSidebar={jest.fn()} />)
 
   fireEvent.click(screen.getByRole('button', { name: /admin/i }))
   fireEvent.click(screen.getByRole('button', { name: /invites/i }))
 
-  expect(screen.getByTestId('admin-invites-panel')).toBeInTheDocument()
+  expect(await screen.findByTestId('admin-invites-panel')).toBeInTheDocument()
 })
 
 test('settings admin panel opens Shadow Pin activity', async () => {
@@ -541,4 +560,242 @@ test('settings admin panel opens Shadow Mystery publishing studio', async () => 
   fireEvent.click(screen.getByRole('button', { name: /shadow mystery studio/i }))
 
   expect(await screen.findByTestId('shadow-mystery-studio')).toBeInTheDocument()
+})
+
+function showSettings() {
+  return render(<SettingsView onToggleSidebar={jest.fn()} />)
+}
+
+test('search keeps the result and restores keyboard focus on Back, with explicit clear and empty states', () => {
+  showSettings()
+  const input = screen.getByRole('searchbox', { name: 'Search settings' })
+  fireEvent.change(input, { target: { value: 'quiet hours' } })
+  const target = screen.getByRole('button', { name: /quiet hours & mutes/i })
+  fireEvent.click(target)
+  expect(screen.getByRole('heading', { name: /delivery schedule/i }).parentElement).toHaveFocus()
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+  expect(screen.getByRole('searchbox')).toHaveValue('quiet hours')
+  expect(screen.getByRole('button', { name: /quiet hours & mutes/i })).toHaveFocus()
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'nonsense' } })
+  expect(screen.getByText('No settings found')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Clear search' }))
+  expect(screen.getByRole('searchbox')).toHaveFocus()
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'unblock' } })
+  fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'Enter' })
+  expect(screen.getByRole('heading', { name: 'Account & Profile' })).toBeVisible()
+})
+
+test('URL wins over session request, main clears both without losing other app state', () => {
+  window.history.replaceState({ routeKey: 42 }, '', '/?view=settings&settingsSection=account&other=keep#saved')
+  window.sessionStorage.setItem('shadowchat:settings-section', 'notifications-audio')
+  showSettings()
+  expect(screen.getByTestId('embedded-profile')).toBeVisible()
+  expect(window.sessionStorage.getItem('shadowchat:settings-section')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /^Delete account/ }))
+  fireEvent.change(screen.getByPlaceholderText('DELETE'), { target: { value: 'DELETE' } })
+  const changeView = jest.fn()
+  act(() => openSettingsMain(changeView))
+  expect(changeView).toHaveBeenCalledWith('settings')
+  expect(location.search).toBe('?view=settings&other=keep')
+  expect(location.hash).toBe('#saved')
+  expect(history.state.routeKey).toBe(42)
+  fireEvent.click(screen.getByRole('button', { name: /account & profile/i }))
+  expect(screen.queryByPlaceholderText('DELETE')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /^Delete account/ }))
+  expect(screen.getByPlaceholderText('DELETE')).toHaveValue('')
+})
+
+test('storage denial, unknown requests and paused sections leave the normal hub usable', () => {
+  jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied') })
+  jest.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => { throw new Error('denied') })
+  window.history.replaceState({}, '', '/?view=settings&settingsSection=safety')
+  showSettings()
+  expect(screen.getByRole('searchbox')).toBeVisible()
+  act(() => openSettingsMain(jest.fn()))
+  expect(location.search).toBe('?view=settings')
+  for (const value of ['Safety Reports', 'ESP Bridge', 'News Sources']) {
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value } })
+    expect(screen.getByText('No settings found')).toBeVisible()
+  }
+})
+
+test('operator results and an open tool disappear when privileges change', async () => {
+  const view = showSettings()
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'invites' } })
+  fireEvent.click(screen.getByRole('button', { name: /invites/i }))
+  expect(await screen.findByTestId('admin-invites-panel')).toBeVisible()
+  mockUseAdminAccess.mockReturnValue({ ...buildAdminAccessState(), isAdmin: false, isOperator: false, role: null })
+  view.rerender(<SettingsView onToggleSidebar={jest.fn()} />)
+  expect(screen.queryByTestId('admin-invites-panel')).toBeNull()
+  act(() => openSettingsMain(jest.fn()))
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'invites' } })
+  expect(screen.getByText('No settings found')).toBeVisible()
+})
+
+test('sub-admin cannot discover or deep-link to full administrator controls', () => {
+  mockUseAdminAccess.mockReturnValue({ ...buildAdminAccessState(), isAdmin: false, role: 'sub_admin' })
+  window.history.replaceState({}, '', '/?view=settings&settingsSection=admin/access')
+  showSettings()
+  expect(screen.queryByText('shadow@example.com')).toBeNull()
+  act(() => openSettingsMain(jest.fn()))
+  for (const value of ['Admin Access', 'Automation Approvals']) {
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value } })
+    expect(screen.getByText('No settings found')).toBeVisible()
+  }
+})
+
+test('full admin can search and change a sub-admin role while the sole admin remains locked', async () => {
+  showSettings()
+  fireEvent.click(screen.getByRole('button', { name: /admin/i }))
+  fireEvent.click(screen.getByRole('button', { name: /admin access/i }))
+  expect(screen.getByRole('button', { name: 'Locked' })).toBeDisabled()
+  const input = screen.getByPlaceholderText(/search name/i)
+  fireEvent.change(input, { target: { value: 'shadow@example' } })
+  expect(screen.queryByText('caleb@example.com')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Grant' }))
+  await waitFor(() => expect(mockUpdateSubAdmin).toHaveBeenCalledWith('user-2', true))
+  fireEvent.change(input, { target: { value: 'no-match' } })
+  expect(screen.getByText('No users found')).toBeVisible()
+})
+
+test('cancel and browser refusal both discard destructive input, sign out does not delete', async () => {
+  const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false)
+  showSettings()
+  fireEvent.click(screen.getByRole('button', { name: /account & profile/i }))
+  const toggle = screen.getByRole('button', { name: /^Delete account/ })
+  fireEvent.click(toggle)
+  expect(screen.getByRole('button', { name: /permanently delete/i })).toBeDisabled()
+  fireEvent.change(screen.getByPlaceholderText('DELETE'), { target: { value: 'DELETE' } })
+  fireEvent.click(screen.getByRole('button', { name: /permanently delete/i }))
+  expect(confirm).toHaveBeenCalledTimes(1)
+  expect(screen.getByPlaceholderText('DELETE')).toHaveValue('')
+  fireEvent.click(screen.getByRole('button', { name: /keep my account/i }))
+  expect(toggle).toHaveFocus()
+  fireEvent.click(screen.getByRole('button', { name: 'Sign Out' }))
+  await waitFor(() => expect(mockSignOut).toHaveBeenCalledTimes(1))
+  expect(mockDeleteAccount).not.toHaveBeenCalled()
+})
+
+test('the device switch uses subscription state and keeps native permission recovery separate', async () => {
+  const view = showSettings()
+  fireEvent.click(screen.getByRole('button', { name: /notifications & audio/i }))
+  const toggle = () => fireEvent.click(screen.getByRole('switch', { name: 'Toggle Push notifications' }))
+  toggle()
+  expect(mockDisable).toHaveBeenCalledTimes(1)
+  mockPush = { subscribed: false }
+  view.rerender(<SettingsView onToggleSidebar={jest.fn()} />)
+  toggle()
+  expect(mockEnable).toHaveBeenCalledTimes(1)
+  mockDeviceSettings.mockReturnValue(true)
+  mockPush = { subscribed: false, nativeApp: true, permission: 'denied' }
+  view.rerender(<SettingsView onToggleSidebar={jest.fn()} />)
+  toggle()
+  expect(mockDeviceSettings).toHaveBeenCalledTimes(1)
+  expect(mockEnable).toHaveBeenCalledTimes(1)
+  mockPush = { subscribed: false, permission: 'denied', loading: true }
+  view.rerender(<SettingsView onToggleSidebar={jest.fn()} />)
+  expect(screen.getByRole('switch', { name: 'Toggle Push notifications' })).toBeDisabled()
+  expect(mockUpdatePreference).not.toHaveBeenCalled()
+})
+
+test('failed preference loads have a retry and never present invented account switches', () => {
+  mockPush = { preferences: null, preferencesLoadFailed: true, error: 'Try on Wi-Fi' }
+  showSettings()
+  fireEvent.click(screen.getByRole('button', { name: /notifications & audio/i }))
+  expect(screen.getByRole('alert')).toHaveTextContent('Try on Wi-Fi')
+  expect(screen.queryByRole('switch', { name: 'Toggle Quiet Hours' })).toBeNull()
+  expect(screen.getByRole('switch', { name: 'Toggle In-app sound effects' })).toBeEnabled()
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  expect(mockRefresh).toHaveBeenCalledWith(true)
+})
+
+test('available presentation controls save their own fields, older accounts hide unsupported options', () => {
+  const view = showSettings()
+  fireEvent.click(screen.getByRole('button', { name: /notifications & audio/i }))
+  for (const name of ['Mark read from notifications', 'Push sounds', 'Android push vibration']) {
+    expect(screen.queryByRole('switch', { name: 'Toggle ' + name })).toBeNull()
+  }
+  mockPreferences = {
+    notification_quick_actions_enabled: false,
+    notification_push_sounds_enabled: true,
+    notification_push_vibration_enabled: true,
+  }
+  view.rerender(<SettingsView onToggleSidebar={jest.fn()} />)
+  for (const name of ['Mark read from notifications', 'Push sounds', 'Android push vibration']) {
+    fireEvent.click(screen.getByRole('switch', { name: 'Toggle ' + name }))
+  }
+  expect(mockUpdatePreferences).toHaveBeenCalledWith({ notification_quick_actions_enabled: true })
+  expect(mockUpdatePreference.mock.calls).toEqual([
+    ['notification_push_sounds_enabled', false], ['notification_push_vibration_enabled', false],
+  ])
+})
+
+test('alert and badge switches map to individual settings, and failed badge writes skip refresh', async () => {
+  showSettings()
+  fireEvent.click(screen.getByRole('button', { name: /notifications & audio/i }))
+  const settings = [
+    'dm_enabled', 'group_enabled', 'mention_enabled', 'reply_enabled', 'reaction_enabled', 'hype_enabled',
+    'shadow_pin_new_post_enabled', 'shadow_pin_comment_enabled', 'shadow_pin_reply_enabled',
+    'connection_notifications_enabled', 'shado_live_in_app_enabled', 'checkers_turn_enabled',
+    'presence_in_app_enabled', 'presence_push_enabled',
+    'badge_dm_enabled', 'badge_group_enabled', 'badge_interactions_enabled',
+    'badge_connections_enabled', 'badge_shadow_pin_enabled', 'badge_games_enabled',
+  ]
+  const switches = document.querySelectorAll('[data-settings-target="alerts"] [role="switch"], [data-settings-target="badge"] [role="switch"]')
+  if (!screen.queryByRole('switch', { name: 'Toggle Shado Live' })) settings.splice(10, 1)
+  expect(switches).toHaveLength(settings.length)
+  for (const [index, toggle] of Array.from(switches).entries()) {
+    fireEvent.click(toggle)
+    expect(mockUpdatePreference).toHaveBeenLastCalledWith(settings[index], toggle.getAttribute('aria-checked') !== 'true')
+  }
+  await waitFor(() => expect(mockRefreshBadge).toHaveBeenCalledTimes(6))
+  mockUpdatePreference.mockRejectedValueOnce(new Error('offline'))
+  fireEvent.click(screen.getByRole('switch', { name: 'Toggle Games' }))
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/Games badge/i), expect.anything()))
+  expect(mockRefreshBadge).toHaveBeenCalledTimes(6)
+})
+
+test('quiet hours reject equal times, accept edits and clear as a pair, snooze can be resumed', () => {
+  mockPreferences = {
+    quiet_hours_start: '22:00:00', quiet_hours_end: '07:00:00',
+    mute_until: new Date(Date.now() + 3600000).toISOString(),
+  }
+  showSettings()
+  fireEvent.click(screen.getByRole('button', { name: /notifications & audio/i }))
+  fireEvent.change(screen.getByLabelText('Quiet hours end'), { target: { value: '22:00' } })
+  expect(mockUpdatePreference).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('Quiet hours start'), { target: { value: '20:15' } })
+  fireEvent.change(screen.getByLabelText('Quiet hours end'), { target: { value: '06:15' } })
+  expect(mockUpdatePreference).toHaveBeenCalledWith('quiet_hours_start', '20:15')
+  expect(mockUpdatePreference).toHaveBeenCalledWith('quiet_hours_end', '06:15')
+  fireEvent.click(screen.getByRole('switch', { name: 'Toggle Quiet Hours' }))
+  expect(mockUpdatePreferences).toHaveBeenCalledWith({ quiet_hours_start: null, quiet_hours_end: null })
+  for (const hours of [1, 8]) {
+    const before = Date.now()
+    fireEvent.click(screen.getByRole('button', { name: `Snooze ${hours} hour${hours === 1 ? '' : 's'}` }))
+    const { calls } = mockUpdatePreference.mock
+    const [key, saved] = calls[calls.length - 1]
+    expect(key).toBe('mute_until')
+    expect(Date.parse(saved) - before).toBeGreaterThanOrEqual(3600000 * hours)
+    expect(Date.parse(saved) - Date.now()).toBeLessThanOrEqual(3600000 * hours)
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Resume now' }))
+  expect(mockUpdatePreference).toHaveBeenLastCalledWith('mute_until', null)
+})
+
+test('account deletion is bound to the signed-in identity, including a switch back to the first account', () => {
+  const view = showSettings()
+  fireEvent.click(screen.getByRole('button', { name: /account & profile/i }))
+  fireEvent.click(screen.getByRole('button', { name: /^delete account/i }))
+  fireEvent.change(screen.getByPlaceholderText('DELETE'), { target: { value: 'DELETE' } })
+  expect(screen.getByRole('button', { name: /permanently delete/i })).toBeEnabled()
+  for (const id of ['user-2', 'admin-1']) {
+    mockUserId = id
+    view.rerender(<SettingsView onToggleSidebar={jest.fn()} />)
+    expect(screen.queryByPlaceholderText('DELETE')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /^delete account/i }))
+    expect(screen.getByPlaceholderText('DELETE')).toHaveValue('')
+    expect(screen.getByRole('button', { name: /permanently delete/i })).toBeDisabled()
+  }
+  expect(mockDeleteAccount).not.toHaveBeenCalled()
 })

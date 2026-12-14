@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react'
-import { Check, Clock, Copy, Mail, RefreshCw, Ticket, Trash2, UserCheck } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { Copy, RefreshCw, Ticket, Trash2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useAdminAccess } from '../../hooks/useAdminAccess'
 import { useAdminInvites } from '../../hooks/useAdminInvites'
 import type { AdminInviteRecord, AdminInviteStatus } from '../../lib/adminInvites'
 import { Button } from '../ui/Button'
+import './AdminPanels.css'
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -48,20 +49,11 @@ const getPersonLabel = (
   fallback: string
 ) => displayName || (username ? `@${username}` : email) || fallback
 
-function InvitePolicyPill({ icon: Icon, label }: { icon: React.ComponentType<{ className?: string }>; label: string }) {
-  return (
-    <span className="inline-flex items-center rounded-full border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] px-3 py-1 text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)]">
-      <Icon className="mr-2 h-3.5 w-3.5 text-[var(--text-gold)]" />
-      {label}
-    </span>
-  )
-}
-
 function InviteMeta({ label, value }: { label: string; value: string }) {
   return (
     <span className="min-w-0">
       <span className="block text-[10px] uppercase tracking-[0.14em] text-[var(--text-muted)]">{label}</span>
-      <span className="mt-1 block truncate text-sm text-[var(--text-secondary)]">{value}</span>
+      <span className="mt-1 block text-sm text-[var(--text-secondary)]">{value}</span>
     </span>
   )
 }
@@ -94,7 +86,7 @@ function InviteCard({
       <div className="min-w-0">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <InviteStatusBadge status={status} />
-          <h3 className="truncate font-medium text-[var(--text-primary)]">
+          <h3 className="font-medium text-[var(--text-primary)]">
             {invite.emailLock || 'Open invite'}
           </h3>
         </div>
@@ -211,17 +203,15 @@ export function AdminInvitesPanel() {
   }
 
   return (
-    <div className="space-y-5">
-      <div className="glass-panel rounded-[var(--radius-lg)] p-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div className="flex items-start gap-3">
-            <Ticket className="mt-0.5 h-5 w-5 text-[var(--text-muted)]" />
-            <div>
-              <h2 className="text-lg font-semibold text-[var(--text-primary)]">Invites</h2>
-              <p className="mt-1 text-sm leading-6 text-[var(--text-muted)]">
-                Generate one-time signup codes for new Shadow Chat accounts.
-              </p>
-            </div>
+    <div className="sc-admin space-y-6">
+      <section>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="sc-admin-title text-lg font-semibold">Invites</h2>
+            <h3 className="font-semibold text-[var(--text-primary)]">New signup code</h3>
+            <p className="mt-1 text-sm text-[var(--text-muted)]">
+              <span>Single-use</span> · <span>24-hour expiry</span>
+            </p>
           </div>
           <Button
             type="button"
@@ -229,28 +219,24 @@ export function AdminInvitesPanel() {
             size="sm"
             onClick={() => void refresh(true)}
             disabled={loading}
-            className="w-full justify-center sm:w-auto"
+            className="justify-center"
           >
             <RefreshCw className="mr-2 h-4 w-4" />
             Refresh
           </Button>
         </div>
 
-        <div className="mt-4 flex flex-wrap gap-2">
-          <InvitePolicyPill icon={UserCheck} label="Admin or sub-admin" />
-          <InvitePolicyPill icon={Clock} label="24-hour expiry" />
-          <InvitePolicyPill icon={Check} label="Single-use" />
-          <InvitePolicyPill icon={Mail} label="Optional email lock" />
-        </div>
-
-        <div className="mt-5 grid gap-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-4 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
+        <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
           <label className="min-w-0">
             <span className="mb-2 block text-sm font-medium text-[var(--text-primary)]">Email lock</span>
             <input
               type="email"
+              aria-invalid={!emailLockIsValid}
+              autoCapitalize="none"
+              autoComplete="off"
               value={emailLock}
               onChange={event => setEmailLock(event.target.value)}
-              placeholder="Optional new-user email"
+              placeholder="Email address (optional)"
               className={`obsidian-input w-full rounded-[var(--radius-md)] px-3.5 py-3 text-sm ${
                 emailLockIsValid ? '' : 'border-[rgba(190,52,85,0.45)]'
               }`}
@@ -274,7 +260,7 @@ export function AdminInvitesPanel() {
         </div>
 
         {lastCreatedInvite?.code && (
-          <div className="mt-4 rounded-[var(--radius-md)] border border-[rgba(215,170,70,0.28)] bg-[rgba(215,170,70,0.08)] p-4">
+          <div className="mt-4 rounded-[var(--radius-md)] border border-[var(--border-glow)] bg-[var(--theme-accent-softer)] p-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
                 <span className="block text-[10px] uppercase tracking-[0.14em] text-[var(--text-gold)]">New invite code</span>
@@ -282,7 +268,7 @@ export function AdminInvitesPanel() {
                   {lastCreatedInvite.code}
                 </code>
                 <p className="mt-2 text-xs text-[var(--text-muted)]">
-                  Expires {formatDateTime(lastCreatedInvite.invite.expiresAt)}.
+                  Copy this code now. It expires {formatDateTime(lastCreatedInvite.invite.expiresAt)}.
                 </p>
               </div>
               <Button
@@ -300,13 +286,13 @@ export function AdminInvitesPanel() {
         )}
 
         {error && (
-          <div className="mt-4 rounded-[var(--radius-md)] border border-[rgba(190,52,85,0.35)] bg-[rgba(87,14,28,0.18)] p-4 text-sm text-red-100">
+          <div role="alert" className="mt-4 rounded-[var(--radius-md)] border border-[rgba(190,52,85,0.35)] bg-[rgba(87,14,28,0.18)] p-4 text-sm text-red-100">
             {error}
           </div>
         )}
-      </div>
+      </section>
 
-      <div className="glass-panel rounded-[var(--radius-lg)] p-5">
+      <div className="border-t border-[var(--border-panel)] pt-5">
         <div className="mb-4 flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h3 className="text-base font-semibold text-[var(--text-primary)]">Unused Invites</h3>
@@ -325,7 +311,7 @@ export function AdminInvitesPanel() {
             No unused invites.
           </div>
         ) : (
-          <div className="max-h-[30rem] space-y-2 overflow-y-auto pr-1">
+          <div className="space-y-2 md:max-h-[30rem] md:overflow-y-auto md:pr-1">
             {unusedInvites.map(invite => (
               <InviteCard
                 key={invite.id}
@@ -338,7 +324,7 @@ export function AdminInvitesPanel() {
         )}
       </div>
 
-      <div className="glass-panel rounded-[var(--radius-lg)] p-5">
+      <div className="border-t border-[var(--border-panel)] pt-5">
         <div className="mb-4 flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h3 className="text-base font-semibold text-[var(--text-primary)]">Redeemed History</h3>
@@ -357,7 +343,7 @@ export function AdminInvitesPanel() {
             No redeemed invites yet.
           </div>
         ) : (
-          <div className="max-h-[30rem] space-y-2 overflow-y-auto pr-1">
+          <div className="space-y-2 md:max-h-[30rem] md:overflow-y-auto md:pr-1">
             {redeemedInvites.map(invite => (
               <InviteCard
                 key={invite.id}

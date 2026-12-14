@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import React from 'react'
 import { ShadowPinActivityAdmin } from '../src/components/settings/ShadowPinActivityAdmin'
 import { fetchShadowPinActivityDashboard } from '../src/features/shadow-pin/api/shadowPinActivityApi'
@@ -104,6 +104,50 @@ beforeEach(() => {
       },
     ],
   })
+})
+
+test('drills into a user, category and pin, then clears all timeline constraints', async () => {
+  render(<ShadowPinActivityAdmin />)
+  fireEvent.click(await screen.findByRole('button', { name: /pin queen/i }))
+  expect(screen.getByRole('heading', { name: 'Activity Timeline' })).toHaveFocus()
+  expect(screen.getByRole('button', { name: 'Hide Timeline' })).toHaveAttribute('aria-expanded', 'true')
+  expect(mockFetchDashboard).toHaveBeenLastCalledWith(expect.objectContaining({ filterUserId: 'user-1' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Categories' }))
+  fireEvent.click(screen.getByRole('button', { name: /fam & friends/i }))
+  fireEvent.click(screen.getByRole('button', { name: 'Pins' }))
+  fireEvent.click(screen.getByRole('button', { name: /sunset/i }))
+  expect(mockFetchDashboard).toHaveBeenLastCalledWith(expect.objectContaining({
+    filterUserId: 'user-1', filterCategoryId: 'cat-1', filterImageId: 'pin-1',
+  }))
+  fireEvent.click(screen.getByRole('button', { name: 'Hearts' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+  expect(mockFetchDashboard).toHaveBeenLastCalledWith(expect.objectContaining({
+    filterUserId: null, filterCategoryId: null, filterImageId: null, actionFilter: 'all',
+  }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled())
+})
+
+test('a late failure for the previous range does not replace the current results', async () => {
+  let rejectOld!: (error: Error) => void
+  mockFetchDashboard.mockReturnValueOnce(new Promise((_, reject) => { rejectOld = reject }))
+  render(<ShadowPinActivityAdmin />)
+  fireEvent.click(screen.getByRole('button', { name: '30 days' }))
+  expect(screen.getByRole('button', { name: '30 days' })).toHaveAttribute('aria-pressed', 'true')
+  await screen.findByRole('button', { name: /pin queen/i })
+  await act(async () => { rejectOld(new Error('Old request failed')) })
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /pin queen/i })).toBeInTheDocument()
+})
+
+test('retries activity after an unavailable snapshot and allows refreshing the result', async () => {
+  mockFetchDashboard.mockRejectedValueOnce(new Error('Snapshot unavailable'))
+  render(<ShadowPinActivityAdmin />)
+  expect(await screen.findByRole('alert')).toHaveTextContent('Snapshot unavailable')
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  await screen.findByRole('button', { name: /pin queen/i })
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled())
+  expect(mockFetchDashboard).toHaveBeenCalledTimes(3)
 })
 
 afterEach(() => {
