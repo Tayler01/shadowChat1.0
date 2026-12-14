@@ -52,6 +52,12 @@
     } catch { /* Browser autoplay policy may require another user gesture. */ }
   }
   const configure = (nextPiecesEnabled, nextAmbienceEnabled, nextPaused, volume = 0.8) => {
+    // A cached pre-split host supplied (enabled, paused). Modern hosts always
+    // include the third flag, even with both channels muted.
+    if (nextPaused === undefined) {
+      nextPaused = nextAmbienceEnabled
+      nextAmbienceEnabled = nextPiecesEnabled
+    }
     const pieces = Boolean(nextPiecesEnabled), room = Boolean(nextAmbienceEnabled), stopped = Boolean(nextPaused)
     if (pieces !== piecesEnabled || room !== ambienceEnabled || stopped !== paused) generation++
     if (pieceVolume !== volume) stopPieces()
@@ -59,6 +65,7 @@
     piecesEnabled = pieces; ambienceEnabled = room; paused = stopped
     if (!piecesEnabled || paused) stopPieces()
     if (!ambienceEnabled || paused) stopAmbience()
+    if (paused && context?.state === 'running') void context.suspend?.().catch(() => {})
     if (!paused && (piecesEnabled || ambienceEnabled)) void unlock()
   }
   const play = cue => {

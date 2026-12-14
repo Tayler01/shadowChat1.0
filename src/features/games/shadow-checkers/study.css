@@ -1,0 +1,127 @@
+/* The study threshold. Keep text on ink even when the room is still loading. */
+.sc-entry {
+  position: relative;
+  display: flex;
+  height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: #100b07 center / cover;
+  padding: max(10px, env(safe-area-inset-top)) max(3vw, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(3vw, env(safe-area-inset-left));
+}
+.sc-entry::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, #080503ed, #100a0466 50%, #060504ce), linear-gradient(0deg,#080503ed,transparent 60%);
+}
+.sc-foyer {
+  position: relative;
+  width: min(100%, 66rem);
+  margin: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 36fr) minmax(0, 60fr);
+  gap: 4%;
+  align-items: center;
+}
+.sc-foyer header { text-align: center }
+.sc-foyer header img { width: 100%; mix-blend-mode: screen }
+.sc-engraving { font: .72rem Georgia, serif; text-transform: uppercase; letter-spacing: .22em; margin: 1em 0; color: #edce8c }
+.sc-foyer section { display: grid; gap: clamp(6px,1.5dvh,16px); min-width: 0 }
+.sc-foyer h1:not(.sr-only) { font: clamp(1.2rem,4dvh,2.2rem)/1.15 Georgia, serif; color: #ffe9ae; text-shadow: 0 2px 5px black }
+.sc-foyer button {
+  min-height: max(44px,var(--comfort-control-min-size,44px));
+  touch-action: manipulation;
+  font-size: .88rem;
+  line-height: 1.2;
+}
+.sc-foyer button:focus-visible { outline: 3px solid #fff2bc; outline-offset: 2px }
+.sc-foyer svg { width: 1.1em; height: 1.1em; flex-shrink: 0 }
+.sc-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 .75rem }
+.sc-links button, .sc-primary { display: flex; align-items: center; justify-content: center; gap: .4em }
+.sc-links button { font-size: .8rem; color: #f8e6c3; padding: 0 .4em }
+.sc-links button:hover { color: white; text-decoration: underline }
+.sc-rivals, .sc-levels, .sc-boards { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: clamp(6px,1.15vw,1rem) }
+.sc-rivals button {
+  position: relative;
+  display: flex;
+  align-items: end;
+  height: clamp(11rem, min(68dvh,37vw),26rem);
+  isolation: isolate;
+  overflow: hidden;
+  text-align: left;
+  border-radius: 3.5rem 3.5rem .55rem .55rem;
+  border: 1px solid #c4914f;
+  background: #1e1308;
+  box-shadow: 0 12px 28px #0009;
+}
+.sc-rivals button:nth-child(2) { border-color: #9fadaf; background: #0e1218 }
+.sc-rivals img, .sc-inlay { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; object-position: center 28% }
+.sc-inlay { z-index: -1; background: linear-gradient(0deg,#090604 3%,#0c0805e8 18%,transparent 58%) }
+.sc-rivals button::after { content: ''; position: absolute; inset: 5px; border: 1px solid #e8cb844d; border-radius: 3.2rem 3.2rem .35rem .35rem }
+.sc-caption { position: relative; width: 100%; padding: 1.2em; color: #ebd9b8 }
+.sc-caption strong { display: block; font: bold clamp(1rem,2.45vw,1.7rem)/1.1 Georgia,serif; color: #ffe6a3; margin-bottom: .32em }
+.sc-caption svg { position: absolute; right: 7%; top: 33% }
+.sc-primary {
+  background: linear-gradient(#f6d991,#d49c46);
+  color: #1d1003;
+  border: 1px solid #ffe1a0;
+  box-shadow: inset 0 0 0 3px #794a142b, 0 5px 20px #0006;
+  border-radius: .45rem;
+  font-weight: 750;
+}
+.sc-levels button, .sc-boards button {
+  padding: .75em .9em;
+  background: #100e0bfa;
+  border: 1px solid #886839;
+  border-radius: .45rem;
+}
+.sc-levels button { text-align: left }
+.sc-levels span { float: right; font-size: .64em; color: #d2a960; letter-spacing: .1em }
+.sc-levels small { display: block; font-size: .88em; margin-top: .3em; color: #e4d3b5 }
+.sc-foyer :is([aria-checked=true],[aria-pressed=true]) { background: linear-gradient(115deg,#523615,#24170a); border-color: #ffda80; box-shadow: inset 3px 0 #ffda80 }
+.sc-sub { text-align: center; font-size: .79rem; color: #f5e6c7; line-height: 1.2 }
+.sc-rules { color: #f2e3cb; font-size: .92rem; display: grid; gap: .65em; padding: 1em; background: #0a0806ed; border-block: 1px solid #896b3d }
+.sc-rules b { color: #ffda80 }
+@media (hover:hover) {
+  .sc-foyer button:hover { border-color: #fff4b8; filter: brightness(1.14) }
+}
+html[data-comfort-motion="full"] .sc-rivals img { transition: transform .35s ease-out }
+html[data-comfort-motion="full"] .sc-rivals button:is(:hover,:focus-visible) img { transform: scale(1.045) }
+@media (max-height: 420px), (max-width: 850px) {
+  .sc-caption { padding: 1rem .8rem; font-size: .78rem }
+  .sc-caption svg { display: none }
+  .sc-levels { gap: 6px }
+  .sc-foyer button { min-height: clamp(44px,var(--comfort-control-min-size,44px),52px) }
+  .sc-levels button, .sc-boards button { padding: .45em .6em }
+  .sc-levels small { margin-top: .15em }
+  .sc-rules { font-size: .82rem; gap: .4em }
+}
+@media (orientation: portrait), (max-width: 540px) {
+  .sc-foyer { grid-template-columns: 1fr; gap: 1rem; width: min(100%,29rem) }
+  .sc-foyer header img { width: 80%; margin: auto }
+  .sc-engraving { margin: .5em 0 }
+  .sc-rivals button { height: clamp(13rem, 37dvh, 21rem) }
+  .sc-caption { font-size: .74rem; padding: .9rem .6rem }
+  .sc-foyer h1 { text-align: center }
+}
+@media (max-height: 360px) and (orientation: landscape) {
+  .sc-levels span { display: none }
+  .sc-levels small { font-size: .8em }
+  .sc-foyer section { gap: 5px }
+}
+html[data-comfort-contrast='high'] .sc-foyer button { border-color: #ffe9aa; color: white }
+html[data-comfort-contrast='high'] .sc-foyer .sc-primary { color: black }
+html[data-comfort-transparency='solid'] .sc-entry::before { background: #0c0906 }
+
+@media (max-width: 360px) {
+  .sc-levels span { display: none }
+  .sc-foyer:has(.sc-levels) header img { width: 58% }
+  .sc-foyer:has(.sc-levels) .sc-engraving { display: none }
+  .sc-foyer:has(.sc-levels) { gap: .4rem }
+}
+@media (orientation: landscape) and (max-height: 380px) {
+  html:is([data-comfort-text-scale='130'], [data-comfort-text-scale='115']) .sc-foyer:has(.sc-levels) { grid-template-columns: minmax(0,30fr) minmax(0,66fr) }
+  html:is([data-comfort-text-scale='130'], [data-comfort-text-scale='115']) .sc-levels small { display: none }
+  .sc-foyer:has(.sc-levels) .sc-engraving { display: none }
+}

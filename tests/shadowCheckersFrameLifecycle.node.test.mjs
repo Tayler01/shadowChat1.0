@@ -58,6 +58,10 @@ test('frame forwards piece and ambience settings independently', async () => {
   assert.deepEqual(p.audio.at(-1), [false, true, false])
   p.host('snapshot', { revision: 'master-muted', soundEnabled: false, ambienceEnabled: false })
   assert.deepEqual(p.audio.at(-1), [false, false, false])
+  p.host('snapshot', { revision: 'zero', soundEnabled: true, ambienceEnabled: false, soundVolume: 0 })
+  assert.deepEqual(p.audio.at(-1), [true, false, false, 0])
+  p.host('snapshot', { revision: 'low', soundEnabled: true, ambienceEnabled: true, soundVolume: 0.25 })
+  assert.deepEqual(p.audio.at(-1), [true, true, false, 0.25])
 })
 
 test('a ready request during initialization waits for the real player', async () => {

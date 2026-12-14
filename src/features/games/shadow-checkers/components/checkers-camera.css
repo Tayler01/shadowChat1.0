@@ -1,5 +1,5 @@
 /* Invisible left-side camera gestures overlay the full-width 3D room. */
-[data-checkers-renderer] { --checkers-camera-width: clamp(112px, 22%, 240px); }
+[data-checkers-renderer] { --checkers-camera-width: clamp(44px, min(22%, calc(50% - 65dvh)), 240px); }
 .checkers-camera-surface { position: absolute; z-index: 2; inset: 0 auto 0 0; width: var(--checkers-camera-width); touch-action: none; user-select: none; -webkit-user-select: none; background: transparent; border: 0; }
 .checkers-camera-surface:focus-visible { outline: 2px solid #f0d381; outline-offset: -4px; }
 .checkers-camera-surface[aria-disabled='true'] { pointer-events: none; }

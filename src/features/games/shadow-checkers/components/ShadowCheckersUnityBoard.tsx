@@ -1,4 +1,5 @@
 import './checkers-camera.css'
+import { FlatTable } from './FlatTable'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { X } from 'lucide-react'
 import type { CameraDelta } from '../../shadow-circuit/input/cameraGesture'
@@ -24,13 +25,13 @@ function focusLost() {
   return !active || active === document.body || !active.isConnected
 }
 
-export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, ShadowCheckersBoardProps & { fill?: boolean; paused?: boolean; masterSoundEnabled?: boolean; onPresentationComplete?: (state: ShadowCheckersBoardProps['state']) => void }>(function ShadowCheckersUnityBoard(props, controlsRef) {
+export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, ShadowCheckersBoardProps & { initialFlat?: boolean; onBoardChange?: (flat: boolean) => void; soloLevel?: string; fill?: boolean; paused?: boolean; masterSoundEnabled?: boolean; onPresentationComplete?: (state: ShadowCheckersBoardProps['state']) => void }>(function ShadowCheckersUnityBoard(props, controlsRef) {
   const { isReducedMotion, effectivePreferences } = useComfortPreferences()
   const frame = useRef<HTMLIFrameElement>(null)
   const [ready, setReady] = useState(false)
   const [progress, setProgress] = useState(0)
   const [failure, setFailure] = useState(false)
-  const [accessible, setAccessible] = useState(false)
+  const [accessible, setAccessible] = useState(Boolean(props.initialFlat))
   const [attempt, setAttempt] = useState(0)
   const [tactical, setTactical] = useState(false)
   const [immersive, setImmersive] = useState(false)
@@ -59,7 +60,9 @@ export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, 
   const showBoard = (next: boolean | 'toggle', inline = false) => {
     recoveryFocus.current = null
     focusReadyTable.current = false
-    setAccessible(current => next === 'toggle' ? !current : next)
+    const flat = next === 'toggle' ? !accessible : next
+    setAccessible(flat)
+    props.onBoardChange?.(flat)
     setInlineFallback(inline)
     setCameraHelp(false)
     setRouteChoice(null)
@@ -225,9 +228,7 @@ export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, 
   }, [props.paused,ready,accessible])
 
   useEffect(() => {
-    // Results remain reachable when Unity is unavailable or the user chooses
-    // the immediate, accessible board. Never guess an animation duration.
-    if (accessible || failure) latest.current.onPresentationComplete?.(props.state)
+    if (failure && !accessible) latest.current.onPresentationComplete?.(props.state)
   }, [accessible, failure, props.state])
 
   const camera = (value: string) => {
@@ -254,11 +255,21 @@ export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, 
   const buttonClass = 'min-h-11 min-w-11 rounded-lg border border-[#b9934c]/25 bg-black/35 px-2.5 text-xs text-[#e6d2a8] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#f0d381] disabled:opacity-40'
   const outlineActionClass = 'min-h-11 min-w-11 rounded-lg border border-[#b9934c]/60 bg-black/60 px-3 text-sm text-[#f0d381] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f0d381]'
   const primaryActionClass = 'min-h-11 min-w-11 rounded-lg border border-[#f0d381]/60 bg-[#d7aa46] px-3 text-sm font-bold text-[#120d08] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#fff5d6]'
+  const mustJump = props.helperMoves?.some(move => move.captures.length) || props.legalMoves.some(move => move.captures.length)
+  const instruction = inputBlocked ? undefined
+    : props.selectedPieceId ? mustJump ? 'Choose the final landing' : props.showHints === false ? 'Choose a landing' : 'Choose a marked square'
+    : mustJump ? 'Select a jumping piece'
+    : !props.state.moveNumber ? 'Tap a piece to begin' : undefined
   const playWithout3dLabel = 'Play now on accessible board (no 3D)'
   return (
     <div ref={root} className={`${immersive ? 'fixed inset-0 z-[100] flex h-[100dvh] w-screen flex-col bg-black p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]' : props.fill ? 'relative flex h-full min-h-0 w-full flex-col' : 'relative mx-auto w-full max-w-[42rem]'}${!ready ? ' z-30' : ''}`} data-checkers-renderer={accessible ? 'accessible' : 'unity'} role={immersive ? 'dialog' : undefined} aria-modal={immersive || undefined} aria-label={immersive ? 'Shadow Checkers study' : undefined} onKeyDown={handleStudyKeys}>
       {accessible ? <>
-        <div className="mx-auto min-h-0 w-full flex-1 pt-12" style={props.fill ? { maxWidth: 'calc(100dvh - var(--checkers-fallback-reserve, 112px))' } : undefined}><ShadowCheckersBoard {...props} onChooseRoute={openRouteChoice} boardSkin="classic" /></div>
+        <FlatTable instruction={instruction} state={props.state} viewer={props.viewerSlot} soloLevel={props.soloLevel}
+          reduced={isReducedMotion} paused={props.paused} showLast={Boolean(props.highlightedMove)}
+          volume={props.masterSoundEnabled !== false && effectivePreferences.gameSfx ? effectivePreferences.soundVolume : 0}
+          onPresented={props.onPresentationComplete}>
+          <ShadowCheckersBoard {...props} onChooseRoute={openRouteChoice} boardSkin="classic" />
+        </FlatTable>
         {/* After the board in tab order, in the top-left corner the status pill and menu leave free. */}
         {inlineFallback && <button ref={returnTo3d} type="button" data-checkers-return-3d className="absolute left-[max(.4rem,env(safe-area-inset-left))] top-[max(.3rem,env(safe-area-inset-top))] z-10 min-h-11 min-w-11 rounded-lg border border-[#b9934c]/60 bg-black/60 px-2.5 text-xs text-[#f0d381] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f0d381]" onClick={backTo3d}>Back to 3D table</button>}
       </> : (
@@ -274,10 +285,10 @@ export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, 
             // shared HUD reserve. Gaps and type scale with height so every row,
             // 44px actions included, fits a 320px-tall landscape phone, and the
             // surface scrolls from the top if larger text ever overflows it.
-            <div ref={tableState} data-checkers-table-state={failure ? 'failed' : 'loading'} className="absolute inset-0 z-[3] flex flex-col overflow-y-auto bg-black px-6 pb-20 pt-12 text-center">
+            <div ref={tableState} data-checkers-table-state={failure ? 'failed' : 'loading'} className="sc-loading absolute inset-0 z-[3] flex flex-col overflow-y-auto bg-black px-6 text-center" style={{ backgroundImage: `linear-gradient(#060401ba, #080604e6), url(${SHADOW_CHECKERS_ASSETS.background})` }}>
               {/* Auto margins centre the stack yet keep its top reachable when it overflows. */}
               <div className="my-auto flex flex-col items-center gap-[clamp(0.5rem,3vh,1rem)]">
-              <img src={SHADOW_CHECKERS_ASSETS.logo} alt="Shadow Checkers" className="h-[clamp(2rem,10vh,5rem)] max-w-[min(55vw,18rem)] shrink-0 object-contain" />
+              <img src={SHADOW_CHECKERS_ASSETS.pickerLogo} alt="Shadow Checkers" className="h-[clamp(2.8rem,16vh,6rem)] max-w-[min(55vw,18rem)] shrink-0 object-contain" />
               <div role="status" aria-live="polite" className="shrink-0">
                 <p id="checkers-table-status" className="font-serif text-[clamp(1.1rem,6vh,1.25rem)] leading-tight text-[#f6e0a2]">{failure ? 'The 3D table could not load' : 'Preparing your table'}</p>
               </div>
