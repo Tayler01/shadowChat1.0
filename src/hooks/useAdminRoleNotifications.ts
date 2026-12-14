@@ -17,6 +17,7 @@ export function useAdminRoleNotifications() {
     if (handledRef.current.has(notification.id)) return
     handledRef.current.add(notification.id)
 
+    window.dispatchEvent(new Event('shadowchat:admin-role-change'))
     toast.success(notification.message)
     await markAdminRoleNotificationSeen(notification.id).catch(() => undefined)
   }, [])

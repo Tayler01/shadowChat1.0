@@ -18,6 +18,7 @@ import { useSessionResumeRecovery } from './hooks/useSessionResumeRecovery'
 import { useAdminRoleNotifications } from './hooks/useAdminRoleNotifications'
 import { useChannelBanExpirySweep } from './hooks/useChannelBanExpirySweep'
 import { useTheme } from './hooks/useTheme'
+import { useAuth } from './hooks/useAuth'
 import { WeatherProvider } from './hooks/useWeatherForecast'
 import { applyMobileViewportState, computeMobileViewportState } from './lib/mobileViewport'
 import {
@@ -193,6 +194,7 @@ function App() {
   useAdminRoleNotifications()
   useChannelBanExpirySweep()
   const { mode, toggleMode } = useTheme()
+  const { user } = useAuth()
   const [currentView, setCurrentView] = useState<View>(() => getInitialLocationState().view)
   const [activationEnrollment, setActivationEnrollment] = useState<'checking' | 'enrolled' | 'unenrolled'>('checking')
   const [boardsResetKey, setBoardsResetKey] = useState(0)
@@ -729,7 +731,9 @@ function App() {
       }
     }
 
-    window.history.replaceState(window.history.state ?? {}, '', url)
+    const state = { ...window.history.state }
+    if (currentView !== 'settings') delete state.settingsParent
+    window.history.replaceState(state, '', url)
   }, [currentView, dmTarget, dmPanel, dmConnectionsSection, dmCircle, messageTarget, threadTarget, pinTarget, commentTarget, pinPanel, pinFeed, pinCircle, playExperience, playItem])
 
   useEffect(() => {
@@ -860,6 +864,7 @@ function App() {
       case 'settings':
         return (
           <SettingsView
+            key={user?.id}
             currentView={currentView}
             onViewChange={handleViewChange}
             onToggleSidebar={toggleSidebar}

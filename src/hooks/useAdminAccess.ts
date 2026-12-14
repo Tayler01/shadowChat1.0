@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   fetchAdminAccessUsers,
   getMyAdminRole,
@@ -10,12 +10,11 @@ import { useAuth } from './useAuth'
 
 type UseAdminAccessOptions = {
   includeUsers?: boolean
+  revalidate?: boolean
 }
 
 const cachedRoleByUserId = new Map<string, AdminRole | null>()
 const roleRequestByUserId = new Map<string, Promise<AdminRole | null>>()
-let cachedAdminUsers: AdminAccessUser[] | null = null
-let adminUsersRequest: Promise<AdminAccessUser[]> | null = null
 
 const loadAdminRole = (userId: string) => {
   const cachedRole = cachedRoleByUserId.get(userId)
@@ -39,128 +38,112 @@ const loadAdminRole = (userId: string) => {
   return request
 }
 
-const loadAdminUsers = (force = false) => {
-  if (!force && cachedAdminUsers) {
-    return Promise.resolve(cachedAdminUsers)
-  }
-
-  if (!adminUsersRequest || force) {
-    adminUsersRequest = fetchAdminAccessUsers()
-      .then(users => {
-        cachedAdminUsers = users
-        return users
-      })
-      .finally(() => {
-        adminUsersRequest = null
-      })
-  }
-
-  return adminUsersRequest
-}
+// Only the active management screen needs a directory. Never retain it in
+// the shared role cache used by message rows and public profiles.
+const noUsers: AdminAccessUser[] = []
 
 export function useAdminAccess(options: UseAdminAccessOptions = {}) {
-  const includeUsers = options.includeUsers ?? true
+  const { includeUsers = true, revalidate = false } = options
   const { user } = useAuth()
-  const [role, setRole] = useState<AdminRole | null>(null)
-  const [users, setUsers] = useState<AdminAccessUser[]>([])
-  const [roleLoading, setRoleLoading] = useState(Boolean(user))
-  const [usersLoading, setUsersLoading] = useState(false)
+  const owner = user?.id
+  const [access, setAccess] = useState<{ owner: string; role: AdminRole | null } | null>(null)
+  const role = owner && access?.owner === owner ? access.role : null
+  const [directory, setDirectory] = useState<AdminAccessUser[] | null>(null)
+  const [roleLoading, setRoleLoading] = useState(Boolean(owner))
   const [savingUserId, setSavingUserId] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [roleError, setRoleError] = useState<string | null>(null)
+  const [usersError, setUsersError] = useState<string | null>(null)
+  const roleRequest = useRef(0)
+  const listRequest = useRef(0)
 
   const refreshRole = useCallback(async (force = false) => {
-    if (!user) {
-      setRole(null)
-      setUsers([])
+    const request = ++roleRequest.current
+    if (!owner) {
+      setAccess(null)
+      setRoleError(null)
       setRoleLoading(false)
-      setUsersLoading(false)
       return null
     }
-
     setRoleLoading(true)
     try {
-      if (force) cachedRoleByUserId.delete(user.id)
-      const nextRole = await loadAdminRole(user.id)
-      setRole(nextRole)
-      if (nextRole !== 'admin') {
-        setUsers([])
-        setUsersLoading(false)
-      }
-      setError(null)
-      return nextRole
+      if (force) cachedRoleByUserId.delete(owner)
+      const next = await loadAdminRole(owner)
+      if (request !== roleRequest.current) return null
+      setAccess({ owner, role: next })
+      setRoleError(null)
+      return next
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load admin access')
+      if (request === roleRequest.current) {
+        setAccess(null)
+        setRoleError(err instanceof Error ? err.message : 'Unable to load admin access')
+      }
       return null
     } finally {
-      setRoleLoading(false)
+      if (request === roleRequest.current) setRoleLoading(false)
     }
-  }, [user])
+  }, [owner])
 
+  // A profile badge is just a hint to check the RPC again, never authority.
+  const badge = revalidate ? user?.admin_role : null
   useEffect(() => {
-    void refreshRole()
-  }, [refreshRole])
-
-  const refreshUsers = useCallback(async (force = false) => {
-    if (!user || role !== 'admin') {
-      setUsers([])
-      setUsersLoading(false)
-      return
+    const check = () => { void refreshRole(revalidate) }
+    const onVisible = () => { if (!document.hidden) check() }
+    check()
+    if (revalidate) {
+      window.addEventListener('focus', check)
+      window.addEventListener('shadowchat:admin-role-change', check)
+      document.addEventListener('visibilitychange', onVisible)
     }
-
-    if (!includeUsers) {
-      setUsers(cachedAdminUsers ?? [])
-      setUsersLoading(false)
-      return
+    return () => {
+      roleRequest.current += 1
+      if (revalidate) {
+        window.removeEventListener('focus', check)
+        window.removeEventListener('shadowchat:admin-role-change', check)
+        document.removeEventListener('visibilitychange', onVisible)
+      }
     }
+  }, [badge, refreshRole, revalidate])
 
-    setUsersLoading(!cachedAdminUsers || force)
+  const showUsers = includeUsers && role === 'admin'
+  const refreshUsers = useCallback(async () => {
+    const request = ++listRequest.current
+    setDirectory(null)
+    setUsersError(null)
+    if (!showUsers) return
     try {
-      const nextUsers = await loadAdminUsers(force)
-      setUsers(nextUsers)
-      setError(null)
+      const users = await fetchAdminAccessUsers()
+      if (request === listRequest.current) setDirectory(users)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load admin access')
-    } finally {
-      setUsersLoading(false)
+      if (request === listRequest.current) {
+        setUsersError(err instanceof Error ? err.message : 'Unable to load admin access')
+      }
     }
-  }, [includeUsers, role, user])
+  }, [showUsers])
 
   useEffect(() => {
     void refreshUsers()
+    return () => { listRequest.current += 1 }
   }, [refreshUsers])
 
   const refresh = useCallback(async () => {
     const nextRole = await refreshRole(true)
-    if (includeUsers && nextRole === 'admin' && user) {
-      setUsersLoading(true)
-      try {
-        const nextUsers = await loadAdminUsers(true)
-        setUsers(nextUsers)
-        setError(null)
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Unable to load admin access')
-      } finally {
-        setUsersLoading(false)
-      }
-    }
-  }, [includeUsers, refreshRole, user])
+    if (showUsers && nextRole === 'admin') await refreshUsers()
+  }, [refreshRole, refreshUsers, showUsers])
 
   const updateSubAdmin = useCallback(async (targetUserId: string, enabled: boolean) => {
+    const request = listRequest.current
     setSavingUserId(targetUserId)
     try {
       await setSubAdminStatus(targetUserId, enabled)
-      cachedAdminUsers = null
-      await refreshUsers(true)
+      if (request === listRequest.current) await refreshUsers()
     } finally {
       setSavingUserId(null)
     }
   }, [refreshUsers])
 
-  const loading = roleLoading || (
-    includeUsers &&
-    role === 'admin' &&
-    (usersLoading || (!error && !cachedAdminUsers && users.length === 0))
-  )
+  const loading = roleLoading || (showUsers && !directory && !usersError)
+  const users = showUsers && directory ? directory : noUsers
+  const error = roleError ?? (showUsers ? usersError : null)
 
   return useMemo(() => ({
     role,
