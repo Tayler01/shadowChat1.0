@@ -244,7 +244,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     savingUserId: adminSavingUserId,
     error: adminAccessError,
     updateSubAdmin,
-  } = useAdminAccess({ includeUsers: shouldLoadAdminUsers })
+  } = useAdminAccess({ includeUsers: shouldLoadAdminUsers, revalidate: true })
   const { canInstall, promptInstall } = usePwaInstallPrompt()
   const {
     supported,
@@ -1470,7 +1470,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   )
 
   const renderFeedbackReviewPanel = () => (
-    <AdminFeedbackReview />
+    <AdminFeedbackReview key={adminRole} />
   )
 
   const renderAutomationApprovalsPanel = () => (

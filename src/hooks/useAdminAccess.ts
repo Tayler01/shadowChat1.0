@@ -25,13 +25,13 @@ const loadAdminRole = (userId: string) => {
   const existingRequest = roleRequestByUserId.get(userId)
   if (existingRequest) return existingRequest
 
-  const request = getMyAdminRole()
+  const request: Promise<AdminRole | null> = getMyAdminRole()
     .then(role => {
-      cachedRoleByUserId.set(userId, role)
+      if (roleRequestByUserId.get(userId) === request) cachedRoleByUserId.set(userId, role)
       return role
     })
     .finally(() => {
-      roleRequestByUserId.delete(userId)
+      if (roleRequestByUserId.get(userId) === request) roleRequestByUserId.delete(userId)
     })
 
   roleRequestByUserId.set(userId, request)
@@ -66,7 +66,11 @@ export function useAdminAccess(options: UseAdminAccessOptions = {}) {
     }
     setRoleLoading(true)
     try {
-      if (force) cachedRoleByUserId.delete(owner)
+      if (force) {
+        // A role change can arrive while an earlier lookup is still in flight.
+        cachedRoleByUserId.delete(owner)
+        roleRequestByUserId.delete(owner)
+      }
       const next = await loadAdminRole(owner)
       if (request !== roleRequest.current) return null
       setAccess({ owner, role: next })

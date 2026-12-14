@@ -41,6 +41,21 @@ test('Settings rechecks the server on entry, role notices and resume, without re
   expect(users).not.toHaveBeenCalled()
 })
 
+test('a role change overtakes an older request and keeps its result out of the cache', async () => {
+  mockUser = { id: 'role-change' }
+  let finish!: (role: 'admin') => void
+  role.mockReturnValueOnce(new Promise(resolve => { finish = resolve })).mockResolvedValueOnce('sub_admin')
+  const { result } = renderHook(settings)
+  await act(async () => { window.dispatchEvent(new Event('shadowchat:admin-role-change')) })
+  expect(result.current.role).toBe('sub_admin')
+  await act(async () => { finish('admin') })
+  const passive = renderHook(() => useAdminAccess({ includeUsers: false }))
+  await waitFor(() => expect(passive.result.current.loading).toBe(false))
+  expect(passive.result.current.role).toBe('sub_admin')
+  expect(result.current.role).toBe('sub_admin')
+  expect(role).toHaveBeenCalledTimes(2)
+})
+
 test('a previous account cannot repopulate the active management directory', async () => {
   mockUser = { id: 'initial' }
   let complete!: (items: Awaited<ReturnType<typeof fetchAdminAccessUsers>>) => void
