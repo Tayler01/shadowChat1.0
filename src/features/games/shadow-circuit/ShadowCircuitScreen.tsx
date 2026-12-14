@@ -55,7 +55,7 @@ import {
 } from './persistence/deviceStore.ts'
 import type { CircuitScene } from './renderer/circuitScene'
 import { isLevelOpen, levelIdentity, passwordMatch } from './content/progression.ts'
-import { FLYOVER_MS, introductionAt } from './renderer/levelIntroduction.ts'
+import { FLYOVER_MS, introductionAt, introductionDelay } from './renderer/levelIntroduction.ts'
 import { CircuitAudio } from './audio/circuitAudio'
 import './ui/circuit.css'
 import {
@@ -337,10 +337,12 @@ function CircuitSession({ owner, onExit }: Props & { owner: string }) {
     const render = (now: number) => {
       frame = requestAnimationFrame(render)
       if (mode.current === 'cinematic' || mode.current === 'countdown') {
-        if (now - introLast.current > 500) {
+        const delay = introductionDelay(now - introLast.current)
+        if (delay === null) {
           pause('Introduction paused. Enter the chamber when you are ready.')
           return
         }
+        introStart.current += delay
         introLast.current = now
         const intro = introductionAt(now - introStart.current, callbacks.current.comfort.motion !== 'full')
         scene.current?.introduce(intro.progress)
@@ -978,7 +980,8 @@ function CircuitSession({ owner, onExit }: Props & { owner: string }) {
               {screen === 'cinematic' ? (
                 <button
                   onClick={() => {
-                    introStart.current = performance.now() - FLYOVER_MS
+                    introLast.current = performance.now()
+                    introStart.current = introLast.current - FLYOVER_MS
                   }}
                 >
                   Skip flyover

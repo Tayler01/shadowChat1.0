@@ -10,6 +10,15 @@ import {
   restore,
 } from '../src/features/games/shadow-circuit/core/simulation.ts'
 import { IntentBuffer } from '../src/features/games/shadow-circuit/input/intentBuffer.ts'
+import { introductionAt, introductionDelay } from '../src/features/games/shadow-circuit/renderer/levelIntroduction.ts'
+
+test('shader warmup holds the intro in place without consuming the countdown', () => {
+  assert.equal(introductionDelay(16), 0)
+  assert.equal(introductionDelay(875), 775)
+  assert.equal(introductionAt(875 - introductionDelay(875), true).count, 3)
+  assert.equal(introductionAt(2750 + 875 - introductionDelay(875), false).phase, 'countdown')
+  assert.equal(introductionDelay(2500), null)
+})
 
 function move(state, direction) {
   let next = step(SPARK, state, direction)
