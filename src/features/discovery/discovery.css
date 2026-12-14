@@ -1,0 +1,275 @@
+.discover-page {
+  --touch: max(44px, var(--comfort-control-min-size));
+  --gutter: max(16px, env(safe-area-inset-left), env(safe-area-inset-right));
+  --discover-tint: rgb(var(--theme-accent-rgb) / .09);
+  --discover-line: rgb(var(--theme-accent-rgb) / .25);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  color: var(--text-primary);
+  font-size: .875rem;
+  line-height: 1.45;
+}
+
+.discover-tools {
+  padding: .625rem var(--gutter) 0;
+}
+
+.discover-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: .75rem var(--gutter) 1.5rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  scroll-padding-block: 1rem;
+}
+
+.discover-page .obsidian-input {
+  border-radius: var(--radius-sm);
+  padding: .5rem .75rem;
+  min-height: var(--touch);
+  min-width: 0;
+  flex: 1;
+  font-size: 1rem;
+}
+
+.discover-tools input.obsidian-input {
+  width: 100%;
+  min-height: max(50px, var(--touch));
+  padding-inline: 46px calc(var(--touch) + 6px);
+  border-color: var(--border-strong);
+  border-radius: var(--radius-md);
+}
+
+.discover-tools input::-webkit-search-cancel-button { display: none; }
+
+.discover-tools input.obsidian-input:focus { border-color: var(--theme-accent-readable); }
+
+.discover-action,
+.discover-heading {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  min-height: var(--touch);
+}
+
+.discover-heading {
+  justify-content: space-between;
+  padding-block: .125rem;
+}
+
+.discover-heading h2 {
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: -.015em;
+}
+
+.discover-mobile {
+  padding: .45rem var(--gutter) 0;
+}
+
+.discover-count {
+  display: inline-block;
+  margin-left: .25rem;
+  padding: .08rem .43rem;
+  border-radius: 1rem;
+  background: var(--discover-tint);
+  vertical-align: 1px;
+  font-size: .8125rem;
+  font-weight: 500;
+  color: var(--theme-accent-readable);
+  font-variant-numeric: tabular-nums;
+}
+
+.discover-action {
+  flex: none;
+  justify-content: center;
+  min-width: var(--touch);
+  border-radius: var(--radius-sm);
+  color: var(--theme-accent-readable);
+  font-weight: 600;
+  font-size: .875rem;
+}
+
+.discover-action:disabled:not([aria-pressed=true]) { opacity: .55; }
+.discover-action[aria-pressed=true] svg { fill: var(--discover-tint); }
+
+.discover-library {
+  gap: .4rem;
+  padding-inline: .875rem;
+  border-radius: 2rem;
+  border: 1px solid var(--discover-line);
+  background: var(--discover-tint);
+}
+
+.discover-tabs {
+  display: flex;
+  justify-content: space-between;
+  gap: .125rem;
+  padding-top: .375rem;
+  border-bottom: 1px solid var(--border-panel);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.discover-tabs button {
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: var(--touch);
+  border-block: 2px solid transparent;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.discover-tabs [aria-selected=true] {
+  color: var(--theme-accent-readable);
+  border-bottom-color: currentColor;
+  font-weight: 600;
+}
+
+.discover-tabs button:focus-visible { outline-offset: -3px !important; }
+
+/* Comfort sets a global transition duration. Keep scroll geometry immediate
+   when a late provider slots in above an already rendered group. */
+.discover-page, .discover-scroll, .discover-group { transition-property: none; }
+.discover-scroll section + .discover-group { margin-top: 1rem; }
+
+.discover-row,
+.discover-link {
+  display: flex;
+  align-items: center;
+  gap: 0 .625rem;
+  min-width: 0;
+}
+
+.discover-row + .discover-row { border-top: 1px solid var(--border-subtle); }
+
+.discover-link {
+  flex: 1;
+  min-height: var(--touch);
+  padding-block: var(--comfort-space-3);
+  gap: .75rem;
+  border-radius: var(--radius-sm);
+  text-align: left;
+}
+
+.discover-category {
+  min-height: 4.5rem;
+  padding-block: .6rem;
+}
+
+.discover-detail:not(.line-clamp-2) {
+  display: block;
+}
+
+.discover-detail {
+  margin-top: .125rem;
+  color: var(--text-secondary);
+  font-size: .875rem;
+}
+
+.discover-symbol,
+.discover-thumb {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  flex-shrink: 0;
+  overflow: hidden;
+  background: var(--discover-tint);
+  color: var(--theme-accent-readable);
+}
+
+.discover-thumb img[src$="/posters/retro-rewind.webp"] { object-position: 50% 78%; }
+
+.discover-thumb {
+  width: 3.75rem;
+  height: 3.75rem;
+  border-radius: var(--radius-sm);
+}
+
+.discover-avatar > div {
+  background: var(--discover-tint);
+  border: 1px solid var(--discover-line);
+}
+
+.discover-cover {
+  display: block;
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.discover-cover img {
+  width: 100%;
+  aspect-ratio: 1.4;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-panel);
+  margin-bottom: .5rem;
+}
+
+.discover-link mark {
+  background: rgb(var(--theme-accent-rgb) / .16);
+  color: var(--theme-accent-readable);
+  border-radius: 3px;
+}
+
+.discover-page :is(.discover-link, .discover-action, .discover-cover, .discover-tabs button) {
+  transition: background-color var(--dur-fast), color var(--dur-fast);
+  touch-action: manipulation;
+}
+
+@media (hover: hover) {
+  .discover-link:hover,
+  .discover-action:enabled:hover { background-color: var(--theme-surface-hover); }
+  .discover-cover:hover,
+  .discover-tabs button:hover { color: var(--theme-accent-readable); }
+  .discover-cover:hover img { border-color: var(--discover-line); }
+}
+
+@media (max-width: 767px) {
+  .discover-page {
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: max(
+      calc(var(--shadowchat-mobile-nav-row-height) + var(--shadowchat-mobile-nav-home-spacer-height) + 1px),
+      var(--shadowchat-mobile-scroll-keyboard-inset, 0px)
+    );
+  }
+
+  html[data-shadowchat-keyboard=open] .discover-page:has(.discover-tools) .discover-mobile { display: none; }
+
+  html[data-shadowchat-keyboard=open][data-shadowchat-mobile-platform=android] .discover-page {
+    padding-bottom: max(0px, calc(var(--shadowchat-mobile-nav-row-height) + var(--shadowchat-mobile-nav-home-spacer-height) - var(--shadowchat-keyboard-inset)));
+  }
+}
+
+@media (max-width: 359px) {
+  .discover-tabs button,
+  .discover-detail,
+  .discover-cover { font-size: .8125rem; }
+  .discover-category { min-height: 4rem; }
+  .discover-link { gap: .5rem; }
+  .discover-thumb { width: 3rem; height: 3rem; }
+}
+
+@media (max-height: 480px) and (max-width: 767px) {
+  .discover-page:has(.discover-tools:focus-within) .discover-mobile { display: none; }
+  .discover-scroll { padding-top: .25rem; }
+  .discover-tools { padding-top: .25rem; }
+}
+
+@media (min-width: 640px) {
+  .discover-tools { padding-top: 1.5rem; }
+  .discover-scroll { padding-top: 1.25rem; }
+  .discover-tabs { justify-content: start; gap: 1rem; }
+  .discover-tabs button { padding-inline: .75rem; }
+  .discover-cover img { aspect-ratio: 1.8; }
+  .discover-cover { font-size: 1rem; }
+  .discover-category { min-height: 5.5rem; }
+  .discover-link { padding-inline: .5rem; }
+}
