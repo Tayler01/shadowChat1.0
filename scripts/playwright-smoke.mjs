@@ -1054,16 +1054,16 @@ async function scenarioSettings(state, _sessionA, sessionB) {
 
   await assertSwitchGeometry(
     sessionB.page,
-    'Toggle Phone Push Notifications',
-    'Toggle Foreground Obsidian Sounds',
+    'Toggle Push notifications',
+    'Toggle In-app sound effects',
   )
   await capture(sessionB.page, state.artifactDir, 'settings-desktop-before-modal')
 
-  await sessionB.page.getByRole('button', { name: 'Notification Setup' }).click()
-  await sessionB.page.getByText('Setup Steps').waitFor({ timeout: DEFAULT_TIMEOUT_MS })
+  await sessionB.page.getByRole('button', { name: 'Notification setup', exact: true }).click()
+  await sessionB.page.getByRole('heading', { name: 'Setup steps' }).waitFor({ timeout: DEFAULT_TIMEOUT_MS })
   await capture(sessionB.page, state.artifactDir, 'settings-notification-modal')
-  await sessionB.page.getByRole('button', { name: 'Close' }).click()
-  await sessionB.page.getByText('Setup Steps').waitFor({ state: 'hidden', timeout: DEFAULT_TIMEOUT_MS })
+  await sessionB.page.getByRole('button', { name: 'Close notification setup' }).click()
+  await sessionB.page.getByRole('heading', { name: 'Setup steps' }).waitFor({ state: 'hidden', timeout: DEFAULT_TIMEOUT_MS })
 
   const reactionsSwitchLabel = 'Toggle Reactions'
   const reactionsInitiallyEnabled = await isSwitchChecked(sessionB.page, reactionsSwitchLabel)
@@ -1072,21 +1072,21 @@ async function scenarioSettings(state, _sessionA, sessionB) {
   await toggleSwitch(sessionB.page, reactionsSwitchLabel)
   await expectSwitchState(sessionB.page, reactionsSwitchLabel, reactionsInitiallyEnabled)
 
-  const pushSwitchLabel = 'Toggle Phone Push Notifications'
+  const pushSwitchLabel = 'Toggle Push notifications'
   if (!(await isSwitchChecked(sessionB.page, pushSwitchLabel))) {
     await toggleSwitch(sessionB.page, pushSwitchLabel)
   }
   const pushEnabled = await waitForEither(
     [
       async () => isSwitchChecked(sessionB.page, pushSwitchLabel),
-      async () => sessionB.page.getByText('Enabled on this device').isVisible().catch(() => false),
+      async () => sessionB.page.getByText('On for this device.').isVisible().catch(() => false),
     ],
     15_000
   )
 
-  if (await sessionB.page.getByRole('button', { name: 'Close' }).isVisible().catch(() => false)) {
-    await sessionB.page.getByRole('button', { name: 'Close' }).click()
-    await sessionB.page.getByText('Setup Steps').waitFor({ state: 'hidden', timeout: DEFAULT_TIMEOUT_MS }).catch(() => {})
+  if (await sessionB.page.getByRole('button', { name: 'Close notification setup' }).isVisible().catch(() => false)) {
+    await sessionB.page.getByRole('button', { name: 'Close notification setup' }).click()
+    await sessionB.page.getByRole('heading', { name: 'Setup steps' }).waitFor({ state: 'hidden', timeout: DEFAULT_TIMEOUT_MS }).catch(() => {})
   }
 
   const pushActuallyEnabled = pushEnabled && await waitForEither(
@@ -1097,7 +1097,7 @@ async function scenarioSettings(state, _sessionA, sessionB) {
   )
 
   if (pushActuallyEnabled) {
-    await expectVisibleText(sessionB.page, 'Enabled on this device', 30_000)
+    await expectVisibleText(sessionB.page, 'On for this device.', 30_000)
     await expectSwitchState(sessionB.page, pushSwitchLabel, true)
   } else {
     logLine('Push registration did not complete in this browser mode; settings UI and modal flow were still verified.')
@@ -1238,8 +1238,8 @@ async function scenarioMobileSettingsVisual(state, mobileSession) {
   await openSettingsSection(mobileSession.page, 'Notifications & Audio')
   await assertSwitchGeometry(
     mobileSession.page,
-    'Toggle Phone Push Notifications',
-    'Toggle Foreground Obsidian Sounds',
+    'Toggle Push notifications',
+    'Toggle In-app sound effects',
   )
   await capture(mobileSession.page, state.artifactDir, 'settings-mobile')
 }
@@ -1744,8 +1744,11 @@ async function expectSwitchState(page, label, expected) {
 }
 
 async function assertSwitchGeometry(page, primaryLabel, referenceLabel) {
-  const primary = await page.getByRole('switch', { name: primaryLabel }).boundingBox()
-  const reference = await page.getByRole('switch', { name: referenceLabel }).boundingBox()
+  // The full label is tappable. Compare the visual switches, since the rows
+  // wrap to different heights on phones and at larger text scales.
+  const track = name => page.getByRole('switch', { name, exact: true }).locator('.sc-switch-track')
+  const primary = await track(primaryLabel).boundingBox()
+  const reference = await track(referenceLabel).boundingBox()
 
   if (!primary || !reference) {
     throw new Error('Could not measure settings switches for layout verification')
