@@ -1112,14 +1112,16 @@ export async function saveShadoTvWatchProgress(
   videoId: string,
   positionSeconds: number,
   durationSeconds?: number | null,
-  story?: { listenerId?: string; finished: boolean }
+  options?: { listenerId?: string; finished?: boolean; isCurrent?: () => boolean }
 ) {
   const { client, userId } = await getCurrentUserId('save Shado TV watch progress')
-  if (story?.listenerId && story.listenerId !== userId) return
+  // The viewer can change during the client and account lookups.
+  if (options?.isCurrent && !options.isCurrent()) return
+  if (options?.listenerId && options.listenerId !== userId) return
   const safePosition = Math.max(0, Math.floor(positionSeconds))
   const safeDuration = durationSeconds == null ? null : Math.max(0, Math.floor(durationSeconds))
   // A story can have several minutes left at the usual TV completion threshold.
-  const finished = story?.finished ?? (safeDuration && safeDuration > 0 && safePosition >= safeDuration * 0.9)
+  const finished = options?.finished ?? (safeDuration && safeDuration > 0 && safePosition >= safeDuration * 0.9)
   const completedAt = finished ? new Date().toISOString() : null
 
   const { error } = await client
@@ -1256,9 +1258,11 @@ export async function recordShadoTvWatchEvent(
   sessionId: string,
   eventType: ShadoTvWatchEventType,
   positionSeconds: number,
-  durationSeconds?: number | null
+  durationSeconds?: number | null,
+  isCurrent?: () => boolean
 ) {
   const { client, userId } = await getCurrentUserId('record Shado TV playback')
+  if (isCurrent && !isCurrent()) return
   const { error } = await client
     .from('shado_tv_watch_events')
     .insert({

@@ -1,6 +1,6 @@
 import { getWorkingClient } from '../src/lib/supabase'
 import {
-  fetchShadoTvCatalog, fetchShadoTvWatchProgress, saveShadoTvWatchProgress,
+  fetchShadoTvCatalog, fetchShadoTvWatchProgress, saveShadoTvWatchProgress, recordShadoTvWatchEvent,
 } from '../src/features/entertainment/shado-tv/api'
 
 jest.mock('../src/lib/supabase', () => ({ getWorkingClient: jest.fn(), SHADO_TV_BUCKET: 'test-art' }))
@@ -73,6 +73,17 @@ test('story completion requires the ending, while television retains its complet
   await saveShadoTvWatchProgress('tv', 545, 600)
   expect(write.mock.calls.map(call => call[0].completed_at)).toEqual([null, expect.any(String), expect.any(String)])
   expect(write.mock.calls[0][0]).toMatchObject({ user_id: 'mine', video_id: 'one', position_seconds: 598 })
+})
+
+test('a viewer change while resolving the client cancels both TV writes', async () => {
+  const { from } = setup()
+  let active = true
+  const isCurrent = () => active
+  const progress = saveShadoTvWatchProgress('tv', 444, 600, { isCurrent })
+  const event = recordShadoTvWatchEvent('tv', 'visit', 'pause', 444, 600, isCurrent)
+  active = false
+  await Promise.all([progress, event])
+  expect(from).not.toHaveBeenCalled()
 })
 
 test('pending callbacks from a previous listener do not access the next account’s data', async () => {
