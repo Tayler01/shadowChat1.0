@@ -1332,10 +1332,8 @@ export async function createChessScene(canvas, callbacks = {}) {
   // near a rounding boundary from alternating between two different cadences.
   let frameMs = 1000 / 60, idleStride = 0, idleFrames = 0;
   // ---- first complete frame (r7 ready fix)
-  // Before this, load() announced "ready" as soon as the model was built. The interface then switched from the flat
-  // board to the 3D canvas while the room's shaders were still compiling, so the first frames showed only what was
-  // already compiled: the flames, on black. Now the room is drawn into the canvas while it is still hidden behind
-  // the flat board, frame by frame, until Babylon reports every material and the shadow map ready. Only then is the
+  // The launch cover stays up while the room's shaders compile. Draw into
+  // the canvas behind it until Babylon reports the materials and shadow map ready. Only then is the
   // first frame the player will see drawn, in the pose it will be seen from, and only then is "ready" announced.
   //   - No fixed delay: it ends on the frame the scene becomes ready.
   //   - No hang: after WARM_MAX_MS of drawing time (or WARM_MAX_FRAMES frames) it goes ahead anyway, as before.
@@ -1349,7 +1347,7 @@ export async function createChessScene(canvas, callbacks = {}) {
     const now = performance.now();
     // Submit the five setup batches immediately. While waiting for pending
     // shaders, a full draw on every display refresh competes with compilation
-    // and with the visible flat board. This limit ends before the first film.
+    // and with the launch UI. This limit ends before the first film.
     if (w.frames >= 5 && w.last && now - w.last < 30) return;
     if (w.last) w.ms += Math.min(now - w.last, 100); // only time spent drawing counts toward the limit
     w.last = now; w.frames++;
@@ -1492,7 +1490,7 @@ export async function createChessScene(canvas, callbacks = {}) {
       firstFrameComplete = null;
       built = true; // update() now applies positions and Comfort straight away, so nothing is stale when ready comes
       if (pending) apply(pending[0], pending[1]); else placeAll();
-      // Warm the room in the hidden canvas (see warmStep). The interface stays on the playable flat board meanwhile.
+      // Warm the room in the hidden canvas (see warmStep). Skip remains available throughout.
       const complete = await new Promise((resolve, reject) => { warm = { ms: 0, frames: 0, last: 0, resolve, reject }; });
       if (disposed) return;
       firstFrameComplete = !!complete;

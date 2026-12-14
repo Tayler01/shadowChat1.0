@@ -3,6 +3,7 @@ import type { ChessAudioRuntime } from './audio-runtime.mjs'
 import type { ChessBookmark } from './authenticated-transport.mjs'
 export function mountShadowChess(root: HTMLElement, options: {
   onExit?: () => void
+  takeOpeningAudio?: () => AudioContext | undefined
   userId: string
   storageNamespace?: string
   storage?: Storage

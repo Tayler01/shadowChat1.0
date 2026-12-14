@@ -125,9 +125,9 @@ function cover() {
   const screen = node("section", "cover");
   screen.setAttribute("aria-label", "Shadow Chess");
   const plate = node("div", "plate");
-  const enter = control("Enter the hall", "enter-hall");
-  const skip = control("Skip to board", "skip-intro");
-  plate.append(node("i", "crown"), wordmark(), node("i", "scroll"), enter, skip);
+  const waiting = node("span", "preparing", "Preparing the castle…");
+  waiting.setAttribute("role", "status");
+  plate.append(node("i", "crown"), wordmark(), node("i", "scroll"), waiting, control("Skip to menu", "skip-intro"));
   screen.append(plate);
   return screen;
 }
@@ -261,7 +261,7 @@ function phaseTime(s) {
   return Math.max(s.elapsed, wall - s.wallZero);
 }
 
-export function createOpening(ui, { onStart = empty, onFrame = empty, onFinish = empty, onEndingCue = empty, openingReady = () => true, comfort: initial = {} } = {}) {
+export function createOpening(ui, { onStart = empty, onFrame = empty, onFinish = empty, onEndingCue = empty, openingReady = () => true, comfort: initial = {}, takeOpeningAudio } = {}) {
   const host = ui.opening;
   const root = host.closest(".sc");
   const style = node("style");
@@ -368,7 +368,11 @@ export function createOpening(ui, { onStart = empty, onFrame = empty, onFinish =
   function sync() {
     if (!enabled || document.hidden || pageAway) closeTail?.();
     const s = current;
-    if (!s || !s.p) return;
+    if (!s) return;
+    if (!s.p) {
+      if (s.prepared && canPlay()) startFilm(s);
+      return;
+    }
     if (!canPlay()) {
       s.checkedAt = null;
       if (!s.running) return;
@@ -389,9 +393,8 @@ export function createOpening(ui, { onStart = empty, onFrame = empty, onFinish =
     s.p.cc.setAttribute("aria-checked", String(captions));
     host.replaceChildren(style, s.p.screen);
     if (!host.hidden) host.focus({ preventScroll: true });
-    // The AudioContext is only created from Enter the hall, or Game > Replay
-    // opening. A visit to the title, a muted player or an unsupported browser
-    // never needs permission to start sound.
+    // A phone can take several seconds to rotate and prepare WebGL. Reuse
+    // the context opened by the Game Room tap, if there was one.
     function checkExterior() {
       if (s !== current || s.ready) return;
       // The audio timeout and a cold GPU are independent. Count only
@@ -422,7 +425,7 @@ export function createOpening(ui, { onStart = empty, onFrame = empty, onFinish =
     const Audio = window.AudioContext || window.webkitAudioContext;
     if (!Audio || !TRACKS.some(([key]) => policy(key))) { ready(); return; }
     try {
-      const ctx = new Audio();
+      const ctx = s.audio || new Audio();
       s.audio = ctx;
       const armed = ctx.state === "running" ? Promise.resolve() : ctx.resume();
       s.timeout = setTimeout(ready, 3000);
@@ -452,7 +455,10 @@ export function createOpening(ui, { onStart = empty, onFrame = empty, onFinish =
       root.dataset.holdBoard = "1";
       s.p = endingProjection(ending);
       host.replaceChildren(style, s.p.screen);
-    } else if (!replay) host.replaceChildren(style, cover());
+    } else if (!replay) {
+      s.audio = takeOpeningAudio?.() ?? null;
+      host.replaceChildren(style, cover());
+    }
     ui.setOpening(true);
     onStart(ending);
     if (ending) { s.ready = true; sync(); }
@@ -475,7 +481,6 @@ export function createOpening(ui, { onStart = empty, onFrame = empty, onFinish =
     if (!s || host.hidden) return;
     const action = ev.target.closest("[data-act]")?.dataset.act;
     if (action === "skip-intro") finish(true);
-    else if (action === "enter-hall") startFilm(s);
     else if (action === "captions" && s.p && !s.ending) {
       captions = !captions;
       s.p.cc.setAttribute("aria-checked", String(captions));
@@ -518,6 +523,8 @@ export function createOpening(ui, { onStart = empty, onFrame = empty, onFinish =
   }
   return {
     show, setComfort, setActive, get active() { return !!current; },
+    begin() { if (current && !current.p) { current.prepared = true; sync(); } },
+    unavailable() { if (current) finish(true, true); },
     get ending() { return !!current?.ending; },
     stopEnding() { if (current?.ending) finish(); }, dispose
   };
@@ -590,29 +597,10 @@ const STYLES = `
   background: transparent; border-radius: 3px; color: var(--oc-light);
 }
 .sc-opening button:focus-visible { outline: 3px solid #fff1a3; outline-offset: 4px; }
-.sc-opening .sc-film-enter-hall {
-  min-height: clamp(48px, 8.1cqh, 72px); width: clamp(184px, 24cqw, 345px);
-  color: #28160b; font-variant-caps: small-caps; letter-spacing: .055em;
-  font-size: clamp(16px, 2.1cqw, 28px);
-  border: 2px solid transparent; border-radius: 4px;
-  background:
-    linear-gradient(167deg, #cc8b41, #ffe6a3 31%, #eec580 46%, #d09d50 74%, #ba7b3a) padding-box,
-    var(--oc-gold) border-box;
-  text-shadow: 0 1px #ffeec19e;
-  box-shadow: inset 0 0 0 1px #291102, inset 0 0 0 3px #fff0c585, inset 0 0 0 4px #955d32ab,
-    inset 0 1px 0 4px #ffecb597, 0 0 0 1px #221107, 0 2px 4px #060301, 0 0 19px #ef933038;
-  transition: filter .22s ease;
+.sc-opening .sc-film-preparing {
+  color: #ffdfa1; font: 500 clamp(15px,1.9cqw,23px)/1.4 var(--sc-display);
+  text-shadow: 0 2px 4px #0c0702;
 }
-.sc-opening .sc-film-enter-hall::before, .sc-opening .sc-film-enter-hall::after {
-  position: absolute; top: 50%; content: ""; width: 7px; height: 7px;
-  translate: 0 -50%; rotate: 45deg; border-radius: 2px;
-  background: radial-gradient(circle at 68% 32%, #ffac81 8%, #9a2116 29%, #560b10 72%);
-  box-shadow: 0 0 0 1px #432008, 0 0 0 2px #ffdb8e, 0 0 0 3px #875128;
-}
-.sc-opening .sc-film-enter-hall::before { left: 8%; }
-.sc-opening .sc-film-enter-hall::after { right: 8%; }
-.sc-opening .sc-film-enter-hall:hover { filter: brightness(1.08) drop-shadow(0 0 12px #eca85836); }
-.sc-opening .sc-film-enter-hall:active { transform: translateY(1px); filter: brightness(.92); }
 .sc-opening .sc-film-skip-intro {
   display: inline-flex; justify-content: center; align-items: center; gap: .75em;
   font-weight: 500; text-shadow: 0 1px 3px #100405;

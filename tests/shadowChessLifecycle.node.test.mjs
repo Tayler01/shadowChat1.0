@@ -27,6 +27,101 @@ function harness({stored=new Map(),userId='user',inviteToken=null,denyStorage=fa
   return {mount,handlers,sceneCallbacks,models,requests,stored,sceneLoad,workers,events,exitCount:()=>exitCount};
 }
 
+// Exercise the actual launch UI with a controllable room loader. The WebGL
+// promise can resolve on either side of the renderer's ready notification.
+async function launchPhone(t, comfort = {}) {
+  const { JSDOM } = await import('jsdom');
+  const { mountChessUI } = await import('../src/features/games/shadow-chess/visuals/ui.js');
+  const { window } = new JSDOM('<main></main>', { pretendToBeVisual: true, url: 'http://localhost' });
+  const globals = { window, document: window.document, MutationObserver: window.MutationObserver, CustomEvent: window.CustomEvent };
+  const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  Object.assign(globalThis, globals);
+  let app, callbacks, canvas;
+  t.after(() => {
+    app?.destroy();
+    window.close();
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  });
+  function rotate(width, height) {
+    Object.assign(window, { innerWidth: width, innerHeight: height });
+    window.dispatchEvent(new window.Event('resize'));
+  }
+  rotate(390, 844);
+  const room = deferred();
+  const root = window.document.querySelector('main');
+  const find = selector => root.querySelector(selector);
+  window.sessionStorage.setItem(prefix+'prologue-v1', '1'); // Watched an earlier release.
+  app = mountShadowChess(root, {
+    userId: 'user', storageNamespace: 'test', comfort,
+    visuals: {
+      mountChessUI: (el, handlers) => mountChessUI(el, { ...handlers, deviceClass: 'phone' }),
+      createChessScene(el, events) { canvas = el; callbacks = events; return room.promise; }
+    }
+  });
+  const loaded = async () => { room.resolve({ update() {}, dispose() {}, resize() {} }); await tick(); };
+  const ready = () => {
+    canvas.dispatchEvent(new window.CustomEvent('shadowchess:scene', { detail: { state: 'ready' } }));
+    callbacks.onReady();
+  };
+  const click = (act, key) => find(`[data-act="${act}"]${key ? `[data-id="${key}"]` : ''}`).click();
+  return { find, click, loaded, ready, landscape: () => rotate(844, 390), state: find('.sc').dataset };
+}
+
+test('a ready room waits for landscape, then autoplays into the menu with a 3D board selected', async t => {
+  const h = await launchPhone(t);
+  h.ready();
+  await h.loaded();
+  assert.equal(h.state.gate, '1');
+  assert.equal(h.state.view, 'seat');
+  assert.ok(h.find('.sc-film-cover'));
+  h.landscape();
+  assert.ok(h.find('.sc-film-projection'));
+  h.click('skip-intro');
+  assert.equal(h.state.menu, '1');
+  assert.ok(h.find('[data-id="seat"][aria-pressed="true"]'));
+  h.click('settings');
+  h.click('camera', 'top');
+  h.click('close');
+  assert.equal(h.state.menu, '1');
+  h.click('play-solo');
+  assert.equal(h.state.view, 'top');
+  h.click('view');
+  assert.equal(h.state.view, 'flat');
+  h.click('view');
+  assert.equal(h.state.view, 'top');
+});
+
+test('skipping during a cold load keeps the chosen 2D game when the room arrives', async t => {
+  const h = await launchPhone(t);
+  h.landscape();
+  assert.equal(h.state.view, 'seat');
+  assert.ok(h.find('.sc-film-cover'));
+  h.click('skip-intro');
+  h.click('camera', 'flat');
+  h.click('play-solo');
+  await h.loaded();
+  h.ready();
+  assert.equal(h.state.view, 'flat');
+  assert.equal(h.find('.sc-film-projection'), null);
+  assert.equal(h.state.menu, '');
+  h.click('view');
+  assert.equal(h.state.view, 'seat');
+});
+
+test('disabling the opening still starts at the menu and never forces the flat board', async t => {
+  const h = await launchPhone(t, { chessOpening: false });
+  h.landscape();
+  await h.loaded();
+  h.ready();
+  assert.equal(h.state.menu, '1');
+  assert.equal(h.find('.sc-film-projection'), null);
+  h.click('play-solo');
+  assert.equal(h.state.view, 'seat');
+});
+
 test('opening and battle switches are independent and defer to Comfort', () => {
   const patches=[];
   const h=harness({onCinemaPreferences:v=>patches.push(v)});

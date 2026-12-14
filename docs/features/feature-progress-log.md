@@ -1,3 +1,15 @@
+## December 14, 2026 · Shadow Chess opening and menu
+
+On a normal launch, turn the phone sideways to start the opening film.
+Finish it or choose Skip to reach the menu. Play computer starts in 3D
+unless you choose another view. Continue game preserves an unfinished
+solo position. Play online opens the invitation controls. Incoming links
+and online seat recovery go directly to the match.
+
+Settings and the in-game Game panel offer 3D, Overhead and 2D. The corner
+button toggles 2D and the last 3D camera for this visit. Disabling the
+opening film, reduced motion and high contrast all lead to the menu.
+
 ## December 13, 2026 · Shadow Chess in the full web Game Room
 
 Open Shadow Chess from the Game Room. An account can play against the Stockfish

@@ -7,7 +7,12 @@ import { clearChessInvite, readChessInvite, resolveChessStorageIdentity } from '
 import { createAuthenticatedChessTransport, createChessBookmark } from './authenticated-transport.mjs'
 import type { ChessComfort, ChessIntegration, ChessMount, ChessTransport } from './types'
 
-export function ShadowChessScreen({ onExit, transport, integration }: { onExit: () => void; transport?: ChessTransport | null; integration?: ChessIntegration }) {
+export function ShadowChessScreen({ onExit, transport, integration, takeOpeningAudio }: {
+  onExit: () => void
+  transport?: ChessTransport | null
+  integration?: ChessIntegration
+  takeOpeningAudio?: () => AudioContext | undefined
+}) {
   const { user } = useAuth()
   const { effectivePreferences, updatePreferences } = useComfortPreferences()
   const storageIdentity = integration?.identityId ?? resolveChessStorageIdentity(user?.id, window.location)
@@ -69,7 +74,7 @@ export function ShadowChessScreen({ onExit, transport, integration }: { onExit: 
       const inviteToken = integration?.inviteToken ?? (activeTransport ? readChessInvite(window.location) : null)
       mounted.current = controller.mountShadowChess(root, {
         userId: storageIdentity, onExit: () => exit.current(), comfort: comfort.current,
-        transport: activeTransport, inviteToken, bookmark,
+        transport: activeTransport, inviteToken, bookmark, takeOpeningAudio,
         onIdentityChanged: integration?.onIdentityChanged,
         onCinemaPreferences: patch => updateAudioPreferences.current(patch),
         onAudioPreferences: patch => updateAudioPreferences.current(patch),
@@ -93,7 +98,7 @@ export function ShadowChessScreen({ onExit, transport, integration }: { onExit: 
       mounted.current = null
       shadow.replaceChildren()
     }
-  }, [storageIdentity, retry, transport, integration])
+  }, [storageIdentity, retry, transport, integration, takeOpeningAudio])
 
   return (
     <>

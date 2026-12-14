@@ -1,5 +1,12 @@
 # Mobile Viewport Audit
 
+## December 14, 2026 · Shadow Chess menu
+
+Check 390 × 844 portrait followed by 844 × 390 and 667 × 320 landscape.
+Keep the exit, Skip, game choices and selected camera legible. Confirm
+that Settings returns to the menu and that both 3D cameras are reachable
+after toggling 2D during a game.
+
 ## December 13, 2026 · Shadow Chess
 
 For the landscape Game Room, check the portrait prompt, the move ribbon,

@@ -209,7 +209,7 @@
 
 /* View: a round seal in the corner. The label shows only where there is room (wide layout). */
 .sc-view { position: absolute; top: 8px; right: 8px; width: 44px; min-height: 44px; padding: 0; border-radius: 50%; z-index: 2; }
-.sc-view .sc-lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.sc-view .sc-lbl { font: 700 14px/1 var(--sc-display); letter-spacing: .02em; }
 
 .sc-banners { position: absolute; top: 56px; left: 10px; right: 10px; display: grid; gap: 6px; justify-items: center; z-index: 2; pointer-events: none; }
 .sc-banner, .sc-veil {
@@ -672,6 +672,76 @@
 }
 .sc[data-opening="1"]:not([data-hold-board]) .sc-stage { grid-column: 1 / -1; grid-row: 1 / -1; }
 .sc[data-opening="1"] .sc-stage .sc-canvas { visibility: visible; pointer-events: none; }
+
+/* Let the canvas keep its size during shader preparation. Only explicit 2D
+   play or a reported room failure should expose the illustrated squares. */
+.sc[data-preparing="1"]:not([data-opening="1"]) .sc-stage {
+  background: linear-gradient(#07040935, #08070990), url("/games/shadow-chess/last-light.webp") 70% center / cover;
+}
+.sc[data-preparing="1"]:not([data-opening="1"]) :is(.sc-canvas,.sc-board2d,.sc-pill) { visibility: hidden; }
+.sc[data-menu="1"] .sc-top { display: contents; }
+.sc[data-menu="1"] .sc-top::before, .sc[data-menu="1"] .sc-top::after,
+.sc[data-menu="1"] .sc-top > :not([data-act="exit"]), .sc[data-menu="1"] .sc-panel,
+.sc[data-menu="1"] .sc-stage > :not(.sc-canvas,.sc-sheet,.sc-curtain) { display: none; }
+.sc[data-menu="1"] .sc-top [data-act="exit"] {
+  position: absolute; z-index: 6;
+  top: calc(8px + env(safe-area-inset-top,0px)); left: calc(8px + env(safe-area-inset-left,0px));
+}
+.sc[data-menu="1"] .sc-stage { grid-column: 1 / -1; grid-row: 1 / -1; }
+.sc[data-menu="1"] .sc-curtain {
+  background: linear-gradient(90deg,#0b0608f7 0%,#120709df 24%,#16090999 41%,transparent 64%),
+    radial-gradient(ellipse at 64% 44%,transparent 36%,#090205b0 100%),
+    url("/games/shadow-chess/last-light.webp") 67% 37% / cover no-repeat, #0b0708;
+}
+.sc .sc-sheet .sc-camera-options { grid-template-columns: 1fr 1.3fr 1fr; }
+.sc .sc-sheet .sc-camera-options .sc-btn {
+  min-height: 44px; padding: 4px 6px;
+  font-variant: lining-nums; letter-spacing: .015em;
+}
+.sc .sc-view .sc-lbl { font-variant-numeric: lining-nums; }
+.sc-mode-view { display: grid; gap: 6px; }
+/* Keep the back and start buttons in view alongside the sound controls. */
+@container (width >= 445px) and (height >= 304px) {
+  .sc-mode-view { grid-template-columns: 2fr 3.4fr; gap: clamp(10px,2.5cqw,24px); }
+  .sc-mode-view .sc-seg button { padding-inline: 4px; }
+}
+@container (height < 402px) {
+  .sc[data-layout="land"] .sc-sheet[data-kind="setup"] { padding-block: 10px; gap: 4px; }
+  .sc[data-layout="land"] .sc-sheet[data-kind="setup"] .sc-diff { min-height: 48px; }
+  .sc[data-layout="land"] .sc-sheet[data-kind="setup"] .sc-rank-man { display: none; }
+}
+.sc[data-menu="1"] .sc-sheet[data-kind="menu"] {
+  width: clamp(240px,36cqw,430px); max-width: calc(100% - 24px);
+  max-height: calc(100% - 24px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));
+  left: max(25%,calc(140px + env(safe-area-inset-left,0px)));
+  gap: clamp(5px,2cqh,17px); padding: 8px;
+}
+.sc[data-menu="1"][data-hc=""] .sc-sheet[data-kind="menu"] {
+  background: none; border: none; box-shadow: none;
+}
+.sc[data-menu="1"] .sc-sheet[data-kind="menu"]::before,
+.sc[data-menu="1"] .sc-sheet[data-kind="menu"]::after { display:none; }
+.sc[data-menu="1"] .sc-sheet[data-kind="menu"] .sc-sheet-title {
+  font: 600 clamp(24px,min(5.2cqw,11.5cqh),66px)/1 var(--sc-display);
+  text-transform: uppercase; letter-spacing: .09em; text-wrap: balance;
+  padding-bottom: clamp(18px,4cqh,30px); margin-bottom: 1cqh;
+  background: var(--sc-orn-rule) center bottom / 72% auto no-repeat;
+}
+.sc[data-menu="1"][data-hc=""] .sc-sheet[data-kind="menu"] .sc-sheet-title {
+  color: #ffe7b6; text-shadow: 0 1px #a5601d,0 3px 3px #260f06,0 0 20px #b2612877;
+}
+.sc .sc-sheet[data-kind="menu"] > button { min-height: clamp(44px,10cqh,60px); font-size: clamp(16px,2.35cqw,23px); }
+.sc[data-menu="1"] .sc-sheet[data-kind="menu"] .sc-menu-settings { font-size: clamp(15px,2cqw,18px); }
+.sc[data-menu="1"] .sc-sheet[data-kind="menu"]:has([data-act="retry"]) .sc-sheet-title { font-size: min(4.8cqw,8cqh); }
+@container (max-height: 360px) {
+  .sc[data-menu="1"] .sc-sheet[data-kind="menu"] { gap: 4px; padding: 5px; }
+  .sc[data-menu="1"] .sc-sheet[data-kind="menu"] .sc-sheet-title { font-size: min(4.6cqw,9cqh); }
+}
+@container (max-aspect-ratio: 7/5) {
+  .sc[data-menu="1"] .sc-sheet[data-kind="menu"] { left: 50%; width: min(390px,78cqw); }
+  .sc[data-menu="1"] .sc-curtain { background-position: center,center,68% center; }
+  .sc[data-menu="1"][data-hc=""] .sc-sheet[data-kind="menu"] { background: #10090dde; }
+}
 @keyframes sc-return-to-hall {
   0%, 8% { opacity: 1; }
   100% { opacity: 0; }
@@ -1066,6 +1136,10 @@ a.sc-btn { text-decoration: none; }
   background: linear-gradient(#563829,#170e0d) padding-box, var(--sc-burnished) border-box;
   color: #fff6db;
 }
+.sc[data-hc=""] .sc-sheet .sc-camera-options .sc-btn[aria-pressed="true"] {
+  background: linear-gradient(#805025,#3c200f) padding-box, var(--sc-burnished) border-box;
+  color: #fff4cf; box-shadow: inset 0 0 0 2px #f6cd83, inset 0 -4px #b37d39;
+}
 .sc[data-hc=""] :is(.sc-sheet, .sc-gate-card) .sc-btn:is(.sc-gold,.sc-diff[aria-pressed="true"]):not(:disabled) {
   background: linear-gradient(166deg,#b57438,#e6bf7c 22%,#ffe9b0 37%,#e4b66f 62%,#b3743a) padding-box, var(--sc-burnished) border-box;
   color: #23130b;
@@ -1194,7 +1268,7 @@ a.sc-btn { text-decoration: none; }
   .sc[data-layout="land"] .sc-sheet[data-kind="setup"] .sc-sheet-title {
     position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden;
   }
-  .sc[data-layout="land"] .sc-sheet .sc-seg { margin-inline: 93px 54px; }
+  .sc[data-layout="land"] .sc-sheet .sc-seg:not(.sc-camera-options) { margin-inline: 93px 54px; }
   .sc[data-layout="land"] .sc-sheet .sc-seg .sc-btn { font-size: 13px; padding: 0 1px; }
   .sc[data-layout="land"] .sc-sheet .sc-credits-btn { top: 7px; padding-inline: 4px; font-size: 12px; }
   .sc[data-layout="land"] .sc-sheet .sc-diff { min-height: 44px; }

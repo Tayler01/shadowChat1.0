@@ -58,7 +58,7 @@ export function mountShadowChess(root,{
  onExit,userId,storageNamespace='shadow-chat:chess:v1',storage:storageAdapter,bookmark,
  engineUrl='/games/shadow-chess/engine/stockfish-19-lite-single.js',engineFactory,
  transport=null,comfort:initialComfort={reducedMotion:false,highContrast:false},
- visuals,inviteToken=null,onInviteConsumed,onIdentityChanged,onAudioPreferences,onCinemaPreferences,createAudio,
+ visuals,inviteToken=null,onInviteConsumed,onIdentityChanged,onAudioPreferences,onCinemaPreferences,createAudio,takeOpeningAudio,
 }={}){
  if(!root||!userId||!visuals)throw new Error('Shadow Chess requires a root, user identity and visual modules.');
 const key=`${storageNamespace}:${encodeURIComponent(userId)}:`;
@@ -74,8 +74,7 @@ const {mountChessUI,createChessScene}=visuals;
 const readStorage=()=>storageAdapter||window.sessionStorage;
 let game=createGame(),mode='solo',difficulty='casual',selectedSquare=null,promotionChoices=[],promotionMoves=[],promotionSource=null;
 let busy=false,engineFailed=false,error=null,sceneError=null,scene=null,ui=null,generation=0,connection=null,onlineSnapshot=null,streamAbort=null;
-let opening=null,rotated=false,offered=false;
-const OPENING_KEY=key+'prologue-v1';
+let opening=null,rotated=false,launchPending=false;
 let previousGame=null,presentationTimer=null,releaseReply=null;
 // An opponent who skips the film can reply while the other player's camera
 // is still down at the ring. Accept the server state immediately. Defer only
@@ -117,10 +116,10 @@ function presentResult(replay=false){
  }
 }
 function onReplayEnding(){presentResult(true);}
-function offerOpening(){
- if(offered||!opening||!sceneReady||!scene||disposed||suspended)return;
- offered=true;
- if(mode==='solo'&&snapshot().revision===0&&comfort.chessOpening!==false&&!comfort.reducedMotion&&!comfort.highContrast&&!storage.read(OPENING_KEY))opening.show();
+function beginOpening(){
+ // The cover can be skipped while the GPU is still preparing the room.
+ // A retry or a late loader must never steal the board back from the player.
+ if(!disposed&&launchPending&&sceneReady&&scene)opening?.begin();
 }
 let audio=null,audioStatus={unlocked:false,failed:false},introComplete=false;
 let connected=true,initialOnlineFailed=false,sceneReady=false,disposed=false,suspended=false,sessionAbort=new AbortController(),starting=null;
@@ -203,7 +202,7 @@ function update(resigned=false){
  scene?.update(state,{selectedSquare,legalTargets,lastMove,viewerColor:viewer(),cinematic:stories(),...comfort});
 }
 async function computer(replyAfter=0){
- if(disposed||suspended||busy||mode!=='solo'||snapshot().turn!=='b'||snapshot().result)return;
+ if(disposed||suspended||launchPending||busy||mode!=='solo'||snapshot().turn!=='b'||snapshot().result)return;
  const ticket=generation;
  const skipped=new AbortController();
  releaseReply=skipped;
@@ -414,7 +413,7 @@ async function move(uci){
 }
 function square(sq){
  if(waitingForSeat!==null)return;
- if(disposed||suspended||opening?.active)return;const state=snapshot();if(busy||!connected||(mode==='online'&&onlineSnapshot?.pairing!=='paired')||state.result||state.turn!==viewer())return;
+ if(disposed||suspended||launchPending||opening?.active)return;const state=snapshot();if(busy||!connected||(mode==='online'&&onlineSnapshot?.pairing!=='paired')||state.result||state.turn!==viewer())return;
  const choices=state.legalMoves.filter(m=>m.from===selectedSquare&&m.to===sq);
  if(choices.length){if(choices.some(m=>m.promotion)){promotionMoves=choices;promotionChoices=choices.map(m=>m.promotion);promotionSource=source();update();}else void move(choices[0].uci);return;}
  promotionMoves=[];promotionChoices=[];promotionSource=null;selectedSquare=selectedSquare===sq?null:state.legalMoves.some(m=>m.from===sq)?sq:null;update();
@@ -451,6 +450,7 @@ audio=createAudio?.(root,{comfort,onStatus:value=>{
  audioStatus=value;update();
 }})||null;
 ui=mountChessUI(root,{
+ onPlay:()=>{launchPending=false;void computer();},
  onRetryEngine:()=>{if(engineFailed)void computer();},
  onRotationRequired:required=>{rotated=required;audio?.setActive(!required&&(!opening?.active||opening.ending));opening?.setActive(!required);},
  onCinemaPreferences:patch=>{
@@ -464,7 +464,6 @@ ui=mountChessUI(root,{
   if(['vigil','epic','relaxed','battle','melancholy'].includes(patch?.chessScore))next.chessScore=patch.chessScore;
   if(!Object.keys(next).length)return;
   comfort={...comfort,...next};
-  if(next.chessOpening===true)storage.remove(OPENING_KEY);
   update();onCinemaPreferences?.(next);
  },
  onAudioPreferences:patch=>{if(disposed||!onAudioPreferences)return;const next={};for(const key of ['gameMusic','gameSfx'])if(typeof patch?.[key]==='boolean')next[key]=patch[key];comfort={...comfort,...next};opening?.setComfort(comfort);update();onAudioPreferences(next);},
@@ -483,6 +482,7 @@ ui=mountChessUI(root,{
 if(ui.opening&&ui.setOpening) {
  opening=createOpening(ui,{
   comfort,
+  takeOpeningAudio,
   openingReady:()=>scene?.openingReady?.()!==false,
   onStart(ending){
    clearSelection();
@@ -494,11 +494,11 @@ if(ui.opening&&ui.setOpening) {
    audio?.stopEnding?.();
    if(ending)audio?.playEnding?.(ending.won,offset,true);
   },
-  onFinish(ending,unavailable){
+  onFinish(ending){
    if(disposed)return;
    if(ending)audio?.stopEnding?.();
-   else if(!unavailable)storage.write(OPENING_KEY,'1');
    scene?.endFilm?.();
+   if(!ending&&launchPending)ui.showMenu();
    audio?.setActive(!rotated);
    update();
   }
@@ -507,7 +507,16 @@ if(ui.opening&&ui.setOpening) {
  ui.canvas.addEventListener?.('shadowchess:replay',onReplay);
  ui.canvas.addEventListener?.('shadowchess:replay-ending',onReplayEnding);
 }
+// Only normal Game Room launches go through the menu. Incoming invitations
+// and previously paired seats must reconnect without waiting on a movie.
+launchPending=mode==='solo'&&!!ui.showMenu;
 update();
+if(launchPending&&opening&&comfort.chessOpening!==false&&!comfort.reducedMotion&&!comfort.highContrast){
+ opening.show();
+}else{
+ takeOpeningAudio?.()?.close().catch(()=>{});
+ if(launchPending)ui.showMenu();
+}
 createChessScene(ui.canvas,{
  // Scene updates carry current Comfort settings, including during model loading.
  onSquare:square,
@@ -517,10 +526,16 @@ createChessScene(ui.canvas,{
  onSkip(){clearSeatWait();releaseReply?.abort();if(presentationTimer!==null)presentResult();else update();},
  onLand:(square,pan)=>{if(!disposed&&!suspended)audio?.land?.(square,pan);},
  onIntroComplete:()=>{if(!disposed){introComplete=true;update();}},
- onReady:()=>{if(!disposed){sceneReady=true;sceneError=null;offerOpening();update();}},
- onError:e=>{if(!disposed){sceneReady=false;sceneError=String(e?.message||e);update();}},
-}).then(value=>{if(disposed){value.dispose();return;}scene=value;offerOpening();update();})
- .catch(e=>{if(!disposed){sceneReady=false;sceneError=String(e?.message||e);update();}});
+ onReady:()=>{if(!disposed){sceneReady=true;sceneError=null;beginOpening();update();}},
+ onError:roomFailed,
+}).then(value=>{if(disposed){value.dispose();return;}scene=value;beginOpening();update();})
+ .catch(roomFailed);
+function roomFailed(e){
+ if(disposed)return;
+ sceneReady=false;sceneError=String(e?.message||e);
+ opening?.unavailable();
+ update();
+}
  window.addEventListener('pagehide',onPageHide);window.addEventListener('pageshow',onPageShow);window.addEventListener('resize',onResize);window.addEventListener('online',onOnline);
 if(mode==='online')void startOnline();else void computer();
 return {destroy,snapshot:()=>structuredClone(snapshot()),setComfort(value){comfort={...value};opening?.setComfort(comfort);update();}};

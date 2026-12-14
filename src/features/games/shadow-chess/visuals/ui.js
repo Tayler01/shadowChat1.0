@@ -47,7 +47,7 @@ const STATUS_TEXT = {
   reconnecting: "Reconnecting…",
 };
 const CLAIM_TEXT = [[/three|repet/i, "Threefold repetition"], [/fifty|50/i, "Fifty-move rule"], [/insufficient/i, "Insufficient material"]];
-const VIEWS = [["seat", "Seat view"], ["top", "Overhead"], ["flat", "Flat board"]];
+const VIEWS = [["seat", "3D"], ["top", "Overhead"], ["flat", "2D"]];
 // Layout and gate thresholds (CSS px).
 const LAND_MAX_HEIGHT = 540;   // a box wider than tall and shorter than this uses the two-rail landscape layout
 const WIDE_MIN_WIDTH = 1024;   // otherwise, at or above this width the right rail is used
@@ -436,7 +436,7 @@ export function mountChessUI(root, handlers = {}) {
   const openingEnabled = () => model.openingEnabled !== false && !suppressCinema();
   const endingsEnabled = () => model.chessEndings !== false && !suppressCinema();
   const chosenScore = () => SCORES.find(item => item.id === model.chessScore) || SCORES[0];
-  let sceneState = "loading", sceneMsg = "", view = "seat";
+  let sceneState = "loading", sceneMsg = "", view = "seat", camera = "seat", atMenu = false;
   let localSheet = null, sheetKey = "", dismissedResult = null, dismissedError = null;
   let orient = null, focusSq = "e2";
   let layout = "tall", gated = false, gateReturn = null, disposed = false;
@@ -456,7 +456,7 @@ export function mountChessUI(root, handlers = {}) {
   const gridWrap = h("div", { class: "sc-board2d" }, grid);
   const frame = h("div", { class: "sc-frame", "aria-hidden": "true" }, h("i", { class: "sc-corner sc-c1" }), h("i", { class: "sc-corner sc-c2" }), h("i", { class: "sc-corner sc-c3" }), h("i", { class: "sc-corner sc-c4" }));
   const viewLbl = h("span", { class: "sc-lbl" });
-  const viewBtn = h("button", { class: "sc-btn sc-view", type: "button", "data-act": "view" }, icon("eye"), viewLbl);
+  const viewBtn = h("button", { class: "sc-btn sc-view", type: "button", "data-act": "view" }, viewLbl);
   const curtain = h("div", { class: "sc-curtain", "aria-hidden": "true", hidden: true });
   const sheet = h("div", { class: "sc-sheet", role: "dialog", "aria-modal": "false", hidden: true });
   const mkPlayer = () => {
@@ -531,7 +531,7 @@ export function mountChessUI(root, handlers = {}) {
   const opening = h("div", { class: "sc-opening", hidden: true, tabindex: "-1" });
   let openingActive = false;
   const behind = [top, stage, panel];
-  const el = h("div", { class: "sc", "data-view": "flat", "data-layout": "tall" }, top, stage, panel, opening, gate);
+  const el = h("div", { class: "sc", "data-view": "seat", "data-layout": "tall" }, top, stage, panel, opening, gate);
   for (const f of "abcdefgh") for (let r = 1; r <= 8; r++) {
     const sq = f + r;
     const b = h("button", { class: "sc-sq " + ((f.charCodeAt(0) - 97 + r - 1) % 2 === 0 ? "sc-dark" : "sc-light"), type: "button", "data-sq": sq, tabindex: "-1" });
@@ -569,13 +569,16 @@ export function mountChessUI(root, handlers = {}) {
   const canReplay = () => !online() && model.sceneReady === true && sceneState !== "error" && !suppressCinema();
   const canReplayEnding = () => model.canReplayEnding === true && !!result() && result().outcome !== "draw" && !suppressCinema() && !revealing();
   const inSetup = () => localSheet === "setup" || localSheet === "scores" || localSheet === "credits";
-  const locked = () => openingActive || !!localSheet || gated || offline() || waiting() || failed() || connecting() || !!result() || !!promo();
+  const locked = () => openingActive || preparing() || !!localSheet || gated || offline() || waiting() || failed() || connecting() || !!result() || !!promo();
   // An alternate hit target for crowded positions. Only the host supplies moves
   // and decides whether a square tap is accepted, including on promotion.
   const canList = () => claimTurn() && !waiting() && !failed() && !connecting() && !promo() &&
     occ.get(model.selectedSquare)?.c === viewer() && legal.size > 0;
   const listKey = () => ["destinations", model.snapshot.fen, model.snapshot.revision, model.selectedSquare, ...legal.keys()].join(":");
-  const effView = () => (view === "flat" || sceneState !== "ready" ? "flat" : view);
+  // Loading the room is not a request to play in 2D. Only a real failure
+  // warrants a fallback. Preserve the intended camera across a retry.
+  const effView = () => sceneState === "error" ? "flat" : view;
+  const preparing = () => sceneState === "loading" && view !== "flat";
   // ---- sound. The two preferences belong to the app's shared Comfort settings: this UI shows model.gameMusic and
   // model.gameSfx and asks for changes through handlers.onAudioPreferences. It stores nothing and plays nothing.
   // Without model.audioAvailable === true there is no sound control anywhere and the interface is as it was.
@@ -949,7 +952,7 @@ export function mountChessUI(root, handlers = {}) {
   function renderVeil() {
     let key = sceneState, kids = [];
     if (view === "flat" && sceneState !== "error") key = "none";
-    else if (sceneState === "loading") kids = [h("span", { class: "sc-spark", "aria-hidden": "true" }), h("span", { text: "Lighting the candles… you can play on the flat board meanwhile." })];
+    else if (sceneState === "loading") kids = [h("span", { class: "sc-spark", "aria-hidden": "true" }), h("span", { text: "Preparing the castle…" })];
     else if (sceneState === "error") kids = [h("span", { text: "The 3D room is unavailable. You are playing on the flat board." }), h("button", { class: "sc-btn sc-small", type: "button", "data-act": "retry", text: "Try 3D again" })];
     else key = "none";
     el.dataset.veil = kids.length ? "1" : ""; // lets the flat board make room for the notice (style.css)
@@ -971,6 +974,7 @@ export function mountChessUI(root, handlers = {}) {
   }
   function sheetSpec() {
     const p = promo(), res = result(), rev = model.snapshot ? model.snapshot.revision : 0;
+    if (localSheet === "menu") return { kind: "menu", key: ["menu", effView(), sceneState, !!res, rev, model.difficulty].join(":") };
     if (p) return { kind: "promotion", key: "promotion:" + p.map((x) => x[0]).join("") };
     if (localSheet === "resign") return { kind: "resign", key: "resign" };
     if (localSheet === "claim") return { kind: "claim", key: ["claim", rev, online(), drawOffer(), claims().join(","), ...intended().map(moveKey)].join("|") };
@@ -978,7 +982,7 @@ export function mountChessUI(root, handlers = {}) {
     if (localSheet === "destinations" && canList()) return { kind: "destinations", key: listKey() };
     if (localSheet === "credits") return { kind: "credits", key: "credits" };
     if (localSheet === "scores" && audioOn()) return { kind: "scores", key: ["scores", chosenScore().id, music(), audioFailed(), audioWaiting()].join(":") };
-    if (inSetup()) return { kind: "setup", key: ["setup", canReplay(), suppressCinema(), cinemaEnabled(), openingEnabled(), endingsEnabled(), chosenScore().id, model.mode, model.difficulty, model.pairing || "", model.matchLink || "", cstate(), !!res,
+    if (inSetup()) return { kind: "setup", key: ["setup", atMenu, effView(), sceneState, canReplay(), suppressCinema(), cinemaEnabled(), openingEnabled(), endingsEnabled(), chosenScore().id, model.mode, model.difficulty, model.pairing || "", model.matchLink || "", cstate(), !!res,
       audioOn() ? "a" + (music() ? 1 : 0) + (sfx() ? 1 : 0) + (audioFailed() ? "f" : audioWaiting() ? "w" : "") : ""].join(":") };
     if (res && !revealing() && dismissedResult !== rev) return { kind: "result", key: ["result", rev, statusText(), res.outcome, viewer(), model.snapshot.fen, canReplayEnding()].join(":") };
     return null;
@@ -1013,8 +1017,19 @@ export function mountChessUI(root, handlers = {}) {
       act === "cinema" ? h("strong", {}, h("b", { class: "sc-long-label", text: "Cinematic " }), "battles") : h("strong", { text: name }),
       h("span", { id: "sc-note-" + id, text: disabled ? "Off in Comfort" : note })),
     h("i", { class: "sc-knob", "aria-hidden": "true" }));
+    const cameraOptions = () => h("div", { class: "sc-seg sc-camera-options", role: "group", "aria-label": "Board view" },
+      ...VIEWS.map(([id, label]) => btn(label, "camera", "", { "data-id": id,
+        "aria-pressed": String(effView() === id), disabled: sceneState === "error" && id !== "flat" })));
     let kids = [];
-    if (spec.kind === "promotion") {
+    if (spec.kind === "menu") {
+      const continuing = !result() && model.snapshot.revision > 0;
+      kids = [title("Shadow Chess"),
+        btn(continuing ? "Continue game" : "Play computer", "play-solo", "sc-gold"),
+        btn("Play online", "play-online"),
+        cameraOptions(),
+        btn("Settings", "settings", "sc-menu-settings")];
+      if (sceneState === "error") kids.push(btn("3D unavailable · Retry", "retry"));
+    } else if (spec.kind === "promotion") {
       const c = viewer();
       kids = [title("Promote your pawn"), h("div", { class: "sc-promo" }, ...promo().map(([id, t, name]) =>
         h("button", { class: "sc-btn sc-promo-btn", type: "button", "data-act": "promote", "data-id": id, "aria-label": "Promote to " + name.toLowerCase() },
@@ -1077,7 +1092,7 @@ export function mountChessUI(root, handlers = {}) {
       const seg = h("div", { class: "sc-seg", role: "group", "aria-label": "Game mode" },
         btn("Solo", "mode", "", { "data-id": "solo", "aria-pressed": String(!online()) }),
         btn("Online", "mode", "", { "data-id": "online", "aria-pressed": String(online()) }));
-      kids = [title("Game"), seg];
+      kids = [title(atMenu ? "Settings" : "Game"), h("div", { class: "sc-mode-view" }, seg, cameraOptions())];
       if (!online()) {
         kids.push(h("div", { class: "sc-diffs", role: "group", "aria-label": "Opponent strength" }, ...DIFFS.map((d, i) =>
           h("button", { class: "sc-btn sc-diff", type: "button", "data-act": "difficulty", "data-id": d.id, "aria-pressed": String(d.id === diff().id) },
@@ -1096,7 +1111,7 @@ export function mountChessUI(root, handlers = {}) {
       }
       kids.push(h("div", { class: "sc-sound-set", role: "group", "aria-label": "Effects" },
         sw("cinematic", "crest", "Cinematic battles", "Captures & special moves", cinemaEnabled(), "cinema", suppressCinema()),
-        sw("openingEnabled", "play", "Opening film", "Solo games", openingEnabled(), "opening", suppressCinema()),
+        sw("openingEnabled", "play", "Opening film", "Before the menu", openingEnabled(), "opening", suppressCinema()),
         sw("chessEndings", "flag", "Ending film", "Victory & defeat", endingsEnabled(), "endings", suppressCinema()),
         audioOn() ? sw("gameMusic", "notes", "Music", music() ? "During play" : "Turn on to listen", music()) : null,
         audioOn() ? h("button", { class: "sc-btn sc-switch sc-score-picker", type: "button", "data-act": "score-picker",
@@ -1108,7 +1123,7 @@ export function mountChessUI(root, handlers = {}) {
         if (audioFailed()) kids.push(h("div", { class: "sc-audio-note sc-audio-failed", role: "status" }, h("span", { text: "Sound could not start. The game is not affected." }), btn("Try sound again", "sound-retry", "sc-small")));
         else if (audioWaiting()) kids.push(h("p", { class: "sc-note sc-audio-note", role: "status", text: "Sound starts with your next tap or key press." }));
       }
-      kids.push(row(btn("Back to the board", "close"), failed() && model.canResumeMatch ? btn("Resume game", "mode", "sc-gold", { "data-id": "online" }) :
+      kids.push(row(btn(atMenu ? "Back to menu" : "Back to the board", "close"), failed() && model.canResumeMatch ? btn("Resume game", "mode", "sc-gold", { "data-id": "online" }) :
         connecting() || (paired() && !result()) ? null : btn("New game", "new-game", "sc-gold")));
       // Credits: a small quiet button in the corner of the title band, so it adds no height to the sheet. It is last
       // in the DOM on purpose: the sheet still opens with focus on its first control, and Credits is the last Tab stop.
@@ -1194,6 +1209,8 @@ export function mountChessUI(root, handlers = {}) {
   function render() {
     const s = model.snapshot;
     el.dataset.view = effView();
+    el.dataset.preparing = preparing() ? "1" : "";
+    el.dataset.menu = atMenu && !openingActive ? "1" : "";
     el.dataset.hc = model.highContrast ? "1" : "";
     el.dataset.rm = model.reducedMotion ? "1" : "";
     el.dataset.cinema = cinemaEnabled() ? "1" : "";
@@ -1278,8 +1295,11 @@ export function mountChessUI(root, handlers = {}) {
       if (btnSound.getAttribute("aria-label") !== label) btnSound.setAttribute("aria-label", label);
       btnSound.title = st === "failed" ? "Sound could not start. Tap to try again." : st === "off" ? "Sound is off" : st === "wait" ? "Sound starts with your next tap" : "Sound is on";
     }
-    viewLbl.textContent = "View: " + VIEWS.find((v) => v[0] === view)[1];
-    viewBtn.setAttribute("aria-label", "Change view. Current: " + VIEWS.find((v) => v[0] === view)[1]);
+    const target = effView() === "flat" ? "3D" : "2D";
+    viewLbl.textContent = target;
+    viewBtn.title = "Switch to " + target;
+    viewBtn.setAttribute("aria-label", "Change view. " + viewBtn.title);
+    viewBtn.hidden = sceneState === "error";
     renderScore(); renderGrid(); renderBanners(); renderVeil();
     // The returning View result button shortens the move list. Align it once,
     // then leave the player's scroll position alone during review.
@@ -1290,6 +1310,15 @@ export function mountChessUI(root, handlers = {}) {
 
   // ---------------------------------------------------------------- events
   const sendView = (v) => canvas.dispatchEvent(new CustomEvent("shadowchess:view", { detail: { view: v } }));
+  function chooseView(v) {
+    if (!VIEWS.some(([id]) => id === v)) return;
+    view = v;
+    if (v !== "flat") { camera = v; sendView(v); }
+  }
+  function leaveMenu() {
+    atMenu = false;
+    call("onPlay");
+  }
   function onClick(ev) {
     if (ev.composedPath().includes(opening) || (openingActive && !top.contains(ev.target) && !gate.contains(ev.target))) return;
     const sqBtn = ev.target.closest("[data-sq]");
@@ -1373,9 +1402,23 @@ export function mountChessUI(root, handlers = {}) {
       case "offer-draw": localSheet = null; call("onOfferDraw"); break;
       case "accept-draw": localSheet = null; if (drawOffer() === "incoming") call("onAcceptDraw"); break;
       case "retry-engine": if (engineStuck()) call("onRetryEngine"); break;
-      case "mode": call("onMode", id); break;
+      case "settings": localSheet = "setup"; break;
+      case "play-solo":
+        localSheet = null;
+        if (result()) call("onNewGame");
+        leaveMenu();
+        break;
+      case "play-online":
+        localSheet = "setup";
+        call("onMode", "online");
+        leaveMenu();
+        break;
+      case "mode":
+        call("onMode", id);
+        if (atMenu && id === "online") leaveMenu();
+        break;
       case "difficulty": call("onDifficulty", id); break;
-      case "new-game": localSheet = null; dismissedResult = model.snapshot ? model.snapshot.revision : 0; call("onNewGame"); break;
+      case "new-game": localSheet = null; dismissedResult = model.snapshot ? model.snapshot.revision : 0; call("onNewGame"); if (atMenu) leaveMenu(); break;
       case "promote": call("onPromotion", id); break;
       case "cancel-promotion": call("onCancelPromotion"); break;
       case "dismiss-result": dismissedResult = model.snapshot ? model.snapshot.revision : 0; break;
@@ -1386,7 +1429,7 @@ export function mountChessUI(root, handlers = {}) {
         }
         break;
       case "dismiss-error": dismissedError = model.error ? String(model.error.message || model.error) : null; break;
-      case "close": localSheet = null; break;
+      case "close": localSheet = atMenu ? "menu" : null; break;
       case "retry": canvas.dispatchEvent(new CustomEvent("shadowchess:retry")); break;
       case "replace-invite": call("onReplaceInvitation"); break;
       case "copy-link": {
@@ -1402,11 +1445,8 @@ export function mountChessUI(root, handlers = {}) {
         } catch { manual(); }
         break;
       }
-      case "view": {
-        view = VIEWS[(VIEWS.findIndex((v) => v[0] === view) + 1) % VIEWS.length][0];
-        if (view !== "flat") sendView(view);
-        break;
-      }
+      case "camera": chooseView(id); break;
+      case "view": chooseView(view === "flat" ? camera : "flat"); break;
       default: return;
     }
     if (!disposed) render();
@@ -1414,6 +1454,7 @@ export function mountChessUI(root, handlers = {}) {
   function dismissSheet() {
     if (promo()) call("onCancelPromotion");
     else if (localSheet === "credits" || localSheet === "scores") localSheet = "setup";
+    else if (atMenu) localSheet = "menu";
     else if (localSheet) localSheet = null;
     else if (result()) dismissedResult = model.snapshot?.revision;
     if (!disposed) render();
@@ -1472,7 +1513,7 @@ export function mountChessUI(root, handlers = {}) {
   function onSceneView(ev) {
     const v = ev.detail && ev.detail.view;
     if ((v !== "seat" && v !== "top") || view === "flat" || view === v) return;
-    view = v;
+    view = camera = v;
     render();
   }
   canvas.addEventListener("shadowchess:viewchange", onSceneView);
@@ -1517,9 +1558,16 @@ export function mountChessUI(root, handlers = {}) {
 
   return {
     canvas, opening, setOpening,
+    showMenu() {
+      if (disposed) return;
+      atMenu = true;
+      localSheet = "menu";
+      render();
+    },
     update(next) {
       if (disposed) return;
       model = next || {};
+      if (model.errorKind === "scene" && !model.sceneReady && sceneState === "loading") sceneState = "error";
       // A new match can finish on the very same ply as the previous one.
       if (!result()) dismissedResult = null;
       occ = parseFen(model.snapshot && model.snapshot.fen);

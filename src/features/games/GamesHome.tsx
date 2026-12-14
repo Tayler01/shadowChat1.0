@@ -166,6 +166,29 @@ export function GamesHome({
   const [masterSoundEnabled, setMasterSoundEnabled] = useState(true)
   const soundtrackRef = useRef<GameSoundtrackController | null>(null)
   const currentMusicSourceRef = useRef<string | null>(null)
+  // The picker tap is the last user gesture before a phone rotates. Hand
+  // the unlocked audio context to the intro once its lazy modules arrive.
+  const chessAudio = useRef<AudioContext | undefined>(undefined)
+  const takeChessAudio = useCallback(() => {
+    const context = chessAudio.current
+    chessAudio.current = undefined
+    return context
+  }, [])
+  useEffect(() => {
+    if (selectedEntertainment !== 'shadow-chess') return
+    return () => { void takeChessAudio()?.close().catch(() => undefined) }
+  }, [selectedEntertainment, takeChessAudio])
+  const enterShadowChess = () => {
+    pauseMusic()
+    const { chessOpening, motion, contrast, gameMusic, gameSfx } = effectivePreferences
+    if (chessOpening && motion === 'full' && contrast !== 'high' && (gameMusic || gameSfx) && !chessAudio.current) {
+      try {
+        chessAudio.current = new AudioContext()
+        void chessAudio.current.resume().catch(() => undefined)
+      } catch { /* The film can also run with captions alone. */ }
+    }
+    openExperience('shadow-chess')
+  }
   const musicRequestedRef = useRef(false)
   const musicRequestIdRef = useRef(0)
   const immersiveChangeRef = useRef(onImmersiveChange)
@@ -447,7 +470,7 @@ export function GamesHome({
       ) : selectedEntertainment === 'shadow-chess' ? (
         <div className="h-full min-h-0 overflow-hidden bg-black">
           <Suspense fallback={<ShadowChessLoading reducedMotion={effectivePreferences.motion !== 'full'} onRetry={() => undefined} onExit={() => closeExperience('shadow-chess')} />}>
-            <LazyShadowChess onExit={() => closeExperience('shadow-chess')} />
+            <LazyShadowChess onExit={() => closeExperience('shadow-chess')} takeOpeningAudio={takeChessAudio} />
           </Suspense>
         </div>
       ) : selectedEntertainment === 'shadow-checkers' ? (
@@ -692,7 +715,7 @@ export function GamesHome({
 
         <ShadowChessPickerCard
           reducedMotion={effectivePreferences.motion !== 'full'}
-          onClick={() => { pauseMusic(); openExperience('shadow-chess') }}
+          onClick={enterShadowChess}
         />
 
         <button

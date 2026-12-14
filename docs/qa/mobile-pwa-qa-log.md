@@ -1,3 +1,12 @@
+## December 14, 2026 · Shadow Chess opening
+
+In Chromium and WebKit phone emulation, enter from the Game Room in portrait
+and rotate to landscape. Both browsers reached the menu after the full
+opening with a delayed castle download. No board appeared in the sampled
+frames before the menu. Skipping during loading allowed immediate 2D play
+and the late scene did not restart the film. A failed room download in
+Chromium offered 2D and a 3D retry.
+
 ## December 13, 2026 · Shadow Chess
 
 In two isolated Chromium contexts, a desktop player and a landscape phone

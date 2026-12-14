@@ -1,5 +1,12 @@
 # Real-Device Mobile Validation
 
+## December 14, 2026 · Shadow Chess launch
+
+Physical iPhone and Android checks remain open. From a cold start, tap
+Shadow Chess, rotate, listen for the opening and check that the menu
+appears before any board. Repeat with Skip during loading, then test the
+in-game view toggle, an online invitation and a return from the background.
+
 ## December 13, 2026 · Shadow Chess
 
 Installed iPhone and Android checks remain open. Launch from the Game Room,
