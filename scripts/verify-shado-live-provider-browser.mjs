@@ -253,6 +253,7 @@ try {
 
   await hostPage.getByRole('tab', { name: 'Safety' }).click()
   await hostPage.getByRole('button', { name: 'End room for everyone' }).click()
+  await hostPage.getByRole('alertdialog').getByRole('button', { name: 'Confirm end' }).click()
   await hostPage.getByRole('dialog', { name: 'This room has ended' }).waitFor({ timeout: 20_000 })
   console.log('Live Shado Live provider proof passed: host mic published and listener audio attached.')
 } finally {
