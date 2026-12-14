@@ -1,0 +1,50 @@
+/* Shared by the Game Room fallback and the chess shadow root. */
+.sc-chess-loader, .sc .sc-opening {
+  --oc-crown: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20346%20106%22%20stroke-linejoin%3D%22round%22%20stroke-linecap%3D%22round%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%22.18%22%20x2%3D%22.42%22%20y1%3D%220%22%20y2%3D%221%22%3E%3Cstop%20stop-color%3D%22%23844923%22%2F%3E%3Cstop%20offset%3D%22.14%22%20stop-color%3D%22%23ffe7a2%22%2F%3E%3Cstop%20offset%3D%22.32%22%20stop-color%3D%22%23a46c33%22%2F%3E%3Cstop%20offset%3D%22.55%22%20stop-color%3D%22%23ffedac%22%2F%3E%3Cstop%20offset%3D%22.76%22%20stop-color%3D%22%23bf8241%22%2F%3E%3Cstop%20offset%3D%22.9%22%20stop-color%3D%22%2372401a%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23efc071%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22s%22%3E%3Cstop%20stop-color%3D%22%23704022%22%20stop-opacity%3D%220%22%2F%3E%3Cstop%20offset%3D%22.34%22%20stop-color%3D%22%23b87d3a%22%2F%3E%3Cstop%20offset%3D%22.8%22%20stop-color%3D%22%23fde6a1%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23a96936%22%2F%3E%3C%2FlinearGradient%3E%3CradialGradient%20id%3D%22ruby%22%20cx%3D%22.3%22%20cy%3D%22.12%22%20r%3D%22.9%22%3E%3Cstop%20stop-color%3D%22%23ffe6cc%22%2F%3E%3Cstop%20offset%3D%22.25%22%20stop-color%3D%22%23f56636%22%2F%3E%3Cstop%20offset%3D%22.69%22%20stop-color%3D%22%239d1823%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23420e0b%22%2F%3E%3C%2FradialGradient%3E%3Cg%20id%3D%22half%22%3E%3Cpath%20d%3D%22M0%2063.5H85L104%2061H132L104%2067H80L0%2065Z%22%20fill%3D%22url(%23s)%22%2F%3E%3Cpath%20d%3D%22M40%2064L53%2061L59%2064L53%2067ZM64%2064L70%2060L77%2064L70%2068Z%22%20fill%3D%22%23e4bf76%22%2F%3E%3Cpath%20d%3D%22M93%2061Q78%2063%2077%2052Q86%2041%2099%2056Q88%2049%2084%2053Q79%2060%2093%2061M112%2066Q95%2082%2088%2072Q88%2068%2099%2070Q91%2077%20112%2066M83%2071Q115%2071%20113%2042Q95%2046%2099%2056Q102%2050%20107%2052Q114%2056%20103%2065Z%22%20fill%3D%22url(%23g)%22%2F%3E%3Cpath%20d%3D%22M92%2054C76%2041%2064%2058%2082%2062L114%2062Q92%2060%2098%2043Q124%2063%20106%2069Q132%2061%20108%2040%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.25%22%2F%3E%3Cpath%20d%3D%22M173%2099C140%2091%20113%2067%20128%2033L135%2027L151%2079Z%22%20fill%3D%22%230f0907%22%20stroke%3D%22%23c89550%22%20stroke-width%3D%221.4%22%2F%3E%3Cpath%20d%3D%22M154%2083Q157%2097%20172%2099Q155%2091%20151%2094Q139%2090%20144%2082Q146%2082%20148%2088Q143%2075%20136%2074Q126%2068%20134%2061L143%2056L147%2075Z%22%20fill%3D%22url(%23g)%22%2F%3E%3Cpath%20d%3D%22M160%2077Q159%2057%20155%2048Q151%2044%20148%2043L143%2038L149%2036L148%2027L143%2033L138%2026L137%2033L129%2037L130%2039L117%2050L119%2055L127%2058L136%2052L141%2050Q139%2057%20131%2061Q120%2067%20129%2082L127%2076Q132%2087%20145%2091L141%2084L152%2087Z%22%20fill%3D%22url(%23g)%22%20stroke%3D%22%23381c0b%22%20stroke-width%3D%222%22%2F%3E%3Cpath%20d%3D%22M131%2041L138%2037L135%2041ZM121%2052L124%2049V53ZM126%2054L135%2048L141%2045L137%2050L129%2054L126%2057ZM144%2045Q146%2054%20132%2064Q126%2068%20131%2076Q132%2067%20142%2065Q137%2065%20137%2064Q147%2058%20144%2045M150%2038Q156%2042%20154%2052Q152%2045%20144%2042M146%2054Q151%2069%20134%2071Q133%2078%20146%2081Q141%2077%20142%2073Q152%2068%20146%2054%22%20fill%3D%22%2325150f%22%2F%3E%3Cpath%20d%3D%22M131%2037L137%2034L138%2029M120%2049L126%2044M144%2048Q144%2057%20130%2064M132%2075L138%2084%22%20stroke%3D%22%23fff0b4%22%20stroke-width%3D%221.45%22%2F%3E%3Cpath%20d%3D%22M135%2025Q122%2020%20122%2010Q118%2015%20120%2023Q123%2031%20131%2031ZM118%2033L112%2027L105%2029Q109%2040%20120%2038L125%2035Z%22%20fill%3D%22url(%23g)%22%2F%3E%3Cpath%20d%3D%22M145%2094L158%2087L173%20101L152%2095%22%20fill%3D%22%23e7bd72%22%2F%3E%3C%2Fg%3E%3C%2Fdefs%3E%3Cuse%20href%3D%22%23half%22%2F%3E%3Cuse%20href%3D%22%23half%22%20transform%3D%22translate(346)%20scale(-1%201)%22%2F%3E%3Cpath%20d%3D%22M135%2029L151%2026L173%2021L195%2026L211%2029L208%2062Q205%2082%20173%2098Q141%2082%20138%2062Z%22%20fill%3D%22url(%23g)%22%20stroke%3D%22%23170a04%22%20stroke-width%3D%222%22%2F%3E%3Cpath%20d%3D%22M141%2033L173%2026L205%2033L202%2061Q200%2077%20173%2091Q146%2077%20144%2061Z%22%20fill%3D%22%23201116%22%20stroke%3D%22%23fbe6a9%22%2F%3E%3Cpath%20d%3D%22M147%2037L173%2031L199%2037L197%2060Q195%2073%20173%2085Q151%2073%20149%2060Z%22%20fill%3D%22%2313131a%22%20stroke%3D%22%23b68b4f%22%2F%3E%3Cpath%20d%3D%22M173%2033V82Q193%2071%20195%2059L197%2039Z%22%20fill%3D%22%2335131a%22%2F%3E%3Cpath%20d%3D%22M170%2034H176V39H182V44H176V49Q185%2044%20189%2051L185%2057L182%2056L179%2063L182%2067H164L167%2063L164%2056L161%2057L157%2051Q161%2044%20170%2049V44H164V39H170ZM161%2070H185L186%2074H160Z%22%20fill%3D%22url(%23g)%22%20stroke%3D%22%23fce5ae%22%20stroke-width%3D%221.1%22%2F%3E%3Cpath%20d%3D%22M173%2048V61M166%2056L169%2060M180%2056L177%2060M167%2065H179%22%20stroke%3D%22%236e3e1e%22%20stroke-width%3D%221.4%22%2F%3E%3Cpath%20d%3D%22M148%2028L139%209L156%2019L154%207L165%2015L173%201L181%2015L192%207L190%2019L207%209L198%2028L173%2023Z%22%20fill%3D%22url(%23g)%22%20stroke%3D%22%233d1607%22%20stroke-width%3D%221.25%22%2F%3E%3Cpath%20d%3D%22M145%2016L151%2024L173%2020L195%2024L201%2016M161%2021L156%2011M185%2021L190%2011%22%20stroke%3D%22%23ffecbb%22%20stroke-width%3D%221.6%22%2F%3E%3Cpath%20d%3D%22M173%205L179%2014L173%2020L167%2014Z%22%20fill%3D%22url(%23ruby)%22%20stroke%3D%22%23ffe39b%22%2F%3E%3Cpath%20d%3D%22M169%2018L173%2014L177%2018L173%2020Z%22%20fill%3D%22%23ff9b68%22%20fill-opacity%3D%22.5%22%2F%3E%3C%2Fsvg%3E");
+}
+.sc-chess-loader {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  color: #dfc392; text-align: center; text-transform: uppercase;
+  background: radial-gradient(ellipse at 50% 45%, #231910 0%, #0e0c0c 39%, #060608 77%);
+  font: 500 clamp(12px, 1.55cqw, 17px)/1.4 Georgia, serif;
+  text-shadow: 0 2px 5px #000; letter-spacing: .23em;
+  pointer-events: none;
+}
+.sc-chess-loader::before {
+  content: ""; width: min(42cqw, 50cqh, 248px); aspect-ratio: 346/106;
+  background: var(--oc-crown) center / contain no-repeat;
+  filter: drop-shadow(0 2px 6px #000) drop-shadow(0 0 18px #d69c4330);
+}
+.sc-chess-loader > strong {
+  margin: clamp(5px, 1.8cqh, 18px) 0 clamp(18px, 6cqh, 44px);
+  color: #f6db9f; font: 500 min(8.2cqw, 11cqh, 76px)/1.1 "Times New Roman", Georgia, serif;
+  letter-spacing: .095em; text-indent: .095em; white-space: nowrap;
+}
+.sc-chess-loader > i {
+  position: relative; display: block; box-sizing: border-box;
+  width: min(68cqw, 105cqh, 640px); height: clamp(10px, 2.7cqh, 14px);
+  margin-bottom: clamp(13px, 3.5cqh, 25px); padding: 2px;
+  background: #090805; border: 1px solid #a47a3c; border-radius: 2px;
+  box-shadow: 0 0 0 2px #070503, 0 0 0 3px #60421f, 0 3px 13px #000;
+}
+.sc-chess-loader > i::before, .sc-chess-loader > i::after {
+  content: ""; position: absolute; width: 8px; height: 8px; top: calc(50% - 4px);
+  background: linear-gradient(135deg, #fff1be, #bd8438 55%, #49300f); transform: rotate(45deg);
+  box-shadow: 0 0 0 1px #1e1207, 0 0 0 2px #b68c51;
+}
+.sc-chess-loader > i::before { left: -15px; }
+.sc-chess-loader > i::after { right: -15px; }
+.sc-chess-loader > i > b {
+  display: block; height: 100%; width: var(--sc-load, 0%);
+  background: linear-gradient(90deg, transparent 20%, #ffffdca6 50%, transparent 80%) 100% 0 / 200% 100%,
+    linear-gradient(#fff0b6, #f3b857 46%, #ab6829 100%);
+  box-shadow: 0 0 10px #ef9e3c80;
+  transition: width .35s ease-out; animation: sc-load-glint 1.65s linear infinite;
+}
+@keyframes sc-load-glint { to { background-position: -100% 0, 0 0; } }
+.sc-chess-loader[data-still="true"] b, .sc[data-rm="1"] .sc-chess-loader b { animation: none; transition: none; }
+.sc[data-hc="1"] .sc-chess-loader { color: white; background: black; }
+@media (forced-colors: active) {
+  .sc-chess-loader > i > b { background: Highlight; forced-color-adjust: none; }
+}

@@ -1,3 +1,5 @@
+import { loadingScreen } from "./loading.js";
+
 // Shadow Chess - browser UI. Presentation only: every decision is a handler call.
 // Clockless by design: this version has no time controls, so no clocks are shown anywhere.
 //
@@ -950,13 +952,16 @@ export function mountChessUI(root, handlers = {}) {
     }
   }
   function renderVeil() {
-    let key = sceneState, kids = [];
-    if (view === "flat" && sceneState !== "error") key = "none";
-    else if (sceneState === "loading") kids = [h("span", { class: "sc-spark", "aria-hidden": "true" }), h("span", { text: "Preparing the castle…" })];
-    else if (sceneState === "error") kids = [h("span", { text: "The 3D room is unavailable. You are playing on the flat board." }), h("button", { class: "sc-btn sc-small", type: "button", "data-act": "retry", text: "Try 3D again" })];
-    else key = "none";
-    el.dataset.veil = kids.length ? "1" : ""; // lets the flat board make room for the notice (style.css)
-    if (veil.dataset.key !== key) { veil.dataset.key = key; veil.hidden = !kids.length; veil.replaceChildren(...kids); veil.removeAttribute("title"); } // no tooltip: the raw diagnostic stays in the console
+    const key = preparing() ? "loading" : sceneState === "error" ? "error" : "none";
+    if (veil.dataset.key === key) return;
+    veil.dataset.key = key;
+    veil.hidden = key === "none";
+    el.dataset.veil = key === "error" ? "1" : ""; // let the flat board make room for Retry
+    if (key === "loading") veil.replaceChildren(loadingScreen());
+    else if (key === "error") veil.replaceChildren(
+      h("span", { text: "The 3D room is unavailable. You are playing on the flat board." }),
+      h("button", { class: "sc-btn sc-small", type: "button", "data-act": "retry", text: "Try 3D again" }));
+    else veil.replaceChildren();
   }
   function renderGate() {
     el.dataset.gate = gated ? "1" : "";

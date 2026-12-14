@@ -1,7 +1,12 @@
+import { loadingScreen } from "./loading.js";
+
 // Shadow Chess prologue. The camera belongs to the scene. This layer owns
 // the soundtrack, its clock, captions and presentation inside the fullscreen UI.
 const LENGTH = 21;
 const ENDING_LENGTH = 9;
+// A cold phone may still be compiling the exterior after the board is ready.
+// Skip remains available throughout, including while this last shader loads.
+const EXTERIOR_TIMEOUT_MS = 30_000;
 const MIX_LEVEL = .8;
 const TITLE_IN = 17.73, TITLE_OUT = 20.0;
 const CUTS = [2.9, 6.9, 9.08, 11.8, 17.62];
@@ -121,14 +126,10 @@ function wordmark() {
   return title;
 }
 
-function cover() {
+function cover(replay) {
   const screen = node("section", "cover");
   screen.setAttribute("aria-label", "Shadow Chess");
-  const plate = node("div", "plate");
-  const waiting = node("span", "preparing", "Preparing the castle…");
-  waiting.setAttribute("role", "status");
-  plate.append(node("i", "crown"), wordmark(), node("i", "scroll"), waiting, control("Skip to menu", "skip-intro"));
-  screen.append(plate);
+  screen.append(loadingScreen(), control(replay ? "Skip" : "Skip to menu", "skip-intro"));
   return screen;
 }
 function projection() {
@@ -150,11 +151,9 @@ function projection() {
   const speech = node("span", "line");
   const rhythm = node("span", "sound");
   cue.append(speaker, speech, rhythm);
-  const loading = node("span", "loading", "Entering the hall…");
-  loading.setAttribute("role", "status");
   const progress = node("i", "time");
-  screen.append(fade, reveal, controls, cue, loading, progress);
-  return { screen, fade, reveal, cc, cue, speaker, speech, rhythm, loading, progress };
+  screen.append(fade, reveal, controls, cue, progress);
+  return { screen, fade, reveal, cc, cue, speaker, speech, rhythm, progress };
 }
 
 function caption(p, t, enabled) {
@@ -329,7 +328,6 @@ export function createOpening(ui, { onStart = empty, onFrame = empty, onFinish =
         onFrame(s.elapsed, s.ending);
       }
     } else {
-      if (!s.p.loading.hidden && (s.elapsed > 0 || !s.audio)) s.p.loading.hidden = true;
       paint(s.p, s.elapsed, captions);
       onFrame(s.elapsed);
     }
@@ -342,6 +340,18 @@ export function createOpening(ui, { onStart = empty, onFrame = empty, onFinish =
   // one-shot sources at the saved offset. It never starts a second full mix.
   function play(s) {
     if (s !== current || s.running || !s.ready || !canPlay()) return;
+    // Keep the same loader and Skip button through audio and shader preparation.
+    if (!s.ending && s.p.screen.parentNode !== host) {
+      // Finish the bar within the film's existing fade from black.
+      const loader = host.querySelector(".sc-chess-loader");
+      if (loader) {
+        loader.removeAttribute("role");
+        s.p.fade.append(loader);
+        loader.addEventListener("animationend", () => loader.remove(), { once: true });
+      }
+      host.replaceChildren(style, s.p.screen);
+      host.focus({ preventScroll: true });
+    }
     s.wallZero = performance.now() / 1000 - s.elapsed;
     if (s.audio && s.tracks.length && s.audio.state === "running") {
       try {
@@ -387,12 +397,10 @@ export function createOpening(ui, { onStart = empty, onFrame = empty, onFinish =
 
   function startFilm(s) {
     if (s !== current || s.p) return;
-    s.exteriorLeft = 6500;
+    s.exteriorLeft = EXTERIOR_TIMEOUT_MS;
     s.checkedAt = null;
     s.p = projection();
     s.p.cc.setAttribute("aria-checked", String(captions));
-    host.replaceChildren(style, s.p.screen);
-    if (!host.hidden) host.focus({ preventScroll: true });
     // A phone can take several seconds to rotate and prepare WebGL. Reuse
     // the context opened by the Game Room tap, if there was one.
     function checkExterior() {
@@ -404,10 +412,6 @@ export function createOpening(ui, { onStart = empty, onFrame = empty, onFinish =
         if (active && s.checkedAt !== null) s.exteriorLeft -= now - s.checkedAt;
         s.checkedAt = active ? now : null;
         if (s.exteriorLeft <= 0) { finish(false, true); return; }
-        if (s.exteriorLeft < 4800 && !s.waiting) {
-          s.waiting = true;
-          s.p.loading.textContent = "Preparing the castle…";
-        }
         s.raf = window.requestAnimationFrame(checkExterior);
         return;
       }
@@ -455,9 +459,9 @@ export function createOpening(ui, { onStart = empty, onFrame = empty, onFinish =
       root.dataset.holdBoard = "1";
       s.p = endingProjection(ending);
       host.replaceChildren(style, s.p.screen);
-    } else if (!replay) {
-      s.audio = takeOpeningAudio?.() ?? null;
-      host.replaceChildren(style, cover());
+    } else {
+      if (!replay) s.audio = takeOpeningAudio?.() ?? null;
+      host.replaceChildren(style, cover(replay));
     }
     ui.setOpening(true);
     onStart(ending);
@@ -533,7 +537,6 @@ export function createOpening(ui, { onStart = empty, onFrame = empty, onFinish =
 const STYLES = `
 /* The royal seal and illuminated divider are drawn for this title. */
 .sc .sc-opening {
-  --oc-crown: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20346%20106%22%20stroke-linejoin%3D%22round%22%20stroke-linecap%3D%22round%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%22.18%22%20x2%3D%22.42%22%20y1%3D%220%22%20y2%3D%221%22%3E%3Cstop%20stop-color%3D%22%23844923%22%2F%3E%3Cstop%20offset%3D%22.14%22%20stop-color%3D%22%23ffe7a2%22%2F%3E%3Cstop%20offset%3D%22.32%22%20stop-color%3D%22%23a46c33%22%2F%3E%3Cstop%20offset%3D%22.55%22%20stop-color%3D%22%23ffedac%22%2F%3E%3Cstop%20offset%3D%22.76%22%20stop-color%3D%22%23bf8241%22%2F%3E%3Cstop%20offset%3D%22.9%22%20stop-color%3D%22%2372401a%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23efc071%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22s%22%3E%3Cstop%20stop-color%3D%22%23704022%22%20stop-opacity%3D%220%22%2F%3E%3Cstop%20offset%3D%22.34%22%20stop-color%3D%22%23b87d3a%22%2F%3E%3Cstop%20offset%3D%22.8%22%20stop-color%3D%22%23fde6a1%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23a96936%22%2F%3E%3C%2FlinearGradient%3E%3CradialGradient%20id%3D%22ruby%22%20cx%3D%22.3%22%20cy%3D%22.12%22%20r%3D%22.9%22%3E%3Cstop%20stop-color%3D%22%23ffe6cc%22%2F%3E%3Cstop%20offset%3D%22.25%22%20stop-color%3D%22%23f56636%22%2F%3E%3Cstop%20offset%3D%22.69%22%20stop-color%3D%22%239d1823%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23420e0b%22%2F%3E%3C%2FradialGradient%3E%3Cg%20id%3D%22half%22%3E%3Cpath%20d%3D%22M0%2063.5H85L104%2061H132L104%2067H80L0%2065Z%22%20fill%3D%22url(%23s)%22%2F%3E%3Cpath%20d%3D%22M40%2064L53%2061L59%2064L53%2067ZM64%2064L70%2060L77%2064L70%2068Z%22%20fill%3D%22%23e4bf76%22%2F%3E%3Cpath%20d%3D%22M93%2061Q78%2063%2077%2052Q86%2041%2099%2056Q88%2049%2084%2053Q79%2060%2093%2061M112%2066Q95%2082%2088%2072Q88%2068%2099%2070Q91%2077%20112%2066M83%2071Q115%2071%20113%2042Q95%2046%2099%2056Q102%2050%20107%2052Q114%2056%20103%2065Z%22%20fill%3D%22url(%23g)%22%2F%3E%3Cpath%20d%3D%22M92%2054C76%2041%2064%2058%2082%2062L114%2062Q92%2060%2098%2043Q124%2063%20106%2069Q132%2061%20108%2040%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.25%22%2F%3E%3Cpath%20d%3D%22M173%2099C140%2091%20113%2067%20128%2033L135%2027L151%2079Z%22%20fill%3D%22%230f0907%22%20stroke%3D%22%23c89550%22%20stroke-width%3D%221.4%22%2F%3E%3Cpath%20d%3D%22M154%2083Q157%2097%20172%2099Q155%2091%20151%2094Q139%2090%20144%2082Q146%2082%20148%2088Q143%2075%20136%2074Q126%2068%20134%2061L143%2056L147%2075Z%22%20fill%3D%22url(%23g)%22%2F%3E%3Cpath%20d%3D%22M160%2077Q159%2057%20155%2048Q151%2044%20148%2043L143%2038L149%2036L148%2027L143%2033L138%2026L137%2033L129%2037L130%2039L117%2050L119%2055L127%2058L136%2052L141%2050Q139%2057%20131%2061Q120%2067%20129%2082L127%2076Q132%2087%20145%2091L141%2084L152%2087Z%22%20fill%3D%22url(%23g)%22%20stroke%3D%22%23381c0b%22%20stroke-width%3D%222%22%2F%3E%3Cpath%20d%3D%22M131%2041L138%2037L135%2041ZM121%2052L124%2049V53ZM126%2054L135%2048L141%2045L137%2050L129%2054L126%2057ZM144%2045Q146%2054%20132%2064Q126%2068%20131%2076Q132%2067%20142%2065Q137%2065%20137%2064Q147%2058%20144%2045M150%2038Q156%2042%20154%2052Q152%2045%20144%2042M146%2054Q151%2069%20134%2071Q133%2078%20146%2081Q141%2077%20142%2073Q152%2068%20146%2054%22%20fill%3D%22%2325150f%22%2F%3E%3Cpath%20d%3D%22M131%2037L137%2034L138%2029M120%2049L126%2044M144%2048Q144%2057%20130%2064M132%2075L138%2084%22%20stroke%3D%22%23fff0b4%22%20stroke-width%3D%221.45%22%2F%3E%3Cpath%20d%3D%22M135%2025Q122%2020%20122%2010Q118%2015%20120%2023Q123%2031%20131%2031ZM118%2033L112%2027L105%2029Q109%2040%20120%2038L125%2035Z%22%20fill%3D%22url(%23g)%22%2F%3E%3Cpath%20d%3D%22M145%2094L158%2087L173%20101L152%2095%22%20fill%3D%22%23e7bd72%22%2F%3E%3C%2Fg%3E%3C%2Fdefs%3E%3Cuse%20href%3D%22%23half%22%2F%3E%3Cuse%20href%3D%22%23half%22%20transform%3D%22translate(346)%20scale(-1%201)%22%2F%3E%3Cpath%20d%3D%22M135%2029L151%2026L173%2021L195%2026L211%2029L208%2062Q205%2082%20173%2098Q141%2082%20138%2062Z%22%20fill%3D%22url(%23g)%22%20stroke%3D%22%23170a04%22%20stroke-width%3D%222%22%2F%3E%3Cpath%20d%3D%22M141%2033L173%2026L205%2033L202%2061Q200%2077%20173%2091Q146%2077%20144%2061Z%22%20fill%3D%22%23201116%22%20stroke%3D%22%23fbe6a9%22%2F%3E%3Cpath%20d%3D%22M147%2037L173%2031L199%2037L197%2060Q195%2073%20173%2085Q151%2073%20149%2060Z%22%20fill%3D%22%2313131a%22%20stroke%3D%22%23b68b4f%22%2F%3E%3Cpath%20d%3D%22M173%2033V82Q193%2071%20195%2059L197%2039Z%22%20fill%3D%22%2335131a%22%2F%3E%3Cpath%20d%3D%22M170%2034H176V39H182V44H176V49Q185%2044%20189%2051L185%2057L182%2056L179%2063L182%2067H164L167%2063L164%2056L161%2057L157%2051Q161%2044%20170%2049V44H164V39H170ZM161%2070H185L186%2074H160Z%22%20fill%3D%22url(%23g)%22%20stroke%3D%22%23fce5ae%22%20stroke-width%3D%221.1%22%2F%3E%3Cpath%20d%3D%22M173%2048V61M166%2056L169%2060M180%2056L177%2060M167%2065H179%22%20stroke%3D%22%236e3e1e%22%20stroke-width%3D%221.4%22%2F%3E%3Cpath%20d%3D%22M148%2028L139%209L156%2019L154%207L165%2015L173%201L181%2015L192%207L190%2019L207%209L198%2028L173%2023Z%22%20fill%3D%22url(%23g)%22%20stroke%3D%22%233d1607%22%20stroke-width%3D%221.25%22%2F%3E%3Cpath%20d%3D%22M145%2016L151%2024L173%2020L195%2024L201%2016M161%2021L156%2011M185%2021L190%2011%22%20stroke%3D%22%23ffecbb%22%20stroke-width%3D%221.6%22%2F%3E%3Cpath%20d%3D%22M173%205L179%2014L173%2020L167%2014Z%22%20fill%3D%22url(%23ruby)%22%20stroke%3D%22%23ffe39b%22%2F%3E%3Cpath%20d%3D%22M169%2018L173%2014L177%2018L173%2020Z%22%20fill%3D%22%23ff9b68%22%20fill-opacity%3D%22.5%22%2F%3E%3C%2Fsvg%3E");
   --oc-scroll: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20350%2031%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%3E%3Cstop%20stop-color%3D%22%23985e2a%22%20stop-opacity%3D%220%22%2F%3E%3Cstop%20offset%3D%22.63%22%20stop-color%3D%22%23c7944e%22%2F%3E%3Cstop%20offset%3D%22.85%22%20stop-color%3D%22%23ffeeb3%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23c28a42%22%2F%3E%3C%2FlinearGradient%3E%3Cg%20id%3D%22b%22%3E%3Cpath%20d%3D%22M0%2015H101L117%2013L145%2015L119%2017L111%2016H0Z%22%20fill%3D%22url(%23g)%22%2F%3E%3Cpath%20d%3D%22M98%2012L109%2015L98%2018L88%2015ZM131%2016Q149%203%20158%2010Q135%209%20141%2017Q142%2022%20149%2017Q146%2023%20143%2022Q132%2022%20131%2016M151%2015Q164%2011%20165%2016Q160%2021%20151%2015ZM145%2025Q154%2017%20163%2021L168%2029L159%2023L153%2024Z%22%20fill%3D%22%23c78c46%22%2F%3E%3Cpath%20d%3D%22M169%2019Q156%2014%20153%208Q145%200%20139%205Q137%209%20142%209Q144%206%20142%204Q151%206%20151%2012Q143%2017%20134%2017Q123%2018%20124%2023Q137%2023%20146%2019Q155%2015%20164%2021%22%20stroke%3D%22%23e6bb75%22%20stroke-width%3D%221.65%22%2F%3E%3C%2Fg%3E%3C%2Fdefs%3E%3Cuse%20href%3D%22%23b%22%2F%3E%3Cuse%20href%3D%22%23b%22%20transform%3D%22translate(350)%20scale(-1%201)%22%2F%3E%3Cpath%20d%3D%22M175%202L183%2015L175%2029L167%2015Z%22%20fill%3D%22%236e1216%22%20stroke%3D%22%23ffd287%22%20stroke-width%3D%222%22%2F%3E%3Cpath%20d%3D%22M175%206L170%2015L175%2012L179%2015Z%22%20fill%3D%22%23f79068%22%2F%3E%3C%2Fsvg%3E");
   --oc-letter: "Times New Roman", "Iowan Old Style", Georgia, serif;
   --oc-gold: linear-gradient(112deg, #784322 1%, #f6d594 10%, #bf8239 31%, #fcdfab 54%, #ad7031 76%, #f6c67d 84%, #80411b 96%);
@@ -544,21 +547,6 @@ const STYLES = `
 }
 .sc-opening .sc-film-cover, .sc-opening .sc-film-projection {
   position: absolute; inset: 0; overflow: hidden; margin: 0;
-}
-.sc-opening .sc-film-cover {
-  background:
-    linear-gradient(90deg, #090709ed, #090709bc 21%, #09060999 32%, #10070926 46%, transparent 61%),
-    radial-gradient(ellipse 81% 92% at 61% 45%, transparent 45%, #0303078c 82%, #020206 100%),
-    url("/games/shadow-chess/last-light.webp") 67% 37% / cover no-repeat,
-    #100b0d;
-}
-.sc-opening .sc-film-cover::after {
-  content: ""; position: absolute; inset: 0; pointer-events: none;
-  box-shadow: inset 0 -2px 0 #9f67294d, inset 0 2px 0 #f7c87629, inset 0 0 5cqw #0006;
-}
-.sc-opening .sc-film-plate {
-  position: absolute; left: calc(1.2cqw + env(safe-area-inset-left, 0px)); top: 49%; transform: translateY(-50%);
-  width: 36cqw; display: flex; flex-flow: column; align-items: center;
 }
 .sc-opening .sc-film-crown, .sc-opening .sc-film-scroll { display: block; flex: none; pointer-events: none; }
 .sc-opening .sc-film-crown {
@@ -580,16 +568,11 @@ const STYLES = `
   -webkit-background-clip: text; background-clip: text; color: transparent;
   -webkit-text-stroke: .45px #fff5c06e;
 }
-.sc-opening .sc-film-plate .sc-film-mark span { display: block; }
-.sc-opening .sc-film-plate .sc-film-chess {
-  font-size: 1.09em; letter-spacing: .14em; padding-left: .13em; margin-top: -.02em;
-}
 .sc-opening .sc-film-scroll {
   width: min(25cqw,54cqh); aspect-ratio: 350/31;
   background: var(--oc-scroll) center / contain no-repeat;
   filter: drop-shadow(0 2px 2px #160a04);
 }
-.sc-opening .sc-film-plate .sc-film-scroll { margin: 1.65cqh 0 5.1cqh; }
 .sc-opening button {
   font: 600 clamp(14px,1.55cqw,21px)/1.25 var(--sc-display); letter-spacing: .045em;
   appearance: none; -webkit-appearance: none; cursor: pointer; touch-action: manipulation;
@@ -597,10 +580,6 @@ const STYLES = `
   background: transparent; border-radius: 3px; color: var(--oc-light);
 }
 .sc-opening button:focus-visible { outline: 3px solid #fff1a3; outline-offset: 4px; }
-.sc-opening .sc-film-preparing {
-  color: #ffdfa1; font: 500 clamp(15px,1.9cqw,23px)/1.4 var(--sc-display);
-  text-shadow: 0 2px 4px #0c0702;
-}
 .sc-opening .sc-film-skip-intro {
   display: inline-flex; justify-content: center; align-items: center; gap: .75em;
   font-weight: 500; text-shadow: 0 1px 3px #100405;
@@ -608,8 +587,11 @@ const STYLES = `
 .sc-opening .sc-film-skip-intro::after {
   content: ""; width: .48em; height: .48em; border: solid currentColor; rotate: 45deg; border-width: 1px 1px 0 0;
 }
-.sc-opening .sc-film-plate .sc-film-skip-intro { margin-top: max(3px, 1.15cqh); }
-.sc-opening .sc-film-plate .sc-film-skip-intro:hover { color: #fff; text-decoration: underline; text-underline-offset: 5px; }
+.sc-opening .sc-film-cover .sc-film-skip-intro {
+  position: absolute; right: calc(16px + env(safe-area-inset-right, 0px));
+  bottom: calc(8px + env(safe-area-inset-bottom, 0px)); padding-inline: 10px;
+}
+.sc-opening .sc-film-cover .sc-film-skip-intro:hover { color: #fff; text-decoration: underline; text-underline-offset: 5px; }
 
 .sc-opening .sc-film-projection {
   background: linear-gradient(#000b, transparent 21%, transparent 74%, #000b),
@@ -644,10 +626,6 @@ const STYLES = `
   filter: drop-shadow(0 0 3px #ffb251ac);
 }
 .sc-opening .sc-film-captions[aria-checked="false"] { text-decoration: line-through; color: #e4dac9; }
-.sc-opening .sc-film-loading {
-  position: absolute; inset: 42% 0 auto; text-align: center;
-  font-size: clamp(17px,2.1cqw,28px); letter-spacing: .07em; font-style: italic;
-}
 .sc-opening .sc-film-caption {
   position: absolute; left: 50%; translate: -50% 0; bottom: max(8cqh, calc(12px + env(safe-area-inset-bottom, 0px)));
   display: flex; align-items: baseline; justify-content: center; gap: .8em; padding: .36em .86em;
@@ -727,26 +705,6 @@ const STYLES = `
 .sc-opening .sc-film-time {
   position: absolute; height: 2px; bottom: 0; left: 0; right: 0; transform-origin: left center;
   transform: scaleX(0); background: linear-gradient(90deg,#a2753e,#ffda8c); z-index: 1;
-}
-@container (height < 340px) {
-  .sc-opening .sc-film-plate { top: 52%; }
-  .sc-opening .sc-film-plate .sc-film-crown { width: min(20cqw, 44cqh); }
-  .sc-opening .sc-film-plate .sc-film-scroll { margin: 1cqh 0 3cqh; }
-}
-@container (1.3 <= aspect-ratio < 1.59) {
-  .sc-opening .sc-film-cover { background-position: center, center, 76% 37%, center; }
-  .sc-opening .sc-film-plate { left: env(safe-area-inset-left, 0px); width: 34cqw; }
-  .sc-opening .sc-film-plate .sc-film-mark { font-size: 6.05cqw; }
-}
-@container (aspect-ratio < 1.3) {
-  .sc-opening .sc-film-cover {
-    background-position: center, center, 58% 35%, center;
-  }
-  .sc-opening .sc-film-plate { width: 40cqw; }
-}
-@container (height < 248px) {
-  .sc-opening .sc-film-plate .sc-film-crown, .sc-opening .sc-film-plate .sc-film-scroll { display: none; }
-  .sc-opening .sc-film-plate .sc-film-mark { margin: 0 0 5cqh; }
 }
 @media (forced-colors: active) {
   .sc-opening .sc-film-mark span { color: CanvasText; -webkit-text-stroke: 0; }

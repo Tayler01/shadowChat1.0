@@ -1485,6 +1485,7 @@ export async function createChessScene(canvas, callbacks = {}) {
     try {
       if (!imported) { await loadGlb(); imported = true; }
       if (disposed) return;
+      canvas.dataset.scWarming = "1";
       // A failed warm-up can be retried with the existing meshes, lights and flame runtime.
       if (!built) setup();
       firstFrameComplete = null;
@@ -1525,6 +1526,7 @@ export async function createChessScene(canvas, callbacks = {}) {
       console.error("[shadow-chess] scene load failed", err);
       fail(err, "Could not load the castle");
     } finally {
+      delete canvas.dataset.scWarming;
       loading = false;
     }
   }

@@ -1,9 +1,7 @@
 import { useState } from "react";
+import "./visuals/loading.css";
 
-// The picker has its own title artwork. Keep the unlettered Cycles portrait
-// behind the live status and retry buttons during launch.
 const PICKER_IMAGE = "/games/shadow-chess/picker-royal-v1.webp";
-const LAUNCH_IMAGE = "/games/shadow-chess/last-light.webp?r10";
 
 // `reducedMotion` comes from the app's shared Comfort preferences. When it is true no animation classes are
 // emitted at all; the motion-reduce: variants remain as a second guard for the OS setting.
@@ -62,42 +60,40 @@ export function ShadowChessLoading({
   onExit: () => void;
   reducedMotion?: boolean;
 }) {
-  const failed = Boolean(error);
-  const flameMotion = reducedMotion ? "" : " animate-pulse motion-reduce:animate-none";
   const button =
     "min-h-[44px] rounded-xl border px-5 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d4a94a] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b0b10]";
+  if (!error) {
+    return (
+      <div className="relative h-full w-full bg-[#060608] [container-type:size]">
+        <div className="sc-chess-loader" role="status" data-still={reducedMotion}>
+          <strong>Shadow Chess</strong>
+          <i aria-hidden="true"><b /></i>
+          Loading…
+        </div>
+        <button
+          type="button"
+          onClick={onExit}
+          className={`${button} absolute left-[calc(8px+env(safe-area-inset-left))] top-[calc(8px+env(safe-area-inset-top))] border-[#d4a94a]/40 text-[#fae2aa]`}
+        >
+          Exit
+        </button>
+      </div>
+    );
+  }
   return (
-    <div
-      className="flex h-full w-full flex-col items-center justify-center gap-4 overflow-auto bg-[#080b12] bg-cover bg-center px-6 text-center text-[#efe7d6]"
-      style={{ backgroundImage: `linear-gradient(#0608118f, #080b12ef), url(${LAUNCH_IMAGE})` }}
-    >
-      <svg aria-hidden="true" width="132" height="22" viewBox="0 0 132 22" className={"shrink-0 text-[#eac77c]" + flameMotion}>
-        <path stroke="currentColor" fill="none" d="M1 11h47m36 0h47M58 11l8-10 8 10-8 10z"/>
-        <path fill="currentColor" d="M47 11l4-3 4 3-4 3zm30 0 4-3 4 3-4 3zm-15 0 4-5 4 5-4 5z"/>
-      </svg>
-
-      {failed ? (
-        <div role="alert" className="flex max-w-sm flex-col gap-2">
-          <h2 className="font-serif text-xl text-[#e9c97a]">Shadow Chess could not start</h2>
-          <p className="break-words text-sm text-[#efe7d6]/80">{error}</p>
-        </div>
-      ) : (
-        <div role="status" aria-live="polite" className="flex max-w-sm flex-col gap-2">
-          <h2 className="font-serif text-3xl tracking-wider text-[#fae2aa]">Shadow Chess</h2>
-          <p className="text-sm text-[#efe7d6]/80">Lighting the candles and setting the board…</p>
-        </div>
-      )}
-
+    <div className="flex h-full w-full flex-col items-center justify-center gap-4 overflow-auto bg-[#060608] px-6 text-center text-[#efe7d6]">
+      <div role="alert" className="flex max-w-sm flex-col gap-2">
+        <h2 className="font-serif text-xl text-[#e9c97a]">Shadow Chess could not start</h2>
+        <p className="break-words text-sm text-[#efe7d6]/80">{error}</p>
+      </div>
       <div className="flex flex-wrap items-center justify-center gap-3">
-        {failed && (
-          <button
-            type="button"
-            onClick={onRetry}
-            className={`${button} border-[#d4a94a] bg-[#d4a94a] text-[#1a1305] hover:bg-[#e3bd66]`}
-          >
-            Retry
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={onRetry}
+          className={`${button} border-[#d4a94a] bg-[#d4a94a] text-[#1a1305] hover:bg-[#e3bd66]`}
+        >
+          Retry
+        </button>
         <button
           type="button"
           onClick={onExit}

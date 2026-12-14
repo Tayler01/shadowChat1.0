@@ -61,7 +61,7 @@ async function launchPhone(t, comfort = {}) {
       createChessScene(el, events) { canvas = el; callbacks = events; return room.promise; }
     }
   });
-  const loaded = async () => { room.resolve({ update() {}, dispose() {}, resize() {} }); await tick(); };
+  const loaded = async (openingReady) => { room.resolve({ update() {}, dispose() {}, resize() {}, openingReady }); await tick(); };
   const ready = () => {
     canvas.dispatchEvent(new window.CustomEvent('shadowchess:scene', { detail: { state: 'ready' } }));
     callbacks.onReady();
@@ -92,6 +92,22 @@ test('a ready room waits for landscape, then autoplays into the menu with a 3D b
   assert.equal(h.state.view, 'flat');
   h.click('view');
   assert.equal(h.state.view, 'top');
+});
+
+test('the same loader remains skippable until the first castle shot can play', async t => {
+  const h = await launchPhone(t);
+  h.landscape();
+  const status = h.find('.sc-film-cover [role="status"]');
+  assert.match(status.textContent, /Loading/);
+  const skip = h.find('[data-act="skip-intro"]');
+  await h.loaded(() => false);
+  h.ready();
+  assert.equal(h.find('.sc-film-cover [role="status"]'), status);
+  assert.equal(h.find('.sc-film-projection'), null);
+  assert.equal(h.find('[data-act="skip-intro"]'), skip);
+  skip.click();
+  assert.equal(h.state.menu, '1');
+  assert.equal(status.isConnected, false);
 });
 
 test('skipping during a cold load keeps the chosen 2D game when the room arrives', async t => {

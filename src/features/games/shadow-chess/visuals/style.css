@@ -1,3 +1,5 @@
+@import "./loading.css";
+
 /* Shadow Chess UI. Illuminated folio with gilt edges, enamel and burnished brass.
    Everything is authored here in CSS and inline SVG. No image, font or script is fetched.
    App tokens can still override the --sc-* variables; the obsidian and gold base is unchanged.
@@ -228,8 +230,6 @@
 .sc-err { border-color: var(--sc-crimson); }
 .sc-veil { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 20px); z-index: 2; color: var(--sc-muted); font-style: italic; }
 .sc-veil .sc-btn { font-style: normal; }
-.sc-spark { width: 10px; height: 14px; border-radius: 50% 50% 50% 50% / 62% 62% 38% 38%; background: radial-gradient(circle at 50% 70%, #fff3c4, #ffb347 55%, #e2661a); box-shadow: 0 0 10px 3px rgba(255, 170, 60, 0.6); animation: sc-flick 1.4s ease-in-out infinite; flex: none; }
-@keyframes sc-flick { 50% { opacity: 0.55; transform: scale(0.82, 0.9); } }
 
 /* ---- flat board: the accessible control surface and the no-WebGL fallback ---- */
 .sc-board2d { position: absolute; inset: 0; display: grid; place-items: center; padding: 56px 8px 52px; }
@@ -675,9 +675,16 @@
 
 /* Let the canvas keep its size during shader preparation. Only explicit 2D
    play or a reported room failure should expose the illustrated squares. */
-.sc[data-preparing="1"]:not([data-opening="1"]) .sc-stage {
-  background: linear-gradient(#07040935, #08070990), url("/games/shadow-chess/last-light.webp") 70% center / cover;
-}
+/* Modules, room import, first render and the opening shot. */
+.sc { --sc-load: 75%; }
+.sc[data-preparing="1"] { --sc-load: 25%; }
+.sc[data-preparing="1"]:has(.sc-canvas[data-sc-warming]) { --sc-load: 50%; }
+.sc-film-fade .sc-chess-loader { --sc-load: 100%; animation: sc-load-out .26s ease-in forwards; }
+.sc-film-fade .sc-chess-loader > i > b { transition-duration: .12s; }
+@keyframes sc-load-out { 40% { opacity: 1; } to { opacity: 0; visibility: hidden; } }
+.sc .sc-veil[data-key="loading"] { display: contents; }
+.sc[data-opening="1"] .sc-veil[data-key="loading"],
+.sc[data-menu="1"] .sc-veil[data-key="loading"] { display: none; }
 .sc[data-preparing="1"]:not([data-opening="1"]) :is(.sc-canvas,.sc-board2d,.sc-pill) { visibility: hidden; }
 .sc[data-menu="1"] .sc-top { display: contents; }
 .sc[data-menu="1"] .sc-top::before, .sc[data-menu="1"] .sc-top::after,
@@ -1694,8 +1701,8 @@ a.sc-btn { text-decoration: none; }
 @keyframes sc-arrive { from { opacity: .35; } }
 /* ---- comfort: reduced motion and higher contrast ---- */
 /* The host's shared Comfort preference arrives as data-rm / data-hc on .sc; the media queries are only a second guard. */
-@media (prefers-reduced-motion: reduce) { .sc-sheet, .sc-spark, .sc-ga-turn { animation: none; } .sc-btn:active:not(:disabled) { transform: none; } }
-.sc[data-rm="1"] .sc-sheet, .sc[data-rm="1"] .sc-spark, .sc[data-rm="1"] .sc-ga-turn { animation: none; }
+@media (prefers-reduced-motion: reduce) { .sc-sheet, .sc-ga-turn { animation: none; } .sc-btn:active:not(:disabled) { transform: none; } }
+.sc[data-rm="1"] .sc-sheet, .sc[data-rm="1"] .sc-ga-turn { animation: none; }
 .sc[data-rm="1"] .sc-btn:active:not(:disabled) { transform: none; }
 /* High contrast: flat black surfaces, solid gold lines, white ink, no texture and no ribbon shape. */
 .sc[data-hc="1"] {
