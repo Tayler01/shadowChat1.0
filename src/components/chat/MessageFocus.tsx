@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef } from 'react'
+import { Component, type ReactNode, useEffect, useRef } from 'react'
 import type { RefObject } from 'react'
 import { MoreHorizontal } from 'lucide-react'
 import { cn } from '../../lib/utils'
@@ -14,9 +14,22 @@ import {
 } from './useMessageFocus'
 import './message-focus.css'
 
-const loadOverlay = () => import('./MessageFocusOverlay').then(module => ({ default: module.MessageFocusOverlay }))
-const MessageFocusOverlay = lazy(loadOverlay)
-const warmOverlay = () => { void loadOverlay().catch(() => undefined) }
+import { MessageFocusOverlay } from './MessageFocusOverlay'
+import { showActionErrorToast } from '../../lib/toastNotifications'
+import { captureFrontendException } from '../../lib/telemetry'
+
+// The quick actions ship with chat. Only the full emoji picker needs a download.
+// A failed action must never tear down the conversation or its scroll position.
+class ActionBoundary extends Component<{ focusKey: string; children: ReactNode }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  componentDidCatch(error: Error) {
+    closeMessageFocus('dismiss', this.props.focusKey)
+    captureFrontendException(error, 'message_actions')
+    showActionErrorToast('Could not open message actions. Tap the message to retry.')
+  }
+  render() { return this.state.failed ? null : this.props.children }
+}
 
 type MessageFocusProps = {
   // Unique per surface and message, e.g. `general:<id>` or `dm:<id>`.
@@ -80,11 +93,8 @@ export function MessageFocus({
         onPointerDown={event => {
           restoreTriggerFocusRef.current = false
           gestures.onPointerDown(event)
-          warmOverlay()
           event.preventDefault()
         }}
-        onPointerEnter={warmOverlay}
-        onFocus={warmOverlay}
         onMouseDown={event => event.preventDefault()}
         onClick={event => {
           if (event.detail === 0) restoreTriggerFocusRef.current = true
@@ -97,7 +107,7 @@ export function MessageFocus({
         </span>
       </button>
       {mode && (
-        <Suspense fallback={<span role="status" className="sr-only">Opening message actions…</span>}>
+        <ActionBoundary focusKey={focusKey}>
         <MessageFocusOverlay
           focusKey={focusKey}
           mode={mode}
@@ -105,7 +115,7 @@ export function MessageFocus({
           actions={actions}
           {...overlayProps}
         />
-        </Suspense>
+        </ActionBoundary>
       )}
     </div>
   )

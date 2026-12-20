@@ -12,7 +12,7 @@ import { MessageItem } from './MessageItem'
 import type { FailedMessage } from '../../hooks/useFailedMessages'
 import { FailedMessageItem } from './FailedMessageItem'
 import toast from 'react-hot-toast'
-import { markGeneralNotificationEventsReadThrough, type Message } from '../../lib/supabase'
+import type { Message } from '../../lib/supabase'
 import { LoadingSpinner } from '../ui/LoadingSpinner'
 import { useAuth } from '../../hooks/useAuth'
 import { UserRoleBadge } from '../ui/UserRoleBadge'
@@ -31,7 +31,7 @@ import {
 } from './ConversationStatus'
 import { compareMessageKey, isMessageAfterCursor, type ReadSurface } from '../../lib/readCursors'
 import { useBlockedUsers } from '../../hooks/useBlockedUsers'
-import { clearGroupNotifications, requestAppBadgeRefresh } from '../../lib/appBadge'
+import { createGeneralReadCleanup } from '../../lib/generalReadCleanup'
 import { getSavedMessageScrollAnchor, saveMessageScrollAnchor, scrollMessageWithinContainer } from '../../lib/messageScrollAnchor'
 
 interface MessageListProps {
@@ -254,26 +254,32 @@ export const MessageList: React.FC<MessageListProps> = ({
     [combinedMessages]
   )
 
+  // A late request from a previous reader must not drain the current reader's alerts.
+  const readCleanup = useMemo(() => profile?.id && surfaceKey ? createGeneralReadCleanup() : null, [profile?.id, surfaceKey])
+  useEffect(() => readCleanup?.start(), [readCleanup])
   const markGeneralChatRead = useCallback(
     async (message: Message) => {
       if (!isReadCursorMessage(message)) return
-      await markGeneralNotificationEventsReadThrough(message.id)
+      // The reading position must survive a reload even if clearing old alerts is slow.
       await markRead(message.id, message.created_at)
-      const readMessageIds = readCursorMessages
+      const ids = readCursorMessages
         .filter(candidate => compareMessagesByStableKey(candidate, message) <= 0)
         .map(candidate => candidate.id)
-      await clearGroupNotifications(
-        readMessageIds.length === 1 ? readMessageIds[0] : undefined,
-        readMessageIds.length > 1 ? readMessageIds : undefined
-      )
-      requestAppBadgeRefresh()
+      readCleanup?.enqueue(message.id, ids)
     },
-    [markRead, readCursorMessages]
+    [markRead, readCursorMessages, readCleanup]
   )
   const getMessageId = useCallback((message: Message) => message.id, [])
   const getMessageCreatedAt = useCallback((message: Message) => message.created_at, [])
   const getMessageElementId = useCallback((id: string) => `message-${id}`, [])
+  const [jumpedToLatest, setJumpedToLatest] = useState(false)
+  const jumpOwner = useRef<symbol | null>(null)
+  useLayoutEffect(() => {
+    setJumpedToLatest(false)
+    return () => { jumpOwner.current = null }
+  }, [initialMessageId, profile?.id, surfaceKey])
   const cursorWindowFetchKey = useMemo(() => {
+    if (jumpedToLatest) return null
     if (
       !profile?.id ||
       initialMessageId ||
@@ -305,7 +311,7 @@ export const MessageList: React.FC<MessageListProps> = ({
       cursor.last_read_message_id ?? 'timestamp',
       cursor.last_read_at,
     ].join(':')
-  }, [cursor, initialMessageId, profile?.id, readCursorMessages])
+  }, [cursor, initialMessageId, jumpedToLatest, profile?.id, readCursorMessages])
   const cursorWindowNeeded = Boolean(
     cursorWindowFetchKey &&
     cursorWindowFetchRef.current !== cursorWindowFetchKey
@@ -595,9 +601,9 @@ export const MessageList: React.FC<MessageListProps> = ({
 
   useEffect(() => {
     if (!autoScroll || initialMessageId || firstUnreadMessageId || targetMessageId) return
-    if (combinedMessages.length <= DEFAULT_RENDER_WINDOW_SIZE) return
+    if (combinedMessages.length <= DEFAULT_RENDER_WINDOW_SIZE || hasNewer) return
     compactToLatestMessages()
-  }, [autoScroll, combinedMessages.length, compactToLatestMessages, firstUnreadMessageId, initialMessageId, targetMessageId])
+  }, [autoScroll, combinedMessages.length, compactToLatestMessages, firstUnreadMessageId, hasNewer, initialMessageId, targetMessageId])
 
   useEffect(() => {
     const latestId = combinedMessages[combinedMessages.length - 1]?.id ?? null
@@ -998,28 +1004,45 @@ export const MessageList: React.FC<MessageListProps> = ({
   }, [deleteMessage, moderationScope])
 
   const handleJumpToLatest = useCallback(async () => {
-    setTemporaryWindowMode('layoutSettling', TARGET_SCROLL_SETTLE_MS + 160)
-    setAutoScroll(true)
-    setFirstUnreadMessageId(null)
-
-    if (loadLatestMessages) {
-      await Promise.resolve(loadLatestMessages())
-    } else {
-      compactToLatestMessages()
+    if (jumpOwner.current) return
+    const owner = Symbol()
+    jumpOwner.current = owner
+    const current = () => owner === jumpOwner.current
+    try {
+      if (loadLatestMessages) {
+        try {
+          await loadLatestMessages()
+        } catch {
+          await new Promise(resolve => window.setTimeout(resolve, 500))
+          if (!current()) return
+          await loadLatestMessages()
+        }
+      } else {
+        compactToLatestMessages()
+      }
+      if (!current()) return
+      setJumpedToLatest(true)
+      setCursorWindowError(false)
+      setTemporaryWindowMode('layoutSettling', TARGET_SCROLL_SETTLE_MS + 160)
+      setFirstUnreadMessageId(null)
+      setAutoScroll(true)
+      requestAnimationFrame(() => {
+        if (!current()) return
+        scrollToBottom('auto')
+        requestAnimationFrame(() => {
+          if (!current()) return
+          scrollToBottom('auto')
+          jumpOwner.current = null
+        })
+      })
+    } catch {
+      if (current()) {
+        jumpOwner.current = null
+        setAutoScroll(false)
+        showActionErrorToast('Could not load the latest messages. Tap the down arrow to retry.')
+      }
     }
-
-    requestAnimationFrame(() => {
-      scrollToBottom('auto')
-      requestAnimationFrame(() => scrollToBottom())
-    })
-  }, [
-    compactToLatestMessages,
-    loadLatestMessages,
-    scrollToBottom,
-    setAutoScroll,
-    setFirstUnreadMessageId,
-    setTemporaryWindowMode,
-  ])
+  }, [compactToLatestMessages, loadLatestMessages, scrollToBottom, setAutoScroll, setFirstUnreadMessageId, setTemporaryWindowMode])
 
   // Loaded messages stay put through a refresh or reconnect. With nothing
   // loaded, the hook's recovery state separates "still arriving" from "cannot
@@ -1069,7 +1092,7 @@ export const MessageList: React.FC<MessageListProps> = ({
           message="Could not restore your reading position."
           actions={[
             { label: 'Retry', onClick: () => { cursorWindowFetchRef.current = null; setCursorWindowError(false) } },
-            { label: 'Jump to latest', onClick: () => { setCursorWindowError(false); void loadLatestMessages().then(() => scrollToBottom('auto')) } },
+            { label: 'Jump to latest', onClick: () => void handleJumpToLatest() },
           ]}
         />}
       </ConversationStatusRail>
@@ -1118,7 +1141,7 @@ export const MessageList: React.FC<MessageListProps> = ({
       {refreshingCachedMessages && <span className="sr-only" role="status" data-testid="message-refreshing">Refreshing messages</span>}
 
 
-      {groupedMessages.map(group => (
+      {(messageStackPresented || (!cursorLoading && !cursorWindowNeeded && !cursorWindowResolving)) && groupedMessages.map(group => (
         <React.Fragment key={group.date}>
           <div className="flex items-center my-2">
             <hr className="flex-grow border-t border-[var(--border-panel)]" />
@@ -1226,7 +1249,7 @@ export const MessageList: React.FC<MessageListProps> = ({
         )}
       </AnimatePresence>
 
-      {!autoScroll && (
+      {(!autoScroll || hasNewer) && !cursorWindowError && (
         <button
           type="button"
           onClick={() => {

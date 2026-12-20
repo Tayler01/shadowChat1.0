@@ -290,6 +290,8 @@ export function PresenceProvider({
     let channel: RealtimeChannel | null = null
     let currentClient: any = null
     let reconnectTimer: number | null = null
+    let generation = 0
+    let retryDelay = 1800
     let disposed = false
 
     const clearReconnect = () => {
@@ -301,16 +303,18 @@ export function PresenceProvider({
 
     const subscribe = async () => {
       clearReconnect()
-      currentClient = await getWorkingClient().catch(() => getRealtimeClient())
-      currentClient = currentClient || getRealtimeClient()
-
-      if (!currentClient?.channel) {
-        return
+      const attempt = ++generation
+      const active = () => !disposed && attempt === generation
+      const client = (await getWorkingClient().catch(() => null)) || getRealtimeClient()
+      if (!active()) return
+      // Removing a channel emits CLOSED. Its former owner must not schedule another join.
+      const prior = channel
+      channel = null
+      if (prior && currentClient?.removeChannel) {
+        await Promise.resolve(currentClient.removeChannel(prior)).catch(() => undefined)
       }
-
-      if (channel && currentClient?.removeChannel) {
-        currentClient.removeChannel(channel)
-      }
+      if (!active() || !client?.channel) return
+      currentClient = client
 
       channel = currentClient
         .channel(createRealtimeChannelName('public:presence-state'))
@@ -318,29 +322,32 @@ export function PresenceProvider({
           'postgres_changes',
           { event: '*', schema: 'public', table: 'user_presence' },
           (payload: any) => {
-            applyPresenceRealtimePayload(payload)
+            if (active()) applyPresenceRealtimePayload(payload)
           }
         )
         .on(
           'postgres_changes',
           { event: 'UPDATE', schema: 'public', table: 'users' },
           (payload: any) => {
-            applyUserRealtimePayload(payload)
+            if (active()) applyUserRealtimePayload(payload)
           }
         )
         .subscribe((status: string) => {
+          if (!active()) return
           if (status === 'SUBSCRIBED') {
+            clearReconnect()
+            retryDelay = 1800
             void refresh()
             return
           }
 
           if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-            clearReconnect()
+            if (reconnectTimer !== null) return
             reconnectTimer = window.setTimeout(() => {
-              if (!disposed) {
-                void subscribe()
-              }
-            }, status === 'CLOSED' ? 1000 : 1800)
+              reconnectTimer = null
+              if (active() && getVisibleDocument() && navigator.onLine !== false) void subscribe()
+            }, retryDelay)
+            retryDelay = Math.min(30000, retryDelay * 2)
           }
         })
     }
@@ -354,13 +361,15 @@ export function PresenceProvider({
     }, PRESENCE_REFRESH_MS)
 
     const refreshWhenVisible = () => {
-      if (getVisibleDocument()) {
+      if (getVisibleDocument() && navigator.onLine !== false) {
+        if (channel && ['closed', 'errored'].includes(channel.state) && reconnectTimer === null) void subscribe()
         void refresh()
       }
     }
 
     document.addEventListener('visibilitychange', refreshWhenVisible)
     window.addEventListener('focus', refreshWhenVisible)
+    window.addEventListener('online', refreshWhenVisible)
 
     return () => {
       disposed = true
@@ -372,6 +381,7 @@ export function PresenceProvider({
       window.clearInterval(poll)
       document.removeEventListener('visibilitychange', refreshWhenVisible)
       window.removeEventListener('focus', refreshWhenVisible)
+      window.removeEventListener('online', refreshWhenVisible)
       if (channel && currentClient?.removeChannel) {
         currentClient.removeChannel(channel)
       } else if (channel && getRealtimeClient()?.removeChannel) {

@@ -203,13 +203,14 @@ const TYPING_READ_DEBOUNCE_MS = 150
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 const VALID_SCOPE = new RegExp(`^(?:general|dm-${UUID}|general-thread:${UUID})$`, 'i')
 
-const useAuthorizedTyping = (channelName: string = 'general') => {
+const useAuthorizedTyping = (channelName: string = 'general', listen = true) => {
   const { user } = useAuth()
   const userId = user?.id
   const scopeKey = VALID_SCOPE.test(channelName) ? channelName.toLowerCase() : null
   const [typingUsers, setTypingUsers] = useState<TypingUser[]>([])
   const [isTyping, setIsTyping] = useState(false)
   const [reconnectVersion, setReconnectVersion] = useState(0)
+  const retryDelay = useRef(1500)
   const isTypingRef = useRef(false)
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout>>()
   const lastWriteRef = useRef(-Infinity)
@@ -275,6 +276,7 @@ const useAuthorizedTyping = (channelName: string = 'general') => {
     let channel: RealtimeChannel | null = null
     let client: Awaited<ReturnType<typeof getWorkingClient>> | null = null
     let refreshTimer: ReturnType<typeof setTimeout> | undefined
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
     let expiryTimer: ReturnType<typeof setTimeout> | undefined
     let requestVersion = 0
     let rows: Array<{ user: TypingUser; expiresAt: number }> = []
@@ -332,21 +334,29 @@ const useAuthorizedTyping = (channelName: string = 'general') => {
     }
 
     if (scopeKey && userId) {
-      void (async () => {
-        client = await getWorkingClient().catch(() => getRealtimeClient())
-        if (!current() || !client?.channel) return
-        channel = client.channel(createRealtimeChannelName(`typing:${scopeKey}`))
-          .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'typing_states', filter: `scope_key=eq.${scopeKey}` }, scheduleRefresh)
-          .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'typing_states', filter: `scope_key=eq.${scopeKey}` }, scheduleRefresh)
-          .subscribe((status: string) => {
-            if (!current()) return
-            if (status === 'SUBSCRIBED') scheduleRefresh()
-            if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-              void runRealtimeRecovery('channel-error').catch(() => undefined)
-            }
-          })
-        await refresh()
-      })().catch(() => undefined)
+      if (listen) {
+        void (async () => {
+          client = await getWorkingClient().catch(() => getRealtimeClient())
+          if (!current() || !client?.channel) return
+          channel = client.channel(createRealtimeChannelName(`typing:${scopeKey}`))
+            .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'typing_states', filter: `scope_key=eq.${scopeKey}` }, scheduleRefresh)
+            .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'typing_states', filter: `scope_key=eq.${scopeKey}` }, scheduleRefresh)
+            .subscribe((status: string) => {
+              if (!current()) return
+              if (status === 'SUBSCRIBED') {
+                clearTimeout(retryTimer)
+                retryTimer = undefined
+                retryDelay.current = 1500
+                scheduleRefresh()
+              } else if (!retryTimer && ['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(status)) {
+                // A typing failure must not reset every room and refetch chat history.
+                retryTimer = setTimeout(() => { if (current()) recover() }, retryDelay.current)
+                retryDelay.current = Math.min(30000, retryDelay.current * 2)
+              }
+            })
+          await refresh()
+        })().catch(() => undefined)
+      }
       document.addEventListener('visibilitychange', handleVisibility)
       window.addEventListener('shadowchat:personal-blocks-changed', handleBlocksChanged)
     }
@@ -355,6 +365,7 @@ const useAuthorizedTyping = (channelName: string = 'general') => {
       disposed = true
       scope.active = false
       requestVersion += 1
+      clearTimeout(retryTimer)
       if (refreshTimer) clearTimeout(refreshTimer)
       if (expiryTimer) clearTimeout(expiryTimer)
       if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current)
@@ -363,7 +374,7 @@ const useAuthorizedTyping = (channelName: string = 'general') => {
       window.removeEventListener('shadowchat:personal-blocks-changed', handleBlocksChanged)
       if (channel && client?.removeChannel) void Promise.resolve(client.removeChannel(channel)).catch(() => undefined)
     }
-  }, [reconnectVersion, scope, scopeKey, stopTyping, userId])
+  }, [listen, reconnectVersion, recover, scope, scopeKey, stopTyping, userId])
 
   return { typingUsers: displayScopeRef.current === scope ? typingUsers : [], isTyping, startTyping, stopTyping }
 }

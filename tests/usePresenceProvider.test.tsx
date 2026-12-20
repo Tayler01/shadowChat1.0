@@ -132,3 +132,43 @@ test('does not notify presence consumers when a refresh returns unchanged snapsh
   await waitFor(() => expect(fetchPresenceStates).toHaveBeenCalledTimes(2))
   expect(screen.getByTestId('presence-render-count')).toHaveTextContent(String(initialRenderCount))
 })
+
+test('removing a failed presence channel cannot schedule an endless chain of CLOSED retries', async () => {
+  jest.useFakeTimers()
+  try {
+    const joined: Array<(status: string) => void> = []
+    ;(fetchPresenceStates as jest.Mock).mockResolvedValue([])
+    workingClient.channel.mockImplementation(() => {
+      const ch = {
+        on: () => ch,
+        subscribe: (notify: (status: string) => void) => {
+          joined.push(notify)
+          return ch
+        },
+        close: () => undefined,
+      }
+      ch.close = () => { joined[0]('CLOSED') }
+      return ch
+    })
+    workingClient.removeChannel.mockImplementation(channel => channel.close())
+    const view = render(<PresenceProvider userId="u1"><PresenceProbe /></PresenceProvider>)
+    await act(async () => { await Promise.resolve() })
+    await act(async () => { joined[0]('CHANNEL_ERROR'); await jest.advanceTimersByTimeAsync(1900) })
+    expect(joined).toHaveLength(2)
+    await act(async () => {
+      joined[1]('SUBSCRIBED')
+      joined[0]('CLOSED')
+      await jest.advanceTimersByTimeAsync(11500)
+    })
+    expect(joined).toHaveLength(2)
+    await act(async () => {
+      joined[1]('TIMED_OUT')
+      joined[1]('SUBSCRIBED')
+      await jest.advanceTimersByTimeAsync(4000)
+    })
+    expect(joined).toHaveLength(2)
+    view.unmount()
+  } finally {
+    jest.useRealTimers()
+  }
+})

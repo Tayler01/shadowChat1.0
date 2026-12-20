@@ -161,7 +161,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   const hypeLongPressTimerRef = useRef<number | null>(null)
   const hypeLongPressTriggeredRef = useRef(false)
   const hypeChargeStopRef = useRef<(() => void) | null>(null)
-  const { startTyping, stopTyping } = useTyping(typingChannel)
+  const { startTyping, stopTyping } = useTyping(typingChannel, false)
   // Hype always targets General Chat, so only General surfaces offer it.
   const hypeContext = useOptionalHype()
   const hype = isGeneralHypeSurface(cacheKey) ? hypeContext : undefined

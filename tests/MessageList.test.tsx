@@ -398,6 +398,19 @@ describe('MessageList mobile keyboard layout', () => {
     }
   })
 
+  it('keeps Jump available at the bottom of a short historical window and retries a failed jump', async () => {
+    const loadLatestMessages = jest.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined)
+    mockUseMessages.mockReturnValue({ ...mockUseMessages(), loadLatestMessages, hasNewer: true, windowMode: 'target' })
+    renderMessageList()
+    const jump = screen.getByRole('button', { name: 'Jump to latest' })
+    fireEvent.click(jump)
+    fireEvent.click(jump)
+    expect(loadLatestMessages).toHaveBeenCalledTimes(1)
+    expect(mockScrollToBottom).not.toHaveBeenCalled()
+    await waitFor(() => expect(loadLatestMessages).toHaveBeenCalledTimes(2))
+    expect(mockScrollToBottom).toHaveBeenCalled()
+  })
+
   it('keeps only the latest group chat window mounted while preserving loaded count metadata', async () => {
     const manyMessages = Array.from({ length: 110 }, (_, index) => makeMessage(index))
     mockUseMessages.mockReturnValue({

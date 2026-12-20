@@ -951,6 +951,9 @@ function useProvideMessages(): MessagesContextValue {
     }
   }, [applyWindowMetadata, fetchMessageWindow, setHasNewerValue]);
 
+  // Startup and the first socket acknowledgement often race. Share that first
+  // request only, keeping explicit jumps and later gap recovery authoritative.
+  const initialLoadRef = useRef<Promise<void> | null>(null)
   const fetchMessages = loadLatestMessages;
 
   const hydrateMessage = useCallback((messageId: string) => {
@@ -1152,7 +1155,14 @@ function useProvideMessages(): MessagesContextValue {
     const visible = latestMessagesRef.current.filter(message => !isLocalPendingMessage(message))
     const historical = browsing()
     let cursor = historical ? getNewestServerWindowMessage(visible) : recoveryCursor.current
-    if (!cursor && !historical) { await fetchMessages(); return }
+    if (!cursor && !historical) {
+      const initial = initialLoadRef.current
+      if (!initial) { await fetchMessages(); return }
+      await initial
+      if (!valid()) return
+      cursor = recoveryCursor.current
+      if (!cursor) { await fetchMessages(); return }
+    }
     const finish = beginChatTiming('reconnect', 'general')
     try {
       const client = await getWorkingClient()
@@ -1201,7 +1211,11 @@ function useProvideMessages(): MessagesContextValue {
     initialScanKey.current = undefined;
     deliveredInsertIds.current.clear();
     recoveryCursor.current = null;
-    void fetchMessages().catch(() => recoveryRef.current?.gap());
+    const initial = fetchMessages()
+    initialLoadRef.current = initial
+    void initial.catch(() => recoveryRef.current?.gap()).finally(() => {
+      if (initialLoadRef.current === initial) initialLoadRef.current = null
+    })
     return () => { fetchRequestIdRef.current++ };
   }, [fetchMessages, user?.id]);
 
