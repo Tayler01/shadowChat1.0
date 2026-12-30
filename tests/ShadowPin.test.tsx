@@ -2756,14 +2756,14 @@ test('ShadowPin image single tap opens Theater with accessible engagement contro
   }
 })
 
-test('ShadowPin constrains its controls to the visible area when client coordinates include the keyboard pan', () => {
+test('ShadowPin constrains its controls to the visible area when client coordinates include the keyboard pan', async () => {
   jest.useFakeTimers()
   const saved = Object.getOwnPropertyDescriptor(window, 'visualViewport')
   const viewport = Object.assign(new EventTarget(), { offsetLeft: 0, offsetTop: 190, width: 360, height: 290 })
   Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport })
   try {
-    render(<ShadowPin onBack={() => {}} />)
-    fireEvent.click(screen.getByText('Fam & Friends'))
+    await act(async () => { render(<ShadowPin onBack={() => {}} />) })
+    await act(async () => { fireEvent.click(screen.getByText('Fam & Friends')) })
     const card = screen.getByAltText('Pin one').closest('article')!
     const point = { pointerId: 7, button: 0, clientX: 160, clientY: 235 }
     fireShadowPinPointer(card, 'pointerdown', point)
@@ -2785,15 +2785,15 @@ test('ShadowPin constrains its controls to the visible area when client coordina
   }
 })
 
-test('ShadowPin keeps every owner action visible and selectable above a landscape keyboard', () => {
+test('ShadowPin keeps every owner action visible and selectable above a landscape keyboard', async () => {
   jest.useFakeTimers()
   const saved = Object.getOwnPropertyDescriptor(window, 'visualViewport')
   const viewport = Object.assign(new EventTarget(), { offsetLeft: 0, offsetTop: 0, width: 640, height: 190 })
   Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport })
   try {
     mockAuthUser = { ...mockAuthUser, id: 'user-2' }
-    render(<ShadowPin onBack={() => {}} />)
-    fireEvent.click(screen.getByText('Fam & Friends'))
+    await act(async () => { render(<ShadowPin onBack={() => {}} />) })
+    await act(async () => { fireEvent.click(screen.getByText('Fam & Friends')) })
     const card = screen.getByAltText('Pin one').closest('article')!
     const point = { pointerId: 7, button: 0, clientX: 150, clientY: 140 }
     fireShadowPinPointer(card, 'pointerdown', point)
