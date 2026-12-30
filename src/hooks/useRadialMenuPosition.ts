@@ -2,14 +2,21 @@ import { useLayoutEffect, useRef } from 'react'
 import type { Dispatch, RefObject, SetStateAction } from 'react'
 
 type Action<Id extends string = string> = { id: Id; x: number; y: number }
+
 export function radialPressOrigin(startClientX: number, startClientY: number) {
+  // The keyboard may finish closing during the hold, before the portal exists.
+  // Measure its host only on panned presses and preserve the on-screen point.
+  const viewport = window.visualViewport
+  const host = viewport?.offsetLeft || viewport?.offsetTop ? document.body.getBoundingClientRect() : null
+  const left = host && viewport ? Math.max(0, host.left + window.scrollX + viewport.offsetLeft) : 0
+  const top = host && viewport ? Math.max(0, host.top + window.scrollY + viewport.offsetTop) : 0
   return {
     startClientX,
     startClientY,
     menuOriginX: startClientX,
     menuOriginY: startClientY,
-    initialPanX: window.visualViewport?.offsetLeft || 0,
-    initialPanY: window.visualViewport?.offsetTop || 0,
+    fingerX: startClientX - left,
+    fingerY: startClientY - top,
   }
 }
 
@@ -115,8 +122,6 @@ export function useRadialMenuPosition<State extends MenuPosition>(
     if (!open || !layer || !active) return
     const original = active.actions
     const viewport = window.visualViewport
-    let lastLeft: number | undefined
-    let lastTop: number | undefined
     const update = () => {
       const press = pressRef.current
       if (press !== active) return
@@ -128,12 +133,9 @@ export function useRadialMenuPosition<State extends MenuPosition>(
       const top = Math.max(0, rect.top + (viewport?.offsetTop || 0))
       const right = left + (viewport?.width || window.innerWidth)
       const bottom = top + (viewport?.height || window.innerHeight)
-      // In layout-relative browsers a stationary finger's client coordinates
-      // change with the visual viewport. In WebKit these deltas stay zero.
-      press.startClientX += left - (lastLeft ?? (left > 0 ? press.initialPanX : 0))
-      press.startClientY += top - (lastTop ?? (top > 0 ? press.initialPanY : 0))
-      lastLeft = left
-      lastTop = top
+      // The same physical finger can have new client coordinates after a pan.
+      press.startClientX = press.fingerX + left
+      press.startClientY = press.fingerY + top
       const bounds = {
         left: left + (parseFloat(safe.paddingLeft) || 0),
         top: top + (parseFloat(safe.paddingTop) || 0),

@@ -166,7 +166,7 @@ it('places the menu in the panned WebView at reveal and hit-tests the visible he
   const rect = HTMLElement.prototype.getBoundingClientRect
   const measurement = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     const bounds = rect.call(this)
-    return this.classList.contains('shadow-pin-radial-layer')
+    return this === document.body || this.classList.contains('shadow-pin-radial-layer')
       ? { ...bounds, left: -viewport.offsetLeft, top: -viewport.offsetTop }
       : bounds
   })
@@ -194,6 +194,34 @@ it('places the menu in the panned WebView at reveal and hit-tests the visible he
     expect(share).not.toHaveBeenCalled()
   } finally {
     measurement.mockRestore()
+    if (saved) Object.defineProperty(window, 'visualViewport', saved)
+    else Reflect.deleteProperty(window, 'visualViewport')
+  }
+})
+
+it.each(['layout', 'visual'])('keeps a hold neutral if a keyboard closes before reveal with %s client coordinates', frame => {
+  const saved = Object.getOwnPropertyDescriptor(window, 'visualViewport')
+  const viewport = Object.assign(new EventTarget(), { offsetLeft: 0, offsetTop: 190, width: 390, height: 300 })
+  Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport })
+  const bounds = document.body.getBoundingClientRect()
+  const body = jest.spyOn(document.body, 'getBoundingClientRect').mockImplementation(() => ({
+    ...bounds, top: frame === 'visual' ? -viewport.offsetTop : 0, left: 0,
+  }))
+  try {
+    const { shell, share, open, heart } = setup('left')
+    pointer(shell, 'pointerdown', { clientX: 115, clientY: frame === 'visual' ? 45 : 235 })
+    viewport.offsetTop = 0
+    viewport.height = 640
+    act(() => jest.advanceTimersByTime(450))
+    const point = { clientX: 115, clientY: 45 }
+    pointer(shell, 'pointermove', point)
+    expect(screen.getByTestId('chat-image-radial-menu')).toHaveAttribute('data-selected-action', '')
+    pointer(shell, 'pointerup', point)
+    expect(share).not.toHaveBeenCalled()
+    expect(open).not.toHaveBeenCalled()
+    expect(heart).not.toHaveBeenCalled()
+  } finally {
+    body.mockRestore()
     if (saved) Object.defineProperty(window, 'visualViewport', saved)
     else Reflect.deleteProperty(window, 'visualViewport')
   }
