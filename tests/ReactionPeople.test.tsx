@@ -51,6 +51,19 @@ test('a chat count only inspects reactions, Escape preserves its parent and the 
   expect(toggle).toHaveBeenCalledWith('🔥')
 })
 
+test('a touch activation returns focus to the count even if WebKit focused its DM row', async () => {
+  render(<div tabIndex={-1} data-testid="dm-row">
+    <ReactorButton kind="dm" targetId="d1" count={2} />
+  </div>)
+  const count = screen.getByRole('button', { name: /See who reacted/ })
+  // A WebKit tap can dispatch click while focus remains on the containing row.
+  screen.getByTestId('dm-row').focus()
+  fireEvent.click(count)
+  expect(await screen.findByText('@maya')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Close reactions' }))
+  expect(count).toHaveFocus()
+})
+
 test('a short Hype list uses a viewer-filtered dialog even when the cached preview has names', async () => {
   const user = userEvent.setup()
   const parent = jest.fn()

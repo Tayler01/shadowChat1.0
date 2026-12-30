@@ -23,7 +23,13 @@ export function ReactorButton({
       aria-haspopup="dialog"
       onPointerDown={event => event.stopPropagation()}
       onTouchStart={event => event.stopPropagation()}
-      onClick={event => { event.stopPropagation(); setOpenedFor(key) }}
+      onClick={event => {
+        event.stopPropagation()
+        // WebKit may leave touch focus on the message row. Give the native
+        // dialog the real trigger to restore without scrolling the thread.
+        event.currentTarget.focus({ preventScroll: true })
+        setOpenedFor(key)
+      }}
     >
       {children ?? count}
     </button>
