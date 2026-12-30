@@ -2756,6 +2756,68 @@ test('ShadowPin image single tap opens Theater with accessible engagement contro
   }
 })
 
+test('ShadowPin constrains its controls to the visible area when client coordinates include the keyboard pan', () => {
+  jest.useFakeTimers()
+  const saved = Object.getOwnPropertyDescriptor(window, 'visualViewport')
+  const viewport = Object.assign(new EventTarget(), { offsetLeft: 0, offsetTop: 190, width: 360, height: 290 })
+  Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport })
+  try {
+    render(<ShadowPin onBack={() => {}} />)
+    fireEvent.click(screen.getByText('Fam & Friends'))
+    const card = screen.getByAltText('Pin one').closest('article')!
+    const point = { pointerId: 7, button: 0, clientX: 160, clientY: 235 }
+    fireShadowPinPointer(card, 'pointerdown', point)
+    viewport.offsetTop -= 20
+    act(() => { jest.advanceTimersByTime(450) })
+    const menu = screen.getByTestId('shadow-pin-radial-menu')
+    expect(parseFloat(menu.style.top) - 102).toBeGreaterThanOrEqual(viewport.offsetTop + 28)
+    viewport.offsetTop -= 40
+    act(() => { viewport.dispatchEvent(new Event('scroll')) })
+    const stationary = { ...point, clientY: point.clientY - 60 }
+    fireShadowPinPointer(card, 'pointermove', stationary)
+    expect(menu).toHaveAttribute('data-selected-action', '')
+    fireShadowPinPointer(card, 'pointerup', stationary)
+    expect(menu).toHaveAttribute('data-motion-phase', 'closing')
+  } finally {
+    if (saved) Object.defineProperty(window, 'visualViewport', saved)
+    else Reflect.deleteProperty(window, 'visualViewport')
+    jest.useRealTimers()
+  }
+})
+
+test('ShadowPin keeps every owner action visible and selectable above a landscape keyboard', () => {
+  jest.useFakeTimers()
+  const saved = Object.getOwnPropertyDescriptor(window, 'visualViewport')
+  const viewport = Object.assign(new EventTarget(), { offsetLeft: 0, offsetTop: 0, width: 640, height: 190 })
+  Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport })
+  try {
+    mockAuthUser = { ...mockAuthUser, id: 'user-2' }
+    render(<ShadowPin onBack={() => {}} />)
+    fireEvent.click(screen.getByText('Fam & Friends'))
+    const card = screen.getByAltText('Pin one').closest('article')!
+    const point = { pointerId: 7, button: 0, clientX: 150, clientY: 140 }
+    fireShadowPinPointer(card, 'pointerdown', point)
+    act(() => { jest.advanceTimersByTime(450) })
+    const menu = screen.getByTestId('shadow-pin-radial-menu')
+    const orbits = menu.querySelectorAll<HTMLElement>('[data-radial-orbit]')
+    expect(orbits).toHaveLength(6)
+    orbits.forEach(orbit => {
+      const angle = parseFloat(orbit.style.getPropertyValue('--shadow-pin-radial-to-angle')) * Math.PI / 180
+      const radius = parseFloat(orbit.style.getPropertyValue('--shadow-pin-radial-radius'))
+      const clientX = parseFloat(menu.style.left) + Math.cos(angle) * radius
+      const clientY = parseFloat(menu.style.top) + Math.sin(angle) * radius
+      expect(Math.min(clientX, viewport.width - clientX, clientY, viewport.height - clientY)).toBeGreaterThan(27)
+      fireShadowPinPointer(card, 'pointermove', { ...point, clientX, clientY })
+      expect(menu).toHaveAttribute('data-selected-action', orbit.dataset.radialOrbit)
+    })
+    fireShadowPinPointer(card, 'pointercancel', point)
+  } finally {
+    if (saved) Object.defineProperty(window, 'visualViewport', saved)
+    else Reflect.deleteProperty(window, 'visualViewport')
+    jest.useRealTimers()
+  }
+})
+
 test('ShadowPin image long-press opens a radial thumb menu and slide-heart triggers feedback', () => {
   jest.useFakeTimers()
 

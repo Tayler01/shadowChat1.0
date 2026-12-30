@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import type { CSSProperties, HTMLAttributes, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode, TouchEvent as ReactTouchEvent } from 'react'
+import type { CSSProperties, HTMLAttributes, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode, Ref, TouchEvent as ReactTouchEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { LucideIcon } from 'lucide-react'
 import { Heart, Maximize2, Share2 } from 'lucide-react'
+import { getRadialActionAt, radialPressOrigin, type RadialPressOrigin, useRadialMenuPosition } from '../../hooks/useRadialMenuPosition'
 import { cn } from '../../lib/utils'
 import { ReactorButton, type ReactionTarget } from '../reactions/ReactorButton'
 import './chat-image-radial-heart.css'
@@ -37,9 +38,6 @@ const PRESS_CONSUMED_GRACE_MS = 420
 // A press that began on touch events alone, without a pointerdown.
 const TOUCH_ONLY_POINTER_ID = -1
 const MOVE_CANCEL_PX = 14
-const SELECT_RADIUS_PX = 48
-const SAFE_MARGIN_PX = 18
-const ICON_RADIUS_PX = 28
 const ACTION_ARC_RADIUS_PX = 104
 // Match ShadowPin's staggered orbit reveal without importing its feature runtime.
 const ACTION_REVEAL_STAGGER_MS = 82
@@ -111,13 +109,10 @@ const CHAT_IMAGE_ACTIONS: Record<ChatImageActionSide, ChatImageActionConfig[]> =
   right: makeActions(BASE_ACTIONS_RIGHT, 'right'),
 }
 
-type PressState = {
+type PressState = RadialPressOrigin & {
   timerId: number | null
   pointerId: number
-  startClientX: number
-  startClientY: number
-  menuOriginX: number
-  menuOriginY: number
+  selected: ChatImageQuickAction | null
   active: boolean
   // The browser cancelled the pointer stream while the finger stayed down;
   // touch events finish the gesture instead.
@@ -130,47 +125,8 @@ type PressState = {
 
 const finitePointerCoordinate = (value: number) => Number.isFinite(value) ? value : 0
 
-const clamp = (value: number, min: number, max: number) => {
-  if (min > max) return value
-  return Math.min(Math.max(value, min), max)
-}
-
-const getMenuOrigin = (clientX: number, clientY: number, actions: ChatImageActionConfig[]) => {
-  if (typeof window === 'undefined' || actions.length === 0) return { x: clientX, y: clientY }
-
-  const minOffsetX = Math.min(...actions.map(action => action.x))
-  const maxOffsetX = Math.max(...actions.map(action => action.x))
-  const minOffsetY = Math.min(...actions.map(action => action.y))
-  const maxOffsetY = Math.max(...actions.map(action => action.y))
-  const inset = ICON_RADIUS_PX + SAFE_MARGIN_PX
-  return {
-    x: clamp(clientX, inset - minOffsetX, window.innerWidth - inset - maxOffsetX),
-    y: clamp(clientY, inset - minOffsetY, window.innerHeight - inset - maxOffsetY),
-  }
-}
-
-const getNearestAction = (
-  deltaX: number,
-  deltaY: number,
-  actions: ChatImageActionConfig[]
-): ChatImageQuickAction | null => {
-  let nearestId: ChatImageQuickAction | null = null
-  let nearestDistance = Infinity
-
-  for (const action of actions) {
-    const distance = Math.hypot(deltaX - action.x, deltaY - action.y)
-    if (distance < nearestDistance) {
-      nearestId = action.id
-      nearestDistance = distance
-    }
-  }
-
-  return nearestId && (nearestDistance <= SELECT_RADIUS_PX || deltaY < -52)
-    ? nearestId
-    : null
-}
-
 function ChatImageRadialMenu({
+  layerRef,
   open,
   originX,
   originY,
@@ -179,6 +135,7 @@ function ChatImageRadialMenu({
   actions,
   controlSide,
 }: {
+  layerRef: Ref<HTMLDivElement>
   open: boolean
   originX: number
   originY: number
@@ -193,7 +150,7 @@ function ChatImageRadialMenu({
   const actionMotions = actions.map((action, index) => ({ action, motion: getActionRevealMotion(actions, action, index, controlSide) }))
 
   return createPortal(
-    <div className="shadow-pin-radial-layer chat-image-radial-layer" data-testid="chat-image-radial-layer" aria-hidden="true">
+    <div ref={layerRef} className="shadow-pin-radial-layer chat-image-radial-layer" data-testid="chat-image-radial-layer" aria-hidden="true">
       <div
         className="shadow-pin-radial-menu shadow-pin-radial-menu--spin-reveal"
         style={{ left: originX, top: originY, '--shadow-pin-radial-total-duration': `${actionMotions[0]?.motion.totalMs ?? 0}ms` } as CSSProperties}
@@ -302,7 +259,6 @@ export function ChatImageRadialHeart({
   const feedbackTimerRef = useRef<number | null>(null)
   const feedbackKeyRef = useRef(0)
   const removePressListenersRef = useRef<(() => void) | null>(null)
-  const selectedRef = useRef<ChatImageQuickAction | null>(null)
   const touchDownRef = useRef(false)
   const [radialState, setRadialState] = useState({
     open: false,
@@ -312,6 +268,7 @@ export function ChatImageRadialHeart({
     controlSide: getActionSideForTilt(tiltSide),
     actions: [] as ChatImageActionConfig[],
   })
+  const layerRef = useRadialMenuPosition(radialState.open, pressRef, setRadialState)
   const [feedback, setFeedback] = useState<{ key: number; action: ChatImageQuickAction } | null>(null)
 
   useEffect(() => () => {
@@ -327,8 +284,8 @@ export function ChatImageRadialHeart({
   const selectAt = (clientX: number, clientY: number) => {
     const press = pressRef.current
     if (!press?.active) return
-    const selected = getNearestAction(clientX - press.menuOriginX, clientY - press.menuOriginY, press.actions)
-    selectedRef.current = selected
+    const selected = getRadialActionAt(press, clientX, clientY)
+    press.selected = selected
     setRadialState(state => state.open ? { ...state, selected } : state)
   }
 
@@ -495,7 +452,6 @@ export function ChatImageRadialHeart({
   const closeRadial = () => {
     clearPress()
     releasePressConsumed()
-    selectedRef.current = null
     setRadialState(state => ({ ...state, open: false, selected: null }))
     unlockGestureScroll()
   }
@@ -506,9 +462,7 @@ export function ChatImageRadialHeart({
     if (!press?.active) return
     const selected = cancelled
       ? null
-      : (point
-        ? getNearestAction(point.x - press.menuOriginX, point.y - press.menuOriginY, press.actions)
-        : null) || selectedRef.current
+      : point ? getRadialActionAt(press, point.x, point.y) : press.selected
     closeRadial()
     if (selected) runAction(selected)
   }
@@ -640,12 +594,10 @@ export function ChatImageRadialHeart({
   ) => {
     const controlSide = getActionSideForTilt(tiltSide)
     const actions = CHAT_IMAGE_ACTIONS[controlSide]
-    const menuOrigin = getMenuOrigin(startClientX, startClientY, actions)
 
     if (unlockGestureScrollRef.current) closeRadial()
     clearPress()
     resetPressConsumed()
-    selectedRef.current = null
     pressRef.current = {
       timerId: window.setTimeout(() => {
         if (!pressRef.current || pressRef.current.pointerId !== pointerId) return
@@ -665,18 +617,16 @@ export function ChatImageRadialHeart({
 
         setRadialState({
           open: true,
-          originX: menuOrigin.x,
-          originY: menuOrigin.y,
+          originX: startClientX,
+          originY: startClientY,
           selected: null,
           controlSide,
           actions,
         })
       }, LONG_PRESS_MS),
       pointerId,
-      startClientX,
-      startClientY,
-      menuOriginX: menuOrigin.x,
-      menuOriginY: menuOrigin.y,
+      ...radialPressOrigin(startClientX, startClientY),
+      selected: null,
       active: false,
       pointerLost: captureTarget === null,
       pointerCancelled: false,
@@ -828,6 +778,7 @@ export function ChatImageRadialHeart({
       )}
       <ChatImageActionFeedback feedback={feedback} />
       <ChatImageRadialMenu
+        layerRef={layerRef}
         open={radialState.open}
         originX={radialState.originX}
         originY={radialState.originY}

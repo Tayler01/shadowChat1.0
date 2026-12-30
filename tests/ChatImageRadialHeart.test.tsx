@@ -159,6 +159,68 @@ it.each(['left', 'right'] as const)('reveals the %s-side actions from one origin
   expect(orbits.map(orbit => Number(orbit.dataset.revealOrder))).toEqual([2, 1, 0])
 })
 
+it('places the menu in the panned WebView at reveal and hit-tests the visible heart as the keyboard settles', () => {
+  const saved = Object.getOwnPropertyDescriptor(window, 'visualViewport')
+  const viewport = Object.assign(new EventTarget(), { offsetLeft: 20, offsetTop: 0, width: 355, height: 440 })
+  Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport })
+  const rect = HTMLElement.prototype.getBoundingClientRect
+  const measurement = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const bounds = rect.call(this)
+    return this.classList.contains('shadow-pin-radial-layer')
+      ? { ...bounds, left: -viewport.offsetLeft, top: -viewport.offsetTop }
+      : bounds
+  })
+  try {
+    const { shell, heart, open, share } = setup('left')
+    pointer(shell, 'pointerdown', { clientX: 100, clientY: 215 })
+    viewport.offsetTop = 170
+    act(() => jest.advanceTimersByTime(450))
+    const menu = screen.getByTestId('chat-image-radial-menu')
+    expect(menu).toHaveStyle({ left: '120px', top: '385px' })
+    viewport.offsetTop = 225
+    act(() => { viewport.dispatchEvent(new Event('scroll')) })
+    expect(menu.style.top).toBe('440px')
+    viewport.height = 200
+    act(() => { viewport.dispatchEvent(new Event('resize')) })
+    const y = parseFloat(menu.style.top) - viewport.offsetTop
+    expect(y - 103).toBeGreaterThanOrEqual(28)
+    expect(y - 42).toBeLessThanOrEqual(viewport.height - 28)
+    const point = { clientX: 152, clientY: y - 90 }
+    pointer(shell, 'pointermove', point)
+    expect(menu).toHaveAttribute('data-selected-action', 'heart')
+    pointer(shell, 'pointerup', point)
+    expect(heart).toHaveBeenCalledTimes(1)
+    expect(open).not.toHaveBeenCalled()
+    expect(share).not.toHaveBeenCalled()
+  } finally {
+    measurement.mockRestore()
+    if (saved) Object.defineProperty(window, 'visualViewport', saved)
+    else Reflect.deleteProperty(window, 'visualViewport')
+  }
+})
+
+it('keeps a stationary hold neutral when a top edge would put Share under the thumb', () => {
+  const { shell, heart, open, share } = setup('left')
+  const point = { clientX: 115, clientY: 47 }
+  pointer(shell, 'pointerdown', point)
+  act(() => jest.advanceTimersByTime(450))
+  pointer(shell, 'pointermove', { ...point, clientY: 49 })
+  expect(screen.getByTestId('chat-image-radial-menu')).toHaveAttribute('data-selected-action', '')
+  pointer(shell, 'pointerup', point)
+  expect(share).not.toHaveBeenCalled()
+  expect(heart).not.toHaveBeenCalled()
+  expect(open).not.toHaveBeenCalled()
+
+  pointer(shell, 'pointerdown', point)
+  act(() => jest.advanceTimersByTime(450))
+  const menu = screen.getByTestId('chat-image-radial-menu')
+  const target = { clientX: parseFloat(menu.style.left) - 11, clientY: parseFloat(menu.style.top) - 103 }
+  pointer(shell, 'pointermove', target)
+  expect(menu).toHaveAttribute('data-selected-action', 'share')
+  pointer(shell, 'pointerup', target)
+  expect(share).toHaveBeenCalledTimes(1)
+})
+
 it('keeps the settled orbital heart endpoint selectable and consumes its release click', () => {
   const { shell, heart, open, share } = setup('left')
   pointer(shell, 'pointerdown'); act(() => jest.advanceTimersByTime(850))

@@ -4,6 +4,7 @@ import { isNativeAppWebView } from '../../lib/nativeAppBridge'
 import { PrivateMediaVideo } from '../../components/ui/PrivateMediaPlayer'
 import { PrivateMediaFrame } from '../../components/ui/PrivateMediaFrame'
 import { usePrivateMediaUrl } from '../../hooks/usePrivateMediaUrl'
+import { getRadialActionAt, radialPressOrigin, type RadialPressOrigin, useRadialMenuPosition } from '../../hooks/useRadialMenuPosition'
 import { PrivateMediaImage } from '../../components/ui/PrivateMediaImage'
 import { PrivateMediaLink } from '../../components/ui/PrivateMediaLink'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -18,6 +19,7 @@ import type {
   MouseEvent as ReactMouseEvent,
   MutableRefObject,
   PointerEvent as ReactPointerEvent,
+  Ref,
   UIEvent,
 } from 'react'
 import { createPortal } from 'react-dom'
@@ -663,9 +665,6 @@ type PinActionConfig = {
 
 const PIN_ACTION_LONG_PRESS_MS = 440
 const PIN_ACTION_MOVE_CANCEL_PX = 14
-const PIN_ACTION_SELECT_RADIUS_PX = 48
-const PIN_ACTION_SAFE_MARGIN_PX = 18
-const PIN_ACTION_ICON_RADIUS_PX = 28
 const PIN_ACTION_ARC_RADIUS_PX = 104
 const PIN_ACTION_REVEAL_STAGGER_MS = 82
 const PIN_ACTION_REVEAL_SETTLE_MS = 190
@@ -839,47 +838,6 @@ const getPinControlSide = (columnSide: PinColumnSide): PinActionSide => columnSi
 const getPinColumnSide = (columnIndex: number, columnCount: number): PinColumnSide => {
   if (columnCount <= 1) return 'left'
   return columnIndex < columnCount / 2 ? 'left' : 'right'
-}
-
-const clampPinActionOrigin = (value: number, min: number, max: number) => {
-  if (min > max) return value
-  return Math.min(Math.max(value, min), max)
-}
-
-const getPinActionMenuOrigin = (clientX: number, clientY: number, actions: PinActionConfig[]) => {
-  if (typeof window === 'undefined' || actions.length === 0) return { x: clientX, y: clientY }
-
-  const minOffsetX = Math.min(...actions.map(action => action.x))
-  const maxOffsetX = Math.max(...actions.map(action => action.x))
-  const minOffsetY = Math.min(...actions.map(action => action.y))
-  const maxOffsetY = Math.max(...actions.map(action => action.y))
-  const inset = PIN_ACTION_ICON_RADIUS_PX + PIN_ACTION_SAFE_MARGIN_PX
-
-  return {
-    x: clampPinActionOrigin(clientX, inset - minOffsetX, window.innerWidth - inset - maxOffsetX),
-    y: clampPinActionOrigin(clientY, inset - minOffsetY, window.innerHeight - inset - maxOffsetY),
-  }
-}
-
-const getNearestPinAction = (
-  deltaX: number,
-  deltaY: number,
-  actions: PinActionConfig[]
-): PinQuickAction | null => {
-  let nearestId: PinQuickAction | null = null
-  let nearestDistance = Infinity
-
-  for (const action of actions) {
-    const distance = Math.hypot(deltaX - action.x, deltaY - action.y)
-    if (distance < nearestDistance) {
-      nearestId = action.id
-      nearestDistance = distance
-    }
-  }
-
-  return nearestId && (nearestDistance <= PIN_ACTION_SELECT_RADIUS_PX || deltaY < -52)
-    ? nearestId
-    : null
 }
 
 const getShareUrl = (image: ShadowPinImage) => {
@@ -1645,9 +1603,11 @@ const setShadowPinRadialOwner = (ownerId: string | null) => {
 const dismissShadowPinRadials = () => setShadowPinRadialOwner(null)
 
 function PinActionRadialMenu({
+  layerRef,
   state,
   hearted,
 }: {
+  layerRef: Ref<HTMLDivElement>
   state: PinRadialState
   hearted?: boolean
 }) {
@@ -1664,7 +1624,7 @@ function PinActionRadialMenu({
   }))
 
   return createPortal(
-    <div className="shadow-pin-radial-layer" data-testid="shadow-pin-radial-layer" aria-hidden="true">
+    <div ref={layerRef} className="shadow-pin-radial-layer" data-testid="shadow-pin-radial-layer" aria-hidden="true">
       <div
         className={`shadow-pin-radial-menu ${
           closing ? 'shadow-pin-radial-menu--spin-dismiss' : 'shadow-pin-radial-menu--spin-reveal'
@@ -1846,13 +1806,9 @@ function ImageCard({
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
   const shareInputRef = useRef<HTMLInputElement | null>(null)
   const clickTimer = useRef<number | null>(null)
-  const pressRef = useRef<{
+  const pressRef = useRef<RadialPressOrigin & {
     timerId: number | null
     pointerId: number
-    startClientX: number
-    startClientY: number
-    menuOriginX: number
-    menuOriginY: number
     actions: PinActionConfig[]
     active: boolean
   } | null>(null)
@@ -1872,6 +1828,7 @@ function ImageCard({
   const [videoLoading, setVideoLoading] = useState(true)
   const [nativePreviewFailed, setNativePreviewFailed] = useState(false)
   const [radialState, setRadialState] = useState<PinRadialState>(EMPTY_PIN_RADIAL_STATE)
+  const layerRef = useRadialMenuPosition(radialState.open, pressRef, setRadialState)
   const [feedback, setFeedback] = useState<PinActionFeedbackState | null>(null)
   const [shareSheet, setShareSheet] = useState<PinShareSheetState>({ open: false, url: '' })
   const imageSrc = imageSources[sourceIndex] || image.image_url
@@ -2124,11 +2081,7 @@ function ImageCard({
 
       event.preventDefault()
       event.stopPropagation()
-      const selected = getNearestPinAction(
-        finitePointerCoordinate(event.clientX) - press.menuOriginX,
-        finitePointerCoordinate(event.clientY) - press.menuOriginY,
-        press.actions
-      )
+      const selected = getRadialActionAt(press, finitePointerCoordinate(event.clientX), finitePointerCoordinate(event.clientY))
       setRadialState(state => state.open ? { ...state, selected } : state)
     }
 
@@ -2371,9 +2324,6 @@ function ImageCard({
     const startClientX = finitePointerCoordinate(event.clientX)
     const startClientY = finitePointerCoordinate(event.clientY)
     const actions = getPinActions(canManageImage, canReportImage, controlSide)
-    const menuOrigin = getPinActionMenuOrigin(startClientX, startClientY, actions)
-    const originX = menuOrigin.x
-    const originY = menuOrigin.y
     const captureTarget = event.currentTarget
 
     clearPress()
@@ -2402,18 +2352,15 @@ function ImageCard({
         setRadialState({
           open: true,
           phase: 'opening',
-          originX,
-          originY,
+          originX: startClientX,
+          originY: startClientY,
           selected: null,
           controlSide,
           actions,
         })
       }, PIN_ACTION_LONG_PRESS_MS),
       pointerId,
-      startClientX,
-      startClientY,
-      menuOriginX: originX,
-      menuOriginY: originY,
+      ...radialPressOrigin(startClientX, startClientY),
       actions,
       active: false,
     }
@@ -2487,7 +2434,7 @@ function ImageCard({
     event.preventDefault()
     event.stopPropagation()
 
-    const selected = getNearestPinAction(clientX - press.menuOriginX, clientY - press.menuOriginY, press.actions)
+    const selected = getRadialActionAt(press, clientX, clientY)
     setRadialState(state => state.open ? { ...state, selected } : state)
   }
 
@@ -2497,11 +2444,7 @@ function ImageCard({
 
     const wasActive = press.active
     const selected = wasActive
-      ? getNearestPinAction(
-        finitePointerCoordinate(event.clientX) - press.menuOriginX,
-        finitePointerCoordinate(event.clientY) - press.menuOriginY,
-        press.actions
-      )
+      ? getRadialActionAt(press, finitePointerCoordinate(event.clientX), finitePointerCoordinate(event.clientY))
       : null
 
     clearPress()
@@ -2677,7 +2620,7 @@ function ImageCard({
           <MoreHorizontal className="h-5 w-5" />
         </button>
         <PinActionFeedback feedback={feedback} />
-        <PinActionRadialMenu state={radialState} hearted={image.viewer_has_hearted} />
+        <PinActionRadialMenu layerRef={layerRef} state={radialState} hearted={image.viewer_has_hearted} />
         {isProcessingMedia(image.processing_status) && (
           <div className="sp-on-media absolute inset-x-2 bottom-2 inline-flex items-center justify-center gap-2 rounded-full px-3 py-2 text-xs font-semibold">
             <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--sp-media-gold)]" />

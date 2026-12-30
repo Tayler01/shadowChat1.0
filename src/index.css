@@ -1511,6 +1511,20 @@ html[data-shadowchat-keyboard='open'] .sc-activation-status {
   }
 }
 
+.shadow-pin-radial-layer {
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+
+/* The menu is a zero-size rotation origin. Give WebKit's drop-shadow
+   filter enough paint area for either end of a wide, shallow arc. */
+.shadow-pin-radial-menu::before {
+  content: '';
+  position: absolute;
+  inset: -10rem -15rem;
+  pointer-events: none;
+}
+
 @keyframes shadow-pin-radial-pop {
   0% {
     transform: translate(-50%, -50%) scale(0.68);
