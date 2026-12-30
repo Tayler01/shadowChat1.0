@@ -14,6 +14,8 @@ must remain visible to the viewer. In Play, each published Will & Kirk chapter
 accepts a private 0–5 rating and an independent heart.
 
 Catch Up reconciles visible General and DM items against both read ledgers.
+Opening General at the latest message preserves unseen messages earlier in
+the feed. A verified newer web build ignores obsolete restart requests.
 The reaction row can be dismissed without a jump. Checkers has bounded
 loading and a playable board fallback. Shadow Runner includes Last Dispatch
 and Classic with recovery and compact-screen control fixes. Publish the full

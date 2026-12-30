@@ -3,6 +3,7 @@ import { createViewedChatReadQueue, onChatNotification, type ViewedReaction } fr
 import { firstLoungeRowAt, getMessageReadableViewport } from '../lib/messageScrollAnchor'
 import { getNativeForegroundLifecycle } from '../lib/nativeAppBridge'
 import type { Message } from '../lib/supabase'
+import type { UserReadCursor } from '../lib/readCursors'
 
 type Source = Pick<Message, 'id' | 'reactions' | 'hype_count' | 'optimistic' | 'delivery_status'>
 type Settings = {
@@ -10,15 +11,18 @@ type Settings = {
   messages: Source[]
   reader?: string | null
   conversationId?: string | null
+  onGeneralProgress?: (cursor: UserReadCursor) => void
   enabled: boolean
 }
 
 // Message cursors are monotonic. A notification can arrive on either side
 // of the cursor, including a reaction on a message the reader sent.
-export function useViewedChatReceipts({ containerRef, messages, reader, conversationId = null, enabled }: Settings) {
+export function useViewedChatReceipts({ containerRef, messages, reader, conversationId = null, enabled, onGeneralProgress }: Settings) {
   const byId = useMemo(() => new Map(messages.map(message => [message.id, message])), [messages])
   const sources = useRef(byId)
   const refresh = useRef<() => void>()
+  const progress = useRef(onGeneralProgress)
+  useEffect(() => { progress.current = onGeneralProgress }, [onGeneralProgress])
   useEffect(() => {
     sources.current = byId
     refresh.current?.()
@@ -40,7 +44,7 @@ export function useViewedChatReceipts({ containerRef, messages, reader, conversa
       // same actor and emoji are still rendered and readable after lookup.
       for (const reaction of unread) pin(reaction)
       schedule()
-    })
+    }, cursor => progress.current?.(cursor))
     let timer: number | undefined
     let modalObserver: MutationObserver | undefined
 

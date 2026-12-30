@@ -26,6 +26,7 @@ export interface UseReadCursorResult {
   loading: boolean
   error: unknown | null
   refresh: (options?: RefreshOptions) => Promise<UserReadCursor | null>
+  acceptConfirmed: (next: UserReadCursor) => boolean
   markRead: (messageId: string | null, messageCreatedAt?: string | null) => Promise<UserReadCursor | null>
 }
 
@@ -285,6 +286,22 @@ export function useReadCursor(
     }
   }, [cacheKey, enabled, normalizedScopeId, setCursorState, surface, user])
 
+  // A viewport receipt can confirm progress while realtime is disconnected.
+  // Never infer a cursor from the highest ID in the visible batch.
+  const epoch = scopeEpochRef.current
+  const acceptConfirmed = useCallback((next: UserReadCursor) => {
+    if (!cacheKey || activeKeyRef.current !== cacheKey || epoch !== scopeEpochRef.current ||
+      next.user_id !== user?.id || next.surface !== surface || next.scope_id !== normalizedScopeId ||
+      !next.last_read_message_id || !Number.isFinite(Date.parse(next.last_read_at))) return false
+    const resolved = keepLatestCursor(cursorRef.current, next)
+    if (resolved === cursorRef.current) return false
+    readCursorCache.set(cacheKey, resolved)
+    setCursorState(resolved)
+    setPublishedKey(cacheKey)
+    setError(null)
+    return true
+  }, [cacheKey, epoch, normalizedScopeId, setCursorState, surface, user?.id])
+
   const hasCachedCursorValue = cacheKey ? readCursorCache.has(cacheKey) : false
   const scopeChanged = publishedKey !== cacheKey
   const loadingOrUnknown = scopeChanged
@@ -296,6 +313,7 @@ export function useReadCursor(
     loading: loadingOrUnknown,
     error,
     refresh,
+    acceptConfirmed,
     markRead,
   }
 }

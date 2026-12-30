@@ -13,6 +13,14 @@ foreground, visible source and matching reaction ID in the correct conversation
 before clearing the corresponding events. Clicking an emoji and inspecting
 its count are separate actions.
 
+The December 30 General receipt also remembers viewed IDs beyond the first
+unseen row in a private, owner-scoped table. The server advances the canonical
+cursor in timestamp and ID order and removes covered IDs. Both the recent and
+older sections of Catch Up consult these receipts. With no cursor, the member's
+signup date bounds unread history. A DM receipt never updates General.
+An older client cannot jump across unseen messages into a known sparse tail.
+The server mirrors covered replies to legacy cursors during compaction.
+
 ## December 22 update for the full iPhone beta and mobile web
 
 The user-facing conversation is flat. General uses the canonical message list and

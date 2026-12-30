@@ -53,7 +53,8 @@ interface UseUnreadScrollOptions<TMessage> {
   onBeforeInitialJump?: (message: TMessage) => void
   markInitialVisibleRead?: boolean
   markVisibleOnScroll?: boolean
-  onMarkReadToLatest: (message: TMessage) => Promise<void> | void
+  // General uses sparse viewport receipts when a latest-page open skips history.
+  onMarkReadToLatest: ((message: TMessage) => Promise<void> | void) | null
   onFollowingChange?: (following: boolean) => void
 }
 
@@ -361,7 +362,7 @@ export function useUnreadScroll<TMessage>({
     candidate: ObservedMessage<TMessage> | null,
     clearDivider = false
   ): Promise<void> {
-    if (!enabledRef.current || document.querySelector('[aria-modal="true"]') && !containerRef.current?.closest('[aria-modal="true"]') || !candidate || !isCandidateBeyondCursor(candidate)) return
+    if (!onMarkReadRef.current || !enabledRef.current || document.querySelector('[aria-modal="true"]') && !containerRef.current?.closest('[aria-modal="true"]') || !candidate || !isCandidateBeyondCursor(candidate)) return
     if (loadingRef.current || cursorLoadingRef.current || !restorationReadyRef.current || !initialUnreadJumpDoneRef.current) return
     if (initialUnreadReadHoldRef.current && !clearDivider) return
 
@@ -629,9 +630,13 @@ export function useUnreadScroll<TMessage>({
     // stay put while media between it and the target expands below the fold.
     const targetId = targetMessageIdRef.current
     const target = targetId ? document.getElementById(getElementId(targetId)) : null
-    const settledAnchor = container && targetId && target instanceof HTMLElement && container.contains(target)
-      ? { id: targetId, offset: target.getBoundingClientRect().top - container.getBoundingClientRect().top }
-      : container ? captureMessageScrollAnchor(container) : null
+    // Session offsets refer to the outer message row. Re-measuring the inner
+    // bubble here would add its top padding again on every tab return.
+    const restoringGeneral = surfaceKey === 'general_chat:main' && !initialMessageId && targetId === savedAnchor?.id
+    const settledAnchor = restoringGeneral ? savedAnchor
+      : container && targetId && target instanceof HTMLElement && container.contains(target)
+        ? { id: targetId, offset: target.getBoundingClientRect().top - container.getBoundingClientRect().top }
+        : container ? captureMessageScrollAnchor(container) : null
     const settlingScope = scopeGenerationRef.current.version
     targetSettleTimerRef.current = window.setTimeout(() => {
       targetSettleTimerRef.current = null
@@ -687,6 +692,7 @@ export function useUnreadScroll<TMessage>({
     getElementId,
     getMessageId,
     initialMessageId,
+    savedAnchor,
     temporaryTarget,
     readerId,
     scrollContainerToBottom,

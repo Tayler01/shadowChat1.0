@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { cpSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { defineConfig, loadEnv } from 'vite';
@@ -5,10 +6,14 @@ import react from '@vitejs/plugin-react';
 import { privateCircuitPreview } from './scripts/shadow-circuit/private-preview';
 
 // https://vitejs.dev/config/
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const isEnabled = (name: string) => (process.env[name] ?? env[name] ?? '').trim().toLowerCase() === 'true'
   const iosFull = isEnabled('VITE_IOS_FULL')
+  const webSourceTime = command === 'build' && mode === 'production' && !iosFull &&
+    env.VITE_APP_DEPLOY_CONTEXT === 'production' && env.VITE_APP_BUILD_ID === env.VITE_APP_COMMIT_SHA
+    ? checkedOutCommitTime(env.VITE_APP_COMMIT_SHA)
+    : 0
   const shadoLiveRealEnabled = isEnabled('VITE_FEATURE_SHADO_LIVE_REAL')
   const shadowCircuitEnabled = (process.env.VITE_FEATURE_SHADOW_CIRCUIT ?? env.VITE_FEATURE_SHADOW_CIRCUIT ?? 'true').trim().toLowerCase() === 'true'
 
@@ -27,6 +32,7 @@ export default defineConfig(({ mode }) => {
       ...privateDefaults,
       __SHADOWCHAT_STREAMLINED_EDITION__: 'false',
       __SHADO_IOS_FULL__: JSON.stringify(iosFull),
+      __SHADOWCHAT_WEB_SOURCE_TIME__: JSON.stringify(webSourceTime),
       __SHADOWCHAT_BOARDS_ENABLED__: JSON.stringify(isEnabled('VITE_FEATURE_BOARDS')),
       __SHADOWCHAT_ESP_ADMIN_ENABLED__: JSON.stringify(isEnabled('VITE_FEATURE_ESP_ADMIN')),
       __SHADOWCHAT_ACTIVITY_ENABLED__: JSON.stringify(isEnabled('VITE_FEATURE_ACTIVITY')),
@@ -168,6 +174,21 @@ export default defineConfig(({ mode }) => {
     },
   }
 });
+
+// Only the checked-out source can set a lower bound on the deployed build's
+// age. Local builds and archives without Git retain the original restart gate.
+function checkedOutCommitTime(commit?: string) {
+  if (!commit || !/^[a-f0-9]{40}$/.test(commit)) return 0
+  try {
+    const [head, seconds] = execFileSync('git', ['show', '-s', '--format=%H %ct', 'HEAD'], {
+      encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim().split(' ')
+    const time = Number(seconds) * 1000
+    return head === commit && Number.isSafeInteger(time) && time > 0 && time <= Date.now() ? time : 0
+  } catch {
+    return 0
+  }
+}
 
 function getPackageName(id: string) {
   const normalized = id.replace(/\\/g, '/')

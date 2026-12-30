@@ -19,6 +19,43 @@ beforeEach(() => {
 })
 afterEach(() => { jest.useRealTimers() })
 
+test('publishes only a server-confirmed General cursor and refreshes sparse reads without alert IDs', async () => {
+  const cursor = { user_id: 'reader', surface: 'general_chat', scope_id: 'main', last_read_message_id: 'before-gap' }
+  const accept = jest.fn()
+  const response = (next: typeof cursor | null) => ({
+    data: { ...result([]).data, general_seen_count: 1, general_cursor: next },
+  })
+  mockRpc.mockResolvedValueOnce(response(cursor)).mockResolvedValueOnce(response(null))
+    .mockResolvedValueOnce(response({ ...cursor, user_id: 'other' })).mockResolvedValueOnce(response(cursor))
+  const work = createViewedChatReadQueue('reader', null, undefined, accept)
+  for (const id of ['latest', 'newest', 'different-reader']) {
+    work.enqueue(id, [])
+    await jest.advanceTimersByTimeAsync(200)
+  }
+  expect(requestAppBadgeRefresh).toHaveBeenCalledTimes(3)
+  const dm = createViewedChatReadQueue('reader', 'room', undefined, accept)
+  dm.enqueue('dm', [])
+  await jest.advanceTimersByTimeAsync(200)
+  expect(accept.mock.calls).toEqual([[cursor]])
+  work.stop()
+  dm.stop()
+})
+
+test('a subscriber failure or a late receipt after unmount cannot replay or republish progress', async () => {
+  const cursor = { user_id: 'reader', surface: 'general_chat', scope_id: 'main' }
+  mockRpc.mockResolvedValue({ data: { ...result([]).data, general_cursor: cursor } })
+  const accept = jest.fn(() => { throw new Error('view removed') })
+  const work = createViewedChatReadQueue('reader', null, undefined, accept)
+  work.enqueue('first', [])
+  await jest.advanceTimersByTimeAsync(2000)
+  expect(mockRpc).toHaveBeenCalledTimes(1)
+  work.enqueue('second', [])
+  work.stop()
+  await jest.advanceTimersByTimeAsync(2000)
+  expect(mockRpc).toHaveBeenCalledTimes(2)
+  expect(accept).toHaveBeenCalledTimes(1)
+})
+
 test('keeps one clear in flight and combines trailing reads without clearing unrelated alerts', async () => {
   let finish!: () => void
   mockRpc.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(result(['event-a'])) }))

@@ -33,6 +33,94 @@ const release = (overrides: Partial<VisibleAppRelease> = {}): VisibleAppRelease 
   ...overrides,
 })
 
+describe('production full-web release ordering', () => {
+  const head = '6'.repeat(40)
+  const sourceTime = Date.parse('2026-12-29T21:00:00Z')
+  const previous = release({
+    build_id: '29138d622313-shadow-checkers',
+    commit_sha: '29138d62231384f12c326096cf3517a92d312c9d',
+    published_at: '2026-11-28T19:27:59.41+00:00',
+    restart_policy: 'required_restart',
+  })
+
+  function runningWeb(options: { stamp?: number; build?: string; context?: string; ios?: boolean } = {}) {
+    const globals = globalThis as typeof globalThis & { __SHADOWCHAT_WEB_SOURCE_TIME__?: number }
+    globals.__SHADOWCHAT_WEB_SOURCE_TIME__ = options.stamp ?? sourceTime
+    try {
+      let api!: typeof import('../src/lib/appReleases')
+      jest.isolateModules(() => {
+        jest.doMock('./mocks/env', () => ({
+          VITE_APP_IS_PROD: true,
+          VITE_APP_DEPLOY_CONTEXT: options.context ?? 'production',
+          VITE_APP_COMMIT_SHA: head,
+          VITE_APP_BUILD_ID: options.build ?? head,
+        }))
+        jest.doMock('../src/lib/iosFull', () => ({ IOS_FULL: options.ios ?? false }))
+        api = jest.requireActual('../src/lib/appReleases')
+      })
+      return api
+    } finally {
+      delete globals.__SHADOWCHAT_WEB_SOURCE_TIME__
+      jest.dontMock('./mocks/env')
+      jest.dontMock('../src/lib/iosFull')
+    }
+  }
+
+  it('skips an unseen restart from a previous deployment without recording a target boot', () => {
+    const api = runningWeb()
+    expect(api.APP_RELEASE_CHECKS_ENABLED).toBe(true)
+    expect(api.chooseVisibleAppRelease([previous])).toBeNull()
+    expect(api.didBootRestartTarget(previous, 'member')).toBe(false)
+    for (const restart_policy of ['optional_restart', 'required_restart', 'critical_force_restart'] as const) {
+      expect(api.getAppReleasePresentation({ ...previous, restart_policy })).toMatchObject({
+        shouldShow: false, isCurrentBuild: false, wantsRestart: false, blocksDismiss: false, autoRestart: false,
+      })
+    }
+  })
+
+  it.each(['required_restart', 'critical_force_restart'] as const)(
+    'honors a newly published %s rollback to an older source even after another tab updated',
+    restart_policy => {
+      const api = runningWeb()
+      for (const time of [sourceTime, sourceTime + 1]) {
+        const rollback = { ...previous, restart_policy, published_at: new Date(time).toISOString(),
+          restarted_at: new Date(time + 1000).toISOString() }
+        expect(api.chooseVisibleAppRelease([previous, rollback])).toBe(rollback)
+        expect(api.getAppReleasePresentation(rollback)).toMatchObject({
+          shouldShow: true, wantsRestart: true, blocksDismiss: true,
+          autoRestart: restart_policy === 'critical_force_restart',
+        })
+      }
+    }
+  )
+
+  it('keeps notes on the running build, recognition notices and ambiguous release rows', () => {
+    const api = runningWeb()
+    const current = { ...previous, build_id: head, commit_sha: head }
+    expect(api.chooseVisibleAppRelease([current])).toBe(current)
+    expect(api.getAppReleasePresentation(current)).toMatchObject({ wantsRestart: false, closeLabel: 'Done' })
+    expect(api.chooseVisibleAppRelease([{ ...current, seen_at: current.published_at,
+      acknowledged_at: current.published_at }])).toBeNull()
+    for (const overrides of [
+      { restart_policy: 'notice_only' as const }, { commit_sha: null }, { commit_sha: 'invalid' },
+      { commit_sha: head }, { published_at: 'not a timestamp' }, { published_at: '2026' },
+      { published_at: '2026-11-28T19:27:59' }, { build_id: '' },
+    ]) {
+      const entry = { ...previous, ...overrides }
+      expect(api.chooseVisibleAppRelease([entry])).toBe(entry)
+    }
+  })
+
+  it('only suppresses a prompt on the verified production web build', () => {
+    for (const options of [{ stamp: 0 }, { build: 'custom' }, { context: 'trial' }, { ios: true }]) {
+      const api = runningWeb(options)
+      expect(api.chooseVisibleAppRelease([previous])).toBe(previous)
+    }
+    expect(runningWeb({ ios: true }).APP_RELEASE_CHECKS_ENABLED).toBe(false)
+    expect(runningWeb().chooseVisibleAppRelease([previous], 'another-tab')).toBe(previous)
+  })
+})
+
 describe('app release presentation', () => {
   beforeEach(() => {
     sessionStorage.clear()

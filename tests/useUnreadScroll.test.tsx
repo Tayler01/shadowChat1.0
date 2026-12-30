@@ -64,6 +64,43 @@ const useFakeTimersWithImmediateRaf = () => {
   global.cancelAnimationFrame = cancelAnimationFrame
 }
 
+it('restores the saved General row without adding the inner bubble padding again at settle', () => {
+  jest.useFakeTimers()
+  const container = document.createElement('div')
+  const row = document.createElement('div')
+  const bubble = document.createElement('div')
+  row.dataset.messageId = 'saved'
+  bubble.id = 'message-saved'
+  const bounds = (offset: number) => ({
+    top: 600 + offset - container.scrollTop, bottom: 720 - container.scrollTop, height: 120 - offset,
+  } as DOMRect)
+  row.getBoundingClientRect = () => bounds(0)
+  bubble.getBoundingClientRect = () => bounds(16)
+  row.append(bubble)
+  container.append(row)
+  document.body.append(container)
+  setScrollMetrics(container, 2000)
+  setRect(container, 0, 400)
+  const readerId = 'saved-reader'
+  const surfaceKey = 'general_chat:main'
+  saveMessageScrollAnchor(readerId, surfaceKey, { id: 'saved', offset: -96 })
+  const { unmount } = renderHook(() => useFullUnreadScroll<TestMessage>({
+    containerRef: { current: container }, readerId, surfaceKey, cursor: makeCursor('earlier', 1),
+    messages: [makeMessage('saved', 2)], getElementId: id => 'message-' + id,
+    getMessageId: message => message.id, getMessageCreatedAt: message => message.created_at, onMarkReadToLatest: jest.fn(),
+  }))
+  try {
+    expect(row.getBoundingClientRect().top).toBe(-96)
+    act(() => jest.advanceTimersByTime(240))
+    expect(row.getBoundingClientRect().top).toBe(-96)
+  } finally {
+    unmount()
+    container.remove()
+    saveMessageScrollAnchor(readerId, surfaceKey, null)
+    jest.useRealTimers()
+  }
+})
+
 describe.each([['full', useFullUnreadScroll], ['streamlined', useStreamlinedUnreadScroll]] as const)('%s useUnreadScroll', (_edition, useUnreadScroll) => {
   const originalRequestAnimationFrame = window.requestAnimationFrame
   const originalCancelAnimationFrame = window.cancelAnimationFrame

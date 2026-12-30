@@ -1,9 +1,5 @@
 # App Release Popups
 
-## Documentation Status - June 1, 2026
-
-Reviewed during the June 1, 2026 documentation refresh. This doc reflects the current production app-release popup flow used by the GitHub Actions Netlify deploy.
-
 Shadow Chat publishes app-version notes through the `app_releases` domain instead
 of Shado chat posts.
 
@@ -66,6 +62,25 @@ also inserts enough system hypes for the post to reach hype count 5, which
 activates the full featured glow.
 
 ## Deploy Flow
+
+### Full web during the backend rollout hold
+
+The [verified full-web job](DEPLOYMENT_GUIDE.md#github-full-web-publishing-during-the-backend-rollout-hold)
+can ship a newer client without publishing a new release row. For a production
+web build, Vite embeds the Git committer time only when both the build ID and
+commit SHA match the full checked-out HEAD. The client skips a restart prompt
+for a different build and different full commit SHA when its publication time
+strictly predates that source. Reloading the new site would keep serving the
+newer client.
+
+The check uses the timestamp from the release service and the compiled source
+time. The device clock, another tab's receipts and the target commit's age
+play no part. A rollback published at or after that source time keeps its
+restart policy. Current-build notes, notice-only announcements and recognition
+remain eligible. Missing or ambiguous metadata keeps the existing restart
+rules. Suppression never records a receipt or confirms a restart.
+
+### Production deployments with release publication
 
 The production GitHub Action stamps the Vite build with:
 

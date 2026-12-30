@@ -68,6 +68,29 @@ describe('useReadCursor', () => {
     jest.clearAllMocks()
   })
 
+  it('accepts only confirmed forward progress in the current reader and scope generation', async () => {
+    workingClient.rpc.mockResolvedValue({ data: [], error: null })
+    const hook = renderHook(({ scope }) => useReadCursor('general_chat', scope), {
+      initialProps: { scope: 'progress' },
+    })
+    await waitFor(() => expect(hook.result.current.loading).toBe(false))
+    const accept = hook.result.current.acceptConfirmed
+    const next = { ...makeCursor('b', '2026-12-01T10:00:00Z', 'progress'), user_id: 'user-' + userIndex }
+    act(() => {
+      expect(accept({ ...next, surface: 'dm' })).toBe(false)
+      expect(accept({ ...next, user_id: 'someone-else' })).toBe(false)
+      expect(accept({ ...next, last_read_at: 'invalid' })).toBe(false)
+      expect(accept(next)).toBe(true)
+      expect(accept({ ...next, last_read_message_id: 'a' })).toBe(false)
+    })
+    expect(hook.result.current.cursor).toEqual(next)
+    hook.rerender({ scope: 'other' })
+    hook.rerender({ scope: 'progress' })
+    await waitFor(() => expect(hook.result.current.cursor).toEqual(next))
+    expect(accept({ ...next, last_read_message_id: 'c' })).toBe(false)
+    expect(workingClient.rpc.mock.calls.some(([name]) => name === 'set_user_read_cursor')).toBe(false)
+  })
+
   it('preserves a cached cursor and exposes an error when refresh fails', async () => {
     const cachedCursor = makeCursor('message-b', '2026-05-03T12:00:00.000Z', 'preserve-cache')
     const readError = { message: 'network offline' }

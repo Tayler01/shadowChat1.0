@@ -68,6 +68,10 @@ interface MessageListProps {
   emptyState?: React.ReactNode
 }
 
+// Suppress only the initial first-unread destination. The real cursor is
+// still loaded, and the scroll controller can show the divider while browsing.
+const noOpeningUnreadTarget = (): Message[] => []
+
 const DEFAULT_RENDER_WINDOW_SIZE = 90
 const RENDER_WINDOW_INCREMENT = 60
 const RENDER_WINDOW_FORWARD_OVERSCAN = 0
@@ -216,11 +220,13 @@ export const MessageList: React.FC<MessageListProps> = ({
   const lastSendRevision = useRef(sendRevision)
   // The messages provider outlives ChatView. A previous visit to a reaction
   // may have left it on a historical page with no ordinary position to restore.
-  const [rejoiningLatest, setRejoiningLatest] = useState(() => Boolean(
-    surfaceKey === 'general_chat:main' && !initialMessageId && typeof loadLatestMessages === 'function' &&
-    (hasNewer || dataTargetStatus === 'pending')
-  ))
-  const entryRefresh = useRef<Promise<void> | null>(null)
+  const isGeneral = surfaceKey === 'general_chat:main'
+  const openAtLatest = isGeneral && !initialMessageId
+  const openingReader = openAtLatest ? profile?.id ?? null : null
+  const [preparedReader, setPreparedReader] = useState<string | null>(null)
+  const rejoiningLatest = Boolean(openingReader && openingReader !== preparedReader &&
+    typeof loadLatestMessages === 'function' && (hasNewer || dataTargetStatus === 'pending'))
+  const entryRefresh = useRef<{ reader: string; request: Promise<void> } | null>(null)
   const [awayFromLatest, setAwayFromLatest] = useState(false)
   const lastHistoryRequestAtRef = useRef(0)
   const lastHistoryBoundaryRef = useRef<string | null>(null)
@@ -256,7 +262,8 @@ export const MessageList: React.FC<MessageListProps> = ({
   const [cursorWindowError, setCursorWindowError] = useState(false)
   const [resolvedCursorWindowKey, setResolvedCursorWindowKey] = useState<string | null>(null)
   const [messageStackPresented, setMessageStackPresented] = useState(false)
-  const { cursor, loading: cursorLoading, error: cursorError, markRead } = useReadCursor(readCursorSurface, readCursorScope, Boolean(profile?.id))
+  const { cursor, loading: cursorLoading, error: cursorError, markRead, acceptConfirmed } =
+    useReadCursor(readCursorSurface, readCursorScope, Boolean(profile?.id))
 
   const messageMap = useMemo(() => {
     const msgMap = new Map<string, Message>()
@@ -289,19 +296,14 @@ export const MessageList: React.FC<MessageListProps> = ({
     [combinedMessages]
   )
 
-  const enqueueReplyReads = useInlineReplyReads(
-    active && surfaceKey === 'general_chat:main' ? profile?.id ?? null : null,
-    cursor, readCursorMessages, inlineReplies
-  )
-  const markGeneralChatRead = useCallback(
+  useInlineReplyReads(active && isGeneral ? profile?.id ?? null : null)
+  const markOtherSurfaceRead = useCallback(
     async (message: Message) => {
       if (!isReadCursorMessage(message)) return
-      enqueueReplyReads(message)
-      // The reading position must survive a reload even if clearing old alerts is slow.
       await markRead(message.id, message.created_at)
       requestAppBadgeRefresh()
     },
-    [enqueueReplyReads, markRead]
+    [markRead]
   )
   const getMessageId = useCallback((message: Message) => message.id, [])
   const getMessageCreatedAt = useCallback((message: Message) => message.created_at, [])
@@ -314,7 +316,7 @@ export const MessageList: React.FC<MessageListProps> = ({
   }, [initialMessageId, profile?.id, surfaceKey])
   const cursorWindowFetchKey = useMemo(() => {
     // Cursor restoration belongs to the opening, not to subsequent pagination.
-    if (jumpedToLatest || rejoiningLatest || messageStackPresented) return null
+    if (openAtLatest || jumpedToLatest || messageStackPresented) return null
     if (
       !profile?.id ||
       initialMessageId ||
@@ -346,7 +348,7 @@ export const MessageList: React.FC<MessageListProps> = ({
       cursor.last_read_message_id ?? 'timestamp',
       cursor.last_read_at,
     ].join(':')
-  }, [cursor, initialMessageId, jumpedToLatest, messageStackPresented, profile?.id, readCursorMessages, rejoiningLatest])
+  }, [cursor, initialMessageId, jumpedToLatest, messageStackPresented, openAtLatest, profile?.id, readCursorMessages])
   const cursorWindowNeeded = Boolean(
     cursorWindowFetchKey &&
     cursorWindowFetchRef.current !== cursorWindowFetchKey
@@ -381,13 +383,14 @@ export const MessageList: React.FC<MessageListProps> = ({
     surfaceKey,
     readerId: profile?.id,
     initialMessageId: routeInitialMessageId,
+    getUnreadMessages: openAtLatest && !messageStackPresented ? noOpeningUnreadTarget : undefined,
     hasNewer: hasNewer || hiddenAfterCount > 0,
     restorationReady: !cursorWindowError && (!cursorWindowFetchKey || resolvedCursorWindowKey === cursorWindowFetchKey),
     renderSignal: renderWindowStart,
     getMessageId,
     getMessageCreatedAt,
     getElementId: getMessageElementId,
-    onMarkReadToLatest: markGeneralChatRead,
+    onMarkReadToLatest: isGeneral ? null : markOtherSurfaceRead,
     onFollowingChange: setFollowingLatest,
   })
   const hasActiveScrollTarget = Boolean(targetMessageId || !initialPositionReady || (
@@ -395,7 +398,8 @@ export const MessageList: React.FC<MessageListProps> = ({
   ))
   useViewedChatReceipts({
     containerRef, messages: combinedMessages, reader: profile?.id,
-    enabled: active && surfaceKey === 'general_chat:main' && !hasActiveScrollTarget && !loading && !rejoiningLatest,
+    enabled: active && isGeneral && !hasActiveScrollTarget && !loading && !rejoiningLatest,
+    onGeneralProgress: acceptConfirmed,
   })
 
   const captureVisibleAnchor = useCallback((): VisibleMessageAnchor | null => {
@@ -656,21 +660,27 @@ export const MessageList: React.FC<MessageListProps> = ({
     clearDeepLinkSettleTimer()
   }, [clearDeepLinkSettleTimer, initialMessageId, profile?.id, surfaceKey])
 
+  // Decide once per ordinary entry, including when a route target is removed
+  // in place. Later hand-scrolling into history must not trigger this refresh.
+  useLayoutEffect(() => {
+    if (rejoiningLatest) return
+    entryRefresh.current = null
+    setPreparedReader(openingReader)
+  }, [openingReader, rejoiningLatest])
+
   useEffect(() => {
-    if (!rejoiningLatest) return
-    if (initialMessageId || !loadLatestMessages) {
-      setRejoiningLatest(false)
-      return
-    }
+    if (!rejoiningLatest || !openingReader || !loadLatestMessages) return
     let active = true
-    entryRefresh.current ??= Promise.resolve(loadLatestMessages())
-    void entryRefresh.current.catch(() => {
+    if (entryRefresh.current?.reader !== openingReader) {
+      entryRefresh.current = { reader: openingReader, request: Promise.resolve(loadLatestMessages()) }
+    }
+    void entryRefresh.current.request.catch(() => {
       if (active) setNewerLoadError(true)
     }).finally(() => {
-      if (active) setRejoiningLatest(false)
+      if (active) setPreparedReader(openingReader)
     })
     return () => { active = false }
-  }, [initialMessageId, loadLatestMessages, rejoiningLatest])
+  }, [openingReader, loadLatestMessages, rejoiningLatest])
 
   useEffect(() => {
     if (
@@ -1387,7 +1397,7 @@ export const MessageList: React.FC<MessageListProps> = ({
       data-has-newer={String(hasNewerMessages)}
       data-last-observed-visible-id={lastObservedMessageId ?? ''}
       data-last-observed-readable-id={lastObservedMessageId ?? ''}
-      data-last-flushed-read-id={lastFlushedMessageId ?? ''}
+      data-last-flushed-read-id={(isGeneral ? cursor?.last_read_message_id : lastFlushedMessageId) ?? ''}
       data-deep-link-status={deepLinkStatus}
       data-scroll-target-state={feedState}
       data-scroll-target-id={targetMessageId ?? ''}

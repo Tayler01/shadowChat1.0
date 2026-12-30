@@ -1,5 +1,19 @@
 # Consistent chat scrolling and read restoration — September 30, 2026
 
+## December 30 General Chat update
+
+Fresh General opens and normal returns from a temporary reaction link start at
+the newest message, even with an unread backlog. This supersedes the earlier
+first-unread rule for General only. Explicit targets still open on the requested
+message. A deliberate reading position in the same session keeps the same row
+and pixel offset, including its padding. Sending and jumping to the bottom
+restore live following.
+
+Only visible rows in the active foreground count as read. A gap can leave
+the durable cursor behind the viewport. Verify that Catch Up retains skipped
+messages, removes seen messages and compacts progress after closing the gap.
+DM, pin and legacy reply cursor policies stay separate.
+
 ## User requirement and scope
 
 Tayler reports that chats sometimes open at the wrong last-read/first-unread position, jump while loading, and auto-scroll unpredictably. The quality target is an iMessage-like experience: stable, immediate, predictable, and smooth. This is a primary correctness requirement, not optional animation polish.

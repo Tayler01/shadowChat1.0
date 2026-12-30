@@ -1,12 +1,19 @@
 import { requestAppBadgeRefresh } from './appBadge'
 import { clearNativeReadNotification } from './nativeAppBridge'
 import { getWorkingClient } from './supabase'
+import type { UserReadCursor } from './readCursors'
 import type { NotificationEventRecord } from '../features/notifications/notificationModel'
 
 export type ViewedReaction = { source_id: string; actor_id: string; emoji: string; reaction_id?: string }
 export type ViewedInteraction = ViewedReaction | { source_id: string; kind: 'hype'; hype_count: number }
 type ReactionCandidate = Required<ViewedReaction>
-type ReadResult = { activity_count: number; notification_ids: string[]; reaction_candidates?: ReactionCandidate[] }
+type ReadResult = {
+  activity_count: number
+  notification_ids: string[]
+  reaction_candidates?: ReactionCandidate[]
+  general_seen_count?: number
+  general_cursor?: UserReadCursor | null
+}
 type ReadListener = (user: string, conversation: string | null, source: string, reaction?: ReactionCandidate) => boolean
 const listeners = new Set<ReadListener>()
 const RECEIPT_TIMEOUT = 10_000
@@ -56,6 +63,7 @@ async function acknowledge(reader: string, conversation: string | null, ids: str
 // messages, reactions or notifications were on screen.
 export function createViewedChatReadQueue(
   reader: string, conversation: string | null, recheck?: (candidates: ReactionCandidate[]) => void,
+  onGeneralProgress?: (cursor: UserReadCursor) => void,
 ) {
   let active = true
   let running = false
@@ -111,8 +119,17 @@ export function createViewedChatReadQueue(
         }),
       ])
       attempts = 0
-      if (active && receipt.reaction_candidates?.length) recheck?.(receipt.reaction_candidates)
-      if (receipt.activity_count || receipt.notification_ids.length) requestAppBadgeRefresh()
+      if (active) {
+        // A failed local subscriber must not resend a committed batch.
+        try {
+          const cursor = receipt.general_cursor
+          if (!conversation && cursor?.user_id === reader && cursor.surface === 'general_chat' && cursor.scope_id === 'main') {
+            onGeneralProgress?.(cursor)
+          }
+        } catch { /* realtime and the next refresh also reconcile the cursor */ }
+        if (receipt.reaction_candidates?.length) recheck?.(receipt.reaction_candidates)
+      }
+      if (receipt.activity_count || receipt.notification_ids.length || receipt.general_seen_count) requestAppBadgeRefresh()
       if (active && receipt.notification_ids.length) {
         // Tray cleanup is best effort and must never retry a successful RPC.
         void import('../features/notifications/notificationApi').then(({ clearNotificationEventFromSystemTray }) => {

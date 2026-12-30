@@ -8,6 +8,13 @@ drag and release checks covered decorations, text, custom actions and editor
 selection. Catch Up fixtures checked both ledgers, replacement reactions, a
 hidden conversation and swipe without activation. Recheck gestures on a phone.
 
+With 100 of 421 messages read, an ordinary return from reaction 43 previously
+landed on 101. The corrected WebKit fixture opens on 421 with zero bottom gap.
+After a manual scroll, row 397 stays at the same offset through an incoming
+message and a tab change. Separate PostgreSQL checks cover out-of-order views,
+two readers, DM isolation and gap closure. Confirm the combined behavior in
+both compiled editions before distribution.
+
 Verify people lists by tapping counts while keeping writes separate. A heart
 list, a rating and a chapter change must leave ongoing playback intact when
 the selected chapter stays the same. With two authorized listeners check zero,

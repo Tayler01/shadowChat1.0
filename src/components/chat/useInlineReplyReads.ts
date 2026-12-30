@@ -1,18 +1,12 @@
-import { useCallback, useEffect, useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { requestAppBadgeRefresh } from '../../lib/appBadge'
-import { collectInlineReplyReads, createInlineReplyReadQueue } from '../../lib/inlineReplyReadQueue'
-import { compareMessageKey, setUserReadCursor, type UserReadCursor } from '../../lib/readCursors'
-import { fetchGeneralChatReplyMappings, type Message } from '../../lib/supabase'
-import type { useInlineReplyParents } from './useInlineReplyParents'
+import { createInlineReplyReadQueue } from '../../lib/inlineReplyReadQueue'
+import { setUserReadCursor } from '../../lib/readCursors'
+import { fetchGeneralChatReplyMappings } from '../../lib/supabase'
 
-// Preserve legacy per-root cursors for older clients. Alert reads belong to
-// the exact visible rows, not the thread containing the most recent reply.
-export function useInlineReplyReads(
-  reader: string | null,
-  cursor: UserReadCursor | null,
-  messages: Message[],
-  { getMapping, threadIdOf }: ReturnType<typeof useInlineReplyParents>
-) {
+// Drain existing offline reads from the previous version. New receipts
+// mirror covered replies server-side, including rows no longer in memory.
+export function useInlineReplyReads(reader: string | null) {
   const queue = useMemo(() => {
     if (!reader) return null
     let active = false
@@ -45,21 +39,4 @@ export function useInlineReplyReads(
       document.removeEventListener('visibilitychange', resume)
     }
   }, [queue])
-
-  return useCallback((through: Message) => {
-    if (!reader || !queue) return
-    const after = cursor?.last_read_at
-      ? { created_at: cursor.last_read_at, id: cursor.last_read_message_id ?? '' }
-      : null
-    // A deleted original can leave a surviving reply with reply_to = null.
-    // Persist unresolved IDs before the main cursor advances, even if the
-    // app closes while its mapping request is outstanding.
-    const unresolved = messages.filter(row => row.user_id !== reader &&
-      (!after || compareMessageKey(row, after) > 0) && compareMessageKey(row, through) <= 0 &&
-      getMapping?.(row.id) === undefined)
-    queue.work.enqueueUnresolved(reader, unresolved)
-    queue.work.enqueue(reader, collectInlineReplyReads({
-      messages, through, after, selfId: reader, threadIdOf,
-    }))
-  }, [cursor, getMapping, messages, queue, reader, threadIdOf])
 }

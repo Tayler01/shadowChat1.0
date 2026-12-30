@@ -11,6 +11,9 @@ export const CURRENT_APP_BUILD_ID = (VITE_APP_BUILD_ID || '').trim()
 export const CURRENT_APP_COMMIT_SHA = (VITE_APP_COMMIT_SHA || '').trim()
 export const CURRENT_APP_DEPLOY_CONTEXT = (VITE_APP_DEPLOY_CONTEXT || '').trim()
 
+declare const __SHADOWCHAT_WEB_SOURCE_TIME__: number
+const webSourceTime = typeof __SHADOWCHAT_WEB_SOURCE_TIME__ === 'number' ? __SHADOWCHAT_WEB_SOURCE_TIME__ : 0
+
 const ISOLATED_TRIAL_NETLIFY_HOST = 'shadowchat-2-0-wave-one.netlify.app'
 
 export const isIsolatedTrialAppHost = (
@@ -49,19 +52,36 @@ export const isCurrentReleaseBuild = (
   currentBuildId = CURRENT_APP_BUILD_ID
 ) => Boolean(currentBuildId) && release.build_id === currentBuildId
 
+// The verified full-web publisher can ship without writing a new release row.
+// An earlier restart for a different source cannot be reached by reloading.
+// A rollback published after this build's commit still takes precedence.
+const isSupersededRestart = (release: VisibleAppRelease, currentBuildId: string) => {
+  if (!APP_RELEASE_CHECKS_ENABLED || !webSourceTime || currentBuildId !== CURRENT_APP_BUILD_ID ||
+    currentBuildId !== CURRENT_APP_COMMIT_SHA || release.restart_policy === 'notice_only' ||
+    !release.build_id?.trim() || !release.commit_sha || !/^[a-f0-9]{40}$/.test(release.commit_sha) ||
+    release.commit_sha === CURRENT_APP_COMMIT_SHA) return false
+  // Accept only a timestamp with a zone. Date.parse also accepts partial
+  // dates and local times, which cannot authorize suppressing a restart.
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(release.published_at)) return false
+  const published = Date.parse(release.published_at)
+  return published > 0 && published < webSourceTime
+}
+
 export const getAppReleasePresentation = (
   release: VisibleAppRelease,
   currentBuildId = CURRENT_APP_BUILD_ID
 ): AppReleasePresentation => {
   const isCurrentBuild = isCurrentReleaseBuild(release, currentBuildId)
+  const superseded = !isCurrentBuild && isSupersededRestart(release, currentBuildId)
+  const needsUpdate = !isCurrentBuild && !superseded
   const requiresCurrentBuild =
     release.restart_policy === 'required_restart' ||
     release.restart_policy === 'critical_force_restart'
   // A receipt belongs to an account. Only the running bundle proves this
   // particular tab has updated. Loop prevention belongs to the local attempt.
-  const autoRestart = !isCurrentBuild && release.restart_policy === 'critical_force_restart'
-  const wantsRestart = !isCurrentBuild && release.restart_policy !== 'notice_only'
-  const blocksDismiss = !isCurrentBuild && requiresCurrentBuild
+  const autoRestart = needsUpdate && release.restart_policy === 'critical_force_restart'
+  const wantsRestart = needsUpdate && release.restart_policy !== 'notice_only'
+  const blocksDismiss = needsUpdate && requiresCurrentBuild
   const hasReadReceipt = Boolean(
     release.acknowledged_at ||
     release.dismissed_at ||
@@ -69,7 +89,7 @@ export const getAppReleasePresentation = (
   )
 
   return {
-    shouldShow: blocksDismiss || !hasReadReceipt,
+    shouldShow: !superseded && (blocksDismiss || !hasReadReceipt),
     isCurrentBuild,
     wantsRestart,
     blocksDismiss,

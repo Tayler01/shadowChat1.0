@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import React from 'react'
 import { MessageList } from '../src/components/chat/MessageList'
 import type { Message } from '../src/lib/supabase'
+import { saveMessageScrollAnchor } from '../src/lib/messageScrollAnchor'
 
 const mockUseMessages = jest.fn()
 const mockUseTyping = jest.fn()
@@ -591,7 +592,7 @@ describe('MessageList mobile keyboard layout', () => {
     expect(mockMarkLatestRead).not.toHaveBeenCalled()
   })
 
-  it('requests the real cursor window when unread begins before the latest page', async () => {
+  it('opens General on the live tail without refetching an old cursor window', async () => {
     const ensureMessageWindow = jest.fn().mockResolvedValue(null)
     mockUseMessages.mockReturnValue({
       messages: [makeMessage(10), makeMessage(11)],
@@ -625,7 +626,7 @@ describe('MessageList mobile keyboard layout', () => {
     await act(async () => {
       await Promise.resolve()
     })
-    expect(ensureMessageWindow).toHaveBeenCalledWith(null, expect.objectContaining({ targetLastReadMessageId: 'm1' }))
+    expect(ensureMessageWindow).not.toHaveBeenCalled()
     expect(mockUseUnreadScroll).toHaveBeenLastCalledWith(expect.objectContaining({
       loading: false,
       cursor: expect.objectContaining({
@@ -634,7 +635,67 @@ describe('MessageList mobile keyboard layout', () => {
     }))
   })
 
-  it('gates initial positioning until the real unread window resolves', async () => {
+  it('waits for the actual cursor but skips first-unread targeting even within the current General page', () => {
+    const cursor = { last_read_message_id: 'm1', last_read_at: message.created_at, scope_id: 'main' }
+    const messages = [message, makeMessage(2)]
+    mockUseMessages.mockReturnValue({ ...mockUseMessages(), messages })
+    const onInitialPositionState = jest.fn()
+    mockUnreadState.initialPositionReady = false
+    mockUseReadCursor.mockReturnValue({ cursor: null, loading: true, error: new Error('retrying'), markRead: jest.fn() })
+    const props = { onInitialPositionState }
+    const { rerender } = renderMessageList(props)
+    expect(onInitialPositionState).toHaveBeenCalledWith('error')
+    expect(mockUseUnreadScroll).toHaveBeenLastCalledWith(expect.objectContaining({ cursorLoading: true }))
+    mockUseReadCursor.mockReturnValue({ cursor, loading: false, markRead: jest.fn() })
+    rerender(messageListElement(props))
+    const options = mockUseUnreadScroll.mock.calls[mockUseUnreadScroll.mock.calls.length - 1][0]
+    expect(options.cursor).toBe(cursor)
+    expect(options.onMarkReadToLatest).toBeNull()
+    expect(options.cursorLoading).toBe(false)
+    expect(options.getUnreadMessages?.(messages)).toEqual([])
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull()
+  })
+
+  it('returns from an old reaction to the live page with an older cursor, including without remounting', async () => {
+    const loadLatestMessages = jest.fn().mockResolvedValue(undefined)
+    const ensureMessageWindow = jest.fn().mockResolvedValue(null)
+    const cursor = { last_read_message_id: 'm100', last_read_at: makeMessage(100).created_at, scope_id: 'main' }
+    mockUseReadCursor.mockReturnValue({ cursor, loading: false, markRead: jest.fn() })
+    mockUseMessages.mockReturnValue({
+      ...mockUseMessages(), messages: [makeMessage(43)], loadLatestMessages, ensureMessageWindow,
+      hasNewer: true, windowMode: 'target',
+    })
+    const { rerender } = renderMessageList({ initialMessageId: 'm43' })
+    expect(mockUseUnreadScroll).toHaveBeenLastCalledWith(expect.objectContaining({ initialMessageId: 'm43' }))
+    expect(loadLatestMessages).not.toHaveBeenCalled()
+    await act(async () => { rerender(messageListElement()) })
+    expect(loadLatestMessages).toHaveBeenCalledTimes(1)
+    mockUseMessages.mockReturnValue({ ...mockUseMessages(), messages: [makeMessage(421)], hasNewer: false, windowMode: 'latest' })
+    await act(async () => { rerender(messageListElement()) })
+    expect(ensureMessageWindow).not.toHaveBeenCalled()
+    expect(screen.getByText('Message 421')).toBeInTheDocument()
+    expect(screen.queryByText('Load newer messages')).toBeNull()
+  })
+
+  it('preserves an intentional reading place even on a retained window with newer messages', () => {
+    const loadLatestMessages = jest.fn().mockResolvedValue(undefined)
+    const ensureMessageWindow = jest.fn().mockResolvedValue(null)
+    saveMessageScrollAnchor('u1', 'general_chat:main', { id: 'm43', offset: -18 })
+    try {
+      mockUseMessages.mockReturnValue({
+        ...mockUseMessages(), messages: [makeMessage(43)], loadLatestMessages, ensureMessageWindow,
+        hasNewer: true, windowMode: 'older',
+      })
+      renderMessageList()
+      expect(screen.getByTestId('message-scroll')).toHaveAttribute('data-target-id', 'm43')
+      expect(loadLatestMessages).not.toHaveBeenCalled()
+      expect(ensureMessageWindow).not.toHaveBeenCalled()
+    } finally {
+      saveMessageScrollAnchor('u1', 'general_chat:main', null)
+    }
+  })
+
+  it('gates initial positioning on a secondary surface until its unread window resolves', async () => {
     const ensureMessageWindow = jest.fn(() => new Promise(() => undefined))
     mockUseMessages.mockReturnValue({
       messages: [makeMessage(10), makeMessage(11)],
@@ -653,8 +714,8 @@ describe('MessageList mobile keyboard layout', () => {
     mockUseReadCursor.mockReturnValue({
       cursor: {
         user_id: 'u1',
-        surface: 'general_chat',
-        scope_id: 'main',
+        surface: 'board_chat',
+        scope_id: 'other',
         last_read_message_id: 'm1',
         last_read_at: makeMessage(1).created_at,
         updated_at: makeMessage(1).created_at,
@@ -663,7 +724,7 @@ describe('MessageList mobile keyboard layout', () => {
       markRead: jest.fn(),
     })
 
-    renderMessageList()
+    renderMessageList({ readCursorSurface: 'board_chat', readCursorScope: 'other', surfaceKey: 'board_chat:other' })
 
     expect(mockUseUnreadScroll).toHaveBeenLastCalledWith(expect.objectContaining({
       loading: true,
