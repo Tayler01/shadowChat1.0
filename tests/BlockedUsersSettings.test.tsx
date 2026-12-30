@@ -40,3 +40,13 @@ test('names the unblock action for each account and sends only the chosen user I
   expect(unblockUser).toHaveBeenCalledWith('second')
   await waitFor(() => expect(toast.success).toHaveBeenCalledWith('second unblocked'))
 })
+
+test('a failed list is unavailable and offers a retry', () => {
+  const refresh = jest.fn()
+  mockUseBlockedUsers.mockReturnValue({ loading: false, entries: [], error: 'Unable to load your blocked users.', refresh })
+  render(<BlockedUsersSettings />)
+  expect(screen.getByRole('alert')).toHaveTextContent('Unable to load')
+  expect(screen.queryByText('You have not blocked anyone.')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(refresh).toHaveBeenCalledTimes(1)
+})

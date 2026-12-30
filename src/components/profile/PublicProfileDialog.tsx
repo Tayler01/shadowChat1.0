@@ -34,6 +34,7 @@ import { useBlockedUsers } from '../../hooks/useBlockedUsers'
 import { useModerationReport } from '../../features/moderation/useModerationReport'
 import { MEMBER_REPORTING_FEATURE_ENABLED } from '../../config/featureFlags'
 import { ConnectionControl } from '../../features/connections/ConnectionControl'
+import { confirmAdminChange } from '../../lib/confirmAdminChange'
 import { getSupabasePublicObjectUrl } from '../../lib/storageImageTransforms'
 
 interface PublicProfileDialogProps {
@@ -277,10 +278,13 @@ export const PublicProfileDialog: React.FC<PublicProfileDialogProps> = ({
     }
   }
 
+  const roleChangePending = useRef(false)
   const toggleSubAdminAccess = async () => {
-    if (!user || !canManageAdminRole) return
+    if (!user || !canManageAdminRole || adminRoleSaving || roleChangePending.current) return
 
     const enable = localAdminRole !== 'sub_admin'
+    if (!confirmAdminChange(user.username, enable)) return
+    roleChangePending.current = true
     setAdminRoleSaving(true)
 
     try {
@@ -290,6 +294,7 @@ export const PublicProfileDialog: React.FC<PublicProfileDialogProps> = ({
     } catch (error) {
       toast.error(getErrorMessage(error, 'Unable to update admin access'))
     } finally {
+      roleChangePending.current = false
       setAdminRoleSaving(false)
     }
   }

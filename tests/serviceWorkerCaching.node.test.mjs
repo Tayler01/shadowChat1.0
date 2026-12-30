@@ -51,12 +51,12 @@ const createHarness = ({ cachedResponse = null, cacheNames = [], fetchImpl }) =>
 
   vm.runInNewContext(serviceWorkerSource, context, { filename: 'public/sw.js' })
 
-  const dispatchFetch = async (url) => {
+  const dispatchFetch = async (url, options) => {
     let responsePromise = null
     const listener = listeners.get('fetch')
     if (!listener) return null
     listener({
-      request: new Request(url),
+      request: options ? { url, method: 'GET', ...options } : new Request(url),
       respondWith: promise => {
         responsePromise = Promise.resolve(promise)
       },
@@ -119,4 +119,34 @@ test('leaves build and game assets to the browser HTTP cache', async () => {
   assert.equal(fetchCalls.length, 0)
   assert.equal(harness.putCalls.length, 0)
   assert.equal(harness.deleteCalls.length, 0)
+})
+
+test('only failed public app navigations receive a versioned, uncached, account-free recovery screen', async () => {
+  const harness = createHarness({fetchImpl: async () => {throw new Error('offline')}})
+  const navigation = {mode:'navigate'}
+  const response = await harness.dispatchFetch('https://shadochat.online/?view=dms&conversation=secret&token=private', navigation)
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  const html = await response.text()
+  assert.match(html, /Try again/)
+  assert.match(html, /href="\/"/)
+  assert.match(html, /shadochat-offline-v1\.js/)
+  assert.doesNotMatch(html, /secret|private|conversation|notificationAction|location\.reload/)
+  const feedback = await harness.dispatchFetch('https://shadochat.online/.well-known/shadochat-offline-v1.js', {destination:'script'})
+  assert.match(await feedback.text(), /navigator\.onLine/)
+  for (const url of ['https://example.org/', 'https://shadochat.online/.netlify/functions/api',
+    'https://shadochat.online/assets/main.js','https://shadochat.online/auth/callback']) {
+    assert.equal(await harness.dispatchFetch(url, navigation), null)
+  }
+  assert.equal(await harness.dispatchFetch('https://shadochat.online/', {...navigation,method:'POST'}), null)
+  assert.equal(harness.putCalls.length,0)
+})
+
+test('a successful navigation is network-first and an HTTP failure is never masked by stale state', async () => {
+  for(const status of [200,401,500]) {
+    const harness = createHarness({fetchImpl:async()=>new Response('server response',{status})})
+    const response = await harness.dispatchFetch('https://shadochat.online/index.html',{mode:'navigate'})
+    assert.equal(response.status,status)
+    assert.equal(await response.text(),'server response')
+    assert.equal(harness.putCalls.length,0)
+  }
 })

@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import type { LucideIcon } from 'lucide-react'
 import { Heart, Maximize2, Share2 } from 'lucide-react'
 import { cn } from '../../lib/utils'
+import { ReactorButton, type ReactionTarget } from '../reactions/ReactorButton'
 import './chat-image-radial-heart.css'
 
 type ChatImageQuickAction = 'share' | 'heart' | 'open'
@@ -20,6 +21,7 @@ type ChatImageRadialHeartProps = {
   children: ReactNode
   hearted?: boolean
   heartCount?: number
+  reactionTarget?: ReactionTarget
   disabled?: boolean
   tiltSide?: 'left' | 'right'
   onHeart: () => void | Promise<void>
@@ -283,6 +285,7 @@ export function ChatImageRadialHeart({
   children,
   hearted,
   heartCount = 0,
+  reactionTarget,
   disabled = false,
   tiltSide = 'right',
   className,
@@ -807,19 +810,21 @@ export function ChatImageRadialHeart({
     >
       {children}
       {heartCount > 0 && (
-        <button
-          type="button"
-          disabled={disabled}
-          aria-pressed={hearted}
-          aria-label={`${hearted ? 'Remove heart from' : 'Heart'} image, ${heartCount} ${heartCount === 1 ? 'heart' : 'hearts'}`}
-          onClick={event => {
-            event.stopPropagation()
-            void toggleHeart()
-          }}
-          className="absolute bottom-1.5 right-1.5 z-20 inline-flex items-center gap-1 rounded-full border border-[rgba(255,255,255,0.18)] bg-[rgba(4,5,6,0.72)] px-2 py-1 text-[0.7rem] font-semibold text-[var(--text-primary)] shadow-[0_8px_18px_rgba(0,0,0,0.28)] backdrop-blur-md">
-          <Heart className={cn('h-3.5 w-3.5 text-[#ff91af]', hearted && 'fill-current')} />
-          <span>{heartCount}</span>
-        </button>
+        <span className="chat-heart-stats absolute bottom-1.5 right-1.5 z-20 inline-flex items-center rounded-full border border-white/20 bg-black/75 text-xs font-semibold text-white shadow-lg">
+          <button
+            type="button"
+            disabled={disabled}
+            aria-pressed={hearted}
+            aria-label={`${hearted ? 'Remove heart from' : 'Heart'} image, ${heartCount} ${heartCount === 1 ? 'heart' : 'hearts'}`}
+            onClick={event => {
+              event.stopPropagation()
+              void toggleHeart()
+            }}>
+            <Heart className={cn('h-4 w-4 text-[#ff91af]', hearted && 'fill-current')} />
+            {!reactionTarget && heartCount}
+          </button>
+          {reactionTarget && <ReactorButton {...reactionTarget} count={heartCount} label="See who hearted this image" />}
+        </span>
       )}
       <ChatImageActionFeedback feedback={feedback} />
       <ChatImageRadialMenu

@@ -40,14 +40,16 @@ import { ChatMessageActionsMenu, type ChatMessageAction } from '../../../../../s
 import { UserRoleBadge } from '../../../../../src/components/ui/UserRoleBadge'
 import { UserPresenceBadge } from '../../../../../src/components/ui/UserPresenceBadge'
 import { UserAchievementBadges } from '../../../../../src/components/ui/UserAchievementBadges'
-import { NewsReactionSummaryStrip } from '../../../../../src/components/news/NewsReactionBar'
+import { MessageReactions } from '../../../../../src/components/chat/MessageReactions'
 import { formatTime, shouldGroupMessage, getReadableTextColor, cn } from '../../../../../src/lib/utils'
 import { useIsDesktop } from '../../../../../src/hooks/useIsDesktop'
+import { useDMPaneLayout } from '../../../../../src/hooks/useDMPaneLayout'
 import { LoadingSpinner } from '../../../../../src/components/ui/LoadingSpinner'
 import { useTyping } from '../../hooks/useTyping'
 import { useReadCursor } from '../../../../../src/hooks/useReadCursor'
 import { getSavedMessageScrollAnchor, scrollMessageWithinContainer } from '../../../../../src/lib/messageScrollAnchor'
 import { useUnreadScroll } from '../../hooks/useUnreadScroll'
+import { useViewedChatReceipts } from '../../../../../src/hooks/useViewedChatReceipts'
 import { useAllUsers } from '../../../../../src/hooks/useAllUsers'
 import toast from 'react-hot-toast'
 import type { BasicUser, ChatMessageType, DMMessage, User } from '../../lib/supabase'
@@ -59,6 +61,7 @@ import { saveMessageToLibrary } from '../../../../../src/lib/messageLibrary'
 import { EmojiPickerOverlay } from '../../../../../src/components/chat/EmojiPickerOverlay'
 import { ImageModal } from '../ui/ImageModal'
 import { QuickReactionRail } from '../../../../../src/components/chat/QuickReactionRail'
+import { getImageHeartReaction } from '../../../../../src/components/chat/imageHeartReaction'
 import { ChatImageRadialHeart } from '../../../../../src/components/chat/ChatImageRadialHeart'
 import { BlockedConversationNotice } from '../../../../../src/components/dms/BlockedConversationNotice'
 import { useBlockedUsers } from '../../../../../src/hooks/useBlockedUsers'
@@ -94,7 +97,6 @@ interface DirectMessagesViewProps {
 
 const HISTORY_LOAD_SCROLL_THRESHOLD = 180
 const HISTORY_LOAD_COOLDOWN_MS = 1800
-const HEART_REACTION = '\u2764\uFE0F'
 
 const normalizeEmojiValue = (emoji: string) => {
   const value = emoji.trim()
@@ -176,15 +178,14 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
   const videoMessageUrl = isVideoMessage ? message.file_url || '' : ''
   const imageMessageSrc = getImageMessageDisplaySrc(message.file_url, message.thumbnail_url)
   const isLocalDelivery = message.optimistic || message.delivery_status === 'sending' || message.delivery_status === 'failed'
-  const isFailedLocalMessage = isOwn && message.delivery_status === 'failed'
+  const checkingDelivery = isOwn && !!message.optimistic && !!message.delivery_uncertain
+  const isFailedLocalMessage = isOwn && (message.delivery_status === 'failed' || checkingDelivery)
   const showIncomingAvatar = !isGrouped && !isOwn
   const parentPreview = parentMessage ? getMessagePreviewText(parentMessage) : ''
   const parentPreviewImageSrc = parentMessage?.message_type === 'image'
     ? getImageMessageDisplaySrc(parentMessage.file_url, parentMessage.thumbnail_url)
     : ''
-  const imageHeartReaction = message.reactions?.[HEART_REACTION] || message.reactions?.['\u2764']
-  const imageHeartCount = Number(imageHeartReaction?.count ?? 0)
-  const currentUserImageHearted = Boolean(currentUserId && imageHeartReaction?.users?.includes(currentUserId))
+  const imageHeart = getImageHeartReaction(message.reactions, currentUserId)
   const bubbleColor = undefined
   const bubbleStyle = bubbleColor
     ? { backgroundColor: bubbleColor, color: getReadableTextColor(bubbleColor) }
@@ -256,7 +257,7 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
     setRetryingFailedMessage(true)
     try {
       const sent = await onRetryFailed(message.id)
-      if (sent) {
+      if (sent && !sent.optimistic) {
         toast.success('Message sent')
       }
     } catch {
@@ -282,7 +283,7 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
   const actions: ChatMessageAction[] = [
     {
       id: 'retry',
-      label: retryingFailedMessage ? 'Retrying' : 'Retry',
+      label: retryingFailedMessage ? 'Checking…' : checkingDelivery ? 'Check and retry' : 'Retry',
       icon: RefreshCw,
       hidden: !isFailedLocalMessage || !onRetryFailed,
       onSelect: () => void retryFailedMessage(),
@@ -292,7 +293,7 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
       label: 'Discard',
       icon: XCircle,
       tone: 'danger',
-      hidden: !isFailedLocalMessage || !onDiscardFailed,
+      hidden: checkingDelivery || !isFailedLocalMessage || !onDiscardFailed,
       onSelect: discardFailedMessage,
     },
     {
@@ -386,7 +387,7 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
             <button
               type="button"
               onClick={() => onOpenProfile(message.sender ?? null)}
-              className="absolute left-0 top-0 z-10 rounded-full focus:outline-none focus:ring-2 focus:ring-[var(--theme-focus-ring)]"
+              className="sc-dm-profile-target absolute z-10 inline-flex items-center justify-center rounded-full focus:outline-none focus:ring-2 focus:ring-[var(--theme-focus-ring)]"
               aria-label={`Open ${message.sender.display_name || message.sender.username}'s profile`}
               aria-haspopup="dialog"
             >
@@ -513,11 +514,12 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
           ) : isImageMessage ? (
             <ChatImageRadialHeart
               className="mt-1"
-              hearted={currentUserImageHearted}
-              heartCount={imageHeartCount}
+              hearted={imageHeart.hearted}
+              heartCount={imageHeart.count}
+              reactionTarget={{ kind: 'dm', targetId: message.id }}
               disabled={isLocalDelivery}
               tiltSide={isOwn ? 'right' : 'left'}
-              onHeart={() => reactToMessage(HEART_REACTION)}
+              onHeart={() => reactToMessage(imageHeart.key)}
               onOpen={() => setShowImageModal(true)}
               onShare={() => setShowShadowPinShare(true)}
             >
@@ -547,13 +549,14 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
 
           {!editing && (
             <>
-              {!isImageMessage && (
-                <NewsReactionSummaryStrip
-                  reactions={message.reactions}
-                  onReact={reactToMessage}
-                  className="mt-1.5"
-                />
-              )}
+              <MessageReactions
+                target={{ kind: 'dm', targetId: message.id }}
+                imageHasHeartControl={isImageMessage}
+                reactions={message.reactions ?? undefined}
+                currentUserId={currentUserId ?? undefined}
+                onReact={reactToMessage}
+                className="mt-1.5"
+              />
               <p className={`mt-1 text-xs ${isOwn ? 'text-[var(--theme-accent-readable)]/85' : 'text-[var(--text-muted)]'}`}>
                 <time dateTime={message.created_at}>
                 {formatTime(message.created_at)}
@@ -567,7 +570,7 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
               </p>
               {isFailedLocalMessage && (
                 <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-red-300">
-                  <span>Failed to send</span>
+                  <span role="status" className={checkingDelivery ? 'text-[var(--text-secondary)]' : undefined}>{checkingDelivery ? 'Delivery unconfirmed. This may still arrive.' : 'Failed to send'}</span>
                   {onRetryFailed && (
                     <button
                       type="button"
@@ -576,10 +579,10 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
                       className="inline-flex items-center gap-1 rounded-full border border-red-300/30 px-2 py-0.5 font-semibold text-red-200 transition-colors hover:border-red-200/50 hover:text-red-100 disabled:cursor-wait disabled:opacity-60"
                     >
                       <RefreshCw className={cn('h-3 w-3', retryingFailedMessage && 'animate-spin')} />
-                      <span>{retryingFailedMessage ? 'Retrying' : 'Retry'}</span>
+                      <span>{retryingFailedMessage ? 'Checking…' : checkingDelivery ? 'Check and retry' : 'Retry'}</span>
                     </button>
                   )}
-                  {onDiscardFailed && (
+                  {onDiscardFailed && !checkingDelivery && (
                     <button
                       type="button"
                       onClick={discardFailedMessage}
@@ -800,6 +803,7 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
 }) => {
   const { profile } = useAuth()
   const isDesktop = useIsDesktop()
+  const { paneRef, splitPanes } = useDMPaneLayout(isDesktop)
   const {
     conversations,
     currentConversation,
@@ -818,6 +822,7 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
     sending,
     loadOlderMessages,
     loadingMore,
+    pageError,
     hasMore,
     hasNewer,
     loadLatestMessages,
@@ -894,10 +899,24 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
   const { typingUsers } = useTyping(currentConversation ? `dm-${currentConversation}` : 'none')
   const {
     cursor,
-    loading: cursorLoading,
+    loading: cursorPending,
+    refresh: refreshCursor,
     error: cursorError,
     markRead,
   } = useReadCursor('dm', currentConversation, Boolean(profile?.id && currentConversation))
+  const [previewScope, setPreviewScope] = useState<string | null>(null)
+  const previewLatest = previewScope === targetRequestScopeKey && !!cursorError
+  const cursorLoading = cursorPending && !previewLatest
+  const [restoreAttempt, setRestoreAttempt] = useState(0)
+  const retryPosition = () => {
+    setPreviewScope(null)
+    readRestoreScopeRef.current = null
+    initialTargetLoadAttemptRef.current = null
+    setTargetUnavailable(false)
+    setReadRestoreError(false)
+    setRestoreAttempt(attempt => attempt + 1)
+    if (cursorError) void refreshCursor()
+  }
 
   useEffect(() => {
     readRestoreMountedRef.current = true
@@ -908,6 +927,8 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
     initialTargetJumpDoneRef.current = null
     setReplyTo(null)
     setPositionPresented(false)
+    setPreviewScope(null)
+    olderLoadInFlightRef.current = false
     setTargetUnavailable(false)
     setIgnoreInitialTarget(false)
     readRestoreScopeRef.current = null
@@ -916,7 +937,7 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
   }, [currentConversation, profile?.id])
 
   useEffect(() => {
-    if (!currentConversation || !selectedThreadLoaded || messagesLoading || cursorLoading || initialMessageId) return
+    if (!currentConversation || !selectedThreadLoaded || messagesLoading || cursorLoading || cursorError || initialMessageId) return
     if (readRestoreScopeRef.current === currentConversation) return
     readRestoreScopeRef.current = currentConversation
     const generation = targetRequestScopeRef.current.generation
@@ -930,7 +951,7 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
       if (resolved) setRestoredReadScope(currentConversation)
       else setReadRestoreError(true)
     }).catch(() => { if (ownsRestore()) setReadRestoreError(true) })
-  }, [currentConversation, cursorLoading, initialMessageId, loadReadWindow, messagesLoading, selectedThreadLoaded, savedDMAnchor, loadMessageWindow])
+  }, [restoreAttempt, cursorError, currentConversation, cursorLoading, initialMessageId, loadReadWindow, messagesLoading, selectedThreadLoaded, savedDMAnchor, loadMessageWindow])
 
   useEffect(() => {
     initialTargetLoadAttemptRef.current = null
@@ -960,7 +981,7 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
 
   useEffect(() => {
     if (
-      isDesktop ||
+      splitPanes ||
       initialConversation ||
       !initialConversationAppliedRef.current ||
       !currentConversation
@@ -970,23 +991,23 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
 
     initialConversationAppliedRef.current = null
     setCurrentConversation(null)
-  }, [currentConversation, initialConversation, isDesktop, setCurrentConversation])
+  }, [currentConversation, initialConversation, splitPanes, setCurrentConversation])
 
   useEffect(() => {
-    if (isDesktop || conversationsLoading || conversationsError || !selectedConversationMissing) {
+    if (splitPanes || conversationsLoading || conversationsError || !selectedConversationMissing) {
       return
     }
 
     setCurrentConversation(null)
-  }, [conversationsLoading, conversationsError, isDesktop, selectedConversationMissing, setCurrentConversation])
+  }, [conversationsLoading, conversationsError, splitPanes, selectedConversationMissing, setCurrentConversation])
 
   useEffect(() => {
-    if (!isDesktop || initialConversation || currentConversation || conversations.length === 0) {
+    if (!splitPanes || initialConversation || currentConversation || conversations.length === 0) {
       return
     }
 
     setCurrentConversation(conversations[0].id)
-  }, [conversations, currentConversation, initialConversation, isDesktop, setCurrentConversation])
+  }, [conversations, currentConversation, initialConversation, splitPanes, setCurrentConversation])
 
   const handleConversationSelect = useCallback((conversationId: string) => {
     setCurrentConversation(conversationId)
@@ -1115,8 +1136,8 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
     const otherUser = currentConv?.other_user
     if (!otherUser) return
     try {
-      if (nextBlocked) await blockUser(otherUser.id)
-      else await unblockUser(otherUser.id)
+      const changed = nextBlocked ? await blockUser(otherUser.id) : await unblockUser(otherUser.id)
+      if (changed === false) return
       toast.success(`${otherUser.display_name || otherUser.username} ${nextBlocked ? 'blocked' : 'unblocked'}`)
     } catch (error) {
       console.error(error)
@@ -1174,11 +1195,11 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
   const markDMReadToLatest = useCallback(
     async (message: DMMessage) => {
       if (!currentConversation) return
-      if (message.optimistic || message.delivery_status === 'failed') return
+      if (cursorError || message.optimistic || message.delivery_status === 'failed') return
       await markAsRead(currentConversation, message.id)
       await markRead(message.id, message.created_at)
     },
-    [currentConversation, markAsRead, markRead]
+    [currentConversation, cursorError, markAsRead, markRead]
   )
   const getDMMessageId = useCallback((message: DMMessage) => message.id, [])
   const getDMMessageCreatedAt = useCallback((message: DMMessage) => message.created_at, [])
@@ -1201,7 +1222,7 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
     loading: messagesLoading,
     cursor,
     cursorLoading,
-    restorationReady: !cursorError && !readRestoreError && Boolean(initialMessageId && !ignoreInitialTarget
+    restorationReady: (previewLatest || !cursorError) && !readRestoreError && Boolean(initialMessageId && !ignoreInitialTarget
       ? messages.some(message => message.id === initialMessageId)
       : restoredReadScope === currentConversation),
     enabled: Boolean(profile?.id && currentConversation),
@@ -1221,6 +1242,10 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
   })
 
   useEffect(() => { if (initialPositionReady) setPositionPresented(true) }, [initialPositionReady])
+  useViewedChatReceipts({
+    containerRef: messagesRef, messages, reader: profile?.id, conversationId: currentConversation,
+    enabled: selectedThreadLoaded && !currentConv?.is_blocked && initialPositionReady && positionPresented && !messagesLoading,
+  })
 
   const previousFollowingRef = useRef(autoScroll)
   const followResumePendingRef = useRef(false)
@@ -1238,17 +1263,23 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
   const handleJumpToLatest = useCallback(async () => {
     if (!currentConversation) return
     const generation = ++targetRequestScopeRef.current.generation
-    if (hasNewer || readRestoreError || targetUnavailable) {
-      await loadLatestMessages()
+    olderLoadInFlightRef.current = false
+    if (hasNewer || readRestoreError || targetUnavailable || cursorError) {
+      try { await loadLatestMessages() }
+      catch {
+        if (targetRequestScopeRef.current.generation === generation) setReadRestoreError(true)
+        return
+      }
     }
     if (targetRequestScopeRef.current.generation !== generation) return
     setIgnoreInitialTarget(true)
+    if (cursorError) setPreviewScope(targetRequestScopeKey)
     setTargetUnavailable(false)
     setRestoredReadScope(currentConversation)
     setReadRestoreError(false)
 
     setPendingLatestJump({ conversationId: currentConversation, generation })
-  }, [currentConversation, hasNewer, loadLatestMessages, readRestoreError, targetUnavailable])
+  }, [currentConversation, cursorError, targetRequestScopeKey, hasNewer, loadLatestMessages, readRestoreError, targetUnavailable])
 
   useLayoutEffect(() => {
     if (!pendingLatestJump) return
@@ -1299,8 +1330,9 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
     captureScrollAnchor()
     setAutoScroll(false)
     olderLoadInFlightRef.current = true
+    const generation = targetRequestScopeRef.current.generation
     void loadOlderMessages().finally(() => {
-      olderLoadInFlightRef.current = false
+      if (generation === targetRequestScopeRef.current.generation) olderLoadInFlightRef.current = false
     })
   }, [captureScrollAnchor, clearHistoryRetry, hasMore, loadingMore, loadOlderMessages, setAutoScroll])
 
@@ -1423,7 +1455,17 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
   const eagerDMAvatarMessageIds = useMemo(() => (
     new Set(messages.slice(-12).map(message => message.id))
   ), [messages])
-  const showConversationList = isDesktop || !currentConversation
+  const latestAction = (!autoScroll || hasNewer) && (
+    <button
+      type="button"
+      onClick={() => void handleJumpToLatest()}
+      aria-label={hasNewer ? 'Load latest messages' : 'Jump to latest'}
+      className="sc-dm-latest inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--theme-accent-soft)] text-[var(--theme-accent-readable)]"
+    >
+      <ArrowDown className="h-5 w-5" aria-hidden="true" />
+    </button>
+  )
+  const showConversationList = splitPanes || !currentConversation
   const existingConversationUserIds = useMemo(
     () => new Set(conversations.map(conversation => conversation.other_user?.id).filter(Boolean) as string[]),
     [conversations]
@@ -1442,11 +1484,11 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
   )
 
   return (
-    <div className="theme-image-surface flex h-full min-h-0">
+    <div ref={paneRef} data-dm-panes={splitPanes ? "split" : "single"} className="theme-image-surface flex h-full min-h-0 min-w-0">
       <motion.div
         initial={false}
-        className={`theme-image-surface relative flex-shrink-0 w-full border-r border-[var(--border-panel)] lg:w-[22rem] ${
-          showConversationList ? 'flex' : 'hidden lg:flex'
+        className={`theme-image-surface relative min-w-0 shrink-0 ${splitPanes ? 'w-[22rem] border-r border-[var(--border-panel)]' : 'w-full'} ${
+          showConversationList ? 'flex' : 'hidden'
         } flex-col`}
       >
         {showNewConversation ? (
@@ -1574,7 +1616,7 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
         )}
       </motion.div>
 
-      <div className={`relative min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${currentConversation ? 'flex' : 'hidden lg:flex'}`}>
+      <div className={`relative min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${currentConversation || splitPanes ? 'flex' : 'hidden'}`}>
         {currentConversation && currentConv ? (
           <>
             {isDesktop && (
@@ -1582,6 +1624,8 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
                 currentView={currentView}
                 onViewChange={onViewChange}
                 title={currentConv.other_user?.display_name || 'Direct Message'}
+                showSearch={false}
+                showSettings={false}
                 avatar={{
                   src: currentConv.other_user?.avatar_thumbnail_url || currentConv.other_user?.avatar_url,
                   alt: currentConv.other_user?.display_name || 'Unknown User',
@@ -1595,21 +1639,24 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
                 collapseOnKeyboard
                 maxWidthClassName="max-w-4xl"
                 actions={(
-                  <button
-                    type="button"
-                    onClick={handleOpenConversationDetails}
-                    aria-label={`Open conversation details for ${currentConv.other_user?.display_name || 'this member'}`}
-                    aria-haspopup="dialog"
-                    aria-expanded={showConversationDetails}
-                    className="inline-flex h-12 w-12 items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--theme-accent-soft)] hover:text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--theme-focus-ring)]"
-                  >
-                    <MoreHorizontal className="h-5 w-5" />
-                  </button>
+                  <>
+                    {latestAction}
+                    <button
+                      type="button"
+                      onClick={handleOpenConversationDetails}
+                      aria-label={`Open conversation details for ${currentConv.other_user?.display_name || 'this member'}`}
+                      aria-haspopup="dialog"
+                      aria-expanded={showConversationDetails}
+                      className="inline-flex h-12 w-12 items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--theme-accent-soft)] hover:text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--theme-focus-ring)]"
+                    >
+                      <MoreHorizontal className="h-5 w-5" />
+                    </button>
+                  </>
                 )}
               />
             )}
 
-            {!isDesktop && <div className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+0.5rem)] z-40 flex items-center justify-between px-3">
+            {!isDesktop && <div className="sc-dm-controls flex shrink-0 items-center justify-between gap-1.5">
               <button
                 ref={!isDesktop ? threadBackButtonRef : undefined}
                 type="button"
@@ -1619,6 +1666,8 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
               >
                 <ArrowLeft className="h-5 w-5" />
               </button>
+              <span className="min-w-0 truncate font-semibold text-[var(--text-primary)]">{currentConv.other_user?.display_name || 'Direct Message'}</span>
+              {latestAction}
               <button
                 type="button"
                 onClick={handleOpenConversationDetails}
@@ -1631,19 +1680,7 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
               </button>
             </div>}
 
-            <div
-              ref={registerMessageScroll}
-              onScroll={handleScroll}
-              role="log"
-              aria-label={`Direct messages with ${currentConv.other_user?.display_name || 'this member'}`}
-              data-testid="dm-message-scroll"
-              data-scroll-state={feedState}
-              data-following-latest={autoScroll}
-              data-loaded-count={messages.length}
-              data-rendered-count={messages.length}
-              data-has-newer={String(hasNewer)}
-              className="mobile-chat-message-viewport relative flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden overscroll-y-contain px-4 pb-[calc(env(safe-area-inset-bottom)_+_var(--shadowchat-mobile-chat-footer-height,9.5rem)_+_var(--shadowchat-mobile-scroll-keyboard-inset,0px)_+_0.75rem)] pt-[calc(env(safe-area-inset-top)+4rem)] scroll-pt-[calc(env(safe-area-inset-top)_+_4rem)] md:pb-[calc(env(safe-area-inset-bottom)_+_6rem)] md:pt-4 md:scroll-pt-4"
-            >
+            <div className="sc-dm-notices">
               <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
                 {targetAnnouncement || (uploading
                   ? 'Uploading attachment'
@@ -1653,11 +1690,38 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
                       ? `${typingUsers.map(typingUser => typingUser.display_name).join(', ')} ${typingUsers.length === 1 ? 'is' : 'are'} typing`
                       : '')}
               </div>
-              {Boolean(readRestoreError || cursorError || targetUnavailable) && <div role="status" className="glass-panel p-4 text-center">
+              {Boolean(readRestoreError || (cursorError && !previewLatest) || targetUnavailable) && <div role="status" className="glass-panel p-4 text-center">
                 <p>{targetUnavailable ? 'That message is no longer available.' : 'Could not restore your reading position.'}</p>
-                <button type="button" className="min-h-11 px-4" onClick={() => { readRestoreScopeRef.current = null; void loadReadWindow?.().then(ok => { if (ok) { setRestoredReadScope(currentConversation); setReadRestoreError(false) } }) }}>Retry</button>
+                <button type="button" className="min-h-11 px-4" onClick={retryPosition}>Retry</button>
                 <button type="button" className="min-h-11 px-4" onClick={() => void handleJumpToLatest()}>Jump to latest</button>
               </div>}
+              {previewLatest && <div role="status" className="flex items-center justify-between gap-2 px-3 text-sm text-[var(--text-secondary)]">
+                Showing latest. Read position unavailable.
+                <button type="button" className="min-h-11 px-3 text-[var(--theme-accent-readable)]" onClick={retryPosition}>Retry</button>
+              </div>}
+              {pageError && <div role="status" className="flex items-center justify-between gap-2 px-3 text-sm text-[var(--text-secondary)]">
+                Could not load {pageError} messages.
+                <button type="button" className="min-h-11 px-3 text-[var(--theme-accent-readable)]" disabled={loadingMore} onClick={() => {
+                  if (pageError === 'older') { lastHistoryRequestAtRef.current = 0; requestOlderMessages() }
+                  else if (pageError === 'newer') void loadNewerMessages?.()
+                  else void loadLatestMessages()
+                }}>Retry {pageError}</button>
+              </div>}
+            </div>
+            <div
+              ref={registerMessageScroll}
+              onScroll={handleScroll}
+              role="log"
+              aria-label={`Direct messages with ${currentConv.other_user?.display_name || 'this member'}`}
+              data-testid="dm-message-scroll"
+              data-dm-conversation-id={currentConversation ?? undefined}
+              data-scroll-state={feedState}
+              data-following-latest={autoScroll}
+              data-loaded-count={messages.length}
+              data-rendered-count={messages.length}
+              data-has-newer={String(hasNewer)}
+              className="mobile-chat-message-viewport relative flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden overscroll-y-contain px-4 pb-[calc(env(safe-area-inset-bottom)_+_var(--shadowchat-mobile-chat-footer-height,9.5rem)_+_var(--shadowchat-mobile-scroll-keyboard-inset,0px)_+_0.75rem)] pt-2 scroll-pt-2 md:pb-[calc(env(safe-area-inset-bottom)_+_0.75rem)]"
+            >
               <div data-testid="dm-message-stack" style={{ visibility: positionPresented ? 'visible' : 'hidden' }} className="comfort-message-stack mx-auto flex min-h-full w-full max-w-4xl flex-col justify-end space-y-3">
               {loadingMore && (
                 <div className="flex justify-center py-2 text-sm text-[var(--text-muted)]">
@@ -1747,17 +1811,6 @@ export const DirectMessagesView: React.FC<DirectMessagesViewProps> = ({
                   </motion.div>
                 )}
               </AnimatePresence>
-
-              {(!autoScroll || hasNewer) && (
-                <button
-                  type="button"
-                  onClick={() => void handleJumpToLatest()}
-                  aria-label={hasNewer ? 'Load latest messages' : 'Jump to latest'}
-                  className="theme-floating-action fixed right-4 bottom-[calc(env(safe-area-inset-bottom)_+_var(--shadowchat-mobile-chat-footer-height,9.5rem)_+_var(--shadowchat-keyboard-inset,0px)_+_0.5rem)] z-50 rounded-full p-2 transition-transform hover:-translate-y-0.5 md:bottom-32"
-                >
-                  <ArrowDown className="w-5 h-5" />
-                </button>
-              )}
               </div>
             </div>
 

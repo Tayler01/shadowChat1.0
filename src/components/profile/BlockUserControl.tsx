@@ -38,7 +38,7 @@ export function BlockUserControl({
 
   const handleBlock = async () => {
     try {
-      await blockUser(user.id)
+      if (await blockUser(user.id) === false) return
       setConfirming(false)
       onChanged?.(true)
       toast.success(`${label} blocked`)
@@ -49,7 +49,7 @@ export function BlockUserControl({
 
   const handleUnblock = async () => {
     try {
-      await unblockUser(user.id)
+      if (await unblockUser(user.id) === false) return
       onChanged?.(false)
       toast.success(`${label} unblocked`)
     } catch (error) {

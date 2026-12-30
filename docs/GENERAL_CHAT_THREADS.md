@@ -1,5 +1,28 @@
 # True General Chat Threads
 
+## December 30 navigation and Catch Up
+
+The flat view loads newer pages as the reader scrolls down from a reaction,
+search result or quoted message. Explicit jumps keep their anchor. Normal
+re-entry and sending return to the latest window. A failed load may offer a
+retry. Reaching the newest row must hide the history action.
+
+Read cursors and notification receipts serve different purposes. A position
+alone cannot acknowledge an unseen reaction to an older message. Check the
+foreground, visible source and matching reaction ID in the correct conversation
+before clearing the corresponding events. Clicking an emoji and inspecting
+its count are separate actions.
+
+## December 22 update for the full iPhone beta and mobile web
+
+The user-facing conversation is flat. General uses the canonical message list and
+reply_to. A reply shows a tappable excerpt immediately above its body, including
+replies to replies. A missing or inaccessible parent leaves the reply readable.
+Count each message once. Preserve the anchor on jump and return. Old thread URLs
+resolve to the addressed message, or to the root if no reply was specified.
+The SQL projection remains server-owned for compatibility. The historical thread
+sheet and historical acceptance notes below do not define the current interface.
+
 ## Status
 
 Wave Two Candidate 2 is implemented and accepted on

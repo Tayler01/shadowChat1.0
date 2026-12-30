@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useDialogAccessibility } from '../../hooks/useDialogAccessibility'
 import { Button } from '../ui/Button'
 import { useAuth } from '../../hooks/useAuth'
 import {
@@ -15,6 +16,9 @@ import {
   CURRENT_APP_BUILD_ID,
   canAutoRestartRelease,
   chooseVisibleAppRelease,
+  didBootRestartTarget,
+  forgetConfirmedRestart,
+  rememberReleaseRestart,
   getAppReleasePresentation,
   getClientUserAgent,
   restartAppForRelease,
@@ -31,36 +35,64 @@ const RELEASE_REFRESH_DEBOUNCE_MS = 150
 
 export function AppReleaseGate() {
   const { user } = useAuth()
+  return user && APP_RELEASE_CHECKS_ENABLED
+    ? <MemberReleaseGate key={user.id} memberId={user.id} />
+    : null
+}
+
+function MemberReleaseGate({ memberId }: { memberId: string }) {
+  const [offline, setOffline] = useState(() => navigator.onLine === false)
+  const requestRef = useRef(0)
+  const mountedRef = useRef(false)
+  const restartInFlight = useRef(false)
+  const [failedRestart, setFailedRestart] = useState<string | null>(null)
+  const activeReleaseId = useRef<string | null>(null)
+  const confirming = useRef(new Set<string>())
+  const handled = useRef(new Set<string>())
   const [release, setRelease] = useState<VisibleAppRelease | null>(null)
   const [loadingRestart, setLoadingRestart] = useState(false)
   const [criticalCountdown, setCriticalCountdown] = useState<number | null>(null)
   const deliveredRef = useRef<Set<string>>(new Set())
   const seenRef = useRef<Set<string>>(new Set())
 
+  useEffect(() => {
+    activeReleaseId.current = release?.id ?? null
+  }, [release?.id])
+
   const presentation = useMemo(
     () => release ? getAppReleasePresentation(release) : null,
     [release]
   )
   const refreshReleases = useCallback(async () => {
-    if (!user || !APP_RELEASE_CHECKS_ENABLED) {
-      setRelease(null)
-      return
+    if (!mountedRef.current) return
+    const request = ++requestRef.current
+    const visible = await fetchVisibleAppReleases().catch(() => null)
+    // Never erase a running countdown because a poll failed or finished late.
+    if (!visible || request !== requestRef.current || !mountedRef.current) return
+    for (const row of visible) {
+      if (!didBootRestartTarget(row, memberId) || confirming.current.has(row.id)) continue
+      handled.current.add(row.id)
+      confirming.current.add(row.id)
+      // Only the destination build acknowledges a restart. A delayed receipt
+      // cannot hold up the UI. On failure the next refresh retries.
+      void writeReceipt(row.id, 'restarted').then(saved => {
+        if (saved) forgetConfirmedRestart(row.id)
+      }).finally(() => confirming.current.delete(row.id))
     }
-
-    const visibleReleases = await fetchVisibleAppReleases().catch(() => [])
-    setRelease(chooseVisibleAppRelease(visibleReleases))
-  }, [user])
+    const selected = chooseVisibleAppRelease(visible)
+    if (selected && document.querySelector('[data-unsaved-media="true"]')) return
+    setRelease(selected && !handled.current.has(selected.id) ? selected : null)
+  }, [memberId])
 
   useRealtimeRecovery(() => {
     void refreshReleases()
   })
 
   useEffect(() => {
-    if (!user || !APP_RELEASE_CHECKS_ENABLED) {
-      setRelease(null)
-      return
-    }
-
+    mountedRef.current = true
+    const updateConnectivity = () => setOffline(navigator.onLine === false)
+    window.addEventListener('offline', updateConnectivity)
+    window.addEventListener('online', updateConnectivity)
     let disposed = false
     let channel: any = null
     let localChannel: BroadcastChannel | null = null
@@ -175,6 +207,9 @@ export function AppReleaseGate() {
 
     return () => {
       disposed = true
+      mountedRef.current = false
+      window.removeEventListener('offline', updateConnectivity)
+      window.removeEventListener('online', updateConnectivity)
       if (refreshTimeoutId !== null) {
         window.clearTimeout(refreshTimeoutId)
       }
@@ -189,7 +224,7 @@ export function AppReleaseGate() {
         getRealtimeClient()?.removeChannel?.(channel)
       }
     }
-  }, [refreshReleases, user])
+  }, [refreshReleases])
 
   useEffect(() => {
     if (!release || !APP_RELEASE_CHECKS_ENABLED) {
@@ -217,43 +252,59 @@ export function AppReleaseGate() {
     }
   }, [release])
 
-  const restartForRelease = useCallback(async (targetRelease: VisibleAppRelease) => {
+  const restartForRelease = useCallback(async (
+    target: Pick<VisibleAppRelease, 'id' | 'build_id'>,
+    automatic = false
+  ) => {
+    if (restartInFlight.current || navigator.onLine === false) return
+    if (document.querySelector('[data-unsaved-media="true"]')) {
+      setRelease(null)
+      return
+    }
+    const recorded = rememberReleaseRestart(target, memberId)
+    if (automatic && !recorded) {
+      setCriticalCountdown(null)
+      return
+    }
+    restartInFlight.current = true
+    setFailedRestart(null)
     setLoadingRestart(true)
-    await recordAppReleaseReceipt(
-      targetRelease.id,
-      'restarted',
-      CURRENT_APP_BUILD_ID,
-      getClientUserAgent()
-    ).catch(() => undefined)
-    await restartAppForRelease()
-  }, [])
+    setCriticalCountdown(null)
+    try {
+      await restartAppForRelease(() => mountedRef.current && activeReleaseId.current === target.id &&
+        navigator.onLine !== false && !document.querySelector('[data-unsaved-media="true"]'))
+    } catch {
+      if (mountedRef.current) setFailedRestart(target.id)
+    } finally {
+      // A failed navigation must leave a usable manual retry.
+      restartInFlight.current = false
+      if (mountedRef.current) setLoadingRestart(false)
+    }
+  }, [memberId])
 
+  const criticalId = presentation?.autoRestart ? release?.id : undefined
+  const targetBuild = release?.build_id
   useEffect(() => {
-    if (!release || !presentation?.autoRestart) {
+    if (!criticalId || !targetBuild || offline || loadingRestart || !canAutoRestartRelease(criticalId)) {
       setCriticalCountdown(null)
       return
     }
 
-    if (!canAutoRestartRelease(release.id)) {
-      setCriticalCountdown(null)
-      return
-    }
-
-    let remaining = CRITICAL_RESTART_SECONDS
-    setCriticalCountdown(remaining)
+    const deadline = Date.now() + CRITICAL_RESTART_SECONDS * 1000
+    setCriticalCountdown(CRITICAL_RESTART_SECONDS)
     const intervalId = window.setInterval(() => {
-      remaining -= 1
-      setCriticalCountdown(Math.max(remaining, 0))
+      setCriticalCountdown(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)))
     }, 1000)
     const timeoutId = window.setTimeout(() => {
-      void restartForRelease(release)
+      window.clearInterval(intervalId)
+      void restartForRelease({ id: criticalId, build_id: targetBuild }, true)
     }, CRITICAL_RESTART_SECONDS * 1000)
 
     return () => {
       window.clearInterval(intervalId)
       window.clearTimeout(timeoutId)
     }
-  }, [presentation?.autoRestart, release, restartForRelease])
+  }, [criticalId, targetBuild, offline, loadingRestart, restartForRelease])
 
   const closeRelease = async () => {
     if (!release || !presentation || presentation.blocksDismiss) {
@@ -264,13 +315,9 @@ export function AppReleaseGate() {
       ? 'dismissed'
       : 'acknowledged'
 
-    await recordAppReleaseReceipt(
-      release.id,
-      event,
-      CURRENT_APP_BUILD_ID,
-      getClientUserAgent()
-    ).catch(() => undefined)
+    handled.current.add(release.id)
     setRelease(null)
+    await writeReceipt(release.id, event)
   }
 
   if (!release || !presentation?.shouldShow) {
@@ -279,15 +326,61 @@ export function AppReleaseGate() {
 
   return (
     <Suspense fallback={(
-      <div className="fixed inset-0 z-[120] flex items-center justify-center bg-[rgba(4,5,6,0.76)] p-6" role="dialog" aria-modal="true" aria-label="Loading update details">
-        <div className="popup-surface space-y-4 rounded-[var(--radius-lg)] p-6 text-[var(--text-primary)]">
-          <p role="status">Loading update details…</p>
-          {presentation.wantsRestart && <Button loading={loadingRestart} onClick={() => void restartForRelease(release)}>{presentation.restartLabel}</Button>}
-          {!presentation.blocksDismiss && <Button variant="secondary" onClick={() => void closeRelease()}>{presentation.closeLabel}</Button>}
-        </div>
-      </div>
+      <LoadingReleaseDialog
+        canClose={!presentation.blocksDismiss && !loadingRestart}
+        onClose={closeRelease}
+      >
+        {presentation.wantsRestart && <Button disabled={offline} loading={loadingRestart} onClick={() => void restartForRelease(release)}>{presentation.restartLabel}</Button>}
+        {!presentation.blocksDismiss && <Button variant="secondary" onClick={() => void closeRelease()}>{presentation.closeLabel}</Button>}
+      </LoadingReleaseDialog>
     )}>
-      <LazyAppReleaseDialog release={release} presentation={presentation} loadingRestart={loadingRestart} criticalCountdown={criticalCountdown} restartForRelease={restartForRelease} closeRelease={closeRelease} />
+      <LazyAppReleaseDialog
+        release={release}
+        presentation={presentation}
+        loadingRestart={loadingRestart}
+        criticalCountdown={criticalCountdown}
+        restartForRelease={restartForRelease}
+        closeRelease={closeRelease}
+        offline={offline}
+        restartFailed={failedRestart === release.id}
+      />
     </Suspense>
+  )
+}
+
+async function writeReceipt(releaseId: string, event: 'acknowledged' | 'dismissed' | 'restarted') {
+  let timeout: number | undefined
+  try {
+    return await Promise.race([
+      recordAppReleaseReceipt(releaseId, event, CURRENT_APP_BUILD_ID, getClientUserAgent()).then(() => true),
+      new Promise<boolean>(resolve => { timeout = window.setTimeout(() => resolve(false), 3000) }),
+    ])
+  } catch {
+    return false
+  } finally {
+    window.clearTimeout(timeout)
+  }
+}
+
+function LoadingReleaseDialog({ canClose, onClose, children }: {
+  canClose: boolean
+  onClose: () => void
+  children: React.ReactNode
+}) {
+  const dialogRef = useDialogAccessibility({ open: true, onClose, dismissible: canClose })
+  return (
+    <div
+      ref={dialogRef}
+      className="fixed inset-0 z-[120] flex items-center justify-center bg-[var(--bg-overlay)] p-6"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Loading update details"
+      tabIndex={-1}
+    >
+      <div className="popup-surface space-y-4 rounded-[var(--radius-lg)] p-6 text-[var(--text-primary)]">
+        <p role="status">Loading update details…</p>
+        {children}
+      </div>
+    </div>
   )
 }

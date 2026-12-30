@@ -1,7 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, LocateFixed, MapPin, Search, Trash2 } from 'lucide-react'
+import { weatherRequest } from '../../lib/weatherRequest'
 import { getWeatherLocationLabel, savedWeatherLocationToResult, searchWeatherLocations, type WeatherLocationResult } from '../../lib/weather'
-import type { useSavedPlaces } from './useSavedPlaces'
+import { savedPlaceLabel, type useSavedPlaces } from './useSavedPlaces'
+
+export function RemovedLocation({ saved }: { saved: ReturnType<typeof useSavedPlaces> }) {
+  if (!saved.removed) return null
+  return (
+    <div className="weather-saved weather-removed" role="status">
+      <span>Removed {savedPlaceLabel(saved.removed)}</span>
+      <button type="button" disabled={saved.busy} onClick={() => void saved.undo()}>Undo</button>
+    </div>
+  )
+}
 
 export function WeatherLocations({ saved, onSelect, saving }: {
   saved: ReturnType<typeof useSavedPlaces>
@@ -26,9 +37,12 @@ export function WeatherLocations({ saved, onSelect, saving }: {
   useEffect(() => {
     if (term.length < 2) return
     let active = true
+    let cancel: (() => void) | undefined
     const timer = window.setTimeout(async () => {
       try {
-        const found = await searchWeatherLocations(term)
+        const request = weatherRequest(signal => searchWeatherLocations(term, signal))
+        cancel = request.cancel
+        const found = await request.result
         if (active) setResults(found)
       } catch {
         if (active) setError('Search is unavailable. Try again in a moment.')
@@ -38,6 +52,7 @@ export function WeatherLocations({ saved, onSelect, saving }: {
     }, 300)
     return () => {
       active = false
+      cancel?.()
       window.clearTimeout(timer)
     }
   }, [term])
@@ -137,6 +152,7 @@ export function WeatherLocations({ saved, onSelect, saving }: {
         <LocateFixed size={18} />{locating ? 'Finding your location…' : 'Use current location'}
       </button>
       <p className="weather-caption">The place you choose is saved privately to your account. GPS runs only when you ask.</p>
+      <RemovedLocation saved={saved} />
       {saved.error ? (
         <button type="button" onClick={saved.retry}>Retry loading saved locations</button>
       ) : saved.loading ? (
@@ -151,11 +167,12 @@ export function WeatherLocations({ saved, onSelect, saving }: {
                 aria-current={saved.current?.id === place.id || undefined}
                 onClick={() => void select(savedWeatherLocationToResult(place))}
               >
-                {saved.current?.id === place.id && <Check size={17} />}{place.location_name}
+                {saved.current?.id === place.id && <Check size={17} />}
+                <span>{savedPlaceLabel(place)}{saved.current?.id === place.id && <strong> · In use</strong>}</span>
               </button>
               <button
                 type="button" className="weather-icon" disabled={busy || saved.busy}
-                aria-label={`Remove ${place.location_name} from saved locations`}
+                aria-label={`Remove ${savedPlaceLabel(place)} from saved locations`}
                 onClick={() => void saved.toggle(place)}
               >
                 <Trash2 size={16} />

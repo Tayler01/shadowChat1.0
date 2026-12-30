@@ -5,11 +5,14 @@ import {
   Compass,
   Download,
   MoreVertical,
+  Play,
+  X,
   Plus,
   Share2,
   Smartphone,
 } from 'lucide-react'
 import { Button } from '../ui/Button'
+import { useOptionalComfortPreferences } from '../../hooks/useComfortPreferences'
 import { useDialogAccessibility } from '../../hooks/useDialogAccessibility'
 
 type PhonePlatform = 'ios' | 'android'
@@ -73,13 +76,23 @@ export function PhoneInstallGuide({
   const [platform, setPlatform] = useState<PhonePlatform>(() => getDefaultPlatform())
   const [videoUnavailable, setVideoUnavailable] = useState(() => tutorialVideos[getDefaultPlatform()].src === null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const [installing, setInstalling] = useState(false)
+  const [manualSetup, setManualSetup] = useState(false)
+  const [playRequested, setPlayRequested] = useState(false)
+  const comfort = useOptionalComfortPreferences()
+  const saveData = typeof navigator !== 'undefined' &&
+    Boolean((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData)
+  const allowAutoplay = Boolean(comfort?.shouldAutoplayMedia && !comfort.isReducedMotion && !saveData)
+  const showPlayer = allowAutoplay || playRequested
   const dialogRef = useDialogAccessibility({ open, onClose })
-  const androidCanPrompt = platform === 'android' && canInstall
+  const androidCanPrompt = platform === 'android' && (canInstall || installing) && !manualSetup
   const tutorial = tutorialVideos[platform]
 
   useEffect(() => {
     setVideoUnavailable(tutorialVideos[platform].src === null)
-  }, [platform])
+    setManualSetup(false)
+    setPlayRequested(false)
+  }, [open, platform])
 
   useEffect(() => {
     if (!open) return
@@ -87,11 +100,26 @@ export function PhoneInstallGuide({
     const video = videoRef.current
     if (!video) return
 
-    video.currentTime = 0
-    void video.play().catch(() => {
-      // Muted autoplay can still be blocked in some embedded browser modes.
-    })
-  }, [open, platform])
+    if (showPlayer) {
+      void video.play()?.catch(() => {
+        // The player controls remain available when the browser blocks play.
+      })
+    }
+    return () => { video.pause() }
+  }, [open, platform, showPlayer, videoUnavailable])
+
+  const install = async () => {
+    if (installing) return
+    setInstalling(true)
+    try {
+      const outcome = await onInstall()
+      if (outcome !== 'accepted') setManualSetup(true)
+    } catch {
+      setManualSetup(true)
+    } finally {
+      setInstalling(false)
+    }
+  }
 
   const steps = useMemo<SetupStep[]>(() => {
     if (platform === 'ios') {
@@ -133,14 +161,14 @@ export function PhoneInstallGuide({
             key={step.title}
             className="flex gap-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-3.5"
           >
-            <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-[rgba(215,170,70,0.16)] bg-[rgba(215,170,70,0.08)] text-[var(--text-gold)]">
+            <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-[var(--theme-accent-border-soft)] bg-[var(--theme-accent-softer)] text-[var(--text-gold)]">
               <step.icon className="h-5 w-5" />
             </div>
             <div className="min-w-0">
               <p className="text-sm font-semibold text-[var(--text-primary)]">
                 {index + 1}. {step.title}
               </p>
-              <p className="mt-1 text-sm leading-5 text-[var(--text-muted)]">
+              <p className="mt-1 text-sm leading-5 text-[var(--text-muted)] [overflow-wrap:anywhere]">
                 {step.detail}
               </p>
             </div>
@@ -149,11 +177,11 @@ export function PhoneInstallGuide({
       </div>
 
       {platform === 'ios' ? (
-        <p className="mt-3 rounded-[var(--radius-md)] border border-[rgba(215,170,70,0.16)] bg-[rgba(215,170,70,0.07)] p-3 text-sm leading-5 text-[var(--text-secondary)]">
+        <p className="mt-3 rounded-[var(--radius-md)] border border-[var(--theme-accent-border-soft)] bg-[var(--theme-accent-softer)] p-3 text-sm leading-5 text-[var(--text-secondary)]">
           iPhone setup must be done from Safari. If Add to Home Screen is hidden, scroll to the bottom of the Share sheet and edit actions to add it.
         </p>
       ) : (
-        <p className="mt-3 rounded-[var(--radius-md)] border border-[rgba(215,170,70,0.16)] bg-[rgba(215,170,70,0.07)] p-3 text-sm leading-5 text-[var(--text-secondary)]">
+        <p className="mt-3 rounded-[var(--radius-md)] border border-[var(--theme-accent-border-soft)] bg-[var(--theme-accent-softer)] p-3 text-sm leading-5 text-[var(--text-secondary)]">
           Android may say Add to Home screen or Install app. Notifications are requested after the app is installed and opened.
         </p>
       )}
@@ -167,20 +195,21 @@ export function PhoneInstallGuide({
         role="dialog"
         aria-modal="true"
         aria-labelledby="phone-install-guide-title"
-        className="popup-surface flex h-[100dvh] max-h-[100dvh] w-full max-w-2xl flex-col overflow-hidden rounded-none sm:h-auto sm:max-h-[calc(100dvh-3rem)] sm:rounded-[var(--radius-lg)]"
+        className="popup-surface flex h-[100dvh] max-h-[100dvh] w-full max-w-2xl flex-col overflow-y-auto overscroll-contain rounded-none sm:h-auto sm:max-h-[calc(100dvh-3rem)] sm:rounded-[var(--radius-lg)]"
       >
-        <div className="shrink-0 p-4 pb-0 sm:p-6 sm:pb-0">
-          <div className="min-w-0 text-center">
-            <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-[rgba(215,170,70,0.18)] bg-[rgba(215,170,70,0.08)] px-3 py-1 text-[10px] uppercase tracking-[0.14em] text-[var(--text-gold)] sm:mb-3 sm:text-[11px]">
-              <Smartphone className="h-3.5 w-3.5" />
-              Phone setup
-            </div>
+        <div className="shrink-0 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-6 sm:pt-6">
+          <div className="flex items-start justify-between gap-2">
             <h2 id="phone-install-guide-title" className="text-xl font-semibold leading-tight text-[var(--text-primary)] sm:text-2xl">
               Add Shadow Chat and turn on alerts
             </h2>
-            <p className="mx-auto mt-1.5 max-w-lg text-xs leading-5 text-[var(--text-secondary)] sm:mt-2 sm:text-sm sm:leading-6">
-              Install the web app first, open it from your Home Screen, then enable notifications from inside Shadow Chat.
-            </p>
+            <button
+              type="button"
+              aria-label="Close phone setup"
+              onClick={onClose}
+              className="popup-close flex h-11 min-h-[var(--comfort-control-min-size)] w-11 min-w-[var(--comfort-control-min-size)] shrink-0 items-center justify-center rounded-full"
+            >
+              <X className="h-5 w-5" aria-hidden />
+            </button>
           </div>
 
           <div className="mt-3 grid grid-cols-2 gap-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-1 sm:mt-5">
@@ -195,9 +224,9 @@ export function PhoneInstallGuide({
                   type="button"
                   onClick={() => setPlatform(value as PhonePlatform)}
                   aria-pressed={selected}
-                  className={`rounded-[var(--radius-sm)] px-3 py-2 text-sm font-medium transition-colors sm:py-2.5 ${
+                  className={`min-h-11 rounded-[var(--radius-sm)] px-3 py-2 text-sm font-medium transition-colors sm:py-2.5 ${
                     selected
-                      ? 'border border-[var(--border-glow)] bg-[rgba(215,170,70,0.12)] text-[var(--text-gold)]'
+                      ? 'border border-[var(--border-glow)] bg-[var(--theme-accent-soft)] text-[var(--text-gold)]'
                       : 'border border-transparent text-[var(--text-secondary)] hover:bg-[rgba(255,255,255,0.04)] hover:text-[var(--text-primary)]'
                   }`}
                 >
@@ -208,46 +237,58 @@ export function PhoneInstallGuide({
           </div>
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 pt-3 sm:px-6 sm:pt-5">
+        <div className="flex grow shrink-0 flex-col gap-3 px-4 pt-3 sm:px-6 sm:pt-5">
           <div
             data-testid="phone-install-video-stage"
-            className={tutorial.src
-              ? 'flex min-h-0 flex-1 items-center justify-center'
+            className={tutorial.src && showPlayer && !videoUnavailable
+              ? 'flex min-h-52 flex-1 items-center justify-center'
               : 'shrink-0'}
           >
-            <div className={tutorial.src
-              ? 'aspect-[9/16] h-full max-h-full w-auto max-w-full overflow-hidden rounded-[calc(var(--radius-lg)+4px)] border border-[var(--border-glow)] bg-[linear-gradient(180deg,rgba(215,170,70,0.34),rgba(215,170,70,0.08))] p-1 shadow-[0_18px_46px_rgba(0,0,0,0.38),0_0_32px_rgba(215,170,70,0.12)]'
-              : 'w-full overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-glow)] bg-[radial-gradient(circle_at_top,rgba(215,170,70,0.16),rgba(5,6,7,0.95)_70%)]'}>
-              <div className="h-full overflow-hidden rounded-[var(--radius-lg)] bg-black">
-                <div className="relative h-full">
-                  {!videoUnavailable && tutorial.src ? (
-                    <video
-                      key={platform}
-                      ref={videoRef}
-                      src={tutorial.src}
-                      className="pointer-events-none h-full w-full bg-black object-cover"
-                      muted
-                      autoPlay
-                      loop
-                      playsInline
-                      preload="auto"
-                      aria-label={tutorial.label}
-                      onContextMenu={event => event.preventDefault()}
-                      onError={() => setVideoUnavailable(true)}
-                    />
-                  ) : (
-                    <div className={`flex h-full items-center justify-center gap-3 text-center ${tutorial.src ? 'flex-col bg-[radial-gradient(circle_at_top,rgba(215,170,70,0.16),rgba(5,6,7,0.95)_44%,#000)] p-6' : 'p-4'}`}>
-                      <Smartphone className="h-10 w-10 text-[var(--text-gold)]" />
-                      <div><p className="text-sm font-semibold text-[var(--text-primary)]">{platform === 'ios' ? 'Follow the iPhone steps below.' : 'Video preview is unavailable.'}</p>
-                      <p className="mt-1 text-xs leading-5 text-[var(--text-muted)]">{platform === 'ios' ? 'In Safari, use Share, then Add to Home Screen.' : 'Use the setup steps below.'}</p></div>
-                    </div>
-                  )}
+            {tutorial.src && !videoUnavailable && !showPlayer ? (
+              <Button
+                variant="secondary"
+                type="button"
+                className="min-h-11 w-full"
+                onClick={() => setPlayRequested(true)}
+              >
+                <Play className="mr-2 h-4 w-4" aria-hidden />
+                Play Android setup video
+              </Button>
+            ) : (
+              <div className={tutorial.src && !videoUnavailable
+                ? 'aspect-[9/16] h-[clamp(13rem,38dvh,28rem)] w-auto max-w-full overflow-hidden rounded-[calc(var(--radius-lg)+4px)] border border-[var(--border-glow)] bg-[var(--theme-accent-soft)] p-1'
+                : 'w-full overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-glow)] bg-[var(--bg-elevated)]'}>
+                <div className="h-full overflow-hidden rounded-[var(--radius-lg)] bg-[var(--bg-elevated)]">
+                  <div className="relative h-full">
+                    {!videoUnavailable && tutorial.src ? (
+                      <video
+                        key={platform}
+                        ref={videoRef}
+                        src={tutorial.src}
+                        className="h-full w-full bg-black object-contain"
+                        muted
+                        controls
+                        tabIndex={0}
+                        playsInline
+                        preload={allowAutoplay ? 'metadata' : 'none'}
+                        aria-label={tutorial.label}
+                        onContextMenu={event => event.preventDefault()}
+                        onError={() => setVideoUnavailable(true)}
+                      />
+                    ) : (
+                      <div className={`flex h-full items-center justify-center gap-3 text-center ${tutorial.src ? 'flex-col p-3' : 'p-4'}`}>
+                        <Smartphone className="h-10 w-10 text-[var(--text-gold)]" />
+                        <div><p className="text-sm font-semibold text-[var(--text-primary)]">{platform === 'ios' ? 'Follow the iPhone steps below.' : 'Video preview is unavailable.'}</p>
+                        <p className="mt-1 text-xs leading-5 text-[var(--text-muted)]">{platform === 'ios' ? 'In Safari, use Share, then Add to Home Screen.' : 'Use the setup steps below.'}</p></div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
           </div>
 
-          {!tutorial.src ? (
+          {!tutorial.src || !showPlayer || manualSetup || videoUnavailable || !androidCanPrompt ? (
             <div
               data-testid="phone-install-scroll-details"
               className="max-h-[42dvh] shrink-0 overflow-y-auto rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-3 pr-1 sm:hidden"
@@ -255,7 +296,7 @@ export function PhoneInstallGuide({
               {renderStepCards()}
             </div>
           ) : <details className="shrink-0 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.03)] p-3 sm:hidden">
-            <summary className="cursor-pointer text-sm font-semibold text-[var(--text-primary)]">
+            <summary className="min-h-11 cursor-pointer py-2.5 text-sm font-semibold text-[var(--text-primary)]">
               Setup steps
             </summary>
             <div
@@ -274,9 +315,9 @@ export function PhoneInstallGuide({
           </div>
         </div>
 
-        <div className="mt-3 grid shrink-0 gap-3 border-t border-[var(--border-subtle)] bg-[rgba(10,11,12,0.82)] p-4 sm:grid-cols-2 sm:p-6">
+        <div className="mt-3 grid shrink-0 gap-3 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:grid-cols-2 sm:p-6">
           {androidCanPrompt ? (
-            <Button onClick={() => void onInstall()} className="w-full justify-center">
+            <Button onClick={() => void install()} loading={installing} className="w-full justify-center">
               <Download className="mr-3 h-4 w-4" />
               Install Now
             </Button>

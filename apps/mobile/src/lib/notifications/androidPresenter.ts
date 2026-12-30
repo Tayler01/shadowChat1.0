@@ -1,5 +1,6 @@
 import notifee, {
   AndroidCategory,
+  AndroidDefaults,
   AndroidGroupAlertBehavior,
   AndroidStyle,
   AndroidVisibility,
@@ -7,7 +8,8 @@ import notifee, {
   type NotificationAndroid,
 } from '@notifee/react-native';
 
-import { getAndroidSoundChannelId } from './config';
+import { permittedRichActions, readRichBinding, restrictPolicy, sameBinding } from './richPolicy';
+import { ensurePushSoundChannel, getAndroidSoundChannelId, pushVibrationEnabled } from './config';
 import { readNativeNotificationData, readNativeNotificationEnvelope } from './transportData';
 import { appRuntime } from '../appRuntime';
 import {currentTransportScope,readTransportScope} from '../../community/communityBindings';
@@ -26,13 +28,24 @@ const scopedIdentity = (scope: unknown) => {
 const notificationId=(value:string,scope:unknown)=>appRuntime.streamlined ? `${scopedIdentity(scope)}:${value}` : value;
 const sameScope=(data:unknown,scope:unknown)=>!appRuntime.streamlined || (scopedIdentity(scope)!==null && scopedIdentity(readTransportScope(data))===scopedIdentity(scope));
 
-const stringData = (envelope: NotificationEnvelopeV2,transportScope:unknown=currentTransportScope()) => ({
-  envelopeV2: JSON.stringify(appRuntime.streamlined ? {
-    ...envelope,
-    actor: envelope.actor ? { ...envelope.actor, avatarUrl: null } : null,
-    media: null,
-  } : envelope),
+const stringData = (
+  envelope: NotificationEnvelopeV2,
+  transportScope: unknown = currentTransportScope(),
+  richActions?: string[]
+) => ({
+  envelopeV2: JSON.stringify(
+    appRuntime.streamlined
+      ? {
+          ...envelope,
+          actor: envelope.actor ? { ...envelope.actor, avatarUrl: null } : null,
+          media: null,
+        }
+      : envelope
+  ),
   communityScope: JSON.stringify(transportScope),
+  ...(richActions
+    ? { richNotificationVersion: '1', richActions: JSON.stringify(richActions) }
+    : {}),
   eventId: envelope.eventId,
   groupKey: envelope.groupKey,
   route: envelope.route,
@@ -64,7 +77,8 @@ const androidCategory = (envelope: NotificationEnvelopeV2) => {
 };
 
 const androidStyle = (
-  envelope: NotificationEnvelopeV2
+  envelope: NotificationEnvelopeV2,
+  rich = false
 ): NotificationAndroid['style'] => {
   const actor = envelope.privacy === 'private' ? null : envelope.actor;
   const body = notificationBody(envelope);
@@ -85,7 +99,9 @@ const androidStyle = (
           person: {
             ...(actor?.id ? { id: actor.id } : {}),
             name: actor?.label ?? envelope.content.title,
-            ...(!appRuntime.streamlined && actor?.avatarUrl ? { icon: actor.avatarUrl } : {}),
+            ...((rich || !appRuntime.streamlined) && actor?.avatarUrl
+              ? { icon: actor.avatarUrl }
+              : {}),
           },
         },
       ],
@@ -93,7 +109,8 @@ const androidStyle = (
     };
   }
   if (
-    !appRuntime.streamlined && envelope.privacy === 'full' &&
+    (rich || !appRuntime.streamlined) &&
+    envelope.privacy === 'full' &&
     envelope.media?.thumbnailUrl
   ) {
     return {
@@ -123,7 +140,7 @@ const summaryEnvelope = (
     eventId: latest.eventId,
     eventIds,
     groupKey,
-    route: '/catch-up',
+    route: appRuntime.streamlined ? latest.route : '/?view=catchup',
     content: {
       eyebrow: 'ShadowChat',
       title: `${envelopes.length} updates`,
@@ -150,12 +167,12 @@ export const reconcileAndroidNotificationGroups = async (
       );
 
   await Promise.all(Array.from(requested).map(async groupKey => {
-    const children = displayed
+    const childNotifications = displayed
       .filter(item =>
         item.notification.data?.groupKey === groupKey &&
         item.notification.id !== notificationId(`${SUMMARY_PREFIX}${groupKey}`,transportScope)
-      )
-      .map(item => parseNotifeeEnvelope(item.notification))
+      );
+    const children = childNotifications.map(item => parseNotifeeEnvelope(item.notification))
       .filter((envelope): envelope is NotificationEnvelopeV2 => Boolean(envelope));
     const summaryId = notificationId(`${SUMMARY_PREFIX}${groupKey}`,transportScope);
     if (children.length < 2) {
@@ -170,7 +187,8 @@ export const reconcileAndroidNotificationGroups = async (
       body: `${children.length} updates`,
       data: stringData(envelope,transportScope),
       android: {
-        channelId: getAndroidSoundChannelId(envelope.soundId),
+        channelId: childNotifications.find(item => item.notification.data?.eventId === envelope.eventId)?.notification.android?.channelId ?? getAndroidSoundChannelId(envelope.soundId),
+        defaults: [AndroidDefaults.LIGHTS],
         groupAlertBehavior: AndroidGroupAlertBehavior.CHILDREN,
         groupId: notificationId(groupKey,transportScope),
         groupSummary: true,
@@ -187,56 +205,107 @@ export const reconcileAndroidNotificationGroups = async (
 export const displayAndroidNotificationEnvelope = async (
   envelope: NotificationEnvelopeV2,
   badgeCount = 0,
-  transportScope:unknown=currentTransportScope(),
+  transportScope: unknown = currentTransportScope(),
+  transport: Record<string, unknown> | null = null
 ) => {
+  const scope = readTransportScope({ communityScope: transportScope });
+  const binding = appRuntime.streamlined ? readRichBinding() : null;
+  const rich = !!(
+    binding &&
+    sameBinding(binding, scope) &&
+    (transport?.richNotificationVersion === 1 || transport?.richNotificationVersion === '1')
+  );
+  const actions = rich ? permittedRichActions(transport, scope, envelope, binding) : [];
+  if (appRuntime.streamlined) {
+    const mode =
+      rich && binding
+        ? restrictPolicy(binding, { ...binding, previewMode: envelope.privacy }).previewMode
+        : 'private';
+    const photos = mode === 'full' && binding?.mediaEnabled;
+    const sender = mode === 'private' ? null : envelope.actor;
+    envelope = {
+      ...envelope,
+      privacy: mode,
+      actor: sender ? { ...sender, avatarUrl: photos ? sender.avatarUrl : null } : null,
+      media: photos ? envelope.media : null,
+      content: {
+        ...envelope.content,
+        title: mode === 'full' ? envelope.content.title : (sender?.label ?? 'ShadoChat'),
+        body: mode === 'full' ? envelope.content.body : 'Open ShadoChat to view your update.',
+      },
+    };
+  }
   const actor = envelope.privacy === 'private' ? null : envelope.actor;
-  if(appRuntime.streamlined && !scopedIdentity(transportScope))return;
+  if (appRuntime.streamlined && !scopedIdentity(transportScope)) return;
+  const vibrate = pushVibrationEnabled(envelope.soundId, transport?.vibrationEnabled);
+  const channelId = await ensurePushSoundChannel(envelope.soundId, vibrate);
   const notification: Notification = {
-    id: notificationId(envelope.eventId,transportScope),
-    title: appRuntime.streamlined ? 'ShadoChat' : envelope.content.title,
-    body: appRuntime.streamlined ? 'Open ShadoChat to view your update.' : notificationBody(envelope),
-    data: stringData(envelope,transportScope),
+    id: notificationId(envelope.eventId, transportScope),
+    title: envelope.content.title,
+    body: appRuntime.streamlined ? (envelope.content.body ?? '') : notificationBody(envelope),
+    data: stringData(envelope, transportScope, rich ? actions : undefined),
     android: {
-      channelId: getAndroidSoundChannelId(envelope.soundId),
+      channelId,
+      // On API 24–25 sound and vibration are per-notification instead of per-channel.
+      defaults: [
+        AndroidDefaults.LIGHTS,
+        ...(vibrate ? [AndroidDefaults.VIBRATE] : []),
+        ...(envelope.soundId === 'system_default' ? [AndroidDefaults.SOUND] : []),
+      ],
+      ...(envelope.soundId !== 'silent' && envelope.soundId !== 'system_default' ? { sound: envelope.soundId } : {}),
       category: androidCategory(envelope),
       color: '#E9C766',
       groupAlertBehavior: AndroidGroupAlertBehavior.CHILDREN,
-      groupId: notificationId(envelope.groupKey,transportScope),
-      largeIcon: appRuntime.streamlined ? undefined : actor?.avatarUrl ?? undefined,
+      groupId: notificationId(envelope.groupKey, transportScope),
+      largeIcon: actor?.avatarUrl ?? undefined,
       onlyAlertOnce: true,
       pressAction: { id: 'open', launchActivity: 'default' },
       smallIcon: 'notification_icon',
-      style: appRuntime.streamlined ? undefined : androidStyle(envelope),
+      style:
+        appRuntime.streamlined && (!rich || envelope.privacy === 'private')
+          ? undefined
+          : androidStyle(envelope, rich),
       visibility: AndroidVisibility.PRIVATE,
       actions: [
         {
           title: envelope.category === 'shadow_checkers' ? 'Play' : 'Open',
           pressAction: { id: 'open', launchActivity: 'default' },
         },
-        ...(envelope.actions.includes('mark_read')
-          ? [{
-              title: 'Mark read',
-              pressAction: { id: 'mark_read', launchActivity: 'default' },
-            }]
+        ...(actions.includes('reply')
+          ? [
+              {
+                title: 'Reply',
+                input: { placeholder: 'Message' },
+                pressAction: { id: 'reply', launchActivity: 'default' },
+              },
+            ]
+          : []),
+        ...((appRuntime.streamlined ? actions : envelope.actions).includes('mark_read')
+          ? [
+              {
+                title: 'Mark read',
+                pressAction: appRuntime.streamlined
+                  ? { id: 'mark_read' }
+                  : { id: 'mark_read', launchActivity: 'default' },
+              },
+            ]
           : []),
       ],
     },
   };
   await notifee.displayNotification(notification);
   await Promise.all([
-    notifee.setBadgeCount(
-      Math.max(0, Math.min(99, Math.floor(badgeCount)))
-    ),
-    reconcileAndroidNotificationGroups([envelope.groupKey],transportScope),
+    notifee.setBadgeCount(Math.max(0, Math.min(99, Math.floor(badgeCount)))),
+    reconcileAndroidNotificationGroups([envelope.groupKey], transportScope),
   ]);
 };
 
 export const parseNotifeeEnvelope = (
   notification: Notification | undefined,
-  options: { interaction?: boolean } = {}
+  options: { interaction?: boolean; scopedProjectRef?: string } = {}
 ) => {
   return parseNotificationEnvelopeV2(
     readNativeNotificationEnvelope(readNativeNotificationData(notification?.data)),
-    options,
+    options
   );
 };

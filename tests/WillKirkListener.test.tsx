@@ -1,14 +1,24 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { WillKirkScreen } from '../src/features/entertainment/will-kirk/WillKirkScreen'
 import { buildChapters, clockTime, featuredChapter, filterChapters } from '../src/features/entertainment/will-kirk/library'
 import { fetchShadoTvCatalog, fetchShadoTvWatchProgress, saveShadoTvWatchProgress, type ShadoTvCatalog } from '../src/features/entertainment/shado-tv/api'
 import type { ShadoTvVideo, ShadoTvWatchProgress } from '../src/features/entertainment/shado-tv/data'
+import { getSessionWithTimeout, getWorkingClient } from '../src/lib/supabase'
+import { useStoryFeedback, type StoryFeedback } from '../src/features/entertainment/will-kirk/useStoryFeedback'
 
 jest.mock('../src/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'listener' } }) }))
 jest.mock('../src/features/entertainment/shado-tv/api', () => ({
   fetchShadoTvCatalog: jest.fn(), fetchShadoTvWatchProgress: jest.fn(), saveShadoTvWatchProgress: jest.fn(),
 }))
 jest.mock('../src/hooks/usePrivateMediaUrl', () => ({ usePrivateMediaUrl: (src?: string) => src }))
+jest.mock('../src/lib/supabase', () => ({ getSessionWithTimeout: jest.fn(), getWorkingClient: jest.fn() }))
+
+const summary = (id: string): StoryFeedback => ({
+  story_id: id, rating_average: null, rating_count: 0, my_rating: null, heart_count: 0, hearted: false,
+})
+const rpc = jest.fn()
+const readFeedback = jest.fn()
+const writeFeedback = jest.fn()
 
 const fetchCatalog = jest.mocked(fetchShadoTvCatalog)
 const history = jest.mocked(fetchShadoTvWatchProgress)
@@ -42,6 +52,22 @@ beforeEach(() => {
   fetchCatalog.mockReset().mockResolvedValue(catalog(first, last, locked))
   history.mockReset().mockResolvedValue(new Map([[first.id, point(588)]]))
   save.mockReset().mockResolvedValue(undefined)
+  jest.mocked(getSessionWithTimeout).mockResolvedValue({ data: { session: { user: { id: 'listener' } } }, error: null })
+  jest.mocked(getWorkingClient).mockResolvedValue({ rpc })
+  rpc.mockReset().mockImplementation((name: string, args) => ({
+    abortSignal: () => name === 'get_story_feedback' ? readFeedback(args) : writeFeedback(args),
+  }))
+  readFeedback.mockReset().mockImplementation(({ story_ids }: { story_ids: string[] }) =>
+    Promise.resolve({ data: story_ids.map(summary), error: null }))
+  writeFeedback.mockReset().mockImplementation(({ story_id, field, value }) => Promise.resolve({
+    data: [{
+      ...summary(story_id),
+      ...(field === 'rating'
+        ? { rating_average: value, rating_count: value == null ? 0 : 1, my_rating: value }
+        : { heart_count: value, hearted: value === 1 }),
+    }],
+    error: null,
+  }))
 })
 afterEach(() => {
   jest.restoreAllMocks()
@@ -58,6 +84,149 @@ test('sorting and search preserve story numbers and the most recent unfinished c
   expect(rows[0].status).toBe('locked')
   expect(clockTime(3645)).toBe('1:00:45')
   expect(clockTime(NaN)).toBe('0:00')
+})
+
+test('ratings include zero, are editable and removable, and stay in sync across the cover, player and list', async () => {
+  const { container } = setup()
+  const firstRating = (await screen.findAllByRole('button', { name: /Rate A Rainy Day. No ratings yet/ }))[0]
+  expect(readFeedback).toHaveBeenCalledWith({ story_ids: ['two', 'one'], expected_listener: 'listener' })
+  expect(screen.queryByRole('button', { name: /^(Rate|Heart) Fishing Trip/ })).toBeNull()
+  expect(container.querySelector('button button')).toBeNull()
+  expect(container.querySelector('.wk-cover-rating')).toBeNull()
+  firstRating.focus()
+  fireEvent.click(firstRating)
+  expect(screen.getByRole('dialog', { name: first.title })).toBeInTheDocument()
+  click('0 stars')
+  expect(await screen.findAllByRole('button', { name: /Rate A Rainy Day. 0.0 out of 5 from 1 rating. Your rating is 0 stars/ })).toHaveLength(2)
+  expect(rpc).toHaveBeenCalledWith('set_story_feedback', { story_id: 'one', field: 'rating', value: 0, expected_listener: 'listener' })
+  expect(container.querySelector('.wk-cover-rating')).toHaveTextContent('0.0')
+  expect(firstRating).toHaveFocus()
+  expect(container.querySelector('video')).toBeNull()
+  click('Start over')
+  const media = container.querySelector('video')
+  expect(media).not.toBeNull()
+  expect(container.querySelector('.wk-cover-rating')).toBeNull()
+  fireEvent.click(screen.getAllByRole('button', { name: /Rate A Rainy Day/ })[1])
+  expect(screen.getByRole('button', { name: '0 stars' })).toHaveAttribute('aria-pressed', 'true')
+  click('5 stars')
+  expect(await screen.findAllByRole('button', { name: /Rate A Rainy Day. 5.0 out of 5 from 1 rating/ })).toHaveLength(2)
+  fireEvent.click(firstRating)
+  click('Remove rating')
+  await screen.findAllByRole('button', { name: /Rate A Rainy Day. No ratings yet/ })
+  expect(writeFeedback).toHaveBeenLastCalledWith({ story_id: 'one', field: 'rating', value: null, expected_listener: 'listener' })
+  expect(container.querySelector('video')).toBe(media)
+})
+
+test('heart toggles are separate from the people list, preserve true averages and do not start playback', async () => {
+  const saved = { ...summary('two'), rating_average: 3.4, rating_count: 8, heart_count: 4 }
+  readFeedback.mockResolvedValueOnce({ data: [saved] })
+  writeFeedback.mockResolvedValueOnce({ data: [{ ...saved, hearted: true, heart_count: 5 }] })
+    .mockResolvedValueOnce({ data: [saved] })
+  const { container } = setup()
+  const toggle = await screen.findByRole('button', { name: 'Heart The Great Escape' })
+  expect(screen.getByRole('button', { name: /Rate The Great Escape. 3.4 out of 5 from 8 ratings/ })).toHaveTextContent('3.4')
+  expect(screen.getByRole('button', { name: 'See who hearted The Great Escape (4)' })).not.toBe(toggle)
+  fireEvent.click(toggle)
+  await screen.findByRole('button', { name: 'See who hearted The Great Escape (5)' })
+  expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  expect(writeFeedback).toHaveBeenCalledWith({ story_id: 'two', field: 'heart', value: 1, expected_listener: 'listener' })
+  fireEvent.click(toggle)
+  await screen.findByRole('button', { name: 'See who hearted The Great Escape (4)' })
+  expect(writeFeedback).toHaveBeenLastCalledWith({ story_id: 'two', field: 'heart', value: 0, expected_listener: 'listener' })
+  expect(container.querySelector('video')).toBeNull()
+})
+
+test('failed or unconfirmed ratings keep the editor open with a retry and never count as saved', async () => {
+  readFeedback.mockRejectedValueOnce(new Error('offline'))
+  writeFeedback.mockResolvedValueOnce({ data: [], error: null }).mockRejectedValueOnce(new Error('offline'))
+  setup()
+  await screen.findByText('Ratings and hearts couldn’t refresh.')
+  expect(screen.getByRole('button', { name: 'Resume at 9:48' })).toBeEnabled()
+  click('Reload ratings')
+  fireEvent.click((await screen.findAllByRole('button', { name: /Rate A Rainy Day/ }))[0])
+  click('4 stars')
+  await screen.findByText('Couldn’t save your rating. Try again.')
+  expect(screen.getByRole('button', { name: '4 stars' })).toHaveAttribute('aria-pressed', 'false')
+  click('Close rating')
+  click('Heart The Great Escape')
+  await screen.findByText('Couldn’t save your heart. Try again.')
+  expect(screen.getByRole('button', { name: 'Heart The Great Escape' })).toHaveAttribute('aria-pressed', 'false')
+  click('Heart The Great Escape')
+  await screen.findByRole('button', { name: 'See who hearted The Great Escape (1)' })
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+test('a refresh started before a heart cannot undo it and blocking removes the old totals immediately', async () => {
+  setup()
+  const toggle = await screen.findByRole('button', { name: 'Heart The Great Escape' })
+  let release!: () => void
+  readFeedback.mockReturnValueOnce(new Promise(resolve => { release = () => resolve({ data: [summary('two')] }) }))
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  expect(readFeedback).toHaveBeenCalledTimes(2)
+  fireEvent.click(toggle)
+  await screen.findByRole('button', { name: 'See who hearted The Great Escape (1)' })
+  await act(async () => release())
+  expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await act(async () => { window.dispatchEvent(new Event('shadowchat:personal-blocks-changed')) })
+  expect(screen.queryByRole('button', { name: /See who hearted/ })).toBeNull()
+  expect(readFeedback).toHaveBeenCalledTimes(3)
+})
+
+test('a changed listener cannot write feedback as the next account', async () => {
+  setup()
+  const toggle = await screen.findByRole('button', { name: 'Heart The Great Escape' })
+  jest.mocked(getSessionWithTimeout).mockResolvedValue({ data: { session: { user: { id: 'another' } } }, error: null })
+  fireEvent.click(toggle)
+  await screen.findByText('Couldn’t save your heart. Try again.')
+  expect(writeFeedback).not.toHaveBeenCalled()
+})
+
+test('a missing receipt times out, unlocks retries and cannot clobber the confirmed result later', async () => {
+  jest.useFakeTimers()
+  let resolveLate!: () => void
+  writeFeedback.mockReturnValueOnce(new Promise(resolve => {
+    resolveLate = () => resolve({ data: [{ ...summary('one'), my_rating: 2, rating_average: 2, rating_count: 1 }] })
+  }))
+  const stories = [first]
+  const { result } = renderHook(() => useStoryFeedback('listener', stories))
+  await act(async () => {})
+  let firstSave!: Promise<boolean>
+  await act(async () => {
+    firstSave = result.current.save('one', { field: 'rating', value: 2 })
+    expect(await result.current.save('one', { field: 'rating', value: 3 })).toBe(false)
+  })
+  expect(writeFeedback).toHaveBeenCalledTimes(1)
+  await act(async () => { await jest.advanceTimersByTimeAsync(12_000) })
+  expect(await firstSave).toBe(false)
+  expect(result.current.entries?.get('one')?.failed).toBe('rating')
+  await act(async () => {
+    expect(await result.current.save('one', { field: 'rating', value: 4 })).toBe(true)
+    resolveLate()
+  })
+  expect(result.current.entries?.get('one')?.my_rating).toBe(4)
+})
+
+test('large libraries load the published chapters in bounded batches and discard unavailable results', async () => {
+  const chapters = [...Array.from({ length: 101 }, (_, i) => ({ ...first, id: `wk-${i}` })), locked]
+  const { result, rerender } = renderHook((rows: ShadoTvVideo[]) => useStoryFeedback('listener', rows),
+    { initialProps: chapters })
+  await waitFor(() => expect(result.current.entries?.size).toBe(101))
+  expect(readFeedback.mock.calls.map(([args]) => args.story_ids.length)).toEqual([100, 1])
+  expect(readFeedback.mock.calls.every(([args]) => args.expected_listener === 'listener')).toBe(true)
+  expect(result.current.entries?.has(locked.id)).toBe(false)
+  rerender([locked])
+  expect(result.current.entries).toBeNull()
+  expect(readFeedback).toHaveBeenCalledTimes(2)
+})
+
+test('unusable aggregate data leaves listening and search available', async () => {
+  readFeedback.mockResolvedValueOnce({ data: [{ ...summary('one'), rating_average: '3.3', rating_count: 4 }] })
+  setup()
+  await screen.findByText('Ratings and hearts couldn’t refresh.')
+  expect(screen.getByRole('button', { name: 'Resume at 9:48' })).toBeEnabled()
+  click('Search chapters')
+  expect(screen.getByRole('searchbox')).toHaveFocus()
+  expect(screen.queryByRole('button', { name: /Rate A Rainy Day/ })).toBeNull()
 })
 
 test('nothing plays on entry, resume works in the final minute and opening another replaces the player', async () => {

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { ShieldCheck, Trash2 } from 'lucide-react'
 import { Button } from '../ui/Button'
 import { getAccountDeletionState, subscribeAccountDeletion } from '../../lib/accountDeletionReceipt'
-import { retryPendingAccountDeletion } from '../../../apps/streamlined/src-overrides/lib/auth'
+import { retryPendingAccountDeletion } from '../../lib/accountDeletionClient'
 
 /** Public recovery route: deleting a profile must never hide the retry control. */
 export default function AccountDeletionRecovery() {
@@ -25,7 +25,7 @@ export default function AccountDeletionRecovery() {
       {state.error && !state.confirmed && <p role="alert" className="text-sm leading-6 text-red-200">{state.error}</p>}
       <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
         <a className="inline-flex min-h-11 items-center text-[var(--text-gold)]" href="mailto:privacy@shadochat.online">Privacy support</a>
-        {!state.running && <a className="inline-flex min-h-11 items-center text-[var(--text-gold)]" href="/">{state.confirmed ? 'Return to sign in' : 'Back to ShadowChat'}</a>}
+        {!state.running && (!state.pending || state.confirmed) && <a className="inline-flex min-h-11 items-center text-[var(--text-gold)]" href="/">{state.confirmed ? 'Return to sign in' : 'Back to ShadowChat'}</a>}
       </div>
     </section>
   </main>

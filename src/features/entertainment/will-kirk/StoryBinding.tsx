@@ -37,7 +37,7 @@ export function StoryMasthead({ onExit, onSearch, searchOpen }: StoryMastheadPro
   return (
     <header className="wk-bind-masthead">
       <div className="wk-bind-masthead__bar">
-        <button type="button" className="wk-bind-masthead__control" onClick={onExit} aria-label="Back to Entertainment">
+        <button type="button" className="wk-bind-masthead__control" onClick={onExit} aria-label="Back to Play">
           <ArrowLeft aria-hidden="true" className="wk-bind-masthead__icon" />
         </button>
         <h1 className="wk-bind-masthead__title">
@@ -82,6 +82,7 @@ export interface ChapterRowProps {
   progress: number
   onPlay: () => void
   unlock?: ReactNode
+  feedback?: ReactNode
 }
 
 const STATUS_TEXT: Record<ChapterStatus, string> = {
@@ -98,7 +99,7 @@ function clampRatio(value: number) {
   return Math.min(1, Math.max(0, value))
 }
 
-export function ChapterRow({ story, chapter, status, time, progress, onPlay, unlock }: ChapterRowProps) {
+export function ChapterRow({ story, chapter, status, time, progress, onPlay, unlock, feedback }: ChapterRowProps) {
   const id = useId()
   const [failed, setFailed] = useState('')
   const eyebrowId = `${id}-eyebrow`
@@ -193,6 +194,7 @@ export function ChapterRow({ story, chapter, status, time, progress, onPlay, unl
           {body}
         </button>
       )}
+      {!locked && feedback}
     </div>
   )
 }

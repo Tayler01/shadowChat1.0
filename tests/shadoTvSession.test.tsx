@@ -78,7 +78,7 @@ test('entry, stop, My TV resume, completion, next detail and exit form one viewi
   expect(screen.queryByText('Continue watching')).toBeNull()
   expect(mockSave).toHaveBeenLastCalledWith('one', 100, 100, { isCurrent: expect.any(Function) })
   await click('Back within Shado TV')
-  await click('Back to Entertainment')
+  await click('Back to Play')
   expect(exit).toHaveBeenCalledTimes(1)
 })
 

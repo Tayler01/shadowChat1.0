@@ -9,7 +9,7 @@ import { bindSwipe, type SwipeActions } from './swipeToRead'
 type Phase = 'idle' | 'dragging' | 'saving' | 'dismissing' | 'collapsing'
 
 type Props = CardProps & {
-  category: string
+  category?: string
   onLock: (locked: boolean) => void
   onRead: (depart: () => Promise<void>) => Promise<boolean>
   onMoveFocus: () => void
@@ -24,10 +24,11 @@ export function NotificationRow({ onLock, onRead, onMoveFocus, ...card }: Props)
   const [snapshot, setSnapshot] = useState<NotificationSandSnapshot | null>(null)
   const root = useRef<HTMLDivElement>(null)
   const surface = useRef<HTMLDivElement>(null)
+  const reveal = useRef<HTMLDivElement>(null)
   const offset = useRef(0)
   const action = useRef<SwipeActions>()
   const busy = useRef(false)
-  const finishSand = useRef<() => void>()
+  const finishSand = useRef<(rendered: boolean) => void>()
   const saving = phase === 'saving'
   const departing = phase === 'dismissing' || phase === 'collapsing'
 
@@ -36,8 +37,8 @@ export function NotificationRow({ onLock, onRead, onMoveFocus, ...card }: Props)
     offset.current = x
     surface.current.style.transform = x ? `translate3d(${x}px,0,0)` : ''
     surface.current.dataset.swipeOffset = String(Math.round(x))
-    root.current.style.setProperty('--cu-reveal-center', `${x / 2}px`)
-    root.current.dataset.armed = String(armed)
+    if (reveal.current) reveal.current.style.transform = x ? `translate3d(calc(50% + ${x / 2}px),0,0)` : ''
+    if (root.current.dataset.armed !== String(armed)) root.current.dataset.armed = String(armed)
   }
 
   function reset() {
@@ -52,7 +53,10 @@ export function NotificationRow({ onLock, onRead, onMoveFocus, ...card }: Props)
     busy.current = true
     const hadFocus = node.contains(document.activeElement)
     const origin = offset.current
-    const captured = swipe && motion === 'full'
+    const dissolve = swipe && motion === 'full'
+    // No pixels to recapture after a long swipe. Dissolve the revealed
+    // surface instead, with the same timing as the partially visible card.
+    const captured = dissolve && (!face.offsetWidth || face.offsetWidth + origin >= 24)
       ? captureNotificationSandSnapshot(face).catch(() => null)
       : null
     setPhase('saving')
@@ -64,13 +68,19 @@ export function NotificationRow({ onLock, onRead, onMoveFocus, ...card }: Props)
       if (!node.isConnected) return
       const { width, height } = node.getBoundingClientRect()
       setPhase('dismissing')
-      if (sand) {
-        const complete = new Promise<void>(resolve => { finishSand.current = resolve })
-        setSnapshot(sand)
-        await Promise.race([complete, wait(NOTIFICATION_SAND_DURATION_MS + 120)])
+      if (dissolve) {
+        if (sand) {
+          const complete = new Promise<boolean>(resolve => { finishSand.current = resolve })
+          setSnapshot(sand)
+          const rendered = await Promise.race([complete, wait(NOTIFICATION_SAND_DURATION_MS + 120)])
+          if (rendered === false && node.isConnected) {
+            setSnapshot(null)
+            await wait(NOTIFICATION_SAND_DURATION_MS)
+          }
+        } else await wait(NOTIFICATION_SAND_DURATION_MS)
       } else if (motion !== 'none' && face.animate) {
         const frames = motion === 'full'
-          ? [{ transform: `translateX(${origin}px)` }, { transform: `translateX(${-width}px)` }]
+          ? [{ transform: `translateX(${origin}px)`, opacity: 1 }, { transform: `translateX(${-width}px)`, opacity: 0 }]
           : [{ opacity: 1 }, { opacity: 0 }]
         await face.animate(frames, { duration: motion === 'full' ? 205 : 80, easing, fill: 'forwards' }).finished.catch(() => {})
       }
@@ -78,7 +88,7 @@ export function NotificationRow({ onLock, onRead, onMoveFocus, ...card }: Props)
       setPhase('collapsing')
       if (motion === 'full' && node.animate) {
         await node.animate([{ height: `${height}px` }, { height: '0px' }], {
-          duration: 195, easing, fill: 'forwards',
+          duration: 130, easing, fill: 'forwards',
         }).finished.catch(() => {})
       }
       if (hadFocus && (node.contains(document.activeElement) || document.activeElement === document.body)) onMoveFocus()
@@ -115,7 +125,7 @@ export function NotificationRow({ onLock, onRead, onMoveFocus, ...card }: Props)
     })
     return () => {
       unbind()
-      finishSand.current?.()
+      finishSand.current?.(true)
     }
   }, [])
 
@@ -128,7 +138,7 @@ export function NotificationRow({ onLock, onRead, onMoveFocus, ...card }: Props)
       data-dismiss-phase={phase}
       aria-busy={saving}
     >
-      <div className="cu-reveal" aria-hidden="true">
+      <div ref={reveal} className="cu-reveal" aria-hidden="true">
         <span className="cu-seal">
           {saving ? <Loader2 className="animate-spin" size={20} /> : (
             <>
@@ -139,6 +149,13 @@ export function NotificationRow({ onLock, onRead, onMoveFocus, ...card }: Props)
         </span>
         <span className="cu-release">{saving ? 'Saving' : departing ? 'Read' : 'Mark read'}</span>
       </div>
+      {phase === 'dismissing' && motion === 'full' && offset.current < 0 && (
+        <span className="cu-sand-trail" data-notification-sand-trail aria-hidden="true">
+          {Array.from({ length: 10 }, (_, index) => (
+            <i key={index} style={{ left: `${index * 10 + 4}%`, animationDelay: `${index * 17}ms` }} />
+          ))}
+        </span>
+      )}
       <div
         ref={surface}
         className="cu-face"
@@ -153,7 +170,7 @@ export function NotificationRow({ onLock, onRead, onMoveFocus, ...card }: Props)
           itemId={card.item.id}
           snapshot={snapshot}
           originX={offset.current}
-          onComplete={() => finishSand.current?.()}
+          onComplete={rendered => finishSand.current?.(rendered)}
         />
       )}
     </div>

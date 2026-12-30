@@ -37,7 +37,7 @@ export function DMHubInboxControls({
   return (
     <section className="border-b border-[var(--border-panel)] px-3 pb-3 pt-[calc(env(safe-area-inset-top)+0.5rem)] sm:px-4 md:pt-2" aria-label="Direct message inbox controls">
       <div className="flex items-center gap-2">
-        <div className="relative min-w-0 flex-1">
+        <div className="sc-dm-search relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" aria-hidden="true" />
           <label htmlFor="dm-hub-inbox-search" className="sr-only">Search conversations</label>
           <input
@@ -46,10 +46,13 @@ export function DMHubInboxControls({
             type="search"
             value={query}
             onChange={event => onQueryChange(event.target.value)}
-            placeholder="Search conversations"
+            placeholder="Search"
             autoComplete="off"
             disabled={disabled}
-            className="obsidian-input h-12 w-full rounded-2xl pl-11 pr-12 text-base text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none disabled:cursor-wait disabled:opacity-60"
+            className={cn(
+              'obsidian-input h-12 w-full rounded-2xl pl-11 text-base text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none disabled:cursor-wait disabled:opacity-60',
+              query ? 'pr-12' : 'pr-2'
+            )}
           />
           {query && (
             <button
@@ -90,7 +93,7 @@ export function DMHubInboxControls({
         )}
       </div>
 
-      <div className="mt-3 grid grid-cols-3 gap-1 rounded-2xl border border-[var(--border-subtle)] bg-[rgba(0,0,0,0.2)] p-1" role="group" aria-label="Conversation mode">
+      <div className="sc-list-filters mt-3" role="group" aria-label="Conversation mode">
         {modes.map(item => {
           const selected = item.id === mode
           const count = counts?.[item.id]
@@ -105,17 +108,17 @@ export function DMHubInboxControls({
               aria-pressed={selected}
               aria-label={`${item.label}${countLabel}`}
               className={cn(
-                'inline-flex min-h-12 min-w-0 items-center justify-center gap-1.5 rounded-xl px-2 text-sm font-semibold transition-[background-color,border-color,color,box-shadow] focus:outline-none focus:ring-2 focus:ring-[var(--theme-focus-ring)] disabled:opacity-50',
+                'inline-flex min-h-12 items-center justify-center gap-1.5 rounded-xl text-sm font-semibold transition-[background-color,border-color,color,box-shadow] focus:outline-none focus:ring-2 focus:ring-[var(--theme-focus-ring)] disabled:opacity-50',
                 selected
-                  ? 'border border-[var(--border-glow)] bg-[var(--theme-accent-soft)] text-[var(--theme-accent-readable)] shadow-[var(--shadow-panel)]'
+                  ? 'border border-[var(--border-glow)] bg-[var(--theme-accent-soft)] text-[var(--theme-accent-readable)] font-bold'
                   : 'border border-transparent text-[var(--text-muted)] hover:bg-[rgba(255,255,255,0.04)] hover:text-[var(--text-primary)]'
               )}
             >
-              <span className="truncate">{item.label}</span>
-              {typeof count === 'number' && (
+              <span>{item.label}</span>
+              {typeof count === 'number' && count > 0 && (
                 <span className={cn(
                   'inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-[0.65rem] leading-4',
-                  selected ? 'bg-[rgba(var(--theme-accent-rgb),0.16)]' : 'bg-[rgba(255,255,255,0.06)]'
+                  selected ? 'bg-[var(--theme-accent-soft)]' : 'bg-[var(--bg-panel-soft)]'
                 )} aria-hidden="true">
                   {count > 99 ? '99+' : count}
                 </span>

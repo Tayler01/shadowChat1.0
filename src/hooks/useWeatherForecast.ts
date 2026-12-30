@@ -1,4 +1,5 @@
 import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { weatherRequest } from '../lib/weatherRequest'
 import { useWeatherPreference } from './useWeatherPreference'
 import {
   fetchWeatherForecast,
@@ -24,9 +25,6 @@ type ForecastCacheEntry = {
 }
 
 const WeatherForecastContext = createContext<WeatherForecastState | null>(null)
-const forecastCacheByPreferenceKey = new Map<string, ForecastCacheEntry>()
-const forecastRequestByPreferenceKey = new Map<string, Promise<WeatherForecast>>()
-
 const getPreferenceCacheKey = (preference: WeatherPreference) => [
   preference.user_id,
   preference.location_name,
@@ -36,36 +34,6 @@ const getPreferenceCacheKey = (preference: WeatherPreference) => [
   preference.temperature_unit,
 ].join(':')
 
-const getFreshForecastCache = (cacheKey: string) => {
-  const cached = forecastCacheByPreferenceKey.get(cacheKey)
-  if (!cached) return null
-  return Date.now() - cached.fetchedAt < WEATHER_REFRESH_MS ? cached : null
-}
-
-const loadWeatherForecast = (preference: WeatherPreference, force = false) => {
-  const cacheKey = getPreferenceCacheKey(preference)
-  const cached = getFreshForecastCache(cacheKey)
-  if (!force && cached) return Promise.resolve(cached.forecast)
-
-  const existingRequest = forecastRequestByPreferenceKey.get(cacheKey)
-  if (!force && existingRequest) return existingRequest
-
-  const request = fetchWeatherForecast(preference)
-    .then(forecast => {
-      forecastCacheByPreferenceKey.set(cacheKey, {
-        forecast,
-        fetchedAt: Date.now(),
-      })
-      return forecast
-    })
-    .finally(() => {
-      forecastRequestByPreferenceKey.delete(cacheKey)
-    })
-
-  forecastRequestByPreferenceKey.set(cacheKey, request)
-  return request
-}
-
 function useWeatherForecastState(enabled = true): WeatherForecastState {
   const {
     preference,
@@ -74,21 +42,31 @@ function useWeatherForecastState(enabled = true): WeatherForecastState {
     refresh: refreshPreference,
   } = useWeatherPreference({ enabled })
   const key = preference && getPreferenceCacheKey(preference)
+  const owner = preference?.user_id
+  const cache = useMemo(() => ({
+    owner, readings: new Map<string, ForecastCacheEntry>(),
+  }), [owner])
+  const getFresh = useCallback((cacheKey: string) => {
+    const cached = cache.readings.get(cacheKey)
+    return cached && Date.now() - cached.fetchedAt < WEATHER_REFRESH_MS ? cached : null
+  }, [cache])
   const [reading, setReading] = useState<{ key: string; forecast: WeatherForecast } | null>(null)
   // A retained reading is useful on refresh, but only for this exact place and unit.
   const forecast = key && reading?.key === key
     ? reading.forecast
-    : key ? getFreshForecastCache(key)?.forecast ?? null : null
+    : key ? getFresh(key)?.forecast ?? null : null
   const [loadingForecast, setLoadingForecast] = useState(false)
   const [forecastError, setForecastError] = useState<string | null>(null)
   const forecastRequestIdRef = useRef(0)
+  const cancel = useRef<() => void>(undefined)
 
   const refreshForecast = useCallback(async (
     nextPreference: WeatherPreference | null = preference,
     options: { force?: boolean } = {}
   ) => {
-    if (!enabled) return
+    if (!enabled || nextPreference?.user_id !== cache.owner) return
 
+    cancel.current?.()
     const requestId = forecastRequestIdRef.current + 1
     forecastRequestIdRef.current = requestId
 
@@ -100,7 +78,7 @@ function useWeatherForecastState(enabled = true): WeatherForecastState {
     }
 
     const cacheKey = getPreferenceCacheKey(nextPreference)
-    const cached = getFreshForecastCache(cacheKey)
+    const cached = getFresh(cacheKey)
     if (!options.force && cached) {
       setReading({ key: cacheKey, forecast: cached.forecast })
       setForecastError(null)
@@ -110,13 +88,18 @@ function useWeatherForecastState(enabled = true): WeatherForecastState {
 
     setLoadingForecast(!cached || Boolean(options.force))
     try {
-      const nextForecast = await loadWeatherForecast(nextPreference, options.force)
+      const request = weatherRequest(signal => fetchWeatherForecast(nextPreference, signal))
+      cancel.current = request.cancel
+      const nextForecast = await request.result
       if (requestId === forecastRequestIdRef.current) {
+        cache.readings.set(cacheKey, { forecast: nextForecast, fetchedAt: Date.now() })
         setReading({ key: cacheKey, forecast: nextForecast })
         setForecastError(null)
       }
     } catch (err) {
       if (requestId === forecastRequestIdRef.current) {
+        cache.readings.delete(cacheKey)
+        setReading(last => last?.key === cacheKey ? null : last)
         setForecastError(err instanceof Error ? err.message : 'Unable to load weather')
       }
     } finally {
@@ -124,11 +107,15 @@ function useWeatherForecastState(enabled = true): WeatherForecastState {
         setLoadingForecast(false)
       }
     }
-  }, [enabled, preference])
+  }, [cache, enabled, getFresh, preference])
 
   useEffect(() => {
     if (!enabled) return
     void refreshForecast()
+    return () => {
+      forecastRequestIdRef.current++
+      cancel.current?.()
+    }
   }, [enabled, refreshForecast])
 
   useEffect(() => {
@@ -153,7 +140,9 @@ function useWeatherForecastState(enabled = true): WeatherForecastState {
 
   const refresh = useCallback(async () => {
     if (!enabled) return
+    const requestId = forecastRequestIdRef.current
     const nextPreference = await refreshPreference()
+    if (requestId !== forecastRequestIdRef.current) return
     await refreshForecast(nextPreference ?? null, { force: true })
   }, [enabled, refreshForecast, refreshPreference])
 

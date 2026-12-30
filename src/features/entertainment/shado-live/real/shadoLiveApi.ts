@@ -297,7 +297,7 @@ export const sendShadoLiveCommand = async ({
   body,
   expectedVersion,
   requestId = createShadoLiveRequestId(),
-}: ShadoLiveCommandInput): Promise<ShadoLiveRoom> => {
+}: ShadoLiveCommandInput): Promise<ShadoLiveRoom | null> => {
   const normalizedBody = typeof body === 'string' ? normalizeShadoLiveMessageBody(body) : ''
   if (action === 'send_message' && !normalizedBody) throw new Error('Write a message before sending.')
   if (['promote', 'demote', 'mute', 'remove'].includes(action) && !targetUserId?.trim()) {
@@ -323,5 +323,7 @@ export const sendShadoLiveCommand = async ({
   if (record?.ok !== true || record?.action !== action || confirmedRoomId !== roomId) {
     throw new Error('Shado Live did not confirm the room command.')
   }
-  return getMyShadoLiveRoom(roomId)
+  // A confirmed command cannot be retried just because its follow-up read failed.
+  // A null result asks the controller to reconcile without resending.
+  return getMyShadoLiveRoom(roomId).catch(() => null)
 }

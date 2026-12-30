@@ -186,6 +186,25 @@ export async function findCreatorAttempt(
   return data ? withCreatorPrivatePreview(normalizeCreatorBundle(data), signal) : null
 }
 
+// The normal list has a 25-row limit and may include terminal receipts.
+// Resume only the selected, owner-visible persistent draft and its own asset.
+export async function getCreatorDraftForResume(owner: string, draftId: string) {
+  const client = await getWorkingClient()
+  const result = await client.from('shadow_pin_creator_drafts').select('*')
+    .eq('creator_id', owner).eq('id', draftId).is('creation_workflow', null).maybeSingle()
+  if (result.error) throw result.error
+  if (!result.data) return null
+  const draft = normalizeCreatorDraft(result.data)
+  if (draft.creatorId !== owner || draft.id !== draftId || draft.state === 'published' || draft.state === 'abandoned' ||
+    (draft.expiresAt && Date.parse(draft.expiresAt) <= Date.now())) return null
+  if (!draft.activeAssetId) return { draft, asset: null }
+  const asset = await client.from('shadow_pin_draft_assets').select('*')
+    .eq('creator_id', owner).eq('draft_id', draftId).eq('id', draft.activeAssetId).maybeSingle()
+  if (asset.error) throw asset.error
+  if (!asset.data) throw new Error('The saved media is unavailable. Try again.')
+  return withCreatorPrivatePreview({ draft, asset: normalizeCreatorAsset(asset.data) })
+}
+
 export async function listCreatorDrafts(): Promise<ShadowPinCreatorDraftBundle[]> {
   const client = await getWorkingClient()
   const { data, error } = await client.rpc('list_my_shadow_pin_creator_drafts', { target_limit: 25 })

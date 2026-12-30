@@ -13,6 +13,7 @@ describe('MobileChatFooter', () => {
   const originalResizeObserver = global.ResizeObserver
 
   afterEach(() => {
+    jest.useRealTimers()
     global.ResizeObserver = originalResizeObserver
     jest.restoreAllMocks()
     document.documentElement.style.removeProperty('--shadowchat-mobile-chat-footer-compact-height')
@@ -20,6 +21,7 @@ describe('MobileChatFooter', () => {
   })
 
   it('exports stable compact and expanded footer reserve heights', () => {
+    jest.useFakeTimers()
     let resizeCallback: ResizeObserverCallback | null = null
     let composerHeight = 83.2
     let navHeight = 78.4
@@ -54,7 +56,7 @@ describe('MobileChatFooter', () => {
     })
     const setPropertySpy = jest.spyOn(document.documentElement.style, 'setProperty')
 
-    render(
+    const view = render(
       <MobileChatFooter currentView="chat" onViewChange={() => {}}>
         <div>Composer</div>
       </MobileChatFooter>
@@ -78,7 +80,16 @@ describe('MobileChatFooter', () => {
     act(() => {
       resizeCallback?.([], {} as ResizeObserver)
     })
+    expect(setPropertySpy).not.toHaveBeenCalledWith('--shadowchat-mobile-chat-footer-compact-height', '88px')
+    act(() => { jest.advanceTimersByTime(20) })
     expect(setPropertySpy).toHaveBeenCalledWith('--shadowchat-mobile-chat-footer-compact-height', '88px')
     expect(setPropertySpy).toHaveBeenCalledWith('--shadowchat-mobile-chat-footer-expanded-height', '166px')
+    expect(setPropertySpy).toHaveBeenCalledTimes(2)
+
+    composerHeight = 122
+    act(() => { resizeCallback?.([], {} as ResizeObserver) })
+    view.unmount()
+    act(() => { jest.advanceTimersByTime(20) })
+    expect(document.documentElement.style.getPropertyValue('--shadowchat-mobile-chat-footer-compact-height')).toBe('')
   })
 })

@@ -1,3 +1,4 @@
+import { confirmAccountRemoval } from '../auth/useDeletionRecoveryRoute'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
@@ -7,6 +8,8 @@ import {
 } from 'lucide-react'
 import { Button } from '../ui/Button'
 import { useAuth } from '../../hooks/useAuth'
+import { IOS_FULL } from '../../lib/iosFull'
+import { StoreAccountControls } from '../auth/StoreControls'
 import toast from 'react-hot-toast'
 import { useTheme, colorSchemes } from '../../hooks/useTheme'
 import { Avatar } from '../ui/Avatar'
@@ -17,6 +20,7 @@ import './settings.css'
 import { useIsDesktop } from '../../hooks/useIsDesktop'
 import { useSoundEffects } from '../../hooks/useSoundEffects'
 import { usePushNotifications } from '../../hooks/usePushNotifications'
+import { isInstalledPhoneApp } from '../../lib/phoneInstallOnboarding'
 import { usePwaInstallPrompt } from '../../hooks/usePwaInstallPrompt'
 import { NotificationSetupModal } from './NotificationSetupModal'
 import { NotificationSoundPicker } from './NotificationSoundPicker'
@@ -36,8 +40,10 @@ import {
   SHADO_LIVE_REAL_ENABLED,
 } from '../../config/featureFlags'
 import type { AppView } from '../../types/navigation'
+import { confirmAdminChange } from '../../lib/confirmAdminChange'
+import { rememberQuietHours, recallQuietHours } from '../../lib/quietHoursWindow'
 import { getBrowserTimeZone, type NotificationPreferences } from '../../lib/push'
-import { COMFORT_RESET_EVENT } from '../../lib/comfortPreferences'
+import { useComfortPreferences } from '../../hooks/useComfortPreferences'
 import { requestAppBadgeRefresh } from '../../lib/appBadge'
 import { CURRENT_APP_BUILD_ID } from '../../lib/appReleases'
 import {
@@ -228,6 +234,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [activeNotificationSoundEvent, setActiveNotificationSoundEvent] =
     useState<ActiveNotificationEventType | null>(null)
   const { scheme } = useTheme()
+  const { resetPreferences, canUndoReset, undoReset } = useComfortPreferences()
   const isDesktop = useIsDesktop()
   const { signOut, deleteAccount, user: currentUser } = useAuth()
   const deleteAccountOpen = Boolean(currentUser?.id && deletionOwner === currentUser.id)
@@ -536,6 +543,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   enabled: preferences.checkers_turn_enabled,
                   onChange: (enabled: boolean) => savePreference('Shadow Checkers Turns', 'checkers_turn_enabled', enabled),
                 },
+                ...(typeof preferences.war_turn_enabled === 'boolean' ? [{
+                  label: 'Shadow War Turns',
+                  description: 'Notify when your opponent has played and your duel is waiting for you.',
+                  enabled: preferences.war_turn_enabled,
+                  onChange: (enabled: boolean) => savePreference('Shadow War Turns', 'war_turn_enabled', enabled),
+                }] : []),
               ],
             },
             {
@@ -594,7 +607,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       return
     }
 
-    const confirmed = window.confirm('Permanently delete your Shadow Chat account? This removes your login and cannot be undone.')
+    const confirmed = confirmAccountRemoval(deleteAccountConfirmText)
     if (!confirmed) {
       setDeleteAccountConfirmText('')
       return
@@ -671,16 +684,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }
 
   const handleQuietHoursToggle = async (enabled: boolean) => {
+    const owner = currentUser?.id
+    if (!owner) return
+    const { start, end } = recallQuietHours(owner)
     const saved = await savePreferenceGroup('Quiet Hours', enabled
       ? {
-          quiet_hours_start: '22:00',
-          quiet_hours_end: '07:00',
-          quiet_hours_timezone: getBrowserTimeZone(),
+          quiet_hours_start: start,
+          quiet_hours_end: end,
+          quiet_hours_timezone: preferences?.quiet_hours_timezone || getBrowserTimeZone(),
         }
       : {
           quiet_hours_start: null,
           quiet_hours_end: null,
         })
+    if (saved && !enabled) rememberQuietHours(owner, preferences?.quiet_hours_start, preferences?.quiet_hours_end)
     if (saved) toast.success(enabled ? 'Quiet hours enabled' : 'Quiet hours disabled', { id: 'notification-schedule', duration: 1400 })
   }
 
@@ -715,7 +732,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const outcome = await promptInstall()
 
     if (outcome === 'accepted') {
-      toast.success('Shadow Chat install started')
+      setShowPhoneInstallGuide(false)
+      toast.success('ShadoChat install started')
       return outcome
     }
 
@@ -724,21 +742,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       return outcome
     }
 
-    if (!canInstall) {
-      toast('Use your browser menu to install Shadow Chat on this device.')
-      return null
+    if (!nativeApp) {
+      setShowNotificationSetup(false)
+      setShowPhoneInstallGuide(true)
+      toast('Use the manual setup steps for this browser.')
     }
-
-    return outcome
+    return null
   }
 
+  const roleChangePending = useRef(false)
   const handleSubAdminToggle = async (targetUserId: string, enabled: boolean) => {
+    const target = adminAccessUsers.find(member => member.id === targetUserId)
+    if (!isFullAdmin || roleChangePending.current || adminSavingUserId || !target || targetUserId === currentUser?.id ||
+      target.admin_role === 'admin' || enabled === (target.admin_role === 'sub_admin') ||
+      !confirmAdminChange(target.username, enabled)) return
+    roleChangePending.current = true
     try {
       await updateSubAdmin(targetUserId, enabled)
       toast.success(enabled ? 'Sub-admin access granted' : 'Sub-admin access removed')
     } catch (err) {
       console.error(err)
       toast.error(err instanceof Error ? err.message : 'Failed to update admin access')
+    } finally {
+      roleChangePending.current = false
     }
   }
 
@@ -1161,9 +1187,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   className="mt-2 min-h-11 w-full rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[rgba(0,0,0,0.2)] px-3 text-base text-[var(--text-primary)] outline-none focus:border-[var(--border-glow)]"
                 />
               </label>
-              <p className="text-xs text-[var(--text-secondary)] sm:col-span-2">
-                Time zone: {preferences.quiet_hours_timezone}. Disable and re-enable Quiet Hours to refresh it from this device.
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-2">
+                <span className="text-sm text-[var(--text-secondary)]">Time zone: {preferences.quiet_hours_timezone}</span>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={pushSaving}
+                  onClick={() => void savePreference('Quiet hours time zone', 'quiet_hours_timezone', getBrowserTimeZone())}
+                >
+                  Use device time zone
+                </Button>
+              </div>
             </div>
           )}
 
@@ -1252,7 +1286,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </h4>
                     <div className="sc-settings-pairs">
                       {NOTIFICATION_EVENT_PRESENTATION_OPTIONS
-                        .filter(option => option.section === section)
+                        .filter(option => option.section === section &&
+                          (option.eventType !== 'shadow_war_turn' || typeof preferences?.war_turn_enabled === 'boolean'))
                         .map(option => (
                           <button
                             key={option.eventType}
@@ -1304,12 +1339,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     <div className="sc-settings-help">
       <section>
         <h2>Phone App Setup</h2>
-        <p>Install ShadoChat on an iPhone or Android phone and turn on alerts.</p>
+        <p>{nativeApp || isInstalledPhoneApp()
+          ? 'Manage alerts on this phone.'
+          : 'Install ShadoChat on an iPhone or Android phone and turn on alerts.'}</p>
         <div className="flex flex-wrap gap-2">
-          <Button onClick={() => setShowPhoneInstallGuide(true)}>
-            <Film className="mr-2 h-4 w-4" aria-hidden="true" />
-            Watch Tutorial
-          </Button>
+          {!nativeApp && !isInstalledPhoneApp() && (
+            <Button onClick={() => setShowPhoneInstallGuide(true)}>
+              <Film className="mr-2 h-4 w-4" aria-hidden="true" />
+              Phone setup guide
+            </Button>
+          )}
           <Button onClick={() => setShowNotificationSetup(true)} variant="secondary">
             <Bell className="mr-2 h-4 w-4" aria-hidden="true" />
             Notification Setup
@@ -1470,11 +1509,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   )
 
   const renderFeedbackReviewPanel = () => (
-    <AdminFeedbackReview key={adminRole} />
+    <AdminFeedbackReview key={(currentUser?.id ?? '') + ':' + adminRole} />
   )
 
   const renderAutomationApprovalsPanel = () => (
-    <AdminAutomationApprovals />
+    <AdminAutomationApprovals key={currentUser?.id} />
   )
 
   const renderModerationCaseCenter = () => (
@@ -1500,7 +1539,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const renderOperationsHealthPanel = () => (
     <React.Suspense fallback={<SettingsPanelLoading label="Loading operations health..." />}>
-      <OperationsHealthCenter />
+      <OperationsHealthCenter key={currentUser?.id} />
     </React.Suspense>
   )
 
@@ -1523,7 +1562,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
     const content = {
       access: renderAdminAccessPanel,
-      invites: () => <AdminInvitesPanel />,
+      invites: () => <AdminInvitesPanel key={currentUser?.id} />,
       'operations-health': renderOperationsHealthPanel,
       'automation-approvals': renderAutomationApprovalsPanel,
       'bridge-pairing': renderBridgePairingPanel,
@@ -1553,6 +1592,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <ProfileView onToggleSidebar={onToggleSidebar} embedded />
       <div tabIndex={-1} data-settings-target="privacy"><BlockedUsersSettings /></div>
       <div tabIndex={-1} data-settings-target="weather"><WeatherLocationSettings /></div>
+      {IOS_FULL && <StoreAccountControls />}
       <section aria-labelledby="account-session-heading" tabIndex={-1} data-settings-target="session">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
@@ -1682,12 +1722,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const resetComfort = activeSection === 'accessibility-comfort' && (
     <button
       type="button"
-      onClick={() => window.dispatchEvent(new Event(COMFORT_RESET_EVENT))}
+      onClick={canUndoReset ? undoReset : resetPreferences}
       className="sc-settings-action"
-      aria-label="Reset comfort settings"
-      title="Reset comfort settings"
+      aria-label={canUndoReset ? 'Undo comfort reset' : 'Reset comfort settings'}
+      title={canUndoReset ? 'Undo comfort reset' : 'Reset comfort settings'}
     >
-      <RotateCcw className="h-5 w-5" aria-hidden="true" />
+      {canUndoReset ? 'Undo' : <RotateCcw className="h-5 w-5" aria-hidden="true" />}
     </button>
   )
 
@@ -1749,6 +1789,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         onInstall={handleInstallApp}
       />
       <FeedbackSubmissionModal
+        key={currentUser?.id}
         open={showFeedbackSubmission}
         onClose={() => setShowFeedbackSubmission(false)}
       />

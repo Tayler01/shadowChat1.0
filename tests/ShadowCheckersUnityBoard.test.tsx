@@ -254,6 +254,64 @@ test.each(['loading', 'failed'])('the %s table offers a playable board and relea
   expect(onSelectPiece).not.toHaveBeenCalled()
 })
 
+test('a silent or blocked player exposes a retry while keeping the instant board available', () => {
+  jest.useFakeTimers()
+  try {
+    render(<ComfortProvider><ShadowCheckersUnityBoard state={createInitialBoard()} viewerSlot="player_one" legalMoves={[]} /></ComfortProvider>)
+    act(() => jest.advanceTimersByTime(15_000))
+    expect(screen.queryByTitle('Shadow Checkers 3D board')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry 3D table' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Play now on accessible board (no 3D)' })).toBeEnabled()
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+test('forward progress extends the deadline but repeated identical progress cannot hold it open', () => {
+  jest.useFakeTimers()
+  try {
+    render(<ComfortProvider><ShadowCheckersUnityBoard state={createInitialBoard()} viewerSlot="player_one" legalMoves={[]} /></ComfortProvider>)
+    const frame = screen.getByTitle('Shadow Checkers 3D board') as HTMLIFrameElement
+    const progress = (value: number) => act(() => {
+      window.dispatchEvent(new MessageEvent('message', { origin: location.origin, source: frame.contentWindow, data: { version: 1, type: 'progress', value } }))
+    })
+    act(() => jest.advanceTimersByTime(14_000))
+    progress(0.5)
+    act(() => jest.advanceTimersByTime(29_000))
+    progress(0.9)
+    act(() => jest.advanceTimersByTime(29_000))
+    expect(screen.getByRole('progressbar')).toHaveAttribute('value', '90')
+    progress(0.9)
+    act(() => jest.advanceTimersByTime(1_000))
+    expect(screen.getByRole('button', { name: 'Retry 3D table' })).toBeEnabled()
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+test('a suspended phone does not spend its 3D launch deadline while hidden', () => {
+  jest.useFakeTimers()
+  const hidden = jest.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  try {
+    render(<ComfortProvider><ShadowCheckersUnityBoard state={createInitialBoard()} viewerSlot="player_one" legalMoves={[]} /></ComfortProvider>)
+    const frame = screen.getByTitle('Shadow Checkers 3D board') as HTMLIFrameElement
+    act(() => jest.advanceTimersByTime(14_000))
+    hidden.mockReturnValue(true)
+    fireEvent(document, new Event('visibilitychange'))
+    act(() => jest.advanceTimersByTime(105_000))
+    hidden.mockReturnValue(false)
+    fireEvent(document, new Event('visibilitychange'))
+    act(() => jest.advanceTimersByTime(5_000))
+    expect(screen.getByTitle('Shadow Checkers 3D board')).toBe(frame)
+    act(() => window.dispatchEvent(new MessageEvent('message', { origin: location.origin, source: frame.contentWindow, data: { version: 1, type: 'ready' } })))
+    act(() => jest.advanceTimersByTime(121_000))
+    expect(screen.getByTitle('Shadow Checkers 3D board')).toHaveAttribute('data-ready', 'true')
+  } finally {
+    hidden.mockRestore()
+    jest.useRealTimers()
+  }
+})
+
 test('graphics failure removes the old player and retry sends the latest match state', () => {
   const controls = createRef<ShadowCheckersBoardControls>()
   const state = createInitialBoard()

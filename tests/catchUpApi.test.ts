@@ -9,6 +9,7 @@ import {
   flushPendingNotificationReads,
   getPendingNotificationReadEventIds,
   queuePendingNotificationRead,
+  snapshotNotificationReads,
 } from '../src/features/catch-up/catchUpApi'
 
 jest.mock('../src/lib/supabase', () => ({
@@ -78,252 +79,169 @@ test('rejects malformed backend snapshots instead of rendering invented content'
   await expect(fetchCatchUpSnapshot()).rejects.toThrow('invalid source snapshot')
 })
 
-test('hydrates notification actors from the current safe public profile relationship', async () => {
-  const limit = jest.fn().mockResolvedValue({
-    data: [{
-      id: 'event-1',
-      type: 'shadow_pin_comment',
-      category: 'shadow_pin',
-      actor_id: 'actor-1',
-      route: '/?view=shadowpin&item=pin-1',
-      payload: {
-        title: 'New comment',
-        body: 'Mills commented on your Pin.',
-        image_id: 'pin-1',
-        comment_id: 'comment-1',
-        actor: {
-          id: 'actor-1',
-          display_name: 'Old name',
-          avatar_thumbnail_url: null,
-        },
-      },
-      created_at: '2026-07-17T12:00:00.000Z',
-      actor: {
-        id: 'actor-1',
-        display_name: 'Mills',
-        username: 'mills',
-        avatar_url: 'https://example.com/mills-full.jpg',
-        avatar_thumbnail_url: 'https://example.com/mills-thumb.jpg',
-        color: '#d7aa46',
-      },
-    }],
-    error: null,
-    count: 413,
-  })
-  const order = jest.fn(() => ({ limit }))
-  const resolvedIs = jest.fn(() => ({ order }))
-  const readIs = jest.fn(() => ({ is: resolvedIs }))
-  const select = jest.fn((_query: string, _options: { count: 'exact' }) => ({ is: readIs }))
-  from.mockReturnValue({ select })
-
-  await expect(fetchNotificationInbox()).resolves.toEqual({
-    items: [
-      expect.objectContaining({
-        id: 'notification:event-1',
-        actor: {
-          id: 'actor-1',
-          display_name: 'Mills',
-          username: 'mills',
-          avatar_url: 'https://example.com/mills-full.jpg',
-          avatar_thumbnail_url: 'https://example.com/mills-thumb.jpg',
-          color: '#d7aa46',
-        },
-        target: {
-          kind: 'app_route',
-          route: '/?view=pins&pin=pin-1&panel=comments&comment=comment-1',
-        },
-      }),
-    ],
-    totalCount: 413,
-  })
-  expect(from).toHaveBeenCalledWith('notification_events')
-  expect(select.mock.calls[0][0]).toContain(
-    'actor:users!notification_events_actor_id_fkey('
-  )
-  expect(readIs).toHaveBeenCalledWith('read_at', null)
-  expect(resolvedIs).toHaveBeenCalledWith('resolved_at', null)
-  expect(select.mock.calls[0][1]).toEqual({ count: 'exact' })
+test('accepts idempotent activity reads and rejects missing or out-of-range confirmation', async () => {
+  rpc.mockResolvedValueOnce({ data: 0, error: null })
+  await expect(acknowledgeCatchUpEvents(['reaction-1'])).resolves.toBe(0)
+  for (const data of [null, true, -1, 2]) {
+    rpc.mockResolvedValueOnce({ data, error: null })
+    await expect(acknowledgeCatchUpEvents(['reaction-1'])).rejects.toThrow('Activity read acknowledgement')
+  }
 })
 
-test('uses a v2 envelope as the Catch-Up presentation authority while preserving the exact event id', async () => {
-  const eventLimit = jest.fn().mockResolvedValue({
-    data: [{
-      id: 'event-v2',
-      type: 'shadow_pin_comment',
-      category: 'shadow_pin',
-      actor_id: 'raw-actor',
-      route: '/?view=pins&pin=raw-pin',
-      payload: {
-        title: 'Raw title',
-        body: 'Raw private content',
-        image_id: 'raw-pin',
-      },
-      created_at: '2026-07-18T12:00:00.000Z',
-      actor: {
-        id: 'raw-actor',
-        display_name: 'Raw actor',
-      },
-    }],
-    error: null,
-    count: 1,
+const event = {
+  id: 'event-1', type: 'shadow_pin_comment', actor_id: 'actor-1',
+  route: '/?view=pins&pin=pin-1',
+  created_at: '2026-07-17T12:00:00.000123Z',
+  payload: {
+    title: 'Raw title', body: 'Raw private content', image_id: 'pin-1', comment_id: 'comment-1',
+    actor: { id: 'actor-1', display_name: 'Old name' },
+  },
+  actor: { id: 'actor-1', display_name: 'Raw actor' },
+}
+const envelope = {
+  event_id: event.id, schema_version: 2, category_key: 'shadow_pin',
+  title: 'Envelope title', body: 'Envelope body', private_title: 'Private update', private_body: 'Open app',
+  actor_id: 'actor-v2', route: '/?view=pins&pin=pin-v2&panel=comments&comment=comment-v2',
+  privacy_level: 'full', media_ref: { kind: 'shadow_pin', image_id: 'pin-v2' },
+  actor: {
+    id: 'stale-embedded-id', display_name: 'JJ', username: 'jj',
+    avatar_url: 'https://shadochat.online/jj.jpg', avatar_thumbnail_url: null, color: '#d7aa46',
+  },
+}
+function table(result: unknown) {
+  const response = jest.fn().mockResolvedValue(result)
+  const query = {
+    select: jest.fn().mockReturnThis(), is: jest.fn().mockReturnThis(),
+    eq: jest.fn().mockReturnThis(), in: jest.fn().mockReturnThis(), not: jest.fn().mockReturnThis(),
+    order: jest.fn().mockReturnThis(), limit: jest.fn().mockReturnThis(), or: jest.fn().mockReturnThis(),
+    abortSignal: jest.fn().mockReturnThis(), maybeSingle: jest.fn().mockReturnThis(),
+    then: (resolve: (value: unknown) => void, reject: (reason: unknown) => void) => response().then(resolve, reject),
+  }
+  return { query, response }
+}
+function mockInbox() {
+  const records = table({ data: [event], count: 413 })
+  const policy = table({ data: { notification_preview_mode: 'full', notification_media_enabled: true } })
+  const envelopes = table({ data: [envelope] })
+  const media = table({ data: [{
+    id: 'pin-v2', title: 'Pin preview', thumbnail_url: 'https://media.b-cdn.net/pin-v2.jpg',
+    image_content_type: 'image/jpeg',
+  }] })
+  from.mockImplementation((name: string) => {
+    if (name === 'notification_events') return records.query
+    if (name === 'notification_preferences') return policy.query
+    if (name === 'notification_envelopes_v2') return envelopes.query
+    if (name === 'shadow_pin_images') return media.query
+    throw new Error(`Unexpected table ${name}`)
   })
-  const eventOrder = jest.fn(() => ({ limit: eventLimit }))
-  const eventResolvedIs = jest.fn(() => ({ order: eventOrder }))
-  const eventReadIs = jest.fn(() => ({ is: eventResolvedIs }))
-  const eventSelect = jest.fn(() => ({ is: eventReadIs }))
+  return { records, policy, envelopes, media }
+}
 
-  const envelopeIn = jest.fn().mockResolvedValue({
-    data: [{
-      event_id: 'event-v2',
-      schema_version: 2,
-      category_key: 'shadow_pin',
-      title: 'Envelope title',
-      body: 'Envelope body',
-      private_title: 'Private notification',
-      private_body: 'Open ShadowChat to view it.',
-      actor_id: 'actor-v2',
-      route: '/?view=pins&pin=pin-v2&panel=comments&comment=comment-v2',
-      privacy_level: 'full',
-      media_ref: { kind: 'shadow_pin', image_id: 'pin-v2' },
-      actor: {
-        id: 'stale-embedded-id',
-        display_name: 'JJ',
-        username: 'jj',
-        avatar_url: 'https://shadochat.online/jj.jpg',
-        avatar_thumbnail_url: null,
-        color: '#d7aa46',
-      },
-    }],
-    error: null,
-  })
-  const envelopeSelect = jest.fn(() => ({ in: envelopeIn }))
-
-  const mediaIs = jest.fn().mockResolvedValue({
-    data: [{
-      id: 'pin-v2',
-      title: 'Pin preview',
-      thumbnail_url: 'https://media.b-cdn.net/pin-v2.jpg',
-      medium_url: null,
-      image_url: null,
-      image_content_type: 'image/jpeg',
-    }],
-    error: null,
-  })
-  const mediaIn = jest.fn(() => ({ is: mediaIs }))
-  const mediaSelect = jest.fn(() => ({ in: mediaIn }))
-
-  from.mockImplementation((table: string) => {
-    if (table === 'notification_events') return { select: eventSelect }
-    if (table === 'notification_envelopes_v2') return { select: envelopeSelect }
-    if (table === 'shadow_pin_images') return { select: mediaSelect }
-    throw new Error(`Unexpected table ${table}`)
-  })
-
-  await expect(fetchNotificationInbox()).resolves.toEqual({
-    items: [expect.objectContaining({
-      id: 'notification:event-v2',
-      actor: expect.objectContaining({
-        id: 'actor-v2',
-        display_name: 'JJ',
-      }),
+test('uses the projection and current public profile for allowed full previews', async () => {
+  const { records, envelopes, media, policy } = mockInbox()
+  await expect(fetchNotificationInbox('member')).resolves.toMatchObject({
+    items: [{
+      id: 'notification:event-1',
+      actor: { id: 'actor-v2', display_name: 'JJ', avatar_url: 'https://shadochat.online/jj.jpg' },
       title: 'Envelope title',
       preview: 'Envelope body',
-      target: {
-        kind: 'app_route',
-        route: '/?view=pins&pin=pin-v2&panel=comments&comment=comment-v2',
-      },
-      notificationEventIds: ['event-v2'],
+      target: { kind: 'app_route', route: envelope.route },
+      notificationEventIds: ['event-1'],
       notificationPresentation: {
-        schemaVersion: 2,
-        category: 'shadow_pin',
-        privacy: 'full',
-        media: {
-          kind: 'image',
-          thumbnailUrl: 'https://media.b-cdn.net/pin-v2.jpg',
-          alt: 'Pin preview',
-        },
+        schemaVersion: 2, category: 'shadow_pin', privacy: 'full',
+        media: { kind: 'image', thumbnailUrl: 'https://media.b-cdn.net/pin-v2.jpg', alt: 'Pin preview' },
       },
-    })],
-    totalCount: 1,
+    }],
+    totalCount: 413, next: { id: 'event-1', created_at: event.created_at },
   })
-  expect(envelopeIn).toHaveBeenCalledWith('event_id', ['event-v2'])
-  expect(mediaIn).toHaveBeenCalledWith('id', ['pin-v2'])
+  expect(records.query.select).toHaveBeenCalledWith('id,type,route,payload,created_at', { count: 'exact', head: false })
+  expect(records.query.eq).toHaveBeenCalledWith('user_id', 'member')
+  expect(records.query.is).toHaveBeenCalledWith('read_at', null)
+  expect(records.query.is).toHaveBeenCalledWith('resolved_at', null)
+  expect(policy.query.eq).toHaveBeenCalledWith('user_id', 'member')
+  expect(envelopes.query.select.mock.calls[0][0]).toContain('actor:users!notification_envelopes_v2_actor_id_fkey(')
+  expect(envelopes.query.in).toHaveBeenCalledWith('event_id', ['event-1'])
+  expect(media.query.in).toHaveBeenCalledWith('id', ['pin-v2'])
 })
 
-test('applies private envelope copy without leaking the raw actor, body, or media', async () => {
-  const eventLimit = jest.fn().mockResolvedValue({
-    data: [{
-      id: 'event-private',
-      type: 'dm_message',
-      category: 'dm',
-      actor_id: 'raw-actor',
-      route: '/?view=dms&conversation=raw',
-      payload: { title: 'Raw sender', body: 'Secret raw message' },
-      created_at: '2026-07-18T12:00:00.000Z',
-      actor: { id: 'raw-actor', display_name: 'Raw sender' },
-    }],
-    error: null,
-    count: 1,
-  })
-  const eventSelect = jest.fn(() => ({
-    is: jest.fn(() => ({
-      is: jest.fn(() => ({
-        order: jest.fn(() => ({ limit: eventLimit })),
-      })),
-    })),
-  }))
-  const envelopeIn = jest.fn().mockResolvedValue({
-    data: [{
-      event_id: 'event-private',
-      schema_version: 2,
-      category_key: 'dm',
-      title: 'JJ',
-      body: 'Secret envelope message',
-      private_title: 'New ShadowChat notification',
-      private_body: 'Open ShadowChat to view it.',
-      actor_id: 'actor-private',
-      route: '/?view=dms&conversation=dm-v2',
-      privacy_level: 'private',
-      media_ref: { kind: 'shadow_pin', image_id: 'pin-secret' },
-      actor: { id: 'actor-private', display_name: 'JJ' },
-    }],
-    error: null,
-  })
-  const envelopeSelect = jest.fn(() => ({ in: envelopeIn }))
-  const mediaIs = jest.fn().mockResolvedValue({ data: [], error: null })
-  const mediaSelect = jest.fn(() => ({
-    in: jest.fn(() => ({ is: mediaIs })),
-  }))
-  from.mockImplementation((table: string) => {
-    if (table === 'notification_events') return { select: eventSelect }
-    if (table === 'notification_envelopes_v2') return { select: envelopeSelect }
-    if (table === 'shadow_pin_images') return { select: mediaSelect }
-    throw new Error(`Unexpected table ${table}`)
-  })
-
-  const page = await fetchNotificationInbox()
+test.each(['projection', 'preference'])('a private %s strips name, profile, message and artwork', async authority => {
+  const { policy, envelopes, media } = mockInbox()
+  if (authority === 'projection') envelopes.response.mockResolvedValue({ data: [{ ...envelope, privacy_level: 'private' }] })
+  else policy.response.mockResolvedValue({ data: { notification_preview_mode: 'private' } })
+  const page = await fetchNotificationInbox('member')
   expect(page.items[0]).toMatchObject({
-    actor: null,
-    title: 'New ShadowChat notification',
-    preview: 'Open ShadowChat to view it.',
-    target: { kind: 'app_route', route: '/?view=dms&conversation=dm-v2' },
-    notificationEventIds: ['event-private'],
-    notificationPresentation: {
-      category: 'dm',
-      privacy: 'private',
-      media: null,
-    },
+    actor: null, title: 'Private update', preview: 'Open app',
+    target: { kind: 'app_route', route: envelope.route },
+    notificationPresentation: { privacy: 'private', media: null },
   })
-  expect(JSON.stringify(page)).not.toContain('Secret raw message')
-  expect(JSON.stringify(page)).not.toContain('Secret envelope message')
-  expect(JSON.stringify(page)).not.toContain('Raw sender')
-  expect(mediaSelect).not.toHaveBeenCalled()
+  expect(JSON.stringify(page)).not.toMatch(/Raw actor|Raw private|Envelope body|JJ|Envelope title/)
+  expect(media.query.select).not.toHaveBeenCalled()
+})
 
-  envelopeIn.mockResolvedValueOnce({
-    data: [{ event_id: 'event-private', privacy_level: 'private', schema_version: 2 }],
-    error: null,
+test('a newer sender-only preference strips full title, avatar, body and media', async () => {
+  const { policy, media } = mockInbox()
+  policy.response.mockResolvedValue({ data: { notification_preview_mode: 'sender_only', notification_media_enabled: true } })
+  const page = await fetchNotificationInbox('member')
+  expect(page.items[0]).toMatchObject({
+    title: 'JJ', preview: 'Open app', actor: { avatar_url: null, avatar_thumbnail_url: null },
+    notificationPresentation: { privacy: 'sender_only', media: null },
   })
-  expect(await fetchNotificationInbox()).toEqual({ items: [], totalCount: 1 })
+  expect(JSON.stringify(page)).not.toMatch(/Raw private|Envelope body|Envelope title|jj.jpg/)
+  expect(media.query.select).not.toHaveBeenCalled()
+})
+
+test.each([
+  ['failed', { error: new Error('offline') }],
+  ['partial', { data: [{ ...envelope, event_id: 'another' }] }],
+  ['malformed', { data: [null, { event_id: event.id, privacy_level: 'private' }] }],
+  ['invalid privacy', { data: [{ ...envelope, privacy_level: 'unsupported' }] }],
+  ['empty', { data: [] }],
+])('a %s projection leaves a private, actionable alert and the exact target', async (_, response) => {
+  const { envelopes, media } = mockInbox()
+  envelopes.response.mockResolvedValue(response)
+  const page = await fetchNotificationInbox('member')
+  expect(page.items[0]).toMatchObject({
+    title: 'New ShadoChat notification', actor: null, notificationEventIds: ['event-1'],
+    target: { kind: 'app_route', route: '/?view=pins&pin=pin-1&panel=comments&comment=comment-1' },
+    notificationPresentation: { privacy: 'private', media: null },
+  })
+  expect(JSON.stringify(page)).not.toMatch(/Raw actor|Raw private|Envelope body|JJ|Envelope title/)
+  expect(media.query.select).not.toHaveBeenCalled()
+})
+
+test('projection and preference exceptions fail closed without dropping unrouteable event IDs', async () => {
+  const { envelopes, records, policy } = mockInbox()
+  envelopes.response.mockRejectedValue(new Error('timeout'))
+  policy.response.mockRejectedValue(new Error('timeout'))
+  records.response.mockResolvedValue({ data: [{ ...event, route: '//[', payload: null }], count: 1 })
+  const page = await fetchNotificationInbox('member')
+  expect(page.items[0]).toMatchObject({
+    title: 'New ShadoChat notification', actor: null, notificationEventIds: ['event-1'],
+    target: { kind: 'app_route', route: '' }, preview: expect.stringContaining('unavailable'),
+  })
+})
+
+test('next page seeks strictly before a creation and ID pair, deduplicates overlap and retains the first total', async () => {
+  const { records } = mockInbox()
+  const first = await fetchNotificationInbox('member')
+  records.response.mockResolvedValue({ data: [event, { ...event, id: 'event-0' }], count: 2 })
+  const second = await fetchNotificationInbox('member', '', 1, first)
+  expect(records.query.order).toHaveBeenCalledWith('created_at', { ascending: false })
+  expect(records.query.order).toHaveBeenCalledWith('id', { ascending: false })
+  expect(records.query.or).toHaveBeenCalledWith(`created_at.lt.${event.created_at},and(created_at.eq.${event.created_at},id.lt.event-1)`)
+  expect(second).toMatchObject({ totalCount: 413, pages: 2, next: null })
+  expect(second.items.map(item => item.id)).toEqual(['notification:event-1', 'notification:event-0'])
+})
+
+test('filters canonical types on the server and retains the unfiltered count', async () => {
+  const { records } = mockInbox()
+  records.response.mockResolvedValueOnce({ data: [{ ...event, type: 'dm_message' }], count: 1 })
+    .mockResolvedValueOnce({ data: null, count: 413 })
+  const result = await fetchNotificationInbox('member', 'dm')
+  expect(records.query.in).toHaveBeenCalledWith('type', ['dm_message'])
+  expect(result).toMatchObject({ totalCount: 413, filter: 'dm', next: null })
+  await fetchNotificationInbox('member', 'system')
+  expect(records.query.not).toHaveBeenCalledWith('type', 'in', expect.stringContaining('dm_message'))
 })
 
 test('rejects an unconfirmed notification read acknowledgement', async () => {
@@ -334,11 +252,21 @@ test('rejects an unconfirmed notification read acknowledgement', async () => {
   )
 })
 
-test('confirms a complete caller-owned notification inbox acknowledgement', async () => {
-  rpc.mockResolvedValue({ data: 413, error: null })
-
-  await expect(acknowledgeAllNotificationInboxEvents()).resolves.toBe(413)
-  expect(rpc).toHaveBeenCalledWith('mark_all_my_notification_events_read')
+test('reads only snapshotted IDs, bounds concurrency and stops a partial batch on failure', async () => {
+  const { records } = mockInbox()
+  records.response.mockResolvedValueOnce({ data: [event], count: 2 })
+    .mockResolvedValueOnce({ data: [{ ...event, id: 'event-0' }], count: 1 })
+  const ids = await snapshotNotificationReads('member')
+  expect(ids).toEqual(['event-1', 'event-0'])
+  expect(records.query.select).toHaveBeenCalledWith('id,created_at', expect.any(Object))
+  expect(records.query.or).toHaveBeenCalledTimes(1)
+  const progress = jest.fn()
+  rpc.mockResolvedValueOnce({ data: true }).mockResolvedValueOnce({ data: false }).mockResolvedValueOnce({ data: true })
+  const left = await acknowledgeAllNotificationInboxEvents([...ids, ...ids, 'third', 'fourth'], progress, () => true)
+  expect(left).toEqual(['event-0', 'fourth'])
+  expect(progress).toHaveBeenCalledWith(['event-1', 'third'], 2)
+  expect(rpc.mock.calls.map(args => args[1].target_event_id)).toEqual(['event-1', 'event-0', 'third'])
+  expect(rpc).not.toHaveBeenCalledWith('mark_all_my_notification_events_read')
 })
 
 test('checks failed retry ids against their canonical unread state instead of the visible page', async () => {

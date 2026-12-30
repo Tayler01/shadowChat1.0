@@ -71,7 +71,6 @@ interface MessageItemProps {
   inlineQuote?: InlineReplyQuoteModel
   onRetryQuote?: () => void
   onReply?: (message: Message) => void
-  onOpenThread?: (message: Message) => void
   allowPin?: boolean
   domIdPrefix?: string
   onEdit: (messageId: string, content: string) => Promise<void>
@@ -86,8 +85,7 @@ interface MessageItemProps {
   avatarFetchPriority?: 'high' | 'low' | 'auto'
   moderationScope?: ChannelBanScope
   messageActionsPortalClassName?: string
-  // Off by default: group Reply opens the Thread journey here. Surfaces whose
-  // Reply targets their own composer can keep the message lifted above it.
+  // Hold the selected message above the composer while composing a reply.
   replyFocus?: boolean
   // Set by the feed on the latest server-confirmed own message only.
   showSentStatus?: boolean
@@ -153,7 +151,7 @@ function ReplyContextPreview({
         )}
         data-hype-tier={hypeTier || undefined}
       >
-        <MessageHypeBadge count={hypeCount} users={parentMessage.hype_users ?? []} className="float-right ml-2" />
+        <MessageHypeBadge messageId={parentMessage.id} count={hypeCount} users={parentMessage.hype_users ?? []} className="float-right ml-2" />
         <button
           type="button"
           onClick={() => onJumpToMessage?.(parentMessage.id)}
@@ -217,7 +215,6 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
     onRetryQuote,
     parentMessage,
     onReply,
-    onOpenThread,
     allowPin = true,
     domIdPrefix = 'message',
     onEdit,
@@ -272,7 +269,6 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
     const hypeCount = message.hype_count ?? 0
     const hypeTier = getHypeTier(hypeCount)
     const hypeUsers = message.hype_users ?? []
-    const threadSummary = message.thread_summary
     const hasCurrentUserHyped = hypeUsers.some(user => user.user_id === profile?.id)
     const imageHeart = getImageHeartReaction(message.reactions, profile?.id)
     const usesMediaHypeFrame = isFloatingMediaMessage && hypeTier > 0
@@ -430,13 +426,6 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
         onSelect: () => onReply?.(message),
       },
       {
-        id: 'thread',
-        label: 'Open thread',
-        icon: Reply,
-        hidden: !onOpenThread || isLocalDelivery,
-        onSelect: () => onOpenThread?.(message),
-      },
-      {
         id: 'hype',
         label: hype?.hypingMessageIds.has(message.id) ? 'Hyping' : 'Hype',
         icon: PartyPopper,
@@ -499,7 +488,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
               <button
                 type="button"
                 onClick={() => setProfileUser(message.user ?? null)}
-                className="rounded-full focus:outline-none focus:ring-2 focus:ring-[rgba(215,170,70,0.32)]"
+                className="inline-flex size-[max(2.75rem,var(--comfort-control-min-size,0px))] items-center justify-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--theme-focus-ring)]"
                 aria-label={`Open ${message.user.display_name || message.user.username}'s profile`}
                 aria-haspopup="dialog"
               >
@@ -528,7 +517,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
         {/* Message Content */}
         <div className="flex-1 min-w-0">
           {!isGrouped && (
-            <div className="mb-1 flex min-h-8 items-end space-x-2 pl-11">
+            <div className="mb-1 flex min-h-[max(2.75rem,var(--comfort-control-min-size,0px))] items-center space-x-2 pl-[calc(max(2.75rem,var(--comfort-control-min-size,0px))+0.375rem)]">
               <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-[var(--text-primary)]">
                 <span className="truncate">{message.user?.display_name}</span>
                 <UserRoleBadge role={message.user?.admin_role} />
@@ -626,7 +615,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                   style={bubbleStyle}
                 >
                   {!isFloatingMediaMessage && (
-                    <MessageHypeBadge count={hypeCount} users={hypeUsers} className="float-right ml-2" />
+                    <MessageHypeBadge messageId={message.id} count={hypeCount} users={hypeUsers} className="float-right ml-2" />
                   )}
                   {message.message_type === 'audio' ? (
                     <VoiceNotePlayer
@@ -645,6 +634,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                       )}
                       hearted={imageHeart.hearted}
                       heartCount={imageHeart.count}
+                      reactionTarget={{ kind: 'general', targetId: message.id }}
                       disabled={isLocalDelivery}
                       tiltSide="left"
                       onHeart={() => handleReaction(imageHeart.key)}
@@ -673,7 +663,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                         onClick={() => setShowImageModal(true)}
                       />
                       <div className="chat-media-frame__hype pointer-events-none absolute left-1.5 right-1.5 top-1.5 z-10 flex justify-end">
-                        <MessageHypeBadge count={hypeCount} users={hypeUsers} className="pointer-events-auto" />
+                        <MessageHypeBadge messageId={message.id} count={hypeCount} users={hypeUsers} className="pointer-events-auto" />
                       </div>
                     </ChatImageRadialHeart>
                   ) : isVideoMessage ? (
@@ -688,7 +678,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                     >
                       <VideoAttachment url={videoMessageUrl} meta={message.content} className="mt-0" />
                       <div className="chat-media-frame__hype pointer-events-none absolute left-1.5 right-1.5 top-1.5 z-10 flex justify-end">
-                        <MessageHypeBadge count={hypeCount} users={hypeUsers} className="pointer-events-auto" />
+                        <MessageHypeBadge messageId={message.id} count={hypeCount} users={hypeUsers} className="pointer-events-auto" />
                       </div>
                     </div>
                   ) : message.message_type === 'file' && message.file_url ? (
@@ -714,7 +704,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                 </div>
                 </div>
                 {/* One coordinated owner for actions, quick reactions and the
-                    full picker; see MessageFocus. Reply keeps its Thread journey. */}
+                    full picker; see MessageFocus. */}
                 {canReact && <DesktopQuickReactions anchorRef={bubbleRef} focusKey={focusKey} reactions={MESSAGE_FOCUS_QUICK_REACTIONS} onReact={handleReaction} normalizeEmoji={normalizeEmojiValue} />}
                 <MessageFocus
                   focusKey={focusKey}
@@ -732,51 +722,15 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(
                   portalClassName={messageActionsPortalClassName}
                 />
                 </div>
-                {!isImageMessage && (
-                  <MessageReactions
-                    message={message}
-                    currentUserId={profile?.id}
-                    onReact={handleReaction}
-                  />
-                )}
+                <MessageReactions
+                  message={message}
+                  imageHasHeartControl={isImageMessage}
+                  currentUserId={profile?.id}
+                  onReact={handleReaction}
+                />
               </div>
               {showSentStatus && isOwner && !isLocalDelivery && (
                 <MessageSentStatus className="pl-1" />
-              )}
-              {threadSummary && threadSummary.reply_count > 0 && onOpenThread && (
-                <button
-                  type="button"
-                  onClick={() => onOpenThread(message)}
-                  className="mt-1.5 flex min-h-11 max-w-full items-center gap-2 rounded-[var(--radius-md)] border border-[var(--theme-accent-border-soft)] bg-[var(--theme-accent-softer)] px-3 py-2 text-left text-xs text-[var(--text-secondary)] transition-colors hover:border-[var(--theme-accent-border)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent-border)]"
-                  aria-label={`Open thread with ${threadSummary.reply_count} ${threadSummary.reply_count === 1 ? 'reply' : 'replies'}${threadSummary.unread_count > 0 ? `, ${threadSummary.unread_count} new` : ''}`}
-                  data-testid="open-message-thread"
-                >
-                  <span className="font-semibold text-[var(--theme-accent-readable)]">
-                    View thread
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    {threadSummary.reply_count} {threadSummary.reply_count === 1 ? 'reply' : 'replies'}
-                  </span>
-                  {threadSummary.unread_count > 0 && (
-                    <span className="rounded-full border border-[var(--theme-accent-border)] px-1.5 py-0.5 font-semibold text-[var(--theme-accent-readable)]">
-                      {threadSummary.unread_count} new
-                    </span>
-                  )}
-                  {threadSummary.participants && threadSummary.participants.length > 0 && (
-                    <span className="ml-auto flex -space-x-1.5" aria-hidden="true">
-                      {threadSummary.participants.slice(0, 3).map(participant => (
-                        <Avatar
-                          key={participant.id}
-                          src={participant.avatar_thumbnail_url || participant.avatar_url}
-                          alt=""
-                          size="sm"
-                          color={participant.color}
-                        />
-                      ))}
-                    </span>
-                  )}
-                </button>
               )}
               {isFailedLocalMessage && (
                 <div className="everyday-failed-row mt-0.5 pl-1 text-xs text-red-300">

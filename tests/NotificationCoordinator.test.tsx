@@ -1,5 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import vm from 'node:vm'
 import { NotificationCoordinatorProvider } from '../src/features/notifications/NotificationCoordinator'
+import { onChatNotification } from '../src/lib/generalReadCleanup'
 import { NotificationCoordinatorProvider as StreamlinedNotificationCoordinatorProvider } from '../apps/streamlined/src-overrides/features/notifications/NotificationCoordinator'
 import {
   claimNotificationEvent,
@@ -361,6 +364,103 @@ describe('NotificationCoordinatorProvider', () => {
     presentation_expires_at: new Date(Date.now() + 90_000).toISOString(),
   })
 
+  describe.each([
+    ['full', NotificationCoordinatorProvider],
+    ['streamlined', StreamlinedNotificationCoordinatorProvider],
+  ] as const)('%s General interactions on older replies', (_edition, Provider) => {
+    const setRect = (element: Element, top: number, bottom: number) => {
+      element.getBoundingClientRect = () => ({ width: 80, height: bottom - top, top, bottom, left: 10, right: 90 }) as DOMRect
+    }
+    const show = async () => {
+      window.history.replaceState({}, '', '/?view=chat')
+      const view = render(<Provider>
+        <main data-testid="message-scroll">
+          <div data-message-row="true" data-message-id="older" data-message-reply="true">
+            <button><span className="message-reaction-chip__emoji">🔥</span></button>
+          </div>
+        </main>
+        <footer data-mobile-chat-footer="true" />
+        <div data-hype-event-ids="wave" />
+      </Provider>)
+      const row = document.querySelector<HTMLElement>('[data-message-id="older"]')!
+      const chip = row.querySelector<HTMLElement>('span')!
+      const wave = document.querySelector<HTMLElement>('[data-hype-event-ids]')!
+      setRect(screen.getByTestId('message-scroll'), 30, 500)
+      setRect(document.querySelector('footer')!, 400, 500)
+      setRect(row, 100, 180)
+      setRect(chip, 145, 169)
+      setRect(wave, 50, 230)
+      await waitFor(() => expect(insertHandler).toBeDefined())
+      return { row, chip, wave, view }
+    }
+    const receive = async (type: 'reaction' | 'hype_event') => {
+      await act(async () => insertHandler?.({ new: {
+        ...freshEvent('new-alert'), type, category: 'interactions', entity_id: 'wave',
+        conversation_id: null, dm_message_id: null, message_id: 'older', route: '/?view=chat&message=older',
+        payload: { emoji: '🔥' }, actor_id: 'other-user',
+      } }))
+    }
+    it.each(['reaction', 'hype_event'] as const)('reads just the new %s after both target and visual are seen', async type => {
+      await show()
+      await receive(type)
+      expect(markNotificationEventRead).toHaveBeenCalledTimes(1)
+      expect(markNotificationEventRead).toHaveBeenCalledWith('new-alert')
+      expect(clearNotificationEventFromSystemTray).toHaveBeenCalledWith({ eventId: 'new-alert' })
+    })
+    it('leaves same-emoji reactions to the mounted actor-aware reader', async () => {
+      await show()
+      const reader = jest.fn(() => true)
+      const remove = onChatNotification(reader)
+      try {
+        await receive('reaction')
+        expect(reader).toHaveBeenCalledWith(expect.any(String), null, 'older', {
+          source_id: 'older', actor_id: 'other-user', emoji: '🔥', reaction_id: 'wave',
+        })
+        expect(markNotificationEventRead).not.toHaveBeenCalled()
+      } finally {
+        remove()
+      }
+    })
+    it.each(['covered', 'other row', 'other emoji', 'other wave', 'modal'])('keeps an unseen interaction unread (%s)', async reason => {
+      const { row, chip, wave } = await show()
+      if (reason === 'covered') setRect(row, 405, 480)
+      if (reason === 'other row') row.dataset.messageId = 'not-older'
+      if (reason === 'other emoji') chip.textContent = '🌊'
+      if (reason === 'other wave') wave.dataset.hypeEventIds = 'another-wave'
+      if (reason === 'modal') document.querySelector('footer')!.setAttribute('aria-modal', 'true')
+      await receive(reason === 'other emoji' ? 'reaction' : 'hype_event')
+      expect(markNotificationEventRead).not.toHaveBeenCalled()
+      expect(clearNotificationEventFromSystemTray).not.toHaveBeenCalled()
+    })
+    it.each([false, true])('waits for the matching delayed reaction only in its original session (switch=%s)', async switched => {
+      const { chip, view } = await show()
+      chip.textContent = '🌊'
+      await receive('reaction')
+      expect(markNotificationEventRead).not.toHaveBeenCalled()
+      if (switched) {
+        ;(useAuth as jest.Mock).mockReturnValue({ user: { id: 'user-2' } })
+        view.rerender(<Provider><main>Another account</main></Provider>)
+      }
+      await act(async () => { chip.textContent = '🔥' })
+      expect(markNotificationEventRead).toHaveBeenCalledTimes(switched ? 0 : 1)
+    })
+    it('leaves the exact tray item alone after a rejected read', async () => {
+      await show()
+      ;(markNotificationEventRead as jest.Mock).mockResolvedValueOnce(false)
+      await receive('hype_event')
+      expect(markNotificationEventRead).toHaveBeenCalledWith('new-alert')
+      expect(clearNotificationEventFromSystemTray).not.toHaveBeenCalled()
+    })
+    it('never treats a replacement screen as evidence for an unmounted session', async () => {
+      const { row, view } = await show()
+      setRect(row, 405, 480)
+      await receive('hype_event')
+      view.unmount()
+      await show()
+      expect(markNotificationEventRead).not.toHaveBeenCalled()
+    })
+  })
+
   it('rejects an old account claim result after identity changes', async () => {
     let resolveClaim!: (value: boolean) => void
     ;(claimNotificationEvent as jest.Mock).mockImplementationOnce(() => new Promise(resolve => { resolveClaim = resolve }))
@@ -664,6 +764,49 @@ describe('NotificationCoordinatorProvider', () => {
         expect(screen.getByText('Already readable')).toBeInTheDocument()
       } finally { message.remove() }
     })
+  })
+
+  it.each([
+    ['full', NotificationCoordinatorProvider],
+    ['streamlined', StreamlinedNotificationCoordinatorProvider],
+  ] as const)('connects a real service worker hint to the %s listener and suppresses only the displayed alert', async (_edition, Provider) => {
+    const serviceWorker = new EventTarget()
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: serviceWorker })
+    render(<Provider><main>App</main></Provider>)
+    await waitFor(() => expect(insertHandler).toBeDefined())
+    await act(async () => insertHandler?.({ new: freshEvent('visible', 'Displayed DM') }))
+    expect(await screen.findByText('Displayed DM')).toBeInTheDocument()
+    const showNotification = jest.fn()
+    const hint = jest.fn((data, ports) => {
+      const message = new MessageEvent('message', { data })
+      Object.defineProperty(message, 'ports', { value: ports })
+      serviceWorker.dispatchEvent(message)
+    })
+    class Channel {
+      port1 = { close() {}, onmessage: null as null | ((receipt: {data: unknown}) => void) }
+      port2 = { close() {}, postMessage: (receipt: unknown) => this.port1.onmessage?.({ data: receipt }) }
+    }
+    const listeners: Record<string, (event: unknown) => void> = {}
+    const origin = window.location.origin
+    vm.runInNewContext(readFileSync('public/sw.js', 'utf8'), {
+      URL, Promise, setTimeout, clearTimeout, MessageChannel: Channel,
+      self: {
+        location: { origin },
+        addEventListener: (type: string, handler: (event: unknown) => void) => { listeners[type] = handler },
+        registration: { showNotification },
+        clients: { matchAll: async () => [{ url: origin, visibilityState: 'visible', postMessage: hint }] },
+      },
+    })
+    const tasks: Promise<unknown>[] = []
+    listeners.push({
+      data: { json: () => ({ title: 'Displayed DM', data: { type: 'dm_message', eventId: 'visible' } }) },
+      waitUntil: (p: Promise<unknown>) => tasks.push(p),
+    })
+    await Promise.all(tasks)
+    expect(hint).toHaveBeenCalledWith(expect.objectContaining({
+      version: 2, eventId: 'visible', data: { type: 'dm_message', eventId: 'visible' },
+    }), expect.any(Array))
+    expect(showNotification).not.toHaveBeenCalled()
   })
 
   describe.each([

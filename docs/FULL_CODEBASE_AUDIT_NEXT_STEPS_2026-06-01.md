@@ -1,5 +1,27 @@
 # Full Codebase Audit Next Steps - 2026-06-01
 
+## December 30 mobile and web candidate
+
+General history recovery, gesture ownership, visible-source Catch Up reads,
+reaction names, Will & Kirk feedback and game startup have targeted tests.
+Use the shared web source for the two iPhone origins. The two December 30
+migrations cover only story feedback, filtered people lists and viewed chat
+receipts. Check the linked ledger and function grants on each target. Leave
+the unrelated December 22 server proposals and notification worker changes
+out of this deployment. Retain the backend hold. The device checklist and
+App Store decision follow internal testing.
+
+## December 22 internal iOS candidate
+
+The isolated candidate has clean-install dependency updates for parse5 8.1.1 and
+plist 5.0.1. Native simple-plist XML write/read was exercised on Node 24.
+The member notification runtime observed on December 22 was active, with reactions
+and Hype enabled and Checkers and War categories absent. Local history has been
+reconciled against the deployed notification sources and migration ledger.
+Do not replay historical migrations. The new War, Inner Circle and feedback
+changes need distinct shared-service review. An internal client upload does not
+apply those changes or activate game push delivery.
+
 ## December 1 mobile dependency checks for the web publisher
 
 The mobile audit and Trivy jobs on main failed in GitHub run 46774582228.

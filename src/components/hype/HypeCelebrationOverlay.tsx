@@ -6,6 +6,7 @@ import {
   type HypeCelebrationState,
   type HypeEdgeNotice,
   type HypeEventOrigin,
+  type HypeMessageStrike,
 } from '../../hooks/useHype'
 import { useComfortPreferences } from '../../hooks/useComfortPreferences'
 import {
@@ -32,6 +33,7 @@ import {
 } from '../../lib/hypePresentation'
 import { Avatar } from '../ui/Avatar'
 import { HaloGlyph } from '../chat/MessageHypeBadge'
+import { HaloMessageEffect } from './HaloMessageEffect'
 import './halo-hype.css'
 
 const WAVE_ROW_LIMIT = 14
@@ -291,6 +293,36 @@ function HaloWaveStage({
     }
   })
   const { startedAt, mountElapsedMs } = timeline
+  const bannerRef = useRef<HTMLDivElement>(null)
+  const { confirmWaveDisplayed } = useHype()
+  useEffect(() => {
+    // The banner starts transparent for the first 250ms. Only receipt events
+    // after the real portal has painted, never while its lazy chunk is pending.
+    if (!confirmWaveDisplayed || celebration.leaving) return
+    let frame = 0
+    let attempts = 0
+    const check = () => {
+      frame = window.requestAnimationFrame(() => {
+        const node = bannerRef.current
+        if (!node || !node.isConnected) return
+        const rect = node.getBoundingClientRect()
+        const style = window.getComputedStyle(node)
+        if (rect.width <= 0 || rect.height <= 0 || rect.bottom <= 0 || rect.top >= window.innerHeight ||
+            rect.left >= window.innerWidth || rect.right <= 0 ||
+            style.visibility === 'hidden' || style.opacity === '0') {
+          // A late stylesheet or a just-rotated device may need another frame.
+          if (++attempts < 5) timer = window.setTimeout(check, 150)
+          return
+        }
+        confirmWaveDisplayed(celebration.key, celebration.events.map(event => event.id))
+      })
+    }
+    let timer = window.setTimeout(check, Math.max(0, startedAt + (reducedMotion ? 80 : 550) - Date.now()))
+    return () => {
+      window.clearTimeout(timer)
+      if (frame) window.cancelAnimationFrame(frame)
+    }
+  }, [celebration.events, celebration.key, celebration.leaving, confirmWaveDisplayed, reducedMotion, startedAt])
   const [phase, setPhase] = useState<HaloWavePhase>(() => getWavePhase(mountElapsedMs))
   const [armed, setArmed] = useState(() => mountElapsedMs >= HALO_WAVE_RELEASE_MS - HALO_WAVE_ARM_LEAD_MS)
   const [encore, setEncore] = useState<number | null>(null)
@@ -341,13 +373,20 @@ function HaloWaveStage({
     ? celebration.actors
     : [{ id: null, name: 'Someone', avatarUrl: null, color: null }]
   // Seen from a DM, a pin or a board, the Wave names where it happened.
-  const title = `${formatHypeNameList(actors.map(actor => actor.name))} hyped ${onGeneral ? 'the chat' : 'General Chat'}`
+  const names = formatHypeNameList(actors.map(actor => actor.name))
+  const kinds = new Set(celebration.events.map(event => event.event_type))
+  const title = kinds.size > 1
+    ? `${names} sent Hype in General Chat`
+    : kinds.has('message')
+      ? `${names} hyped a message${onGeneral ? '' : ' in General Chat'}`
+      : `${names} hyped ${onGeneral ? 'the chat' : 'General Chat'}`
 
   return (
     <div
       className="halo-wave"
       data-testid="hype-celebration-overlay"
       data-hype-presentation="wave"
+      data-hype-recovered={celebration.recovered || undefined}
       data-hype-surface={onGeneral ? 'general' : 'elsewhere'}
       data-hype-event-ids={celebration.events.map(event => event.id).join(' ')}
       data-hype-intensity={celebration.intensity}
@@ -438,7 +477,7 @@ function HaloWaveStage({
         startedAt={startedAt}
         className="halo-wave__banner-slot"
       >
-        <div className="halo-wave__banner">
+        <div className="halo-wave__banner" ref={bannerRef}>
           <div className="halo-wave__avatars" aria-hidden="true">
             {actors.map(actor => (
               <HaloClock key={actor.id ?? actor.name} startedAt={startedAt} as="span" className="halo-wave__avatar">
@@ -454,7 +493,7 @@ function HaloWaveStage({
             ))}
             {celebration.pulse > 0 && <span key={celebration.pulse} className="halo-wave__avatar-pulse" />}
           </div>
-          <p className="halo-wave__eyebrow">{getWaveEyebrow(celebration.intensity)}</p>
+          <p className="halo-wave__eyebrow">{celebration.recovered && 'Earlier · '}{getWaveEyebrow(celebration.intensity)}</p>
           <p className="halo-wave__title">{title}</p>
         </div>
       </HaloClock>
@@ -586,8 +625,20 @@ function HaloEdgePill({
   )
 }
 
+// Look up a live target once. Never scroll, mount a hidden message or replay
+// a highlight on virtualization. The shared Wave works even without a target.
+function VisibleMessageStrike({ strike }: { strike: HypeMessageStrike }) {
+  const [target] = useState(() => {
+    const bubble = findMessageElement(strike.messageId)?.querySelector<HTMLElement>('[data-testid="message-bubble-shell"]')
+    if (!bubble) return null
+    const rect = bubble.getBoundingClientRect()
+    return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight ? bubble : null
+  })
+  return target ? createPortal(<HaloMessageEffect strike={strike} />, target) : null
+}
+
 export function HypeCelebrationOverlay() {
-  const { activeCelebration, edgeNotice, dismissCelebration, dismissEdgeNotice } = useHype()
+  const { activeCelebration, edgeNotice, messageStrikes, dismissCelebration, dismissEdgeNotice } = useHype()
   const { isReducedMotion } = useComfortPreferences()
 
   if (typeof document === 'undefined') return null
@@ -597,6 +648,9 @@ export function HypeCelebrationOverlay() {
 
   return createPortal(
     <>
+      {waveActive && !isReducedMotion && messageStrikes && Array.from(messageStrikes.values(), strike =>
+        <VisibleMessageStrike key={strike.eventId} strike={strike} />
+      )}
       {activeCelebration && waveActive && (
         <HaloWaveStage
           key={activeCelebration.key}

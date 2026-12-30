@@ -26,6 +26,9 @@ import {
   requestAppBadgeRefresh,
 } from '../../../../../src/lib/appBadge'
 import { NOTIFICATION_PREFERENCES_CHANGED_EVENT } from '../../../../../src/lib/push'
+import { foregroundPushEventId } from '../../../../../src/lib/webNotificationBridge'
+import { readVisibleGeneralInteraction, waitForDisplayedSource } from '../../../../../src/features/notifications/foregroundNotificationDisplay'
+import { recheckChatNotification } from '../../../../../src/lib/generalReadCleanup'
 import { resetWebNotificationInstallationForUser } from '../../lib/notificationInstallation'
 import { createRealtimeChannelName } from '../../../../../src/lib/realtimeChannelName'
 import {
@@ -125,12 +128,36 @@ export function NotificationCoordinatorProvider({ children }: { children: ReactN
       : null,
   )
   const handledEventIdsRef = useRef(new Set<string>())
+  const displayedRef = useRef(new Set<string>())
+  const receiptPorts = useRef(new Map<MessagePort, string>())
+  const visibleSession = useRef(new AbortController())
   const sessionGenerationRef = useRef(0)
   const activeUserIdRef = useRef<string | null>(user?.id ?? null)
   activeUserIdRef.current = user?.id ?? null
   const recoveryRequestRef = useRef<Promise<void> | null>(null)
 
   const dismissAll = useCallback(() => setQueue([]), [])
+
+  const confirmDisplayed = useCallback((ids: string[]) => {
+    if (!activeUserIdRef.current || visibleSinceRef.current === null || document.visibilityState !== 'visible') return
+    for (const id of ids) {
+      displayedRef.current.add(id)
+      if (displayedRef.current.size > 500) displayedRef.current.delete(displayedRef.current.values().next().value!)
+    }
+    for (const [port, id] of receiptPorts.current) {
+      if (!displayedRef.current.has(id)) continue
+      try { port.postMessage({ displayed: true, eventId: id }) } catch { /* The worker may have timed out. */ }
+      port.close()
+      receiptPorts.current.delete(port)
+    }
+  }, [])
+
+  const front = queue[0]
+  useEffect(() => {
+    if (!front || front.presentation.event.user_id !== user?.id) return
+    const frame = window.requestAnimationFrame(() => confirmDisplayed(front.envelope.eventIds))
+    return () => window.cancelAnimationFrame(frame)
+  }, [confirmDisplayed, front, user?.id])
 
   const dismissEvent = useCallback((eventId: string) => {
     const now = Date.now()
@@ -240,6 +267,7 @@ export function NotificationCoordinatorProvider({ children }: { children: ReactN
       ) return
     }
 
+    const trackedSource = recheckChatNotification(event)
     requestAppBadgeRefresh()
     if (isConnectionNotificationType(event.type)) {
       dispatchConnectionsChanged({
@@ -277,6 +305,15 @@ export function NotificationCoordinatorProvider({ children }: { children: ReactN
         if (!isCurrentSession()) return
       }
       if (!isNotificationTypeEnabled(event, preferences)) return
+      if (event.type === 'hype_event' && !event.message_id) {
+        const { clearLateRoomHypeAlert } = await import('../../../../../src/lib/hypeDelivery')
+        const displayed = await clearLateRoomHypeAlert(event, isCurrentSession)
+        if (!isCurrentSession() || document.visibilityState !== 'visible') return
+        if (displayed) {
+          confirmDisplayed([event.id])
+          return
+        }
+      }
       const claimed = await claimNotificationEvent(event.id)
       if (!isCurrentSession() || !claimed || document.visibilityState !== 'visible') return
       if (!isNotificationPresentationCandidate(event, visibleSince)) return
@@ -289,7 +326,19 @@ export function NotificationCoordinatorProvider({ children }: { children: ReactN
       if (!isNotificationTypeEnabled(event, preferences) || document.visibilityState !== 'visible') return
 
       const presentation = buildNotificationPresentation(event)
-      if (isNotificationSourceActive(presentation.route, window.location.href)) return
+      const sourceActive = isNotificationSourceActive(presentation.route, window.location.href)
+      if (sourceActive || event.type === 'hype_event') {
+        const signal = visibleSession.current.signal
+        const displayed = await waitForDisplayedSource(event, sourceActive ? 1000 : 500, signal)
+        if (signal.aborted || !isCurrentSession() || document.visibilityState !== 'visible') return
+        if (displayed) confirmDisplayed([event.id])
+        if (displayed && sourceActive && (!trackedSource || event.type !== 'reaction')) {
+          void readVisibleGeneralInteraction(event, signal, () => isCurrentSession() &&
+            preferencesVersion === preferencesVersionRef.current &&
+            isNotificationSourceActive(presentation.route, window.location.href)).catch(() => undefined)
+        }
+        if (sourceActive || displayed || preferencesVersion !== preferencesVersionRef.current) return
+      }
       const envelope = buildNotificationEnvelopeV2(event, presentation, {
         mediaUrlPolicy: streamlinedNotificationMediaUrlPolicy,
         previewMode: preferences.notification_preview_mode,
@@ -311,7 +360,7 @@ export function NotificationCoordinatorProvider({ children }: { children: ReactN
     } catch {
       if (isCurrentSession()) handledEventIdsRef.current.delete(event.id)
     }
-  }, [enqueuePresentation, playNotificationCue, refreshPreferences, user?.id])
+  }, [confirmDisplayed, enqueuePresentation, playNotificationCue, refreshPreferences, user?.id])
 
   const recoverVisibleEvents = useCallback(async () => {
     const visibleSince = visibleSinceRef.current
@@ -378,12 +427,19 @@ export function NotificationCoordinatorProvider({ children }: { children: ReactN
     preferencesLoadedAtRef.current = 0
     preferencesRequestRef.current = null
     handledEventIdsRef.current.clear()
+    displayedRef.current.clear()
+    visibleSession.current.abort()
+    visibleSession.current = new AbortController()
     setQueue([])
     setSelectedProfile(null)
     visibleSinceRef.current = document.visibilityState === 'visible' ? Date.now() : null
     if (!user?.id) return
     void refreshPreferences(true).catch(() => undefined)
     void refreshBadgeState().catch(() => undefined)
+    return () => {
+      sessionGenerationRef.current += 1
+      visibleSession.current.abort()
+    }
   }, [refreshBadgeState, refreshPreferences, user?.id])
 
   useEffect(() => {
@@ -483,6 +539,8 @@ export function NotificationCoordinatorProvider({ children }: { children: ReactN
     }
     const endVisibleSession = () => {
       visibleSinceRef.current = null
+      visibleSession.current.abort()
+      visibleSession.current = new AbortController()
       dismissAll()
       if (hiddenLeaseCleared) return
       hiddenLeaseCleared = true
@@ -524,8 +582,24 @@ export function NotificationCoordinatorProvider({ children }: { children: ReactN
         void recoverVisibleEvents()
       }, 150)
     }
+    const ports = receiptPorts.current
+    const receiptTimers = new Set<number>()
     const handleSuppressedPush = (event: MessageEvent) => {
-      if (event.data?.type === 'SHADOWCHAT_FOREGROUND_PUSH_SUPPRESSED') scheduleRecovery()
+      if (event.data?.type !== 'SHADOWCHAT_FOREGROUND_PUSH_SUPPRESSED') return
+      const id = foregroundPushEventId(event.data)
+      const port = event.ports?.[0]
+      if (id && port && pageActive && document.visibilityState === 'visible') {
+        ports.set(port, id)
+        if (displayedRef.current.has(id)) confirmDisplayed([id])
+        else {
+          const timer = window.setTimeout(() => {
+            receiptTimers.delete(timer)
+            if (ports.delete(port)) port.close()
+          }, 1_500)
+          receiptTimers.add(timer)
+        }
+      }
+      scheduleRecovery()
     }
     const handlePreferencesChanged = (event: Event) => {
       if ((event as CustomEvent<{ userId?: string }>).detail?.userId !== activeUserIdRef.current) return
@@ -553,6 +627,9 @@ export function NotificationCoordinatorProvider({ children }: { children: ReactN
       disposed = true
       window.clearInterval(intervalId)
       if (recoveryTimer !== null) window.clearTimeout(recoveryTimer)
+      receiptTimers.forEach(timer => window.clearTimeout(timer))
+      ports.forEach((_id, port) => port.close())
+      ports.clear()
       navigator.serviceWorker?.removeEventListener?.('message', handleSuppressedPush)
       window.removeEventListener(NOTIFICATION_PREFERENCES_CHANGED_EVENT, handlePreferencesChanged)
       window.removeEventListener('online', scheduleRecovery)
@@ -564,6 +641,7 @@ export function NotificationCoordinatorProvider({ children }: { children: ReactN
     }
   }, [
     dismissAll,
+    confirmDisplayed,
     recoverVisibleEvents,
     refreshBadgeState,
     refreshPreferences,

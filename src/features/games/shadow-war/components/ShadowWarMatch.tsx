@@ -107,6 +107,7 @@ export function ShadowWarMatch({
   return (
     <WarBoard
       key={match.id}
+      sessionId={session.id}
       hand={hand ?? []}
       seat={seat}
       side={one ? 'scotland' : 'england'}

@@ -14,9 +14,11 @@ const PRESENCE_REFRESH_MS = 30000
 const PRESENCE_REALTIME_DEBOUNCE_MS = 350
 const PRESENCE_ACTIVE_WINDOW_MS = 2 * 60 * 1000
 
+type PresenceFreshness = { status: 'pending' | 'current' | 'unavailable'; updatedAt: number | null }
+
 type PresenceContextValue = {
   store: PresenceStore
-  refresh: () => Promise<void>
+  refresh: () => Promise<boolean>
 }
 
 const normalizePresence = (rows: PresenceSnapshot[]) =>
@@ -62,12 +64,15 @@ type PresenceStore = {
   getPresenceByUserId: () => Record<string, PresenceSnapshot>
   getPresenceForUser: (userId?: string | null) => PresenceSnapshot | null
   getActiveUsers: () => PresenceSnapshot[]
+  getFreshness: () => PresenceFreshness
+  finishRefresh: (succeeded: boolean) => void
   setPresenceByUserId: (nextPresenceByUserId: Record<string, PresenceSnapshot>) => void
 }
 
 const createPresenceStore = (): PresenceStore => {
   let presenceByUserId: Record<string, PresenceSnapshot> = {}
   let activeUsers: PresenceSnapshot[] = []
+  let freshness: PresenceFreshness = { status: 'pending', updatedAt: null }
   const listeners = new Set<() => void>()
 
   const emit = () => {
@@ -94,6 +99,15 @@ const createPresenceStore = (): PresenceStore => {
     getPresenceForUser(userId) {
       return userId ? presenceByUserId[userId] ?? null : null
     },
+    getFreshness() {
+      return freshness
+    },
+    finishRefresh(succeeded) {
+      freshness = succeeded
+        ? { status: 'current', updatedAt: Date.now() }
+        : { status: 'unavailable', updatedAt: freshness.updatedAt }
+      emit()
+    },
     getActiveUsers() {
       return activeUsers
     },
@@ -105,7 +119,7 @@ const fallbackPresenceStore = createPresenceStore()
 
 const PresenceContext = createContext<PresenceContextValue>({
   store: fallbackPresenceStore,
-  refresh: async () => undefined,
+  refresh: async () => false,
 })
 
 type UserPresenceRealtimeRow = {
@@ -153,49 +167,52 @@ export function PresenceProvider({
   children: React.ReactNode
   userId?: string | null
 }) {
-  const storeRef = useRef<PresenceStore | null>(null)
-  if (!storeRef.current) {
-    storeRef.current = createPresenceStore()
-  }
-  const store = storeRef.current
+  const { store, requests } = useMemo(() => ({
+    store: createPresenceStore(),
+    requests: { userId, current: null as Promise<boolean> | null },
+  }), [userId])
   const aliveRef = useRef(true)
-  const refreshInFlightRef = useRef<Promise<void> | null>(null)
   const refreshTimerRef = useRef<number | null>(null)
 
   const refresh = useCallback(async () => {
-    if (!userId) {
-      store.setPresenceByUserId({})
-      return
-    }
+    if (!requests.userId) return false
+    if (requests.current) return requests.current
 
-    if (refreshInFlightRef.current) {
-      return refreshInFlightRef.current
-    }
-
-    refreshInFlightRef.current = fetchPresenceStates()
+    const request: Promise<boolean> = fetchPresenceStates()
       .then(rows => {
-        if (aliveRef.current) {
-          store.setPresenceByUserId(normalizePresence(rows))
-        }
+        if (!aliveRef.current || requests.current !== request) return false
+        store.setPresenceByUserId(normalizePresence(rows))
+        store.finishRefresh(true)
+        return true
       })
-      .catch(() => undefined)
+      .catch(() => {
+        if (aliveRef.current && requests.current === request) store.finishRefresh(false)
+        return false
+      })
       .finally(() => {
-        refreshInFlightRef.current = null
+        if (requests.current === request) requests.current = null
       })
-
-    return refreshInFlightRef.current
-  }, [store, userId])
+    requests.current = request
+    return request
+  }, [requests, store])
 
   useEffect(() => {
-    if (typeof window === 'undefined') return
-    const handleBlocksChanged = () => {
+    const handleBlocksChanged = (event: Event) => {
+      const target = (event as CustomEvent<{ blocked?: boolean; userId?: string }>).detail
+      if (target?.blocked && target.userId) {
+        const visible = { ...store.getPresenceByUserId() }
+        delete visible[target.userId]
+        store.setPresenceByUserId(visible)
+      }
+      // A read started before the block may contain the now hidden member.
+      requests.current = null
       void refresh()
     }
     window.addEventListener('shadowchat:personal-blocks-changed', handleBlocksChanged)
     return () => {
       window.removeEventListener('shadowchat:personal-blocks-changed', handleBlocksChanged)
     }
-  }, [refresh])
+  }, [refresh, requests, store])
 
   const refreshSoon = useCallback(() => {
     if (!getVisibleDocument()) {
@@ -418,11 +435,17 @@ export function usePresence() {
     fallbackPresenceStore.getActiveUsers
   )
 
+  const freshness = useSyncExternalStore(
+    store.subscribe,
+    store.getFreshness,
+    fallbackPresenceStore.getFreshness
+  )
   return useMemo(() => ({
+    freshness,
     presenceByUserId,
     activeUsers,
     refresh,
-  }), [activeUsers, presenceByUserId, refresh])
+  }), [activeUsers, freshness, presenceByUserId, refresh])
 }
 
 export function usePresenceForUser(userId?: string | null) {

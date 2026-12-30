@@ -6,6 +6,7 @@ import { Button } from '../ui/Button'
 import { LoadingSpinner } from '../ui/LoadingSpinner'
 
 type GifPickerProps = {
+  initialQuery?: string
   onSelect: (gif: GifResult) => void
   onClose: () => void
 }
@@ -31,9 +32,9 @@ const usePhoneViewport = () => {
   return phoneViewport
 }
 
-export const GifPicker: React.FC<GifPickerProps> = ({ onSelect, onClose }) => {
-  const [query, setQuery] = useState('')
-  const [debouncedQuery, setDebouncedQuery] = useState('')
+export const GifPicker: React.FC<GifPickerProps> = ({ onSelect, onClose, initialQuery = '' }) => {
+  const [query, setQuery] = useState(initialQuery)
+  const [debouncedQuery, setDebouncedQuery] = useState(initialQuery)
   const [gifs, setGifs] = useState<GifResult[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)

@@ -119,6 +119,18 @@ test('main settings has no app header or redundant back navigation', () => {
   expect(screen.queryByRole('button', { name: /Back to/ })).not.toBeInTheDocument()
 })
 
+test('a native setup tap routes between open panels and Back restores the previous one without remounting Settings', async () => {
+  window.history.replaceState({}, '', '/?view=settings&settingsSection=privacy&nativeApp=1&nativeBridge=4')
+  render(<StreamlinedSettings currentView="settings" onViewChange={onViewChange} />)
+  expect(await screen.findByText('Blocked member controls')).toBeInTheDocument()
+  window.history.pushState({}, '', '/?view=settings&settingsSection=notifications-audio&nativeApp=1&nativeBridge=4')
+  fireEvent(window, new PopStateEvent('popstate'))
+  expect(screen.getByRole('switch', { name: /Push notifications/ })).toBeInTheDocument()
+  expect(new URL(location.href).searchParams.get('nativeBridge')).toBe('4')
+  window.history.back()
+  expect(await screen.findByText('Blocked member controls')).toBeInTheDocument()
+})
+
 test.each([true, false])('notification setup wizard is web-only (native=%s), preserving the push toggle', nativeApp => {
   jest.mocked(usePushNotifications).mockReturnValue({ nativeApp, subscribed: false, loading: false, saving: false } as ReturnType<typeof usePushNotifications>)
   render(<StreamlinedSettings currentView="settings" onViewChange={onViewChange} />)
@@ -188,4 +200,52 @@ test.each(['admin', 'games', '__proto__'])('ignores unsupported settings section
   expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: /^Account/i })).toBeInTheDocument()
   expect(deleteAccount).not.toHaveBeenCalled()
+})
+
+test('member-return controls, audience and badge switches save independently of device enrollment', async () => {
+  const updatePreferences = jest.fn().mockResolvedValue(undefined)
+  jest.mocked(usePushNotifications).mockReturnValue({
+    nativeApp: false, subscribed: false, loading: false, saving: false, updatePreferences,
+    preferences: {
+      presence_in_app_enabled: true, presence_push_enabled: false, presence_notification_scope: 'connections',
+      badge_interactions_enabled: true, badge_group_enabled: true,
+    },
+  } as unknown as ReturnType<typeof usePushNotifications>)
+  render(<StreamlinedSettings currentView="settings" onViewChange={onViewChange} />)
+  fireEvent.click(screen.getByRole('button', { name: /^Notifications/i }))
+  const audience = screen.getByRole('combobox', { name: /who can trigger/i })
+  expect(audience).toHaveValue('connections')
+  fireEvent.click(screen.getByRole('switch', { name: /^In-app alerts/ }))
+  fireEvent.click(screen.getByRole('switch', { name: /^Phone alerts/ }))
+  fireEvent.change(audience, { target: { value: 'all' } })
+  fireEvent.click(screen.getByText('Home Screen badge'))
+  fireEvent.click(screen.getByRole('switch', { name: /^Mentions, replies, reactions/ }))
+  expect(updatePreferences.mock.calls).toEqual([
+    [{ presence_in_app_enabled: false }],
+    [{ presence_push_enabled: true }],
+    [{ presence_notification_scope: 'all' }],
+    [{ badge_interactions_enabled: false }],
+  ])
+  expect(screen.queryByRole('switch', { name: /^Games/ })).not.toBeInTheDocument()
+})
+
+test('quiet hours restore the saved window and the zone action leaves the times alone', async () => {
+  const updatePreferences = jest.fn().mockResolvedValue(undefined)
+  const preferences = { user_id: 'member-1', quiet_hours_start: '21:15', quiet_hours_end: '05:30', quiet_hours_timezone: 'Europe/London' }
+  const push = { nativeApp: false, loading: false, saving: false, updatePreferences, preferences }
+  jest.mocked(usePushNotifications).mockReturnValue(push as unknown as ReturnType<typeof usePushNotifications>)
+  const view = render(<StreamlinedSettings currentView="settings" onViewChange={onViewChange} />)
+  fireEvent.click(screen.getByRole('button', { name: /^Notifications/i }))
+  fireEvent.click(screen.getByRole('button', { name: 'Use device time zone' }))
+  expect(updatePreferences).toHaveBeenCalledWith({ quiet_hours_timezone: 'UTC' })
+  fireEvent.click(screen.getByRole('switch', { name: 'Daily quiet hours' }))
+  await waitFor(() => expect(updatePreferences).toHaveBeenCalledWith({ quiet_hours_start: null, quiet_hours_end: null }))
+  jest.mocked(usePushNotifications).mockReturnValue({
+    ...push, preferences: { ...preferences, quiet_hours_start: null, quiet_hours_end: null },
+  } as unknown as ReturnType<typeof usePushNotifications>)
+  view.rerender(<StreamlinedSettings currentView="settings" onViewChange={onViewChange} />)
+  fireEvent.click(screen.getByRole('switch', { name: 'Daily quiet hours' }))
+  expect(updatePreferences).toHaveBeenLastCalledWith({
+    quiet_hours_start: '21:15', quiet_hours_end: '05:30', quiet_hours_timezone: 'Europe/London',
+  })
 })

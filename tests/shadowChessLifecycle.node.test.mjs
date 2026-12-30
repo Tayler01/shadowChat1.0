@@ -662,6 +662,30 @@ test('authenticated invite persists without synthetic redemption secret and cann
  }finally{h.mount.destroy();}
 });
 
+test('accepting another Chess seat retains the previous match, never the invitation, and returns once',async()=>{
+ const older='22222222-2222-4222-8222-222222222222';
+ const existing={kind:'authenticated',id:older,userId:'user',color:'b',matchLink:'private-link'};
+ const stored=new Map([[prefix+'authenticated:seat',JSON.stringify(existing)],[prefix+'mode','online']]);
+ const transport=authTransport(),restored=[];
+ transport.restore=async seat=>{
+   restored.push(seat.id);
+   return {...authority(),id:seat.id,connection:{kind:'authenticated',id:seat.id,userId:'user',color:seat.color}};
+ };
+ const h=harness({stored,authenticatedTransport:transport,inviteToken:invite});
+ try{
+   assert.equal(h.mount.canSwitchInvite(),false);
+   await tick();
+   assert.equal(h.mount.canSwitchInvite(),true);
+   assert.equal(h.models.at(-1).canReturnToMatch,true);
+   assert.equal(JSON.parse(stored.get(prefix+'authenticated:previous-seat')).id,older);
+   assert.equal(stored.get(prefix+'authenticated:previous-seat').includes('private-link'),false);
+   h.handlers.onReturnToMatch();h.handlers.onReturnToMatch();await tick();
+   assert.deepEqual(restored,[id,older]);
+   assert.equal(JSON.parse(stored.get(prefix+'authenticated:seat')).id,older);
+   assert.equal(transport.calls.filter(c=>c.operation==='redeem').length,1);
+ }finally{h.mount.destroy();}
+});
+
 test('authenticated invitation denial does not auto-retry and an explicit new match clears the failed intent',async()=>{
  const transport=authTransport();let redemptions=0;
  transport.redeem=async()=>{redemptions++;const error=Error('invite_unavailable');error.status=409;throw error;};

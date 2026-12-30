@@ -69,7 +69,12 @@ test('pre-paint bootstrap falls back safely when storage is blocked or malformed
 
 test('calm preset produces a complete sensory-off contract without app code', () => {
   const result = runBootstrap({ stored: JSON.stringify({ preset: 'calm' }) })
-  assert.equal(Object.keys(result.attributes).length, 14)
+  assert.equal(Object.keys(result.attributes).length, 19)
+  assert.equal(result.attributes['data-comfort-in-app-alert-sounds'], 'off')
+  assert.equal(result.attributes['data-comfort-ui-sound-style'], 'glass')
+  assert.equal(result.attributes['data-comfort-celebration-sound-style'], 'halo')
+  assert.equal(result.attributes['data-comfort-sound-volume'], '0.8')
+  assert.equal(result.attributes['data-comfort-haptic-style'], 'standard')
   assert.equal(result.attributes['data-comfort-motion'], 'none')
   assert.equal(result.attributes['data-comfort-transparency'], 'solid')
   assert.equal(result.attributes['data-comfort-autoplay'], 'never')

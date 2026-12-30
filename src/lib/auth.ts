@@ -1,4 +1,5 @@
 import { ensureSession, getWorkingClient, supabase, updateUserPresence } from './supabase'
+import { ensureProfileOwner, type ProfileEdit } from './profileEdits'
 import type { User as SupabaseAuthUser } from '@supabase/supabase-js'
 import type { AuthenticatedUser, User as PublicUser } from './supabase'
 import {
@@ -231,8 +232,10 @@ export const signIn = async ({ email, password }: SignInData) => {
   return data
 }
 
-export const signOut = async () => {
+export const signOut = async (expectedOwnerId?: string) => {
   const { data: { user } } = await supabase.auth.getUser()
+  const owner = expectedOwnerId ?? user?.id
+  if (expectedOwnerId && user && user.id !== expectedOwnerId) throw new Error('The active account changed.')
 
   if (user) {
     await supabase
@@ -247,30 +250,18 @@ export const signOut = async () => {
       .eq('user_id', user.id)
   }
 
+  if (owner) {
+    const { data, error } = await supabase.auth.getSession()
+    if (error || (data.session && data.session.user.id !== owner)) throw new Error('The active account changed.')
+    if (!data.session) return
+  }
   const { error } = await supabase.auth.signOut()
   if (error) throw error
 }
 
-export const deleteCurrentAccount = async () => {
-  const sessionValid = await ensureSession(true)
-  if (!sessionValid) {
-    throw new Error('Sign in again before deleting your account.')
-  }
-
-  const workingClient = await getWorkingClient()
-  const { data, error } = await workingClient.functions.invoke('delete-account', {
-    body: { confirm: 'DELETE' },
-  })
-
-  if (error) {
-    throw new Error(error.message || 'Account deletion failed.')
-  }
-
-  if (data?.error) {
-    throw new Error(data.error)
-  }
-
-  await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined)
+export const deleteCurrentAccount = async (expectedOwnerId: string) => {
+  const deletion = await import('./accountDeletionClient')
+  return deletion.deleteCurrentAccount(expectedOwnerId)
 }
 
 export const getCurrentUser = async (): Promise<AuthenticatedUser | null> => {
@@ -337,13 +328,14 @@ export const updateUserProfile = async (updates: Partial<{
   banner_url: string;
   banner_thumbnail_url: string | null;
   banner_thumbnail_path: string | null;
-}>): Promise<AuthenticatedUser> => {
+}>, edit?: ProfileEdit): Promise<AuthenticatedUser> => {
   const sessionValid = await ensureSession(true)
   if (!sessionValid) throw new Error('Not authenticated')
 
   const workingClient = await getWorkingClient()
   const { data: { user } } = await workingClient.auth.getUser()
   if (!user?.email) throw new Error('Not authenticated')
+  ensureProfileOwner(edit, user.id)
 
   const { data, error } = await workingClient
     .from('users')
@@ -359,7 +351,7 @@ export const updateUserProfile = async (updates: Partial<{
   } as unknown as AuthenticatedUser
 }
 
-export const uploadUserAvatar = async (file: File) => {
+export const uploadUserAvatar = async (file: File, edit?: ProfileEdit) => {
   validateUpload(file, AVATAR_UPLOAD_RULE)
 
   const sessionValid = await ensureSession(true)
@@ -368,6 +360,7 @@ export const uploadUserAvatar = async (file: File) => {
   const workingClient = await getWorkingClient()
   const { data: { user } } = await workingClient.auth.getUser()
   if (!user) throw new Error('Not authenticated')
+  ensureProfileOwner(edit, user.id)
 
   const uploadFile = await optimizeImageFile(file, {
     maxWidth: 512,
@@ -377,25 +370,31 @@ export const uploadUserAvatar = async (file: File) => {
     fileNamePrefix: 'avatar',
   })
   const contentType = validateUpload(uploadFile, AVATAR_UPLOAD_RULE)
+  ensureProfileOwner(edit, user.id)
   const safeName = sanitizeUploadFileName(uploadFile.name, 'avatar')
-  const filePath = `${user.id}/${Date.now()}_${safeName}`
+  const filePath = `${user.id}/${crypto.randomUUID()}_${safeName}`
   const { error } = await workingClient.storage.from(AVATAR_BUCKET).upload(filePath, uploadFile, {
-    upsert: true,
+    upsert: false,
     contentType,
     cacheControl: '31536000',
   })
   if (error) throw error
 
+  if (edit && !edit.current()) {
+    // No profile write was attempted. Clean up only this newly created object.
+    await workingClient.storage.from(AVATAR_BUCKET).remove([filePath]).catch(() => undefined)
+    throw new Error('This upload is no longer current.')
+  }
   const { data } = workingClient.storage.from(AVATAR_BUCKET).getPublicUrl(filePath)
   const asset = createStoredImageAsset(filePath, data.publicUrl, 'avatar')
   return updateUserProfile({
     avatar_url: asset.publicUrl,
     avatar_thumbnail_url: asset.thumbnailUrl,
     avatar_thumbnail_path: asset.thumbnailPath,
-  })
+  }, edit ?? { ownerId: user.id, current: () => true })
 }
 
-export const uploadUserBanner = async (file: File) => {
+export const uploadUserBanner = async (file: File, edit?: ProfileEdit) => {
   validateUpload(file, BANNER_UPLOAD_RULE)
 
   const sessionValid = await ensureSession(true)
@@ -404,6 +403,7 @@ export const uploadUserBanner = async (file: File) => {
   const workingClient = await getWorkingClient()
   const { data: { user } } = await workingClient.auth.getUser()
   if (!user) throw new Error('Not authenticated')
+  ensureProfileOwner(edit, user.id)
 
   const uploadFile = await optimizeImageFile(file, {
     maxWidth: 1600,
@@ -412,20 +412,26 @@ export const uploadUserBanner = async (file: File) => {
     fileNamePrefix: 'banner',
   })
   const contentType = validateUpload(uploadFile, BANNER_UPLOAD_RULE)
+  ensureProfileOwner(edit, user.id)
   const safeName = sanitizeUploadFileName(uploadFile.name, 'banner')
-  const filePath = `${user.id}/${Date.now()}_${safeName}`
+  const filePath = `${user.id}/${crypto.randomUUID()}_${safeName}`
   const { error } = await workingClient.storage.from(BANNER_BUCKET).upload(filePath, uploadFile, {
-    upsert: true,
+    upsert: false,
     contentType,
     cacheControl: '31536000',
   })
   if (error) throw error
 
+  if (edit && !edit.current()) {
+    // No profile write was attempted. Clean up only this newly created object.
+    await workingClient.storage.from(BANNER_BUCKET).remove([filePath]).catch(() => undefined)
+    throw new Error('This upload is no longer current.')
+  }
   const { data } = workingClient.storage.from(BANNER_BUCKET).getPublicUrl(filePath)
   const asset = createStoredImageAsset(filePath, data.publicUrl, 'banner')
   return updateUserProfile({
     banner_url: asset.publicUrl,
     banner_thumbnail_url: asset.thumbnailUrl,
     banner_thumbnail_path: asset.thumbnailPath,
-  })
+  }, edit ?? { ownerId: user.id, current: () => true })
 }

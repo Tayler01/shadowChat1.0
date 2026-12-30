@@ -14,7 +14,7 @@ import {
   Rocket,
   Search,
   Send,
-  Trash2,
+  ArchiveRestore,
   X,
 } from 'lucide-react'
 import { Button } from '../ui/Button'
@@ -223,8 +223,8 @@ function FeedbackDetailModal({
   error,
   onStartBuild,
   onClose,
-  onDelete,
-  deleting,
+  onArchiveSubmission,
+  archiving,
   starting,
 }: {
   submission: AdminFeedbackSubmission | null
@@ -233,14 +233,14 @@ function FeedbackDetailModal({
   error: string | null
   onStartBuild: (submission: AdminFeedbackSubmission) => void
   onClose: () => void
-  onDelete: (submission: AdminFeedbackSubmission) => void
-  deleting: boolean
+  onArchiveSubmission: (submission: AdminFeedbackSubmission) => void
+  archiving: boolean
   starting: boolean
 }) {
   if (!submission) return null
 
   return (
-    <FeedbackDialog label={submission.title} onClose={onClose} busy={deleting || starting}>
+    <FeedbackDialog label={submission.title} onClose={onClose} busy={archiving || starting}>
       <div className="max-w-5xl">
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-[var(--border-panel)] px-4 py-3 sm:px-5">
           <div className="min-w-0">
@@ -250,7 +250,7 @@ function FeedbackDetailModal({
               {latestRun && <BuildStatusBadge status={latestRun.status} />}
             </div>
           </div>
-          <Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={deleting || starting} aria-label="Close feedback submission">
+          <Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={archiving || starting} aria-label="Close feedback submission">
             <X className="h-4 w-4" />
           </Button>
           <div className="col-span-2 flex flex-wrap items-center gap-2 empty:hidden">
@@ -260,7 +260,7 @@ function FeedbackDetailModal({
                 variant="primary"
                 size="sm"
                 loading={starting}
-                disabled={deleting}
+                disabled={archiving}
                 onClick={() => onStartBuild(submission)}
                 aria-label="Start feedback build"
               >
@@ -268,17 +268,22 @@ function FeedbackDetailModal({
                 Start Build
               </Button>
             )}
-            <Button
-              type="button"
-              variant="danger"
-              size="sm"
-              loading={deleting}
-              onClick={() => onDelete(submission)}
-              aria-label="Delete feedback submission"
-            >
-              <Trash2 className="mr-1.5 h-4 w-4" />
-              Delete
-            </Button>
+            {submission.operator_archived_at !== undefined ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                loading={archiving}
+                disabled={starting}
+                onClick={() => onArchiveSubmission(submission)}
+                aria-label={submission.operator_archived_at ? 'Restore feedback submission' : 'Archive feedback submission'}
+              >
+                {submission.operator_archived_at ? <ArchiveRestore className="mr-1.5 h-4 w-4" /> : <Archive className="mr-1.5 h-4 w-4" />}
+                {submission.operator_archived_at ? 'Restore' : 'Archive'}
+              </Button>
+            ) : (
+              <p className="text-sm text-[var(--text-secondary)]">Archive is unavailable on this server.</p>
+            )}
           </div>
         </div>
 
@@ -607,6 +612,7 @@ function BuildRunDetailModal({
   onRetry,
   onApprove,
   onArchive,
+  onReload,
 }: {
   run: FeedbackBuildRun | null
   submission?: AdminFeedbackSubmission
@@ -617,6 +623,7 @@ function BuildRunDetailModal({
   onRetry: (run: FeedbackBuildRun) => void
   onApprove: (run: FeedbackBuildRun) => void
   onArchive: (run: FeedbackBuildRun) => void
+  onReload?: () => void
 }) {
   if (!run) return null
 
@@ -668,6 +675,7 @@ function BuildRunDetailModal({
 
         <div className="p-4 lg:p-6">
           {error && <p role="alert" className="mb-3 text-sm text-[var(--text-primary)]">{error}</p>}
+          {onReload && <Button variant="secondary" onClick={onReload}>Reload details</Button>}
           <div className="grid gap-5 lg:grid-cols-[minmax(0,0.95fr)_minmax(320px,0.75fr)]">
             <section className="space-y-4">
               <div className="grid gap-3 sm:grid-cols-2">
@@ -861,32 +869,43 @@ function ApproveMergeModal({
 }
 
 export function AdminFeedbackReview() {
-  const { isAdmin } = useAdminAccess({ includeUsers: false })
+  const { isAdmin, isOperator } = useAdminAccess({ includeUsers: false })
+  const [showArchive, setShowArchive] = useState(false)
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
+  const [view, setView] = useState<AdminFeedbackView>('submissions')
+  const [filter, setFilter] = useState<FeedbackFilter>('all')
+  const [buildFilter, setBuildFilter] = useState<BuildFilter>('active')
   const {
     submissions,
     loading,
     error,
-    deletingId,
+    archivingId,
+    refresh,
+    linkedSubmission,
+    linkedError,
+    reloadLinked,
     buildRuns,
     buildLogsByRunId,
     buildLoading,
     buildError,
     activeBuildActionId,
     refreshBuildRuns,
-    deleteSubmission,
+    archiveSubmission,
     startBuildRun,
     retryBuildRun,
     approveMerge,
     archiveBuildRun,
-  } = useAdminFeedback({ buildsEnabled: isAdmin })
+  } = useAdminFeedback({
+    enabled: isOperator,
+    buildsEnabled: isAdmin,
+    type: view === 'submissions' && filter !== 'all' ? filter : undefined,
+    buildFilter: view === 'builds' ? buildFilter : undefined,
+    selectedRunId,
+  })
   const [selectedSubmission, setSelectedSubmission] = useState<AdminFeedbackSubmission | null>(null)
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
   const [buildDraftSubmission, setBuildDraftSubmission] = useState<AdminFeedbackSubmission | null>(null)
   const [retryRun, setRetryRun] = useState<FeedbackBuildRun | undefined>()
   const [approveRun, setApproveRun] = useState<FeedbackBuildRun | null>(null)
-  const [view, setView] = useState<AdminFeedbackView>('submissions')
-  const [filter, setFilter] = useState<FeedbackFilter>('all')
-  const [buildFilter, setBuildFilter] = useState<BuildFilter>('active')
   const [searchTerm, setSearchTerm] = useState('')
   const [buildSearchTerm, setBuildSearchTerm] = useState('')
 
@@ -926,12 +945,13 @@ export function AdminFeedbackReview() {
     setSelectedRunId(null)
   }, [isAdmin])
 
-  const handleDeleteSubmission = async (submission: AdminFeedbackSubmission) => {
-    const confirmed = window.confirm(`Delete "${submission.title}"? This removes the submission and any attached images.`)
+  const handleArchiveSubmission = async (submission: AdminFeedbackSubmission) => {
+    const action = submission.operator_archived_at ? 'Restore' : 'Archive'
+    const confirmed = window.confirm(action + ' "' + submission.title + '"? The submission, images and history will be kept.')
     if (!confirmed) return
 
     try {
-      await deleteSubmission(submission)
+      await archiveSubmission(submission)
       setSelectedSubmission(null)
     } catch {
       // The hook surfaces the error in the panel.
@@ -949,7 +969,8 @@ export function AdminFeedbackReview() {
     )
 
     return submissions.filter(submission => {
-      if (isAdmin && sentSubmissionIds.has(submission.id)) return false
+      if (Boolean(submission.operator_archived_at) !== showArchive) return false
+      if (!showArchive && isAdmin && sentSubmissionIds.has(submission.id)) return false
       if (filter !== 'all' && submission.submission_type !== filter) return false
       if (!normalizedSearch) return true
 
@@ -960,7 +981,7 @@ export function AdminFeedbackReview() {
         getSubmitterHandle(submission).toLowerCase().includes(normalizedSearch)
       )
     })
-  }, [buildRuns, filter, isAdmin, searchTerm, submissions])
+  }, [buildRuns, filter, isAdmin, searchTerm, showArchive, submissions])
 
   const filteredBuildRuns = useMemo(() => {
     const normalizedSearch = buildSearchTerm.trim().toLowerCase()
@@ -986,7 +1007,9 @@ export function AdminFeedbackReview() {
   }, [buildFilter, buildRuns, buildSearchTerm, submissionsById])
 
   const selectedRun = selectedRunId ? buildRuns.find(run => run.id === selectedRunId) ?? null : null
-  const selectedRunSubmission = selectedRun ? submissionsById[selectedRun.feedback_submission_id] : undefined
+  const selectedRunSubmission = selectedRun
+    ? linkedSubmission?.id === selectedRun.feedback_submission_id ? linkedSubmission : submissionsById[selectedRun.feedback_submission_id]
+    : undefined
 
   const openStartBuild = (submission: AdminFeedbackSubmission) => {
     setRetryRun(undefined)
@@ -995,7 +1018,7 @@ export function AdminFeedbackReview() {
 
   const openRetryBuild = (run: FeedbackBuildRun) => {
     setRetryRun(run)
-    setBuildDraftSubmission(submissionsById[run.feedback_submission_id] ?? null)
+    setBuildDraftSubmission(selectedRunSubmission ?? null)
   }
 
   const handleBuildSubmit = async (input: {
@@ -1064,6 +1087,23 @@ export function AdminFeedbackReview() {
         </div>
       )}
 
+      {(view === 'submissions' || !isAdmin) && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="sc-admin-tabs" role="group" aria-label="Review queue">
+            <button type="button" aria-pressed={!showArchive} onClick={() => setShowArchive(false)}>Inbox</button>
+            <button type="button" aria-pressed={showArchive} onClick={() => setShowArchive(true)}>Archive</button>
+          </div>
+          {!loading && !error && <span className="text-sm text-[var(--text-muted)]">{filteredSubmissions.length} {filteredSubmissions.length === 1 ? 'submission' : 'submissions'}</span>}
+          {error && <Button variant="secondary" onClick={() => void refresh()}>Retry feedback</Button>}
+        </div>
+      )}
+      {isAdmin && view === 'builds' && (
+        <div className="mb-3 text-sm text-[var(--text-muted)]">
+          {buildError ? <Button variant="secondary" onClick={() => void refreshBuildRuns()}>Retry builds</Button> :
+            !buildLoading && <span>{filteredBuildRuns.length} {filteredBuildRuns.length === 1 ? 'build' : 'builds'}</span>}
+        </div>
+      )}
+
       {view === 'submissions' || !isAdmin ? (
         <SubmissionList
           submissions={filteredSubmissions}
@@ -1095,11 +1135,11 @@ export function AdminFeedbackReview() {
         submission={buildDraftSubmission ? null : selectedSubmission}
         latestRun={selectedSubmission ? latestRunBySubmissionId[selectedSubmission.id] : undefined}
         error={error}
-        canStartBuild={isAdmin && Boolean(selectedSubmission)}
+        canStartBuild={isAdmin && Boolean(selectedSubmission) && !selectedSubmission?.operator_archived_at}
         onStartBuild={openStartBuild}
         onClose={() => setSelectedSubmission(null)}
-        onDelete={(submission) => void handleDeleteSubmission(submission)}
-        deleting={Boolean(selectedSubmission && deletingId === selectedSubmission.id)}
+        onArchiveSubmission={(submission) => void handleArchiveSubmission(submission)}
+        archiving={Boolean(selectedSubmission && archivingId === selectedSubmission.id)}
         starting={Boolean(selectedSubmission && activeBuildActionId === selectedSubmission.id)}
       />
 
@@ -1115,7 +1155,8 @@ export function AdminFeedbackReview() {
       />
 
       <BuildRunDetailModal
-        error={buildError}
+        error={buildError || linkedError}
+        onReload={linkedError ? reloadLinked : undefined}
         run={isAdmin && !approveRun && !buildDraftSubmission ? selectedRun : null}
         submission={selectedRunSubmission}
         logs={selectedRun ? buildLogsByRunId[selectedRun.id] ?? [] : []}

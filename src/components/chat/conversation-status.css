@@ -12,14 +12,11 @@
   pointer-events: none;
 }
 
-/* The DM header floats over the scroller. The scroller's own scroll-padding
-   already holds sticky content clear of it, so only a small gap is added. */
+/* DM notices have a dedicated slot between the identity and the log. */
 .conversation-status-rail[data-surface='dm'] {
-  top: 0.25rem;
-}
-
-@media (min-width: 768px) {
-  .conversation-status-rail[data-surface='dm'] { top: 0.5rem; }
+  position: static;
+  height: auto;
+  pointer-events: auto;
 }
 
 .conversation-status-rail__stack {

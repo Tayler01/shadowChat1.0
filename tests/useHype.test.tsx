@@ -4,6 +4,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { HypeProvider, useHype } from '../src/hooks/useHype'
 import { useAuth } from '../src/hooks/useAuth'
 import { useMessages } from '../src/hooks/MessagesContext'
+import { markDisplayedRoomHypeRead, readHypeDelivery } from '../src/lib/hypeDelivery'
 import { triggerHypePushNotification } from '../src/lib/push'
 import {
   fetchHypeEvent,
@@ -38,7 +39,12 @@ jest.mock('../src/hooks/useSoundEffects', () => ({
 jest.mock('../src/hooks/useComfortPreferences', () => ({
   useComfortPreferences: () => ({ isReducedMotion: false }),
 }))
+jest.mock('../src/lib/hypeDelivery', () => ({
+  readHypeDelivery: jest.fn(),
+  markDisplayedRoomHypeRead: jest.fn(),
+}))
 jest.mock('../src/lib/push', () => ({
+  NOTIFICATION_PREFERENCES_CHANGED_EVENT: 'shadowchat:notification-preferences-changed',
   triggerHypePushNotification: jest.fn().mockResolvedValue(undefined),
 }))
 jest.mock('../src/lib/personalBlocking', () => ({
@@ -66,6 +72,8 @@ const mockedMarkHypeEventsPlayed = markHypeEventsPlayed as jest.Mock
 const mockedRingHypeBell = ringHypeBell as jest.Mock
 const mockedHypeMessage = hypeMessage as jest.Mock
 const mockedTriggerHypePush = triggerHypePushNotification as jest.Mock
+const mockedReadDelivery = readHypeDelivery as jest.Mock
+let displayWave = true
 let realtimeInsertHandler: ((payload: any) => Promise<void> | void) | undefined
 let realtimeStatusHandler: ((status: string) => void) | undefined
 let realtimeClient: { channel: jest.Mock; removeChannel: jest.Mock }
@@ -95,8 +103,20 @@ const makeMessageEvent = (id: string, messageId: string, overrides: Partial<Hype
 const makeEvents = (prefix: string, count: number) =>
   Array.from({ length: count }, (_, index) => makeEvent(`${prefix}-${index}`))
 
+// The provider only gets a receipt from its mounted overlay. The controller
+// tests separately exercise the actual post-paint signal.
+function WaveDisplay() {
+  const { activeCelebration, confirmWaveDisplayed } = useHype()
+  React.useEffect(() => {
+    if (displayWave && activeCelebration) {
+      confirmWaveDisplayed(activeCelebration.key, activeCelebration.events.map(event => event.id))
+    }
+  }, [activeCelebration, confirmWaveDisplayed])
+  return null
+}
+
 const wrapper = ({ children }: { children: React.ReactNode }) => (
-  <HypeProvider>{children}</HypeProvider>
+  <HypeProvider><WaveDisplay />{children}</HypeProvider>
 )
 
 const flushAsync = async () => {
@@ -162,6 +182,9 @@ const cardEventIds = (result: { current: ReturnType<typeof useHype> }) =>
 
 beforeEach(() => {
   jest.resetAllMocks()
+  displayWave = true
+  mockedReadDelivery.mockResolvedValue({ enabled: true, audible: true, played: new Set() })
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
   localStorage.clear()
   realtimeInsertHandler = undefined
   realtimeStatusHandler = undefined
@@ -199,6 +222,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  delete window.__SHADOWCHAT_NATIVE_FOREGROUND_ARBITRATION__
+  delete window.__SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__
   delete window.ReactNativeWebView
   delete window.__SHADOWCHAT_NATIVE_HAPTICS__
   setNativeHapticPreferences({ enabled: false, style: 'standard' })
@@ -222,41 +247,42 @@ test('retries server receipts without replaying locally seen pending Hype events
   expect(result.current.activeCelebration).toBeNull()
 })
 
-test('a managed iPhone plays live Hype in chat and leaves off-chat and catch-up alerts to the notification coordinator', async () => {
+test('a managed iPhone celebrates unseen events on open, off chat, and after a native-only inactive state', async () => {
   jest.useFakeTimers()
   window.__SHADOWCHAT_NATIVE_FOREGROUND_ARBITRATION__ = true
   window.__SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__ = { active: true, generation: 1, activeSince: Date.now() - 1_000 }
   const previousUrl = window.location.href
-  const backlog = makeEvent('hype-push-on-lockscreen')
-  mockedFetchPendingHypeEvents.mockResolvedValue([backlog])
-  const { result, unmount } = renderHook(() => useHype(), { wrapper })
+  const backlog = makeEvent('hype-push-on-lockscreen', { created_at: new Date(Date.now() - 10_000).toISOString() })
+  mockedFetchPendingHypeEvents.mockResolvedValueOnce([backlog])
+  const { result, unmount } = await renderSettled()
   try {
-    await flushAsync()
-    await advance(2_000)
-    expect(result.current.activeCelebration).toBeNull()
+    expect(cardEventIds(result)).toEqual([backlog.id])
     expect(mockedMarkHypeEventsPlayed).toHaveBeenCalledWith([backlog.id])
     window.history.replaceState({}, '', '/?view=dms')
     await deliver(makeMessageEvent('hype-other-conversation', 'message-1'))
-    expect(result.current.edgeNotice).toBeNull()
-    expect(mockSound.playHypeStrike).not.toHaveBeenCalled()
-    window.history.replaceState({}, '', '/?view=chat')
-    await deliver(makeEvent('delayed-hype', { created_at: new Date(Date.now() - 10_000).toISOString() }))
-    expect(result.current.activeCelebration).toBeNull()
-    await deliver(makeEvent('hype-in-open-chat'))
-    expect(result.current.activeCelebration?.mode).toBe('live')
+    expect(cardEventIds(result)).toEqual([backlog.id, 'hype-other-conversation'])
+    expect(window.location.search).toBe('?view=dms')
     expect(mockSound.playHypeWave).toHaveBeenCalledTimes(1)
     window.__SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__ = { active: false, generation: 2, activeSince: 0 }
     act(() => window.dispatchEvent(new Event('shadowchat:native-notification-lifecycle')))
     expect(result.current.activeCelebration).toBeNull()
+    const hidden = makeEvent('hype-native-background')
+    await deliver(hidden)
+    expect(acknowledgedIds().has(hidden.id)).toBe(false)
+    expect(result.current.activeCelebration).toBeNull()
+    mockedFetchPendingHypeEvents.mockResolvedValueOnce([backlog, hidden])
+    window.__SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__ = { active: true, generation: 3, activeSince: Date.now() }
+    act(() => window.dispatchEvent(new Event('shadowchat:native-notification-lifecycle')))
+    await flushAsync()
+    expect(cardEventIds(result)).toEqual([hidden.id])
+    expect(mockSound.playHypeWave).toHaveBeenCalledTimes(2)
   } finally {
     unmount()
-    delete window.__SHADOWCHAT_NATIVE_FOREGROUND_ARBITRATION__
-    delete window.__SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__
     window.history.replaceState({}, '', previousUrl)
   }
 })
 
-test('shows pending Hype as one quiet summary with no stage and no cue', async () => {
+test('shows pending Hype as one room-wide Wave and only receipts it after display', async () => {
   jest.useFakeTimers()
   const events = [makeEvent('hype-event-2'), makeMessageEvent('hype-event-3', 'message-1')]
   mockedFetchPendingHypeEvents.mockResolvedValue(events)
@@ -264,27 +290,27 @@ test('shows pending Hype as one quiet summary with no stage and no cue', async (
   const { result } = renderHook(() => useHype(), { wrapper })
   await flushAsync()
 
-  expect(localStorage.getItem('shadowchat:hype-played-events:user-1')).toContain('hype-event-2')
-  expect(mockedMarkHypeEventsPlayed).toHaveBeenCalledWith(['hype-event-2', 'hype-event-3'])
+  expect(localStorage.getItem('shadowchat:hype-played-events:user-1')).toBeNull()
+  expect(mockedMarkHypeEventsPlayed).not.toHaveBeenCalled()
   expect(result.current.activeCelebration).toBeNull()
 
   await advance(1_999)
   expect(result.current.activeCelebration).toBeNull()
 
   await advance(1)
-  expect(result.current.activeCelebration?.mode).toBe('catchup')
+  expect(result.current.activeCelebration?.mode).toBe('live')
   expect(cardEventIds(result)).toEqual(['hype-event-2', 'hype-event-3'])
   expect(result.current.messageStrikes.size).toBe(0)
   expect(result.current.edgeNotice).toBeNull()
   // A just-read pending page needs no second authorization read.
   expect(mockedFetchHypeEvent).not.toHaveBeenCalled()
 
-  await advance(5_999)
-  expect(result.current.activeCelebration?.mode).toBe('catchup')
-
-  await advance(1)
+  expect(localStorage.getItem('shadowchat:hype-played-events:user-1')).toContain('hype-event-2')
+  expect(mockedMarkHypeEventsPlayed).toHaveBeenCalledWith(['hype-event-2', 'hype-event-3'])
+  expect(result.current.activeCelebration?.recovered).toBe(true)
+  await advance(8_850)
   expect(result.current.activeCelebration).toBeNull()
-  expect(mockSound.playHypeWave).not.toHaveBeenCalled()
+  expect(mockSound.playHypeWave).toHaveBeenCalledTimes(1)
   expect(mockSound.playHypeStrike).not.toHaveBeenCalled()
 })
 
@@ -296,7 +322,7 @@ test('holds a live chat Hype until startup settles, then runs one Wave', async (
   await flushAsync()
   await deliver(event)
 
-  expect(mockedMarkHypeEventsPlayed).toHaveBeenCalledWith([event.id])
+  expect(mockedMarkHypeEventsPlayed).not.toHaveBeenCalled()
   expect(result.current.activeCelebration).toBeNull()
   expect(mockSound.playHypeWave).not.toHaveBeenCalled()
 
@@ -367,13 +393,13 @@ test('ignores a duplicate delivery of the same Hype event', async () => {
   expect(mockSound.playHypeWave).toHaveBeenCalledTimes(1)
 })
 
-test('arms a message Strike with an edge notice that expires before the Strike', async () => {
+test('a live message Hype plays a full Wave and arms the matching inline highlight', async () => {
   jest.useFakeTimers()
   const { result } = await renderSettled()
 
   await deliver(makeMessageEvent('hype-event-8', 'message-8', { message_author_id: 'user-1' }))
 
-  expect(result.current.activeCelebration).toBeNull()
+  expect(result.current.activeCelebration?.mode).toBe('live')
   expect(result.current.messageStrikes.get('message-8')).toMatchObject({
     eventId: 'hype-event-8',
     actorName: 'Alice',
@@ -381,23 +407,14 @@ test('arms a message Strike with an edge notice that expires before the Strike',
     forAuthor: true,
     stampOnly: false,
   })
-  expect(result.current.edgeNotice).toMatchObject({ messageId: 'message-8', actorName: 'Alice' })
-  expect(mockSound.playHypeStrike).toHaveBeenCalledWith({ author: true, stampOnly: false })
-  expect(mockSound.playHypeWave).not.toHaveBeenCalled()
-
-  await advance(4_000)
   expect(result.current.edgeNotice).toBeNull()
-  expect(result.current.messageStrikes.has('message-8')).toBe(true)
-
-  // The entry outlives the 10s armed window by one full play, then goes.
-  await advance(9_499)
-  expect(result.current.messageStrikes.has('message-8')).toBe(true)
-
-  await advance(1)
+  expect(mockSound.playHypeStrike).not.toHaveBeenCalled()
+  expect(mockSound.playHypeWave).toHaveBeenCalledTimes(1)
+  await advance(3_500)
   expect(result.current.messageStrikes.has('message-8')).toBe(false)
 })
 
-test('a message Strike during a Wave leaves the Wave untouched', async () => {
+test('a message Hype joins the same Wave without starting a second cue', async () => {
   jest.useFakeTimers()
   const { result } = await renderSettled()
 
@@ -407,7 +424,9 @@ test('a message Strike during a Wave leaves the Wave untouched', async () => {
   await advance(500)
   await deliver(makeMessageEvent('hype-event-10', 'message-10'))
 
-  expect(result.current.activeCelebration).toBe(wave)
+  expect(result.current.activeCelebration?.key).toBe(wave?.key)
+  expect(result.current.activeCelebration?.intensity).toBe(2)
+  expect(mockSound.playHypeWave).toHaveBeenCalledTimes(1)
   expect(result.current.messageStrikes.has('message-10')).toBe(true)
   expect(result.current.edgeNotice).toBeNull()
 
@@ -423,11 +442,12 @@ test('downgrades a rapid burst of Strikes to stamp-only', async () => {
     await deliver(makeMessageEvent(`hype-burst-${index}`, `message-burst-${index}`))
   }
 
-  expect(result.current.messageStrikes.get('message-burst-0')?.stampOnly).toBe(false)
+  expect(result.current.messageStrikes.size).toBe(3)
+  expect(result.current.messageStrikes.get('message-burst-1')?.stampOnly).toBe(false)
   expect(result.current.messageStrikes.get('message-burst-3')?.stampOnly).toBe(true)
 })
 
-test('events that arrive while backgrounded return as a quiet, freshly read summary', async () => {
+test('hidden events remain unread and return as a freshly authorized Wave', async () => {
   jest.useFakeTimers()
   const { result } = await renderSettled()
 
@@ -449,15 +469,19 @@ test('events that arrive while backgrounded return as a quiet, freshly read summ
     metadata: { actor_display_name: 'Alice Renamed' },
   }))
 
+  expect(acknowledgedIds().has('hype-event-12')).toBe(false)
+  mockedFetchPendingHypeEvents.mockResolvedValueOnce([
+    authorizedEvents.get('hype-event-12'), authorizedEvents.get('hype-event-13'),
+  ])
   setVisibility('visible')
   await flushAsync()
 
-  expect(result.current.activeCelebration?.mode).toBe('catchup')
+  expect(result.current.activeCelebration?.mode).toBe('live')
   expect(cardEventIds(result)).toEqual(['hype-event-12', 'hype-event-13'])
   // The card is built from the fresh read, not the object cached while hidden.
   expect(result.current.activeCelebration?.events[0].metadata.actor_display_name).toBe('Alice Renamed')
   expect(result.current.messageStrikes.size).toBe(0)
-  expect(mockSound.playHypeWave).not.toHaveBeenCalled()
+  expect(mockSound.playHypeWave).toHaveBeenCalledTimes(1)
   expect(mockSound.playHypeStrike).not.toHaveBeenCalled()
 })
 
@@ -482,7 +506,8 @@ test('a queued event whose access was revoked while backgrounded never comes bac
   await flushAsync()
   await advance(10_000)
 
-  expect(mockedFetchHypeEvent).toHaveBeenCalledTimes(2)
+  expect(mockedFetchPendingHypeEvents).toHaveBeenCalledTimes(2)
+  expect(mockedMarkHypeEventsPlayed).not.toHaveBeenCalled()
   expect(result.current.activeCelebration).toBeNull()
   expect(result.current.messageStrikes.size).toBe(0)
   expect(result.current.edgeNotice).toBeNull()
@@ -491,41 +516,18 @@ test('a queued event whose access was revoked while backgrounded never comes bac
   expect(mockSound.playHypeStrike).not.toHaveBeenCalled()
 })
 
-test('fresh reads for a delayed queue run a few at a time, once per event', async () => {
+test('one pending read on return excludes events already viewed on a second device', async () => {
   jest.useFakeTimers()
   const { result } = await renderSettled()
-
   setVisibility('hidden')
-  for (const event of makeEvents('hype-queued', 12)) {
-    await deliver(event)
-  }
-
-  let inFlight = 0
-  let peak = 0
-  const release: Array<() => void> = []
-  mockedFetchHypeEvent.mockImplementation((id: string) => new Promise(resolve => {
-    inFlight += 1
-    peak = Math.max(peak, inFlight)
-    release.push(() => {
-      inFlight -= 1
-      resolve(authorizedEvents.get(id) ?? null)
-    })
-  }))
-
+  for (const event of makeEvents('hype-queued', 12)) await deliver(event)
+  mockedFetchPendingHypeEvents.mockResolvedValueOnce([...authorizedEvents.values()].slice(0, 2))
   setVisibility('visible')
-  // A second trigger while the reads are running starts nothing extra.
-  setVisibility('visible')
-  expect(result.current.activeCelebration).toBeNull()
-
-  while (release.length) {
-    release.shift()?.()
-    await flushAsync()
-  }
-
-  expect(peak).toBeLessThanOrEqual(4)
-  expect(mockedFetchHypeEvent).toHaveBeenCalledTimes(12)
-  expect(result.current.activeCelebration?.mode).toBe('catchup')
-  expect(result.current.activeCelebration?.events).toHaveLength(12)
+  await flushAsync()
+  expect(mockedFetchPendingHypeEvents).toHaveBeenCalledTimes(2)
+  expect(mockedFetchHypeEvent).not.toHaveBeenCalled()
+  expect(cardEventIds(result)).toEqual(['hype-queued-0', 'hype-queued-1'])
+  expect(acknowledgedIds().size).toBe(2)
 })
 
 test('a new personal block clears that person from the stage, Strikes, stack and queue', async () => {
@@ -570,36 +572,32 @@ test('a new personal block clears that person from the stage, Strikes, stack and
   expect(result.current.activeCelebration).toBeNull()
 })
 
-test('blocking a message author removes the Strike and its edge notice', async () => {
+test('blocking a message author removes the Wave and its Strike', async () => {
   jest.useFakeTimers()
   const { result } = await renderSettled()
 
   await deliver(makeMessageEvent('hype-event-20', 'message-20', { message_author_id: 'author-9' }))
-  expect(result.current.edgeNotice?.messageId).toBe('message-20')
+  expect(result.current.activeCelebration?.latestEvent.message_id).toBe('message-20')
 
   announceBlock('author-9')
   expect(result.current.messageStrikes.size).toBe(0)
   expect(result.current.edgeNotice).toBeNull()
 })
 
-test('a block during an in-flight quiet authorization cannot restore purged names', async () => {
+test('a block during an in-flight delivery lookup cannot restore purged names', async () => {
   jest.useFakeTimers()
   const { result } = await renderSettled()
-  const event = makeEvent('block-during-quiet-read', { actor_id: 'actor-race', metadata: { actor_display_name: 'Private Before Block' } })
-  setVisibility('hidden')
+  const event = makeEvent('block-during-read', { actor_id: 'actor-race', metadata: { actor_display_name: 'Private Before Block' } })
+  const gate = deferred<Awaited<ReturnType<typeof readHypeDelivery>>>()
+  mockedReadDelivery.mockReturnValueOnce(gate.promise)
   await deliver(event)
-  const gate = deferred<HypeEvent | null>()
-  mockedFetchHypeEvent.mockReturnValueOnce(gate.promise)
-  setVisibility('visible')
-  await flushAsync()
-  expect(mockedFetchHypeEvent).toHaveBeenCalledWith(event.id)
-  authorizedEvents.delete(event.id)
+  expect(mockedReadDelivery).toHaveBeenCalledWith('user-1', [event.id])
   announceBlock('actor-race')
-  gate.resolve(event)
+  gate.resolve({ enabled: true, audible: true, played: new Set() })
   await flushAsync()
   expect(result.current.activeCelebration).toBeNull()
   expect(JSON.stringify(result.current)).not.toContain('Private Before Block')
-  expect(result.current.messageStrikes.size).toBe(0)
+  expect(mockedMarkHypeEventsPlayed).not.toHaveBeenCalled()
   expect(mockSound.playHypeWave).not.toHaveBeenCalled()
 })
 
@@ -661,14 +659,15 @@ test('an own Hype that only succeeds after backgrounding starts no stage, Strike
   expect(mockSound.playHypeWave).not.toHaveBeenCalled()
   expect(mockSound.playHypeStrike).not.toHaveBeenCalled()
 
-  // On return only what is still readable comes back, and only quietly.
+  // Only the bell remains available to this viewer on return.
+  mockedFetchPendingHypeEvents.mockResolvedValueOnce([bell])
   setVisibility('visible')
   await flushAsync()
 
-  expect(result.current.activeCelebration?.mode).toBe('catchup')
+  expect(result.current.activeCelebration?.mode).toBe('live')
   expect(cardEventIds(result)).toEqual([bell.id])
   expect(result.current.messageStrikes.size).toBe(0)
-  expect(mockSound.playHypeWave).not.toHaveBeenCalled()
+  expect(mockSound.playHypeWave).toHaveBeenCalledTimes(1)
   expect(mockSound.playHypeStrike).not.toHaveBeenCalled()
 })
 
@@ -686,7 +685,7 @@ test('retries a failed pending read and still shows the missed Hype once', async
 
   await advance(2_000)
   expect(mockedFetchPendingHypeEvents).toHaveBeenCalledTimes(2)
-  expect(result.current.activeCelebration?.mode).toBe('catchup')
+  expect(result.current.activeCelebration?.mode).toBe('live')
   expect(result.current.activeCelebration?.latestEvent.id).toBe(event.id)
 })
 
@@ -706,9 +705,9 @@ test('the first subscription re-reads events inserted before the channel joined'
 
   await advance(5_000)
   expect(mockedFetchPendingHypeEvents).toHaveBeenCalledTimes(2)
-  expect(result.current.activeCelebration?.mode).toBe('catchup')
+  expect(result.current.activeCelebration?.mode).toBe('live')
   expect(cardEventIds(result)).toEqual([missed.id])
-  expect(mockSound.playHypeWave).not.toHaveBeenCalled()
+  expect(mockSound.playHypeWave).toHaveBeenCalledTimes(1)
 
   // One trailing read, not a loop.
   await advance(60_000)
@@ -744,15 +743,15 @@ test('rejoins inside the cooldown coalesce into one trailing read with no later 
 
   await advance(5_000)
   expect(mockedFetchPendingHypeEvents).toHaveBeenCalledTimes(1)
-  expect(result.current.activeCelebration?.mode).toBe('catchup')
+  expect(result.current.activeCelebration?.mode).toBe('live')
   expect(cardEventIds(result)).toEqual([missed.id])
-  expect(mockSound.playHypeWave).toHaveBeenCalledTimes(1)
+  expect(mockSound.playHypeWave).toHaveBeenCalledTimes(2)
 
   await advance(60_000)
   expect(mockedFetchPendingHypeEvents).toHaveBeenCalledTimes(1)
 })
 
-test('a full pending page is summarised completely and followed by one more read', async () => {
+test('a full pending page joins one Wave and followed by one more read', async () => {
   jest.useFakeTimers()
   const firstPage = makeEvents('hype-page-a', 50)
   const secondPage = makeEvents('hype-page-b', 5)
@@ -764,7 +763,7 @@ test('a full pending page is summarised completely and followed by one more read
   await flushAsync()
   await advance(2_000)
 
-  expect(result.current.activeCelebration?.mode).toBe('catchup')
+  expect(result.current.activeCelebration?.mode).toBe('live')
   expect(result.current.activeCelebration?.events).toHaveLength(50)
   expect(acknowledgedIds().size).toBe(50)
 
@@ -779,7 +778,60 @@ test('a full pending page is summarised completely and followed by one more read
   expect(mockedFetchPendingHypeEvents).toHaveBeenCalledTimes(2)
 })
 
-test('failed receipts neither replay a summarised page nor loop on it', async () => {
+test('a policy read outlasting the first follow-up still reveals the 51st pending Hype', async () => {
+  jest.useFakeTimers()
+  const events = makeEvents('delayed', 51)
+  const policy = deferred<Awaited<ReturnType<typeof readHypeDelivery>>>()
+  mockedReadDelivery.mockReturnValueOnce(policy.promise)
+  mockedFetchPendingHypeEvents.mockImplementation(async () =>
+    events.filter(event => !acknowledgedIds().has(event.id)).slice(0, 50))
+
+  await renderSettled()
+  await advance(5_000)
+  expect(mockedFetchPendingHypeEvents).toHaveBeenCalledTimes(2)
+  expect(mockedMarkHypeEventsPlayed).not.toHaveBeenCalled()
+  policy.resolve({ enabled: true, audible: true, played: new Set() })
+  await flushAsync()
+  expect(acknowledgedIds().size).toBe(50)
+  await advance(5_000)
+  expect(acknowledgedIds().size).toBe(51)
+  expect(mockedReadDelivery).toHaveBeenCalledTimes(2)
+  await advance(120_000)
+  expect(mockedFetchPendingHypeEvents).toHaveBeenCalledTimes(3)
+})
+
+test('a full page of local receipt retries reveals the 51st Hype without replaying the first 50', async () => {
+  jest.useFakeTimers()
+  const page = makeEvents('local', 50)
+  localStorage.setItem('shadowchat:hype-played-events:user-1', JSON.stringify(
+    page.map(event => ({ id: event.id, expiresAt: event.expires_at, storedAt: Date.now() }))))
+  const next = makeEvent('unseen')
+  mockedFetchPendingHypeEvents.mockImplementation(async () =>
+    [...page, next].filter(event => !acknowledgedIds().has(event.id)).slice(0, 50))
+
+  const { result } = await renderSettled()
+  expect(result.current.activeCelebration).toBeNull()
+  expect(acknowledgedIds().size).toBe(50)
+  await advance(5_000)
+  expect(cardEventIds(result)).toEqual([next.id])
+  expect(acknowledgedIds().size).toBe(51)
+  expect(mockSound.playHypeWave).toHaveBeenCalledTimes(1)
+  await advance(120_000)
+  expect(mockedFetchPendingHypeEvents).toHaveBeenCalledTimes(2)
+})
+
+test('an unchanged full page after a successful receipt cannot start a read loop', async () => {
+  jest.useFakeTimers()
+  mockedFetchPendingHypeEvents.mockResolvedValue(makeEvents('unchanged', 50))
+  await renderSettled()
+  await advance(5_000)
+  await advance(5_000)
+  await advance(120_000)
+  expect(mockedFetchPendingHypeEvents).toHaveBeenCalledTimes(2)
+  expect(mockSound.playHypeWave).toHaveBeenCalledTimes(1)
+})
+
+test('failed receipts neither replay a displayed page nor loop on it', async () => {
   jest.useFakeTimers()
   const page = makeEvents('hype-page-c', 50)
   mockedFetchPendingHypeEvents.mockResolvedValue(page)
@@ -799,10 +851,10 @@ test('failed receipts neither replay a summarised page nor loop on it', async ()
   await advance(60_000)
   expect(mockedFetchPendingHypeEvents).toHaveBeenCalledTimes(2)
   expect(result.current.activeCelebration).toBeNull()
-  expect(mockSound.playHypeWave).not.toHaveBeenCalled()
+  expect(mockSound.playHypeWave).toHaveBeenCalledTimes(1)
 })
 
-test('events beyond the quiet queue are left unacknowledged for a later read', async () => {
+test('a burst while hidden is left entirely unread and recovered in bounded pages', async () => {
   jest.useFakeTimers()
   const { result } = await renderSettled()
 
@@ -811,16 +863,18 @@ test('events beyond the quiet queue are left unacknowledged for a later read', a
     await deliver(event)
   }
 
-  expect(acknowledgedIds().size).toBe(50)
+  expect(acknowledgedIds().size).toBe(0)
   expect(acknowledgedIds().has('hype-flood-50')).toBe(false)
   expect(acknowledgedIds().has('hype-flood-51')).toBe(false)
 
+  const page = [...authorizedEvents.values()]
+  mockedFetchPendingHypeEvents.mockResolvedValueOnce(page.slice(0, 50)).mockResolvedValueOnce(page.slice(50))
   setVisibility('visible')
-  // Fifty fresh reads, four at a time, take several rounds to drain.
-  for (let round = 0; round < 6; round += 1) {
-    await flushAsync()
-  }
+  await flushAsync()
   expect(result.current.activeCelebration?.events).toHaveLength(50)
+  await advance(5_000)
+  expect(acknowledgedIds().size).toBe(52)
+  expect(mockSound.playHypeWave).toHaveBeenCalledTimes(1)
 })
 
 test('only a returned event celebrates a sent Hype, and the charge follows the server', async () => {
@@ -959,4 +1013,144 @@ test('a channel client that resolves after an account change never subscribes fo
 
   expect(realtimeClient.channel).toHaveBeenCalledTimes(1)
   expect(String(realtimeClient.channel.mock.calls[0][0])).toContain('user-2')
+})
+
+test('a WebView lost during startup or before the first paint leaves the event pending', async () => {
+  jest.useFakeTimers()
+  const event = makeMessageEvent('lost-view', 'message-hidden')
+  mockedFetchPendingHypeEvents.mockResolvedValue([event])
+  const first = renderHook(() => useHype(), { wrapper })
+  await flushAsync()
+  first.unmount()
+  expect(acknowledgedIds().size).toBe(0)
+  displayWave = false
+  const suspended = await renderSettled()
+  const stage = suspended.result.current.activeCelebration!
+  expect(cardEventIds(suspended.result)).toEqual([event.id])
+  expect(acknowledgedIds().size).toBe(0)
+  setVisibility('hidden')
+  act(() => suspended.result.current.confirmWaveDisplayed(stage.key, [event.id]))
+  expect(acknowledgedIds().size).toBe(0)
+  suspended.unmount()
+
+  setVisibility('visible')
+  displayWave = true
+  const second = await renderSettled()
+  expect(cardEventIds(second.result)).toEqual([event.id])
+  expect(acknowledgedIds()).toEqual(new Set([event.id]))
+  second.unmount()
+
+  const third = await renderSettled()
+  expect(third.result.current.activeCelebration).toBeNull()
+})
+
+test('a pending page, realtime echo and delayed receipt never launch a duplicate Wave', async () => {
+  jest.useFakeTimers()
+  const event = makeEvent('race')
+  const gate = deferred<Awaited<ReturnType<typeof readHypeDelivery>>>()
+  mockedFetchPendingHypeEvents.mockResolvedValueOnce([event])
+  mockedReadDelivery.mockReturnValueOnce(gate.promise)
+  const { result } = await renderSettled()
+  await deliver(event)
+  expect(acknowledgedIds().size).toBe(0)
+  gate.resolve({ enabled: true, audible: false, played: new Set() })
+  await flushAsync()
+  expect(cardEventIds(result)).toEqual([event.id])
+  expect(mockSound.playHypeWave).not.toHaveBeenCalled()
+  expect(mockedMarkHypeEventsPlayed).toHaveBeenCalledTimes(1)
+  await deliver(event)
+  expect(result.current.activeCelebration?.intensity).toBe(1)
+  expect(mockedMarkHypeEventsPlayed).toHaveBeenCalledTimes(1)
+})
+
+test('a stale realtime insert with a receipt from another device cannot start a Wave', async () => {
+  jest.useFakeTimers()
+  const { result } = await renderSettled()
+  mockedReadDelivery.mockResolvedValueOnce({ enabled: true, audible: true, played: new Set(['already-played']) })
+  await deliver(makeEvent('already-played'))
+  expect(result.current.activeCelebration).toBeNull()
+  expect(mockedMarkHypeEventsPlayed).not.toHaveBeenCalled()
+  expect(mockSound.playHypeWave).not.toHaveBeenCalled()
+})
+
+test('a muted full page cannot trigger a cue, acknowledge unseen events or poll indefinitely', async () => {
+  jest.useFakeTimers()
+  mockedReadDelivery.mockResolvedValue({ enabled: false, audible: false, played: new Set() })
+  mockedFetchPendingHypeEvents.mockResolvedValue(makeEvents('muted', 50))
+  const { result } = await renderSettled()
+  await advance(5_000)
+  await advance(10_000)
+  expect(mockedFetchPendingHypeEvents).toHaveBeenCalledTimes(2)
+  expect(result.current.activeCelebration).toBeNull()
+  expect(mockedMarkHypeEventsPlayed).not.toHaveBeenCalled()
+})
+
+test('a late policy read after a preference change, expiry, or switched account cannot present', async () => {
+  jest.useFakeTimers()
+  const { result, rerender } = await renderSettled()
+  const stale = deferred<Awaited<ReturnType<typeof readHypeDelivery>>>()
+  mockedReadDelivery.mockReturnValueOnce(stale.promise)
+  await deliver(makeEvent('old-policy'))
+  act(() => window.dispatchEvent(new CustomEvent('shadowchat:notification-preferences-changed', {
+    detail: { userId: 'user-1' },
+  })))
+  stale.resolve({ enabled: true, audible: true, played: new Set() })
+  await flushAsync()
+  expect(result.current.activeCelebration).toBeNull()
+  await deliver(makeEvent('expired', { expires_at: new Date(Date.now() - 100).toISOString() }))
+  expect(mockedReadDelivery).toHaveBeenCalledTimes(1)
+  const oldAccount = deferred<Awaited<ReturnType<typeof readHypeDelivery>>>()
+  mockedReadDelivery.mockReturnValueOnce(oldAccount.promise)
+  await deliver(makeEvent('old-account'))
+  mockedUseAuth.mockReturnValue({ user: { id: 'user-2' } })
+  rerender()
+  oldAccount.resolve({ enabled: true, audible: true, played: new Set() })
+  await flushAsync()
+  expect(result.current.activeCelebration).toBeNull()
+  expect(mockedMarkHypeEventsPlayed).not.toHaveBeenCalled()
+  expect(mockSound.playHypeWave).not.toHaveBeenCalled()
+})
+
+test('an own message Hype with the realtime echo first gets one Wave, one highlight and one push', async () => {
+  jest.useFakeTimers()
+  const { result } = await renderSettled()
+  const event = makeMessageEvent('from-self', 'm1', { actor_id: 'user-1' })
+  mockedHypeMessage.mockResolvedValueOnce(event)
+  await deliver(event)
+  await act(async () => { await result.current.hypeMessage('m1') })
+  expect(result.current.activeCelebration?.intensity).toBe(1)
+  expect(result.current.messageStrikes.get('m1')?.eventId).toBe(event.id)
+  expect(mockSound.playHypeWave).toHaveBeenCalledTimes(1)
+  expect(mockedTriggerHypePush.mock.calls).toEqual([[event.id]])
+})
+
+test('only a confirmed recipient room Wave asks to clear the matching notification', async () => {
+  jest.useFakeTimers()
+  displayWave = false
+  mockedFetchPendingHypeEvents.mockResolvedValueOnce([
+    makeEvent('remote'), makeMessageEvent('message', 'm1'), makeEvent('sender', { actor_id: 'user-1' }),
+  ])
+  const { result } = renderHook(() => useHype(), { wrapper })
+  await flushAsync()
+  await advance(2200)
+  const key = result.current.activeCelebration!.key
+  expect(markDisplayedRoomHypeRead).not.toHaveBeenCalled()
+  act(() => result.current.confirmWaveDisplayed(key, ['remote', 'message', 'sender']))
+  await flushAsync()
+  expect(markDisplayedRoomHypeRead).toHaveBeenCalledWith('user-1', ['remote'], expect.any(Function))
+  act(() => result.current.confirmWaveDisplayed(key, ['remote']))
+  await flushAsync()
+  expect(markDisplayedRoomHypeRead).toHaveBeenCalledTimes(1)
+})
+
+test('pending events seen on another device during the startup delay never replay', async () => {
+  jest.useFakeTimers()
+  mockedFetchPendingHypeEvents.mockResolvedValueOnce([makeEvent('waiting')])
+  mockedReadDelivery.mockResolvedValueOnce({ enabled: true, audible: true, played: new Set(['waiting']) })
+  const { result } = renderHook(() => useHype(), { wrapper })
+  await flushAsync()
+  await advance(2200)
+  expect(mockedReadDelivery).toHaveBeenCalledWith('user-1', ['waiting'])
+  expect(result.current.activeCelebration).toBeNull()
+  expect(markDisplayedRoomHypeRead).not.toHaveBeenCalled()
 })

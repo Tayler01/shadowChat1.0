@@ -38,7 +38,38 @@ const emptySnapshot: ShadowCheckersSnapshot = {
   myQueuedSessionIds: [],
   moves: [],
   chat: [],
-  leaderboard: [],
+}
+
+type TableRead = { userId: string | null; matchId: string | null; failed: boolean }
+type StandingsRead = { userId: string | null; rows: Awaited<ReturnType<typeof fetchShadowCheckersLeaderboard>> | null }
+type OwnedSnapshot = { userId: string | null; data: ShadowCheckersSnapshot }
+
+// Bound the whole read, including client acquisition and chained queries.
+// This never wraps writes. Retrying a read must not replay a game action.
+function useCheckersRead(userId: string | undefined) {
+  const pending = useRef(new Set<AbortController>())
+  useEffect(() => {
+    const requests = pending.current
+    return () => { for (const request of requests) request.abort() }
+  }, [userId])
+
+  return useCallback(async <T,>(request: (signal: AbortSignal) => Promise<T>) => {
+    const controller = new AbortController()
+    pending.current.add(controller)
+    const timeout = window.setTimeout(() => controller.abort(), 12_000)
+    try {
+      return await Promise.race([
+        request(controller.signal),
+        new Promise<never>((_, reject) => {
+          controller.signal.addEventListener('abort', () => reject(new Error('Checkers read interrupted')), { once: true })
+        }),
+      ])
+    } finally {
+      window.clearTimeout(timeout)
+      pending.current.delete(controller)
+      controller.abort()
+    }
+  }, [])
 }
 
 function keepNewerMatch(previous: ShadowCheckersSnapshot, next: ShadowCheckersSnapshot): ShadowCheckersSnapshot {
@@ -73,10 +104,11 @@ export function useShadowCheckers(
   onAutoSelectMatch?: (matchId: string, routeMode: AutoSelectRouteMode) => void,
 ) {
   const { user } = useAuth()
-  const [snapshot, setSnapshot] = useState<ShadowCheckersSnapshot>(emptySnapshot)
-  const [snapshotOwnerId, setSnapshotOwnerId] = useState<string | null>(null)
+  const [snapshot, setSnapshot] = useState<OwnedSnapshot | null>(null)
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(() => initialMatchId ?? null)
-  const [loading, setLoading] = useState(true)
+  const read = useCheckersRead(user?.id)
+  const [tableRead, setTableRead] = useState<TableRead | null>(null)
+  const [standingsRead, setStandingsRead] = useState<StandingsRead | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [pageVisible, setPageVisible] = useState(() => document.visibilityState === 'visible')
@@ -85,11 +117,25 @@ export function useShadowCheckers(
   const matchRefreshTimerRef = useRef<number | null>(null)
   const selectedMatchIdRef = useRef<string | null>(initialMatchId ?? null)
   const currentUserIdRef = useRef(user?.id ?? null)
-  const snapshotOwnerIdRef = useRef<string | null>(null)
+  const standingsRequest = useRef<{ userId: string | null } | null>(null)
   const selectionGenerationRef = useRef(0)
   const refreshGenerationRef = useRef(0)
+  const backgroundReadRef = useRef<{ repeat: boolean } | null>(null)
   const busyOperationRef = useRef(0)
   currentUserIdRef.current = user?.id ?? null
+
+  // Standings are shared across tables. Keep one read in flight per viewer so
+  // reconnects and other table traffic cannot continually reset its deadline.
+  const refreshStandings = useCallback(async () => {
+    const userId = user?.id ?? null
+    if (standingsRequest.current?.userId === userId) return
+    const request = { userId }
+    standingsRequest.current = request
+    const rows = await read(fetchShadowCheckersLeaderboard).catch(() => null)
+    if (standingsRequest.current !== request) return
+    standingsRequest.current = null
+    if (currentUserIdRef.current === userId) setStandingsRead({ userId, rows })
+  }, [read, user?.id])
 
   const refresh = useCallback(async (nextSelectedMatchId = selectedMatchId) => {
     const requestUserId = user?.id ?? null
@@ -99,42 +145,41 @@ export function useShadowCheckers(
       && requestUserId === currentUserIdRef.current
       && selectionGeneration === selectionGenerationRef.current
       && nextSelectedMatchId === selectedMatchIdRef.current
+    void refreshStandings()
     try {
-      const [sessions, matches, leaderboard] = await Promise.all([
-        fetchShadowCheckersSessions(),
-        fetchShadowCheckersMatches(),
-        fetchShadowCheckersLeaderboard(),
-      ])
-      const activeMatch = nextSelectedMatchId
-        ? matches.find(match => match.id === nextSelectedMatchId) ?? await fetchShadowCheckersMatch(nextSelectedMatchId)
-        : null
-      const activeSessionId = activeMatch?.session_id ?? null
-      const [queue, moves, chat, myQueuedSessionIds] = await Promise.all([
-        activeMatch && activeSessionId ? fetchShadowCheckersQueue(activeSessionId) : Promise.resolve([]),
-        activeMatch ? fetchShadowCheckersMoves(activeMatch.id) : Promise.resolve([]),
-        activeMatch ? fetchShadowCheckersChat(activeMatch.id) : Promise.resolve([]),
-        requestUserId && !nextSelectedMatchId ? fetchMyShadowCheckersQueuedSessions(requestUserId) : Promise.resolve([]),
-      ])
-
-      const next = { sessions, matches, activeMatch, queue, myQueuedSessionIds, moves, chat, leaderboard }
+      const next = await read(async signal => {
+        const [sessions, matches, myQueuedSessionIds] = await Promise.all([
+          fetchShadowCheckersSessions(signal),
+          fetchShadowCheckersMatches(signal),
+          requestUserId && !nextSelectedMatchId ? fetchMyShadowCheckersQueuedSessions(requestUserId, signal) : [],
+        ])
+        const activeMatch = nextSelectedMatchId
+          ? matches.find(match => match.id === nextSelectedMatchId) ?? await fetchShadowCheckersMatch(nextSelectedMatchId, signal)
+          : null
+        const [queue, moves, chat] = activeMatch ? await Promise.all([
+          fetchShadowCheckersQueue(activeMatch.session_id, signal),
+          fetchShadowCheckersMoves(activeMatch.id, signal),
+          fetchShadowCheckersChat(activeMatch.id, signal),
+        ]) : [[], [], []]
+        return { sessions, matches, activeMatch, queue, myQueuedSessionIds, moves, chat }
+      })
       if (isCurrent()) {
-        const previousOwnerId = snapshotOwnerIdRef.current
-        setSnapshot(previous => isCurrent()
-          ? keepNewerMatch(previousOwnerId === requestUserId ? previous : emptySnapshot, next)
-          : previous)
-        snapshotOwnerIdRef.current = requestUserId
-        setSnapshotOwnerId(requestUserId)
+        setSnapshot(previous => {
+          if (!isCurrent()) return previous
+          const base = previous?.userId === requestUserId ? previous.data : emptySnapshot
+          return { userId: requestUserId, data: keepNewerMatch(base, next) }
+        })
+        setTableRead({ userId: requestUserId, matchId: nextSelectedMatchId, failed: false })
         setError(null)
       }
       return next
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to load Shadow Checkers'
-      if (isCurrent()) setError(message)
+      // No snapshot exists on the first failure. Finish this viewer's load
+      // independently of ownership, without relabeling another user's data.
+      if (isCurrent()) setTableRead({ userId: requestUserId, matchId: nextSelectedMatchId, failed: true })
       throw err
-    } finally {
-      if (isCurrent()) setLoading(false)
     }
-  }, [selectedMatchId, user?.id])
+  }, [read, refreshStandings, selectedMatchId, user?.id])
 
   const refreshCurrentMatch = useCallback(async (matchId: string) => {
     const requestUserId = user?.id ?? null
@@ -142,21 +187,22 @@ export function useShadowCheckers(
     const isCurrent = () => requestUserId === currentUserIdRef.current
       && selectionGeneration === selectionGenerationRef.current
       && matchId === selectedMatchIdRef.current
-    void fetchShadowCheckersMoves(matchId).then(moves => {
+    void read(signal => fetchShadowCheckersMoves(matchId, signal)).then(moves => {
       if (!isCurrent()) return
       setSnapshot(previous => {
-        if (!isCurrent() || snapshotOwnerIdRef.current !== requestUserId) return previous
-        const priorMove = previous.moves[previous.moves.length - 1]?.move_number ?? 0
+        if (!isCurrent() || previous?.userId !== requestUserId || previous.data.activeMatch?.id !== matchId) return previous
+        const prior = previous.data.moves
+        const priorMove = prior[prior.length - 1]?.move_number ?? 0
         const incomingMove = moves[moves.length - 1]?.move_number ?? 0
-        return incomingMove >= priorMove ? { ...previous, moves } : previous
+        return incomingMove >= priorMove ? { ...previous, data: { ...previous.data, moves } } : previous
       })
     }).catch(() => {})
-    const activeMatch = await fetchShadowCheckersMatch(matchId)
+    const activeMatch = await read(signal => fetchShadowCheckersMatch(matchId, signal))
     if (isCurrent()) {
-      const previousOwnerId = snapshotOwnerIdRef.current
       setSnapshot(previous => {
         if (!isCurrent()) return previous
-        const base = previousOwnerId === requestUserId ? previous : emptySnapshot
+        const base = previous?.userId === requestUserId && previous.data.activeMatch?.id === matchId
+          ? previous.data : emptySnapshot
         const next = {
           ...base,
           activeMatch,
@@ -164,19 +210,37 @@ export function useShadowCheckers(
             ? base.matches.map(match => match.id === matchId ? activeMatch : match)
             : base.matches,
         }
-        return keepNewerMatch(base, next)
+        return { userId: requestUserId, data: keepNewerMatch(base, next) }
       })
-      snapshotOwnerIdRef.current = requestUserId
-      setSnapshotOwnerId(requestUserId)
       setError(null)
-      setLoading(false)
+      setTableRead({ userId: requestUserId, matchId, failed: false })
     }
     return activeMatch
-  }, [user?.id])
+  }, [read, user?.id])
+
+  // Reconnects and table changes can arrive faster than a slow network read.
+  // Queue one follow-up instead of superseding the current read indefinitely.
+  const refreshInBackground = useCallback(async () => {
+    if (backgroundReadRef.current) {
+      backgroundReadRef.current.repeat = true
+      return
+    }
+    const pending = { repeat: false }
+    backgroundReadRef.current = pending
+    do {
+      pending.repeat = false
+      await refresh().catch(() => {})
+    } while (pending.repeat && backgroundReadRef.current === pending)
+    if (backgroundReadRef.current === pending) backgroundReadRef.current = null
+  }, [refresh])
 
   useEffect(() => {
-    void refresh().catch(() => {})
-  }, [refresh])
+    void refreshInBackground()
+    return () => {
+      backgroundReadRef.current = null
+      standingsRequest.current = null
+    }
+  }, [refreshInBackground])
 
   useEffect(() => {
     const nextInitialMatchId = initialMatchId ?? null
@@ -185,7 +249,10 @@ export function useShadowCheckers(
     setSelectedMatchId(nextInitialMatchId)
   }, [initialMatchId])
 
-  const visibleSnapshot = snapshotOwnerId === (user?.id ?? null) ? snapshot : emptySnapshot
+  const ownerId = user?.id ?? null
+  const visibleSnapshot = snapshot?.userId === ownerId ? snapshot.data : emptySnapshot
+  const currentTable = tableRead?.userId === ownerId && tableRead.matchId === selectedMatchId ? tableRead : null
+  const standings = standingsRead?.userId === ownerId ? standingsRead : null
   const activeMatchId = visibleSnapshot.activeMatch?.id
   const activeMatchStatus = visibleSnapshot.activeMatch?.status
   const activeMatchTurnUserId = visibleSnapshot.activeMatch?.current_turn_user_id
@@ -263,7 +330,7 @@ export function useShadowCheckers(
         }
         refreshTimerRef.current = window.setTimeout(() => {
           refreshTimerRef.current = null
-          void refresh().catch(() => {})
+          void refreshInBackground()
         }, 80)
       }
 
@@ -302,7 +369,7 @@ export function useShadowCheckers(
         })
     }
 
-    if (connection > 0) void refresh().catch(() => {})
+    if (connection > 0) void refreshInBackground()
     void subscribe()
 
     return () => {
@@ -319,7 +386,7 @@ export function useShadowCheckers(
         matchRefreshTimerRef.current = null
       }
     }
-  }, [connection, currentUserId, refresh, refreshCurrentMatch])
+  }, [connection, currentUserId, refreshInBackground, refreshCurrentMatch])
 
   const runAction = useCallback(async <T,>(
     label: string,
@@ -440,8 +507,22 @@ export function useShadowCheckers(
 
   return {
     ...visibleSnapshot,
+    activeMatch: activeMatchId === selectedMatchId ? visibleSnapshot.activeMatch : null,
     selectedMatchId,
-    loading: snapshotOwnerId === (user?.id ?? null) ? loading : true,
+    loading: !currentTable,
+    loadFailed: currentTable?.failed ?? false,
+    leaderboard: standings?.rows ?? [],
+    leaderboardLoading: !standings,
+    leaderboardFailed: standings?.rows === null,
+    retry: () => {
+      if (standings?.rows === null) setStandingsRead(null)
+      if (currentTable?.failed) {
+        setTableRead(null)
+        void refresh().catch(() => {})
+      } else if (standings?.rows === null) {
+        void refreshStandings()
+      }
+    },
     busy,
     error,
     refresh,

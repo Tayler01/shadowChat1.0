@@ -133,6 +133,8 @@
 .cu-tools button:disabled { opacity: .6; }
 .cu-provenance { color: var(--text-secondary); min-height: 54px; font-size: .78rem; }
 .cu-bounds { color: var(--text-secondary); font-size: .82rem; padding-bottom: 12px; }
+.cu-earlier { display: block; margin: 12px auto 0; padding-inline: 20px; color: var(--cu-ink); font-weight: 600; }
+.cu-earlier:disabled { opacity: .65; }
 .cu-older { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 16px; color: var(--text-secondary); font-size: .85rem; margin-bottom: 8px; }
 .cu-older button { color: var(--cu-ink); font-weight: 600; }
 
@@ -153,7 +155,7 @@
   position: relative;
   background: var(--cu-face);
 }
-.cu-row:not(:first-child) .cu-card::before, .cu-list > .cu-card + .cu-card::before {
+.cu-row:not(:first-child) .cu-card::before, .cu-list > .cu-card:not(:first-child)::before {
   content: '';
   position: absolute;
   inset: 0 14px auto calc(var(--cu-hit) + 23px);
@@ -252,7 +254,7 @@
   align-items: center;
   justify-content: center;
   width: 75px;
-  transform: translateX(calc(50% + var(--cu-reveal-center, 0px)));
+  transform: translateX(50%);
   text-align: center;
   color: var(--cu-ink);
   gap: 5px;
@@ -274,11 +276,23 @@
 }
 .cu-row:not([data-armed=true]) .cu-release { display: none; }
 .cu-row[data-dismiss-phase=dismissing] .cu-reveal { right: 50%; transform: translateX(50%); }
-.cu-row[data-armed=true][data-dismiss-phase=dismissing] .cu-reveal { right: 0; transform: translateX(calc(50% + var(--cu-reveal-center))); }
-.cu-face { position: relative; }
+.cu-row[data-armed=true][data-dismiss-phase=dismissing] .cu-reveal { right: 0; }
+.cu-face {
+  position: relative;
+  touch-action: pan-y pinch-zoom;
+  -webkit-user-select: none;
+  user-select: none;
+}
+/* A global reduced-motion duration must not interpolate finger tracking. */
+.cu-face, .cu-reveal { transition-property: none; }
 .cu-row[data-dismiss-phase=dragging] .cu-face { will-change: transform; }
-.cu-row[data-dismiss-phase=idle] .cu-face { transition: transform 210ms cubic-bezier(.2,.84,.28,1); }
-.cu-row[data-armed=true], .cu-row[data-dismiss-phase=dismissing] {
+.cu-row[data-dismiss-phase=idle] .cu-face[data-swipe-offset="0"] {
+  transition: transform 155ms cubic-bezier(.2,.84,.28,1);
+}
+.cu-row[data-armed=true]::before, .cu-row[data-dismiss-phase=dismissing]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
   background: linear-gradient(115deg, color-mix(in srgb, var(--cu-ink) 84%, var(--bg-shell)), var(--cu-ink));
 }
 .cu-row[data-dismiss-phase=dragging] { transition: background-color 120ms ease; }
@@ -288,6 +302,59 @@
 .cu-row[data-dismiss-phase=dismissing] .cu-swipe-open,
 .cu-row:not([data-armed=true]):not([data-dismiss-phase=dismissing]) .cu-swipe-check { display: none; }
 .cu-face[data-card-disintegration=active] { opacity: 0; }
+/* The reveal always has its own visible exit, even with the entire card
+   outside the clip or an unavailable canvas in the native WebView. */
+html[data-comfort-motion='full'] .cu-row[data-armed=true][data-dismiss-phase=dismissing] {
+  background: transparent;
+}
+html[data-comfort-motion='full'] .cu-row[data-armed=true][data-dismiss-phase=dismissing]::before,
+html[data-comfort-motion='full'] .cu-row[data-armed=true][data-dismiss-phase=dismissing] .cu-face[data-card-disintegration=inactive] {
+  -webkit-mask-image: linear-gradient(90deg, transparent 41%, #000 57%);
+  mask-image: linear-gradient(90deg, transparent 41%, #000 57%);
+  -webkit-mask-size: 250% 100%;
+  mask-size: 250% 100%;
+  animation: cu-sand-sweep 360ms ease-in-out both;
+}
+@keyframes cu-sand-sweep {
+  from { -webkit-mask-position: 100% 0; mask-position: 100% 0; }
+  to { -webkit-mask-position: 0 0; mask-position: 0 0; }
+}
+.cu-sand-trail {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  color: var(--cu-ink);
+}
+.cu-sand-trail i {
+  position: absolute;
+  top: 50%;
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  box-shadow: -12px -32px, 9px -27px, -8px -22px, 17px -18px, 0 -14px, -10px -3px,
+    6px 8px, -14px 13px, -3px 26px, 12px 31px, 4px 44px, 19px -43px;
+  animation: cu-release-grains 205ms ease-out both;
+}
+.cu-sand-trail i:nth-child(even) {
+  top: 39%;
+  width: 3px;
+  height: 3px;
+  rotate: 137deg;
+}
+.cu-sand-trail i:nth-child(3n) { top: 62%; rotate: 70deg; }
+html[data-comfort-motion='full'] .cu-row[data-armed=true][data-dismiss-phase=dismissing] .cu-reveal {
+  animation: cu-read-seal 360ms ease-out both;
+}
+@keyframes cu-read-seal {
+  0%, 42% { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes cu-release-grains {
+  from { transform: scale(.65); opacity: 0; }
+  28% { opacity: .95; }
+  to { transform: translate(-15px, -8px) scale(1.5); opacity: 0; }
+}
 .cu-row[data-dismiss-phase=collapsing] { background: transparent; }
 .cu-row[data-dismiss-phase=collapsing] > * { visibility: hidden; }
 .cu-row[data-dismiss-phase=saving] .cu-face, .cu-row[data-dismiss-phase=dismissing] .cu-face { pointer-events: none; }
@@ -340,6 +407,8 @@
   .cu-row .cu-avatar, .cu-read { grid-column: 1; grid-row: 1; z-index: 1; align-self: start; }
   .cu-read { grid-column: 3; }
   .cu-row .cu-context {
+    grid-row: 1;
+    margin-top: 0;
     min-height: var(--cu-hit);
     align-content: stretch;
     margin-inline: var(--cu-hit);

@@ -1,3 +1,6 @@
+import { reconcileGeneralUpload, retireGeneralUpload } from '../lib/generalUploadDiscard';
+import { showActionErrorToast } from '../lib/toastNotifications';
+import { useGeneralReaction } from './useGeneralReaction';
 import { notifyInlineReplyParentChange } from '../components/chat/inlineReplyModel';
 import { watchTimelineInserts, type TimelineKey } from '../lib/timelineInsertWatch';
 import { listenForTimelineReceipt } from '../lib/timelineReceipt';
@@ -18,10 +21,8 @@ import {
   Message,
   User,
   type ChatMessageType,
-  fetchGeneralChatThreadedWindow,
-  fetchGeneralChatThreadSummaries,
-  isGeneralChatThreadRpcUnavailable,
-  resolveGeneralChatThreadId,
+  fetchGeneralChatMessageWindow,
+  isGeneralChatMessageWindowRpcUnavailable,
   ensureSession,
   refreshSessionLocked,
   getRealtimeClient,
@@ -33,7 +34,7 @@ import {
   type GeneralChatMessageWindowStatus,
 } from '../lib/supabase';
 import { runRealtimeRecovery } from '../lib/realtimeRecovery';
-import { triggerGroupPushNotification, triggerReactionPushNotification } from '../lib/push';
+import { triggerGroupPushNotification } from '../lib/push';
 import {
   createClientMessageId,
   findMatchingMessageIndex,
@@ -156,6 +157,14 @@ const isLocalPendingMessage = (message: Message) =>
 const isServerWindowMessage = (message: Message) =>
   !message.pinned && !isLocalPendingMessage(message)
 
+// Pins repeat on every fetch and pending local sends never count toward the
+// retained history cap. Only newly retained regular rows can evict a page.
+const HISTORY_WINDOW_LIMIT = 300
+const trimsOppositePage = (current: Message[], page: Message[]) => {
+  if (current.length + page.length <= HISTORY_WINDOW_LIMIT) return false
+  return new Set([...current, ...page].filter(isServerWindowMessage).map(message => message.id)).size > HISTORY_WINDOW_LIMIT
+}
+
 const getOldestServerWindowMessage = (items: Message[]) =>
   sortMessagesByStableKey(items.filter(isServerWindowMessage))[0] ?? null
 
@@ -171,7 +180,7 @@ const withSentDeliveryState = (message: Message) => ({
 })
 
 const trimMessageWindow = (items: Message[]) => {
-  const deduped = dedupeMessagesById(items).filter(message => !message.reply_to)
+  const deduped = dedupeMessagesById(items)
   const pinned = deduped.filter(message => message.pinned)
   const local = deduped.filter(isLocalPendingMessage)
   const regular = deduped.filter(message => !message.pinned && !isLocalPendingMessage(message))
@@ -183,16 +192,16 @@ const trimMessageWindow = (items: Message[]) => {
   ])
 }
 
-const cacheMessages = (items: Message[]) => {
+const cacheMessages = (items: Message[], reader: string) => {
   if (typeof localStorage === 'undefined') {
     return
   }
 
   try {
     const cacheableMessages = items.filter(
-      message => !message.reply_to && !message.optimistic && message.delivery_status !== 'sending' && message.delivery_status !== 'failed'
+      message => !message.optimistic && message.delivery_status !== 'sending' && message.delivery_status !== 'failed'
     )
-    localStorage.setItem('chatHistory', JSON.stringify(trimMessageWindow(cacheableMessages)))
+    localStorage.setItem('chatHistory', JSON.stringify({ reader, messages: trimMessageWindow(cacheableMessages) }))
   } catch {
     // ignore storage errors
   }
@@ -230,37 +239,11 @@ const combineWindowMessages = (window: GeneralChatMessageWindowResult) =>
     ...window.messages,
   ].map(withSentDeliveryState)))
 
-const attachThreadSummaries = async (window: GeneralChatMessageWindowResult) => {
-  const allMessages = [...window.pinnedMessages, ...window.messages]
-  const rootIds = allMessages.filter(message => !message.reply_to).map(message => message.id)
-
-  try {
-    const summaries = await fetchGeneralChatThreadSummaries(rootIds)
-    const attach = (message: Message) => ({
-      ...message,
-      thread_summary: summaries.get(message.id) ?? message.thread_summary ?? null,
-    })
-    return {
-      ...window,
-      messages: window.messages.filter(message => !message.reply_to).map(attach),
-      pinnedMessages: window.pinnedMessages.filter(message => !message.reply_to).map(attach),
-    }
-  } catch (error) {
-    if (!isGeneralChatThreadRpcUnavailable(error)) throw error
-    return {
-      ...window,
-      messages: window.messages.filter(message => !message.reply_to),
-      pinnedMessages: window.pinnedMessages.filter(message => !message.reply_to),
-    }
-  }
-}
-
 const fetchPinnedMessages = async (workingClient: any) => {
   const { data, error } = await workingClient
     .from('messages')
     .select(MESSAGE_WITH_USER_SELECT)
     .eq('pinned', true)
-    .is('reply_to', null)
     .order('pinned_at', { ascending: true })
     .order('created_at', { ascending: true })
     .order('id', { ascending: true })
@@ -285,7 +268,6 @@ const fetchLatestWindowDirect = async (
       .from('messages')
       .select(MESSAGE_WITH_USER_SELECT)
       .eq('pinned', false)
-      .is('reply_to', null)
       .order('created_at', { ascending: false })
       .order('id', { ascending: false })
       .limit(limit),
@@ -314,7 +296,6 @@ const fetchOlderWindowDirect = async (
       .from('messages')
       .select(MESSAGE_WITH_USER_SELECT)
       .eq('pinned', false)
-      .is('reply_to', null)
       .or(buildOlderKeysetFilter(anchor))
       .order('created_at', { ascending: false })
       .order('id', { ascending: false })
@@ -344,20 +325,20 @@ const fetchNewerWindowDirect = async (
       .from('messages')
       .select(MESSAGE_WITH_USER_SELECT)
       .eq('pinned', false)
-      .is('reply_to', null)
       .or(buildNewerKeysetFilter(anchor))
       .order('created_at', { ascending: true })
       .order('id', { ascending: true })
-      .limit(limit),
+      // A full final page is not evidence that another page exists.
+      .limit(limit + 1),
   ])
 
   if (messagesRes.error) throw messagesRes.error
 
   return createWindowResult({
-    messages: sortMessagesByStableKey(((messagesRes.data || []) as unknown as Message[])),
+    messages: sortMessagesByStableKey(((messagesRes.data || []) as unknown as Message[]).slice(0, limit)),
     pinnedMessages,
     hasOlder: false,
-    hasNewer: (messagesRes.data?.length || 0) === limit,
+    hasNewer: (messagesRes.data?.length || 0) > limit,
     windowMode: 'newer',
     anchorStatus: 'found',
   })
@@ -394,7 +375,6 @@ const fetchTargetWindowDirect = async (
       .from('messages')
       .select(MESSAGE_WITH_USER_SELECT)
       .eq('pinned', false)
-      .is('reply_to', null)
       .or(buildNewerKeysetFilter(anchor))
       .order('created_at', { ascending: true })
       .order('id', { ascending: true })
@@ -424,7 +404,6 @@ const fetchTargetWindowDirect = async (
         .from('messages')
         .select(MESSAGE_WITH_USER_SELECT)
         .eq('pinned', false)
-        .is('reply_to', null)
         .or(buildOlderKeysetFilter(target))
         .order('created_at', { ascending: false })
         .order('id', { ascending: false })
@@ -435,11 +414,10 @@ const fetchTargetWindowDirect = async (
         .from('messages')
         .select(MESSAGE_WITH_USER_SELECT)
         .eq('pinned', false)
-        .is('reply_to', null)
         .or(buildNewerKeysetFilter(target))
         .order('created_at', { ascending: true })
         .order('id', { ascending: true })
-        .limit(newerLimit)
+        .limit(newerLimit + 1)
       : Promise.resolve({ data: [], error: null }),
   ])
 
@@ -450,11 +428,11 @@ const fetchTargetWindowDirect = async (
     messages: sortMessagesByStableKey([
       ...((olderRes.data || []) as unknown as Message[]),
       target,
-      ...((newerRes.data || []) as unknown as Message[]),
+      ...((newerRes.data || []) as unknown as Message[]).slice(0, newerLimit),
     ]),
     pinnedMessages,
     hasOlder: olderLimit > 0 && (olderRes.data?.length || 0) === olderLimit,
-    hasNewer: newerLimit > 0 && (newerRes.data?.length || 0) === newerLimit,
+    hasNewer: newerLimit > 0 && (newerRes.data?.length || 0) > newerLimit,
     windowMode: 'target',
     targetStatus,
   })
@@ -469,7 +447,7 @@ const mergeMessageWindowIntoState = (
 
   if (options.replaceWindow) {
     const pendingLocalMessages = prev.filter(isLocalPendingMessage)
-    const mergedMessages = [...serverMessages, ...pendingLocalMessages].reduce<Message[]>(
+    const mergedMessages = [...pendingLocalMessages, ...serverMessages].reduce<Message[]>(
       (acc, message) => upsertMessageIntoState(acc, message),
       []
     )
@@ -500,7 +478,7 @@ const mergeMessageWindowIntoState = (
 
   const pinnedAndLocal = mergedMessages.filter(message => message.pinned || isLocalPendingMessage(message))
   const regular = sortMessagesByStableKey(mergedMessages.filter(isServerWindowMessage))
-  return sortMessagesByStableKey([...pinnedAndLocal, ...(window.windowMode === 'newer' ? regular.slice(-300) : regular.slice(0, 300))])
+  return sortMessagesByStableKey([...pinnedAndLocal, ...(window.windowMode === 'newer' ? regular.slice(-HISTORY_WINDOW_LIMIT) : regular.slice(0, HISTORY_WINDOW_LIMIT))])
 }
 
 // --- Helper functions extracted from sendMessage workflow ---
@@ -676,12 +654,16 @@ export const refreshSessionAndRetry = async (messageData: {
 };
 
 function useProvideMessages(): MessagesContextValue {
+  const { user, profile } = useAuth();
   const [messages, setMessages] = useState<Message[]>(() => {
     if (typeof localStorage !== 'undefined') {
       try {
         const stored = localStorage.getItem('chatHistory');
         if (stored) {
-          return trimMessageWindow(JSON.parse(stored) as Message[]);
+          const saved = JSON.parse(stored)
+          if (user?.id && saved?.reader === user.id && Array.isArray(saved.messages)) {
+            return trimMessageWindow(saved.messages as Message[])
+          }
         }
       } catch {
         // ignore parse errors
@@ -691,13 +673,13 @@ function useProvideMessages(): MessagesContextValue {
   });
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [sendRevision, setSendRevision] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasOlder, setHasOlder] = useState(true);
   const [hasNewer, setHasNewer] = useState(false);
   const [windowMode, setWindowMode] = useState<GeneralChatMessageWindowMode>('latest');
   const [targetStatus, setTargetStatus] = useState<GeneralChatMessageWindowStatus>('not_requested');
   const [anchorStatus, setAnchorStatus] = useState<GeneralChatMessageWindowStatus>('not_requested');
-  const { user, profile } = useAuth();
   const userId = user?.id;
   const { playMessage, playReaction } = useSoundEffects();
   const channelRef = useRef<RealtimeChannel | null>(null);
@@ -716,16 +698,23 @@ function useProvideMessages(): MessagesContextValue {
   const loadedOlderRef = useRef(false);
   const followingLatestRef = useRef(true);
   const setFollowingLatest = useCallback((following: boolean) => { followingLatestRef.current = following; }, []);
+  const restoredOutboxRef = useRef(new Set<string>());
   const pendingIntentsRef = useRef(new Set<string>());
+  const discardingRef = useRef(new Set<string>());
   const activeUserIdRef = useRef(user?.id);
   activeUserIdRef.current = user?.id;
+  useEffect(() => {
+    activeUserIdRef.current = user?.id;
+    return () => { activeUserIdRef.current = undefined; };
+  }, [user?.id]);
   const latestMessagesRef = useRef<Message[]>(messages);
   const messageRevisionRef = useRef(0);
   const messageChangesRef = useRef(new Map<string, { revision: number; deleted: boolean }>());
-  const summaryVersionsRef = useRef(new Map<string, number>());
   const hydrationFetchesRef = useRef<Map<string, Promise<Message | null>>>(new Map());
   const windowModeRef = useRef<GeneralChatMessageWindowMode>('latest');
   const hasNewerRef = useRef(false);
+  // A deferred realtime insert may arrive after the server took a page snapshot.
+  const deferredInsertRevision = useRef(0);
   const windowRpcAvailableRef = useRef<boolean | null>(null);
 
   const setWindowModeValue = useCallback((mode: GeneralChatMessageWindowMode) => {
@@ -767,7 +756,7 @@ function useProvideMessages(): MessagesContextValue {
       window = await fetchLatestWindowDirect(workingClient, request.limit);
     }
 
-    return attachThreadSummaries(window)
+    return window
   }, []);
 
   const fetchMessageWindow = useCallback(async (request: GeneralChatMessageWindowRequest) => {
@@ -777,14 +766,16 @@ function useProvideMessages(): MessagesContextValue {
 
     if (windowRpcAvailableRef.current !== false) {
       try {
-        const window = await fetchGeneralChatThreadedWindow({
+        // Reply targets are ordinary Lounge rows. Thread-only windows substitute
+        // the root for a reply and lose the direct parent when following quotes.
+        const window = await fetchGeneralChatMessageWindow({
           ...request,
           targetMessageId: request.targetMessageId ?? request.anchor?.id ?? null,
         });
         windowRpcAvailableRef.current = true;
         return { ...window, windowMode: request.mode };
       } catch (error) {
-        if (!isGeneralChatThreadRpcUnavailable(error)) {
+        if (!isGeneralChatMessageWindowRpcUnavailable(error)) {
           throw error;
         }
         windowRpcAvailableRef.current = false;
@@ -798,8 +789,9 @@ function useProvideMessages(): MessagesContextValue {
     if (!user?.id) return;
 
     const entries = loadLocalOutboxEntries(GROUP_OUTBOX_SCOPE)
-      .filter(entry => entry.senderId === user.id && !entry.replyTo);
+      .filter(entry => entry.senderId === user.id && !pendingIntentsRef.current.has(user.id + ':' + entry.clientMessageId));
     if (entries.length === 0) return;
+    for (const entry of entries) restoredOutboxRef.current.add(entry.clientMessageId);
 
     setMessages(prev => {
       const nextMessages = entries.reduce<Message[]>(
@@ -817,15 +809,6 @@ function useProvideMessages(): MessagesContextValue {
       const delivered = deliveredInsertIds.current;
       delivered.add(msg.id);
       if (delivered.size > 256) delivered.delete(delivered.values().next().value!);
-      if (normalizedMessage.reply_to) {
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('shadowchat:general-thread-message', {
-            detail: normalizedMessage,
-          }))
-        }
-        if (userId && normalizedMessage.user_id !== userId) playMessage()
-        return
-      }
       messageChangesRef.current.set(normalizedMessage.id, { revision: ++messageRevisionRef.current, deleted: false });
       const currentMessages = latestMessagesRef.current;
       const existsInCurrentWindow = findMatchingMessageIndex(currentMessages, normalizedMessage) >= 0;
@@ -839,6 +822,7 @@ function useProvideMessages(): MessagesContextValue {
         !existsInCurrentWindow &&
         isNewerThanWindow
       ) {
+        deferredInsertRevision.current++;
         setHasNewerValue(true);
         return;
       }
@@ -859,40 +843,12 @@ function useProvideMessages(): MessagesContextValue {
     [playMessage, setHasNewerValue, userId]
   );
 
-  const refreshThreadSummaries = useCallback(async (rootMessageIds?: string[]) => {
-    const ids = [...new Set(rootMessageIds?.length
-      ? rootMessageIds
-      : latestMessagesRef.current.filter(message => !message.reply_to).map(message => message.id))]
-    if (ids.length === 0) return
-    const versions = new Map(ids.map(id => {
-      const version = (summaryVersionsRef.current.get(id) ?? 0) + 1
-      summaryVersionsRef.current.set(id, version)
-      return [id, version] as const
-    }))
-    const summaries = new Map<string, Message['thread_summary']>()
-    for (let start = 0; start < ids.length; start += 50) {
-      const batch = await fetchGeneralChatThreadSummaries(ids.slice(start, start + 50))
-      batch.forEach((summary, id) => summaries.set(id, summary))
-    }
-    setMessages(prev => {
-      let changed = false
-      const next = prev.map(message => {
-        if (!versions.has(message.id) || summaryVersionsRef.current.get(message.id) !== versions.get(message.id)) return message
-        const summary = summaries.get(message.id) ?? null
-        const before = JSON.stringify(message.thread_summary ?? null)
-        const after = JSON.stringify(summary)
-        if (before === after) return message
-        changed = true
-        return { ...message, thread_summary: summary }
-      })
-      return changed ? next : prev
-    })
-  }, [])
-
   const loadLatestMessages = useCallback(async () => {
+    const deferredAtStart = deferredInsertRevision.current;
     const snapshotRevision = messageRevisionRef.current;
     const requestId = fetchRequestIdRef.current + 1;
     fetchRequestIdRef.current = requestId;
+    setLoadingMore(false);
 
     try {
       const window = await fetchMessageWindow({
@@ -908,6 +864,7 @@ function useProvideMessages(): MessagesContextValue {
       initialScanKey.current ??= recoveryCursor.current;
       applyWindowMetadata({
         ...window,
+        hasNewer: deferredInsertRevision.current !== deferredAtStart,
         windowMode: 'latest',
         targetStatus: 'not_requested',
         anchorStatus: window.anchorStatus,
@@ -933,7 +890,6 @@ function useProvideMessages(): MessagesContextValue {
       } else {
         setMessages(prev => prev.filter(isLocalPendingMessage));
         setHasOlder(false);
-        setHasNewerValue(false);
         if (typeof localStorage !== 'undefined') {
           try {
             localStorage.removeItem('chatHistory');
@@ -949,7 +905,7 @@ function useProvideMessages(): MessagesContextValue {
         setLoading(false);
       }
     }
-  }, [applyWindowMetadata, fetchMessageWindow, setHasNewerValue]);
+  }, [applyWindowMetadata, fetchMessageWindow]);
 
   // Startup and the first socket acknowledgement often race. Share that first
   // request only, keeping explicit jumps and later gap recovery authoritative.
@@ -986,6 +942,7 @@ function useProvideMessages(): MessagesContextValue {
       return;
     }
 
+    const windowGeneration = fetchRequestIdRef.current;
     setLoadingMore(true);
     setAnchorStatus('pending');
     setTargetStatus('not_requested');
@@ -996,25 +953,31 @@ function useProvideMessages(): MessagesContextValue {
         limit: MESSAGE_FETCH_LIMIT,
       });
 
+      // A jump to latest or to a quote replaces the window while this page is in flight.
+      if (windowGeneration !== fetchRequestIdRef.current) return;
       setMessages(prev => mergeMessageWindowIntoState(prev, window, { replaceWindow: false }));
       applyWindowMetadata({
         ...window, windowMode: 'older',
-        hasNewer: hasNewerRef.current || window.hasNewer || latestMessagesRef.current.length + combineWindowMessages(window).length > 300,
+        hasNewer: hasNewerRef.current || window.hasNewer || trimsOppositePage(latestMessagesRef.current, window.messages),
         targetStatus: 'not_requested',
       });
+    } catch (error) {
+      if (windowGeneration === fetchRequestIdRef.current) throw error;
     } finally {
-      setLoadingMore(false);
+      if (windowGeneration === fetchRequestIdRef.current) setLoadingMore(false);
     }
   }, [applyWindowMetadata, fetchMessageWindow, hasOlder, loadingMore, messages]);
 
   const loadNewerMessages = useCallback(async () => {
     if (loadingMore || !hasNewer) return;
+    const deferredAtStart = deferredInsertRevision.current;
     const anchor = getNewestServerWindowMessage(messages);
     if (!anchor) {
       await loadLatestMessages();
       return;
     }
 
+    const windowGeneration = fetchRequestIdRef.current;
     setLoadingMore(true);
     setAnchorStatus('pending');
     setTargetStatus('not_requested');
@@ -1025,14 +988,19 @@ function useProvideMessages(): MessagesContextValue {
         limit: MESSAGE_FETCH_LIMIT,
       });
 
+      // A jump to latest or to a quote replaces the window while this page is in flight.
+      if (windowGeneration !== fetchRequestIdRef.current) return;
       setMessages(prev => mergeMessageWindowIntoState(prev, window, { replaceWindow: false }));
       applyWindowMetadata({
         ...window, windowMode: 'newer',
-        hasOlder: hasOlder || window.hasOlder || latestMessagesRef.current.length + combineWindowMessages(window).length > 300,
+        hasNewer: window.hasNewer || deferredInsertRevision.current !== deferredAtStart,
+        hasOlder: hasOlder || window.hasOlder || trimsOppositePage(latestMessagesRef.current, window.messages),
         targetStatus: 'not_requested',
       });
+    } catch (error) {
+      if (windowGeneration === fetchRequestIdRef.current) throw error;
     } finally {
-      setLoadingMore(false);
+      if (windowGeneration === fetchRequestIdRef.current) setLoadingMore(false);
     }
   }, [applyWindowMetadata, fetchMessageWindow, hasNewer, hasOlder, loadLatestMessages, loadingMore, messages]);
 
@@ -1061,6 +1029,7 @@ function useProvideMessages(): MessagesContextValue {
       return existing;
     }
 
+    const deferredAtStart = deferredInsertRevision.current;
     const requestId = fetchRequestIdRef.current + 1;
     fetchRequestIdRef.current = requestId;
     setLoadingMore(true);
@@ -1090,9 +1059,7 @@ function useProvideMessages(): MessagesContextValue {
         : null;
       const targetMessage = targetMessageId
         ? windowMessages.find(message => message.id === targetMessageId)
-          ?? (window.targetThreadId
-            ? windowMessages.find(message => message.id === window.targetThreadId) ?? null
-            : null)
+          ?? null
         : cursorAnchor
           ? windowMessages.find(message =>
             !message.pinned && compareMessageKeys(message, cursorAnchor) > 0
@@ -1100,6 +1067,7 @@ function useProvideMessages(): MessagesContextValue {
           : null;
       applyWindowMetadata({
         ...window,
+        hasNewer: window.hasNewer || deferredInsertRevision.current !== deferredAtStart,
         windowMode: 'target',
         targetStatus: targetMessage ? 'found' : targetMessageId ? 'missing' : window.targetStatus,
         anchorStatus: window.anchorStatus,
@@ -1131,6 +1099,7 @@ function useProvideMessages(): MessagesContextValue {
       return;
     }
 
+    if (latestMessagesRef.current.filter(isServerWindowMessage).length > MESSAGE_FETCH_LIMIT) setHasOlder(true);
     loadedOlderRef.current = false;
     setWindowModeValue('latest');
     setHasNewerValue(false);
@@ -1185,7 +1154,8 @@ function useProvideMessages(): MessagesContextValue {
         if (!valid()) return
         const next = getNewestServerWindowMessage(page.messages)
         if (historical || browsing()) {
-          if (next) setHasNewerValue(true)
+          const newest = getNewestServerWindowMessage(latestMessagesRef.current)
+          if (next && (!newest || compareMessageKeys(next, newest) > 0)) setHasNewerValue(true)
           return
         }
         const rows = combineWindowMessages(page)
@@ -1196,10 +1166,10 @@ function useProvideMessages(): MessagesContextValue {
             (messageChangesRef.current.get(row.id)?.revision ?? 0) > snapshotRevision
               ? messages : upsertMessageIntoState(messages, row), current)
           const regular = sortMessagesByStableKey(merged.filter(isServerWindowMessage))
-          return sortMessagesByStableKey([...merged.filter(message => !isServerWindowMessage(message)), ...regular.slice(-300)])
+          return sortMessagesByStableKey([...merged.filter(message => !isServerWindowMessage(message)), ...regular.slice(-HISTORY_WINDOW_LIMIT)])
         })
         for (const row of page.messages) retainedIds.add(row.id)
-        if (retainedIds.size > 300) { setHasOlder(true); retainedIds.clear() }
+        if (retainedIds.size > HISTORY_WINDOW_LIMIT) { setHasOlder(true); retainedIds.clear() }
         if (!next || compareMessageKeys(next, cursor) <= 0) break
         recoveryCursor.current = cursor = next
         if (!page.hasNewer) break
@@ -1222,11 +1192,23 @@ function useProvideMessages(): MessagesContextValue {
   // Persist messages to localStorage whenever they change
   useEffect(() => {
     latestMessagesRef.current = messages;
-    if (!hasNewer) {
-      const timer = window.setTimeout(() => cacheMessages(messages), 250);
+    const reader = user?.id;
+    // A lost insert receipt may be recovered by the initial snapshot, a
+    // page change or realtime. Retire only this reader's confirmed intents.
+    if (reader && restoredOutboxRef.current.size) {
+      for (const message of messages) {
+        const clientId = message.client_message_id;
+        if (message.user_id === reader && clientId && !isLocalPendingMessage(message) &&
+            restoredOutboxRef.current.delete(clientId)) {
+          removeLocalOutboxEntry(GROUP_OUTBOX_SCOPE, clientId, reader);
+        }
+      }
+    }
+    if (!hasNewer && reader) {
+      const timer = window.setTimeout(() => cacheMessages(messages, reader), 250);
       return () => window.clearTimeout(timer);
     }
-  }, [hasNewer, messages]);
+  }, [hasNewer, messages, user?.id]);
 
   useEffect(() => {
     hydrateLocalOutboxMessages();
@@ -1273,19 +1255,6 @@ function useProvideMessages(): MessagesContextValue {
 
     let disposed = false;
     const subscriptionManager = subscriptionRef.current;
-    const refreshSummaryForReply = async (message: Message) => {
-      if (!message.reply_to || disposed) return
-
-      const directRootId = latestMessagesRef.current.some(candidate => (
-        !candidate.reply_to && candidate.id === message.reply_to
-      ))
-        ? message.reply_to
-        : null
-      const canonicalThreadId = await resolveGeneralChatThreadId(message.id).catch(() => directRootId)
-      if (!canonicalThreadId || disposed) return
-      await refreshThreadSummaries([canonicalThreadId])
-    }
-
     let generation = 0;
     const recovery = createGroupRecovery({
       join: async () => {
@@ -1304,7 +1273,6 @@ function useProvideMessages(): MessagesContextValue {
       known: id => Boolean(messageChangesRef.current.get(id)?.deleted) || deliveredInsertIds.current.has(id) || latestMessagesRef.current.some(row => row.id === id && !row.optimistic && Boolean(row.user)),
       apply: row => {
         addNewMessage(row);
-        void refreshSummaryForReply(row).catch(() => undefined);
       },
     });
 
@@ -1346,7 +1314,6 @@ function useProvideMessages(): MessagesContextValue {
             if (newMessage) {
               const normalizedMessage = newMessage as unknown as Message
               addNewMessage(normalizedMessage)
-              void refreshSummaryForReply(normalizedMessage).catch(() => undefined)
             } else { recovery.gap() }
           } catch {
             if (!disposed && attempt === generation) recovery.gap()
@@ -1357,7 +1324,6 @@ function useProvideMessages(): MessagesContextValue {
           const newMessage = payload.payload as Message;
 
           addNewMessage(newMessage as Message)
-          void refreshSummaryForReply(newMessage).catch(() => undefined)
         })
         .on(
           'postgres_changes',
@@ -1419,31 +1385,6 @@ function useProvideMessages(): MessagesContextValue {
             );
           }
         )
-        .on(
-          'postgres_changes',
-          {
-            event: 'INSERT',
-            schema: 'public',
-            table: 'general_chat_thread_replies',
-          },
-          (payload: any) => {
-            const threadId = payload.new?.thread_id
-            if (!threadId || disposed) return
-            void refreshThreadSummaries([String(threadId)]).catch(() => undefined)
-          }
-        )
-        .on(
-          'postgres_changes',
-          {
-            event: 'DELETE',
-            schema: 'public',
-            table: 'general_chat_thread_replies',
-          },
-          () => {
-            if (disposed) return
-            void refreshThreadSummaries().catch(() => undefined)
-          }
-        )
         .subscribe(async (status: string) => {
           if (disposed || attempt !== generation) return;
           if (status === 'SUBSCRIBED') await recovery.subscribed();
@@ -1470,7 +1411,7 @@ function useProvideMessages(): MessagesContextValue {
       void subscriptionManager?.stop();
       channelRef.current = null;
     };
-  }, [addNewMessage, hydrateMessage, playReaction, refreshThreadSummaries, refreshVisibleMessages, userId]);
+  }, [addNewMessage, hydrateMessage, playReaction, refreshVisibleMessages, userId]);
 
   const sendMessage = useCallback(async (
     content: string,
@@ -1489,7 +1430,7 @@ function useProvideMessages(): MessagesContextValue {
     const finishOptimisticTiming = beginChatTiming('optimistic-insert', 'general');
     const clientMessageId = options.clientMessageId || createClientMessageId();
     const intentKey = `${user.id}:${clientMessageId}`;
-    if (pendingIntentsRef.current.has(intentKey)) return null;
+    if (pendingIntentsRef.current.has(intentKey) || discardingRef.current.has(clientMessageId)) return null;
     const createdAt = options.createdAt || new Date().toISOString();
     let preparedMedia = { content: content.trim(), fileUrl, thumbnailUrl };
     const optimisticPayload = prepareMessageData(
@@ -1517,24 +1458,19 @@ function useProvideMessages(): MessagesContextValue {
 
     upsertLocalOutboxEntry(GROUP_OUTBOX_SCOPE, {
       id: clientMessageId, clientMessageId, senderId: user.id,
-      content: content.trim(), messageType, fileUrl, thumbnailUrl, replyTo,
+      content: content.trim(), messageType, fileUrl, thumbnailUrl, replyTo, uploadPath: options.uploadPath,
       createdAt, failedAt: createdAt,
     }, { requirePersistence: true });
     pendingIntentsRef.current.add(intentKey);
     setSending(true);
+    setSendRevision(value => value + 1);
     let inserted: Message | null = null;
 
 
-    if (!replyTo) {
-      setMessages(prev => {
-        const nextMessages = upsertMessageIntoState(prev, optimisticMessage);
-        return loadedOlderRef.current ? sortMessagesByStableKey(nextMessages) : trimMessageWindow(nextMessages);
-      });
-    } else if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('shadowchat:general-thread-local', {
-        detail: { action: 'upsert', message: optimisticMessage },
-      }))
-    }
+    setMessages(prev => {
+      const nextMessages = upsertMessageIntoState(prev, optimisticMessage);
+      return loadedOlderRef.current ? sortMessagesByStableKey(nextMessages) : trimMessageWindow(nextMessages);
+    });
 
     finishOptimisticTiming();
     options.onQueued?.();
@@ -1561,7 +1497,7 @@ function useProvideMessages(): MessagesContextValue {
       preparedMedia = { content: media.content, fileUrl: media.fileUrl, thumbnailUrl: media.thumbnailUrl };
       if (PRIVATE_MEDIA_ENABLED) upsertLocalOutboxEntry(GROUP_OUTBOX_SCOPE, {
         id: clientMessageId, clientMessageId, senderId: user.id, messageType, replyTo,
-        ...media, createdAt, failedAt: createdAt,
+        ...media, createdAt, failedAt: createdAt, uploadPath: options.uploadPath,
       }, { requirePersistence: true });
       const messageData = prepareMessageData(user.id, media.content, messageType, media.fileUrl, replyTo, clientMessageId, media.thumbnailUrl);
 
@@ -1611,31 +1547,27 @@ function useProvideMessages(): MessagesContextValue {
     try {
       await executeSend();
     } catch (error) {
+      const confirmed = latestMessagesRef.current.find(message => message.user_id === user.id &&
+        message.client_message_id === clientMessageId && !isLocalPendingMessage(message));
+      if (confirmed) {
+        removeLocalOutboxEntry(GROUP_OUTBOX_SCOPE, clientMessageId, user.id);
+        finishSendTiming();
+        return confirmed;
+      }
+      restoredOutboxRef.current.add(clientMessageId);
       const sendError = normalizeContentPolicyError(error);
       upsertLocalOutboxEntry(GROUP_OUTBOX_SCOPE, {
         id: clientMessageId,
         clientMessageId,
         senderId: user.id,
         ...preparedMedia,
+        uploadPath: options.uploadPath,
         messageType,
         replyTo,
         createdAt,
         failedAt: new Date().toISOString(),
       });
-      if (!replyTo) {
-        if (activeUserIdRef.current === user.id) setMessages(prev => markMessageSendFailed(prev, clientMessageId));
-      } else if (activeUserIdRef.current === user.id && typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('shadowchat:general-thread-local', {
-          detail: {
-            action: 'upsert',
-            message: {
-              ...optimisticMessage,
-              updated_at: new Date().toISOString(),
-              delivery_status: 'failed',
-            },
-          },
-        }))
-      }
+      if (activeUserIdRef.current === user.id) setMessages(prev => markMessageSendFailed(prev, clientMessageId));
       if (!isContentPolicyRejection(sendError)) void runRealtimeRecovery('send-error').catch(() => undefined);
       if (sendError instanceof Error) {
         (sendError as Error & { optimisticMessageId?: string }).optimisticMessageId = clientMessageId;
@@ -1679,23 +1611,47 @@ function useProvideMessages(): MessagesContextValue {
       PRIVATE_MEDIA_ENABLED && outboxEntry ? outboxEntry.thumbnailUrl : failedMessage?.thumbnail_url ?? outboxEntry?.thumbnailUrl,
       {
         clientMessageId,
+        uploadPath: outboxEntry?.uploadPath,
         createdAt: new Date().toISOString(),
       }
     );
   }, [sendMessage]);
 
   const discardFailedMessage = useCallback((messageId: string) => {
-    removeLocalOutboxEntry(GROUP_OUTBOX_SCOPE, messageId);
-    setMessages(prev => prev.filter(message => (
-      message.id !== messageId &&
-      message.client_message_id !== messageId
-    )));
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('shadowchat:general-thread-local', {
-        detail: { action: 'remove', messageId },
-      }))
-    }
-  }, []);
+    const reader = activeUserIdRef.current;
+    if (!reader || discardingRef.current.has(messageId) || pendingIntentsRef.current.has(reader + ':' + messageId)) return;
+    const entry = loadLocalOutboxEntries(GROUP_OUTBOX_SCOPE).find(row =>
+      row.senderId === reader && (row.id === messageId || row.clientMessageId === messageId));
+    const current = () => activeUserIdRef.current === reader;
+    const discard = () => {
+      if (entry && !removeLocalOutboxEntry(GROUP_OUTBOX_SCOPE, messageId, reader)) {
+        showActionErrorToast('Could not clear the pending message on this device. Try again.');
+        return false;
+      }
+      restoredOutboxRef.current.delete(messageId);
+      setMessages(prev => prev.filter(message =>
+        message.user_id !== reader || message.delivery_status !== 'failed' ||
+        (message.id !== messageId && message.client_message_id !== messageId)
+      ));
+      return true;
+    };
+    const path = entry?.uploadPath;
+    if (!entry || !path) { discard(); return; }
+    discardingRef.current.add(messageId);
+    void reconcileGeneralUpload(entry, MESSAGE_WITH_USER_SELECT).then(receipt => {
+      if (!current()) return;
+      if (receipt) {
+        if (receipt.client_message_id === entry.clientMessageId) addNewMessage(receipt);
+        else if (discard()) addNewMessage(receipt);
+        return;
+      }
+      if (latestMessagesRef.current.some(row => row.user_id === reader && !isLocalPendingMessage(row) &&
+          (row.client_message_id === entry.clientMessageId || row.file_url === entry.fileUrl))) return;
+      if (discard()) retireGeneralUpload(reader, path, current);
+    }).catch(() => {
+      if (current()) showActionErrorToast('Could not verify delivery. The attachment is still saved for retry.');
+    }).finally(() => { discardingRef.current.delete(messageId); });
+  }, [addNewMessage]);
 
   const editMessage = useCallback(async (messageId: string, content: string) => {
     if (!user) return;
@@ -1757,56 +1713,9 @@ function useProvideMessages(): MessagesContextValue {
     }
   }, [user]);
 
-  const toggleReaction = useCallback(async (messageId: string, emoji: string) => {
-    if (!user) return;
-
-    const previousMembership = Boolean(
-      latestMessagesRef.current
-        .find(message => message.id === messageId)
-        ?.reactions?.[emoji]?.users.includes(user.id)
-    );
-
-    // Optimistically update local state so the reaction appears immediately
-    setMessages(prev => setMessageReactionMembership(
-      prev,
-      messageId,
-      emoji,
-      user.id,
-      !previousMembership
-    ));
-
-    try {
-      const workingClient = await getWorkingClient();
-
-      const { error } = await workingClient.rpc('toggle_message_reaction', {
-        message_id: messageId,
-        emoji: emoji,
-        is_dm: false,
-      });
-
-      if (error) {
-        throw error;
-      }
-
-      if (!previousMembership) {
-        void Promise.resolve(triggerReactionPushNotification(messageId, emoji, false)).catch(() => {
-          // The reaction is authoritative even when optional push delivery fails.
-        });
-      }
-
-    } catch (error) {
-      // Restore the exact pre-optimistic membership. This is idempotent even if
-      // realtime has already delivered an authoritative reaction update.
-      setMessages(prev => setMessageReactionMembership(
-        prev,
-        messageId,
-        emoji,
-        user.id,
-        previousMembership
-      ));
-      throw error;
-    }
-  }, [user]);
+  const toggleReaction = useGeneralReaction(
+    activeUserIdRef, latestMessagesRef, setMessages, setMessageReactionMembership
+  );
 
   const togglePin = useCallback(async (messageId: string) => {
     if (!user) return;
@@ -1852,6 +1761,7 @@ function useProvideMessages(): MessagesContextValue {
     messages,
     loading,
     sending,
+    sendRevision,
     loadingMore,
     recoveryState,
     retryRecovery,
@@ -1874,7 +1784,6 @@ function useProvideMessages(): MessagesContextValue {
     ensureMessageWindow,
     compactToLatestMessages,
     setFollowingLatest,
-    refreshThreadSummaries,
   };
 }
 
@@ -1905,10 +1814,16 @@ const localOutboxEntryToMessage = (
 type SendMessageOptions = {
   clientMessageId?: string
   onQueued?: () => void
+  uploadPath?: string
   createdAt?: string
 }
 
 export function MessagesProvider({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
+  return <ReaderMessages key={user?.id ?? 'guest'}>{children}</ReaderMessages>
+}
+
+function ReaderMessages({ children }: { children: React.ReactNode }) {
   const value = useProvideMessages();
   return (
     <MessagesContext.Provider value={value}>{children}</MessagesContext.Provider>

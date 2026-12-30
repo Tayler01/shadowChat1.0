@@ -1,4 +1,6 @@
 import { MapPin } from 'lucide-react'
+import { useEffect, useReducer } from 'react'
+import { isOldObservation, locationTime } from '../../features/weather/weatherTime'
 import { useWeatherForecast } from '../../hooks/useWeatherForecast'
 import { formatTemperature } from '../../lib/weather'
 import { WeatherIcon } from '../../features/weather/WeatherIcon'
@@ -10,8 +12,21 @@ interface WeatherWidgetProps {
 }
 
 export function WeatherWidget({ onOpen, active = false, variant = 'compact' }: WeatherWidgetProps) {
-  const { preference, forecast, loading } = useWeatherForecast()
-  const current = forecast?.current
+  const { preference, forecast, loading, error } = useWeatherForecast()
+  const [, tick] = useReducer(n => n + 1, 0)
+  useEffect(() => {
+    if (!forecast || error) return
+    const refreshClock = () => { if (document.visibilityState !== 'hidden') tick() }
+    const timer = window.setInterval(refreshClock, 30_000)
+    document.addEventListener('visibilitychange', refreshClock)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refreshClock)
+    }
+  }, [forecast, error])
+  const current = preference && forecast && !error && Number.isFinite(forecast.current.temperature)
+    && !isOldObservation(locationTime(new Date(), forecast.timezone), forecast.current.time)
+    ? forecast.current : null
   const label = current
     ? `Open weather for ${preference?.location_name || 'your location'}, ${formatTemperature(current.temperature)} and ${current.condition.label}`
     : 'Open weather'

@@ -184,7 +184,7 @@ export const NOTIFICATION_EVENT_PRESENTATION_OPTIONS: NotificationEventPresentat
   eventOption('mention', 'Messages', 'Mention', 'Someone mentions you'),
   eventOption('reply', 'Messages', 'Reply', 'Someone replies directly to you'),
   eventOption('reaction', 'Social & ShadowPin', 'Reaction', 'Someone reacts to your message'),
-  eventOption('hype_event', 'Social & ShadowPin', 'Hype', 'Someone hypes your message'),
+  eventOption('hype_event', 'Social & ShadowPin', 'Hype', 'Someone hypes General Chat or a message'),
   eventOption('shadow_pin_post', 'Social & ShadowPin', 'New ShadowPin', 'A new post is published'),
   eventOption('shadow_pin_comment', 'Social & ShadowPin', 'ShadowPin comment', 'A comment on your pin'),
   eventOption('shadow_pin_reply', 'Social & ShadowPin', 'ShadowPin reply', 'A reply in a pin conversation'),

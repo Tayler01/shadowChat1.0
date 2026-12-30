@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react'
 import type { Message } from '../../lib/supabase'
 import { cn } from '../../lib/utils'
 import { splitReactionOverflow } from './messageFocusModel'
+import { isImageHeart } from './imageHeartReaction'
+import { ReactorButton, type ReactionTarget } from '../reactions/ReactorButton'
 import './message-focus.css'
 
 export type MessageReactionSummary = {
@@ -19,7 +21,9 @@ const DEFAULT_MAX_VISIBLE = 6
 // tap and stays busy until that write settles so a double tap cannot toggle twice.
 export const MessageReactions = React.memo(function MessageReactions({
   message,
+  target,
   reactions: providedReactions,
+  imageHasHeartControl = false,
   currentUserId,
   onReact,
   className = '',
@@ -27,8 +31,10 @@ export const MessageReactions = React.memo(function MessageReactions({
   maxVisible = DEFAULT_MAX_VISIBLE,
   disabled = false,
 }: {
-  message?: Pick<Message, 'reactions'>
+  message?: Pick<Message, 'reactions'> & { id?: string }
+  target?: ReactionTarget
   reactions?: Record<string, MessageReactionSummary>
+  imageHasHeartControl?: boolean
   currentUserId?: string
   onReact: (emoji: string) => void | Promise<void>
   className?: string
@@ -37,6 +43,7 @@ export const MessageReactions = React.memo(function MessageReactions({
   disabled?: boolean
 }) {
   const reactions: Record<string, MessageReactionSummary> = providedReactions ?? message?.reactions ?? {}
+  const source = target ?? (message?.id ? { kind: 'general' as const, targetId: message.id } : undefined)
   const [expanded, setExpanded] = useState(false)
   const [pendingEmoji, setPendingEmoji] = useState<string | null>(null)
   const mountedRef = useRef(true)
@@ -48,7 +55,10 @@ export const MessageReactions = React.memo(function MessageReactions({
     }
   }, [])
 
-  const entries = Object.entries(reactions).filter(([, data]) => Number(data?.count ?? 0) > 0)
+  // A pinned photo may also have emoji from the full picker. Keep those
+  // visible after unpinning, with hearts handled by the photo itself.
+  const entries = Object.entries(reactions).filter(([emoji, data]) =>
+    Number(data?.count ?? 0) > 0 && !(imageHasHeartControl && isImageHeart(emoji)))
   if (entries.length === 0) return null
 
   const { visible, hiddenCount } = splitReactionOverflow(entries, maxVisible, expanded)
@@ -77,21 +87,24 @@ export const MessageReactions = React.memo(function MessageReactions({
           ?? false
         const value = normalizeEmojiValue(emoji)
         return (
-          <button
-            key={emoji}
-            type="button"
-            onClick={() => handleReact(emoji)}
-            className="message-reaction-chip"
-            aria-label={`Reaction ${value} count ${data.count}`}
-            aria-pressed={isReacted}
-            aria-busy={pendingEmoji === emoji ? true : undefined}
-            aria-disabled={disabled || undefined}
-          >
-            <span className="message-reaction-chip__face">
-              <span className="message-reaction-chip__emoji" aria-hidden="true">{value}</span>
-              <span className="message-reaction-chip__count" aria-hidden="true">{data.count}</span>
-            </span>
-          </button>
+          <span key={emoji} className={source ? 'message-reaction-pair' : undefined}>
+            <button
+              type="button"
+              onClick={() => handleReact(emoji)}
+              className="message-reaction-chip"
+              aria-label={`Reaction ${value} count ${data.count}`}
+              aria-pressed={isReacted}
+              aria-busy={pendingEmoji === emoji ? true : undefined}
+              aria-disabled={disabled || undefined}
+            >
+              <span className="message-reaction-chip__face">
+                <span className="message-reaction-chip__emoji" aria-hidden="true">{value}</span>
+                {!source && <span className="message-reaction-chip__count" aria-hidden="true">{data.count}</span>}
+              </span>
+            </button>
+            {source && <ReactorButton {...source} count={data.count} label={'See who reacted ' + value}
+              className="message-reaction-chip__count" />}
+          </span>
         )
       })}
       {(hiddenCount > 0 || (expanded && entries.length > maxVisible)) && (

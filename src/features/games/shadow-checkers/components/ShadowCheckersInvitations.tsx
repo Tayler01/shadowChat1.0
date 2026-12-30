@@ -4,17 +4,34 @@ import type { ShadowCheckersBoardSkin } from '../../../../lib/supabase'
 import { SHADOW_CHECKERS_ASSETS, SHADOW_CHECKERS_CHARACTERS, getShadowCheckersCharacter } from '../assets/manifest'
 import { useShadowCheckersInvitations } from '../hooks/useShadowCheckersInvitations'
 import { useDialogAccessibility } from '../../../../hooks/useDialogAccessibility'
+import { resolvePlayRouteMutation } from '../../../../lib/appRouting'
 import './shadow-checkers-invitations.css'
 
-const inviteIdFromLocation = () => new URLSearchParams(window.location.search).get('invite')
+function inviteIdFromLocation() {
+  const params = new URLSearchParams(window.location.search)
+  return params.get('view') === 'games' && params.get('experience') === 'shadow-checkers'
+    ? params.get('invite') : null
+}
 
-function openMatch(matchId: string) {
-  const url = new URL(window.location.href)
-  url.searchParams.set('view', 'games')
-  url.searchParams.set('experience', 'shadow-checkers')
-  url.searchParams.set('item', matchId)
-  url.searchParams.delete('invite')
-  window.history.pushState({ ...(window.history.state ?? {}), shadowchatLayer: 'checkers-invite' }, '', url)
+function openMatch(matchId: string, routeInviteId: string | null = null) {
+  const currentUrl = new URL(window.location.href)
+  const params = currentUrl.searchParams
+  // A realtime refresh can confirm Join before the RPC resolves. Never navigate
+  // twice or drag someone back after they already left a notification.
+  if (routeInviteId && inviteIdFromLocation() !== routeInviteId) return
+  if (params.get('experience') === 'shadow-checkers' && params.get('item') === matchId && !params.has('invite')) return
+  const layer = window.history.state?.shadowchatLayer
+  const mutation = resolvePlayRouteMutation({
+    currentUrl,
+    currentLayer: layer === 'play-item' || layer === 'play-experience' || layer === 'catch-up-result' ? layer : null,
+    action: routeInviteId ? 'replace-item' : 'push-item',
+    experience: 'shadow-checkers',
+    item: matchId,
+  })
+  if (!mutation || mutation.method === 'back') return
+  const state = { ...(window.history.state ?? {}), shadowchatLayer: mutation.layer }
+  if (mutation.method === 'replace') window.history.replaceState(state, '', mutation.url)
+  else window.history.pushState(state, '', mutation.url)
   window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }))
 }
 
@@ -32,12 +49,16 @@ export function ShadowCheckersInviteHost() {
   useEffect(() => {
     const onRoute = () => setRouteInviteId(inviteIdFromLocation())
     window.addEventListener('popstate', onRoute)
-    return () => window.removeEventListener('popstate', onRoute)
+    window.addEventListener('shadowchat-play-route', onRoute)
+    return () => {
+      window.removeEventListener('popstate', onRoute)
+      window.removeEventListener('shadowchat-play-route', onRoute)
+    }
   }, [])
 
   useEffect(() => {
     const accepted = acceptedIncoming.find(row => row.id === routeInviteId)
-    if (accepted?.match_id) openMatch(accepted.match_id)
+    if (accepted?.match_id) openMatch(accepted.match_id, routeInviteId)
   }, [acceptedIncoming, routeInviteId])
 
   const invitation = useMemo(() => (
@@ -106,7 +127,10 @@ export function ShadowCheckersInviteHost() {
       return createPortal(
         <div className="checkers-invite-accepted" role="status">
           <span>{name} joined your Shadow Checkers match.</span>
-          <button type="button" onClick={() => openMatch(acceptedNotice.match_id!)}>Open match</button>
+          <button type="button" onClick={() => {
+            setDismissedAcceptIds(current => new Set(current).add(acceptedNotice.id))
+            openMatch(acceptedNotice.match_id!)
+          }}>Open match</button>
           <button type="button" aria-label="Dismiss match notice" onClick={() => setDismissedAcceptIds(current => new Set(current).add(acceptedNotice.id))}>×</button>
         </div>, document.body,
       )
@@ -153,7 +177,7 @@ export function ShadowCheckersInviteHost() {
       if ('expired' in result && result.expired) {
         setActionError('This invitation has expired. Ask for a new one.')
       } else if (result.matchId) {
-        openMatch(result.matchId)
+        openMatch(result.matchId, routeInviteId === invitation.id ? routeInviteId : null)
       }
     } catch (reason) {
       if (reason instanceof Error && reason.name === 'AbortError') return

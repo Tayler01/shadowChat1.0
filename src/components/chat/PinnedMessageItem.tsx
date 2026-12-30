@@ -67,7 +67,7 @@ export const PinnedMessageItem: React.FC<PinnedMessageItemProps> = ({
       data-hype-tier={hypeTier || undefined}
     >
       <div className="flex-1 min-w-0 space-y-1">
-        <MessageHypeBadge count={hypeCount} users={message.hype_users ?? []} className="float-right ml-2" />
+        <MessageHypeBadge messageId={message.id} count={hypeCount} users={message.hype_users ?? []} className="float-right ml-2" />
         <MessageReactions
           message={message}
           currentUserId={profile?.id ?? user?.id}

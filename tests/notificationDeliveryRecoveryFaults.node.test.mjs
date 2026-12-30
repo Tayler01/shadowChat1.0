@@ -37,6 +37,8 @@ function harness(statuses) {
   const policy={exports:{}};vm.runInNewContext(transpile(policySource),policy)
   const context={exports:{},crypto,AbortSignal,Date,Set,JSON,console,
     resolveWebPushPayload:policy.exports.resolveWebPushPayload,
+    shouldIncludeNotificationMedia:p=>p?.notification_preview_mode==='full' && p.notification_media_enabled!==false,
+    getPushActor:async()=>null,
     PUSH_PROVIDER_CONCURRENCY:4,PUSH_PROVIDER_TIMEOUT_MS:1000,SAFE_PUSH_ENDPOINT_OPTIONS:{},
     mapWithConcurrency:async(items,_limit,fn)=>Promise.all(items.map(fn)),
     normalizePushEndpoint:async value=>new URL(value),
@@ -66,6 +68,23 @@ test('actual worker encrypts private payload without sender or message details',
   assert.equal(json.includes('Secret text'),false);assert.equal(json.includes('Private sender'),false)
   assert.equal(json.includes('private-user'),false);assert.equal(json.includes('/avatar'),false)
 })
+test('web push encrypts per-event silent and vibration choices without suppressing the alert',async()=>{
+  for(const [sounds,vibration,eventTone,categoryTone,expectedSilent] of [
+    [false,true,'gold_signal','silent',true],[true,false,'silent','gold_signal',true],
+    [true,false,'system_default','silent',false],[true,true,undefined,'silent',true],[undefined,undefined,undefined,undefined,false],
+  ]){
+    const h=harness({'/a':[201]})
+    await h.deliver(subscriptions.slice(0,1),{
+      notification_foreground_sounds_enabled:false,notification_push_sounds_enabled:sounds,notification_push_vibration_enabled:vibration,
+      audio:{event_sounds:eventTone?[{event_type:'dm_message',sound_id:eventTone}]:[],
+        category_sounds:categoryTone?[{category_key:'dm',sound_id:categoryTone}]:[]},
+    })
+    assert.equal(h.state.requests.length,1)
+    assert.equal(h.state.requests[0].payload.data.pushSilent,expectedSilent)
+    assert.equal(h.state.requests[0].payload.data.vibrationEnabled,vibration!==false)
+  }
+})
+
 test('provider auth configuration failure keeps valid subscription',async()=>{
   const h=harness({'/a':[401]});await h.deliver(subscriptions.slice(0,1))
   assert.equal(h.state.removed.length,0);assert.equal(h.state.targets.get('a').status,'failed')

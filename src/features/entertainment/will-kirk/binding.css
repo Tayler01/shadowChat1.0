@@ -249,7 +249,6 @@
 
 .wk-bind-row__hit[data-locked='true'] {
   cursor: default;
-  user-select: text;
 }
 
 @container wk-bind-row (min-width: 440px) {

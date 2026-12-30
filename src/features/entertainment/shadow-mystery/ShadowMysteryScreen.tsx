@@ -64,7 +64,7 @@ function Archive({ stories, reader, open, exit, position, retry }: {
     <div className="sm-shelf">
       <div className="sm-marquee">
         <h1><Artwork src={banner} alt="Shadow Mystery" /></h1>
-        <button className="sm-exit" type="button" aria-label="Back to Entertainment" onClick={exit}><ArrowLeft aria-hidden /> Play</button>
+        <button className="sm-exit" type="button" aria-label="Back to Play" onClick={exit}><ArrowLeft aria-hidden /> Play</button>
         {choice && <div className="sm-excerpt">
           <div className="sm-index"><i />Opening lines<i /></div>
           <blockquote>{opening.length > 180 ? opening.slice(0, 175).trimEnd() + '…' : opening}</blockquote>
@@ -100,26 +100,18 @@ function Archive({ stories, reader, open, exit, position, retry }: {
 }
 
 function Reader({ story, reader, back }: { story: ShadowMysteryStory; reader: string; back: () => void }) {
-  const { page, chapter, percent } = useReadingPlace(placeKey(reader, story.id))
+  const { page, chapter, percent, visitingSources, jump: move } = useReadingPlace(placeKey(reader, story.id))
   const contents = useRef<HTMLDialogElement>(null)
   const chapters = story.chapters
-  const [returnY, setReturnY] = useState<number>()
   const jump = (anchor: string) => {
     contents.current?.close()
-    const root = page.current!
-    const target = Array.from(root.querySelectorAll<HTMLElement>('[data-place]')).find(el => el.dataset.place === anchor)
-    if (target) {
-      if (anchor === 'sources' && root.scrollTop < target.offsetTop - root.clientHeight) setReturnY(root.scrollTop)
-      else setReturnY(undefined)
-      root.scrollTop = target.offsetTop
-      target.focus({ preventScroll: true })
-    }
+    move(anchor)
   }
   const date = new Date(story.publishedAt + 'T12:00:00')
   return <>
     <header className="sm-bar">
       <button type="button" aria-label="Back to Shadow Mystery" onClick={back}><ArrowLeft aria-hidden /></button>
-      <span>{chapter ? `Chapter ${chapter} of ${chapters.length}` : percent === 100 ? 'Credits' : 'Shadow Mystery'}</span>
+      <span>{visitingSources ? 'Credits' : chapter ? `Chapter ${chapter} of ${chapters.length}` : percent === 100 ? 'Credits' : 'Shadow Mystery'}</span>
       <button type="button" aria-label="Chapters and sources" aria-haspopup="dialog" onClick={() => contents.current?.showModal()}>
         {percent}% <List aria-hidden />
       </button>
@@ -153,11 +145,7 @@ function Reader({ story, reader, back }: { story: ShadowMysteryStory; reader: st
           <section data-place="sources" tabIndex={-1} className="sm-notes">
             <h2 className="sm-fiction">Archive notes and image credits</h2>
             <p>{story.subtitle}</p>
-            {returnY !== undefined && <button type="button" onClick={() => {
-              page.current!.scrollTop = returnY
-              page.current!.focus({ preventScroll: true })
-              setReturnY(undefined)
-            }}><ArrowUp aria-hidden /> Return to text</button>}
+            {visitingSources && <button type="button" onClick={() => move()}><ArrowUp aria-hidden /> Return to text</button>}
             {story.sources.map((source, i) => <a key={i} href={source.url} target="_blank" rel="noreferrer">
               <strong>{source.label} <ArrowUpRight aria-hidden /></strong>
               {source.usage}
@@ -216,7 +204,7 @@ export function ShadowMysteryScreen({ onExit, initialStoryId, onStoryRoute }: Sh
         setId(next)
         onStoryRoute?.('push-item', next)
       }} />
-      : story ? <Reader key={story.id} story={story} reader={reader} back={back} />
+      : story ? <Reader key={placeKey(reader, story.id)} story={story} reader={reader} back={back} />
       : <main className="sm-unavailable">
         <button type="button" aria-label="Back to Shadow Mystery" onClick={back}><ArrowLeft aria-hidden /> Case archive</button>
         {status === 'loading' ? <p role="status">Looking up this story…</p>

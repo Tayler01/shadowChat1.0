@@ -1,3 +1,6 @@
+import { useVoiceDraft } from '../../../../../src/hooks/useVoiceDraft'
+import { useComposerSendGesture } from '../../../../../src/hooks/useComposerSendGesture'
+import { useComposerControls } from '../../../../../src/hooks/useComposerControls'
 import { isContentPolicyRejection } from '../../../../../src/lib/contentPolicy'
 import { KLIPY_GIFS_ENABLED } from '../../../../../src/lib/klipyAvailability'
 import React, { useState, useRef, useEffect, useCallback, Suspense } from 'react'
@@ -14,7 +17,7 @@ import { useDraft } from '../../../../../src/hooks/useDraft'
 import { useSuggestedReplies, useSuggestionsEnabled } from '../../../../../src/hooks/useSuggestedReplies'
 import type { GifResult } from '../../../../../src/lib/gifs'
 import toast from 'react-hot-toast'
-import { askQuestion, completeApprovedAIShare, questionMessages, summaryMessages, type AIShareRequest, type ApprovedAIShare } from '../../lib/ai'
+import { completeApprovedAIShare, questionMessages, summaryMessages, type AIShareRequest, type ApprovedAIShare } from '../../lib/ai'
 import { PrivateMediaImage } from '../../../../../src/components/ui/PrivateMediaImage'
 import { EmojiPickerOverlay } from '../../../../../src/components/chat/EmojiPickerOverlay'
 import { getImageMessageDisplaySrc, type ReplyTarget } from '../../../../../src/components/chat/messageDisplay'
@@ -28,9 +31,7 @@ import {
   CHAT_FILE_UPLOAD_RULE,
   CHAT_UPLOAD_MAX_BYTES,
   getUploadErrorMessage,
-  MESSAGE_MEDIA_UPLOAD_MAX_BYTES,
   validateUpload,
-  VOICE_RECORDING_MAX_SECONDS,
 } from '../../../../../src/lib/uploadLimits'
 import { buildAttachmentMessageContent, classifyComposerFile, clipboardHasNoReadableContent, extractClipboardFiles, extractDroppedFiles, hasClipboardFileIntent } from '../../../../../src/lib/composerAttachments'
 import { useStagedAttachments, type AttachmentStageView } from '../../../../../src/hooks/useStagedAttachments'
@@ -42,7 +43,6 @@ const normalizeComposerValue = (value: string) => (value.trim().length === 0 ? '
 const GifPicker = KLIPY_GIFS_ENABLED ? React.lazy(() => import('../../../../../src/components/chat/GifPicker').then(module => ({ default: module.GifPicker }))) : null
 const StagedAttachmentList = React.lazy(() => import('../../../../../src/components/chat/StagedAttachmentList').then(module => ({ default: module.StagedAttachmentList })))
 const AIShareConsentDialog = React.lazy(() => import('../../../../../src/streamlined/AIShareConsentDialog').then(module => ({ default: module.AIShareConsentDialog })))
-const HYPE_SEND_LONG_PRESS_MS = 650
 
 const shouldCollapseReplyPreview = (content: string) =>
   content.length > 160 || content.split(/\r?\n/).length > 3
@@ -68,12 +68,14 @@ interface MessageInputProps {
     replyTo?: string,
     thumbnailUrl?: string | null,
     clientMessageId?: string,
-    onQueued?: () => void
+    onQueued?: () => void,
+    uploadPath?: string
   ) => Promise<ChatMessage | null | void> | ChatMessage | null | void
   placeholder?: string
   disabled?: boolean
   className?: string
   cacheKey?: string
+  latestSlotRef?: React.Ref<HTMLDivElement>
   identityKey?: string | null
   onUploadStatusChange?: (uploading: boolean) => void
   messages?: ChatMessage[]
@@ -90,6 +92,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   placeholder = 'Type a message',
   disabled = false,
   className = '',
+  latestSlotRef,
   cacheKey = 'general',
   identityKey,
   onUploadStatusChange = () => {},
@@ -114,7 +117,9 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     aiDecisionRef.current?.(null)
     aiDecisionRef.current = null
     setPendingAIShare(null)
-  }, [composerScopeKey])
+  }, [composerScopeKey, disabled, replyingTo?.id])
+  const disabledRef = useRef(disabled)
+  disabledRef.current = disabled
   const submittingRef = useRef(false)
   const submissionIdRef = useRef(0)
   const scopeRef = useRef({ key: composerScopeKey, generation: 0 })
@@ -136,38 +141,27 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     uncertainCaptionRef.current = null
   }
   const [showEmojiPicker, setShowEmojiPicker] = useState(false)
+  const [gifQuery, setGifQuery] = useState('')
   const [showGifPicker, setShowGifPicker] = useState(false)
   const [showSlashCommands, setShowSlashCommands] = useState(false)
   const [showAttachmentMenu, setShowAttachmentMenu] = useState(false)
   const [replyPreviewExpanded, setReplyPreviewExpanded] = useState(false)
-  const [recording, setRecording] = useState(false)
-  const [recordingDuration, setRecordingDuration] = useState(0)
-  const [hypePressing, setHypePressing] = useState(false)
-  const recordingIntervalRef = useRef<NodeJS.Timeout | null>(null)
-  const recordingLimitTimeoutRef = useRef<number | null>(null)
-  const hypeLongPressTimerRef = useRef<number | null>(null)
-  const hypeLongPressTriggeredRef = useRef(false)
   const { startTyping, stopTyping } = useTyping(typingChannel, false)
-  const hype = useOptionalHype()
+  const hypeContext = useOptionalHype()
+  const hype = cacheKey === 'general' && !replyingTo ? hypeContext : undefined
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const keyboard = useComposerKeyboardDismiss(textareaRef)
-  const { beginGesture, moveGesture, endGesture } = keyboard
   const attachmentMenuRef = useRef<HTMLDivElement>(null)
+  const controls = useComposerControls(composerScopeKey, textareaRef, attachmentMenuRef, showAttachmentMenu, setShowAttachmentMenu, message)
   const replyHypeCount = replyingTo?.hypeCount ?? 0
   const replyHypeTier = getHypeTier(replyHypeCount)
   const imageInputRef = useRef<HTMLInputElement>(null)
   const videoInputRef = useRef<HTMLInputElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
-  const mediaStreamRef = useRef<MediaStream | null>(null)
-  const recordedAudioBytesRef = useRef(0)
-  const discardRecordingRef = useRef(false)
-  const suppressNextSendClickRef = useRef(false)
 
   useEffect(() => {
     setReplyPreviewExpanded(false)
   }, [replyingTo?.id])
-  const audioChunksRef = useRef<Blob[]>([])
   const uploadStatusRef = useRef(onUploadStatusChange)
   uploadStatusRef.current = onUploadStatusChange
   const staged = useStagedAttachments<ChatStagedUpload>({
@@ -190,7 +184,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         intent.replyId,
         uploaded.thumbnailUrl,
         clientMessageId,
-        intent.onQueued
+        intent.onQueued,
+        uploaded.path
       )
       if (sent !== null) {
         intent.onQueued()
@@ -209,9 +204,29 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     }),
   })
 
+  const voice = useVoiceDraft({
+    scope: composerScopeKey,
+    replyId: replyingTo?.id,
+    disabled: disabled || staged.busy,
+    canSend: () => !submittingRef.current,
+    upload: uploadVoiceMessage,
+    send: async (url, replyId) => onSendMessage(url, 'audio', undefined, replyId),
+    delivered: () => onCancelReply?.(),
+  })
+  const recording = voice.phase === 'recording'
+  const voiceActive = voice.phase !== 'idle'
+  // Voice shows its own progress. Setting the parent uploading flag here would
+  // feed back as disabled and invalidate the clip during its own upload.
   useEffect(() => {
     uploadStatusRef.current(staged.busy)
   }, [staged.busy])
+
+  React.useLayoutEffect(() => {
+    setShowEmojiPicker(false)
+    setShowSlashCommands(false)
+    setShowGifPicker(false)
+    return () => { scopeRef.current.generation += 1 }
+  }, [composerScopeKey])
 
   useEffect(() => {
     const activeIds = new Set(staged.items.map(item => item.clientMessageId))
@@ -235,6 +250,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   const hypeRemaining = hype?.status?.remaining ?? 0
   const canLongPressHype = Boolean(
     hype &&
+    !voiceActive &&
     !disabled &&
     !staged.busy &&
     !hype.loadingStatus &&
@@ -293,14 +309,10 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     }
   }, [clear, isComposerVisible, message, setMessage])
 
-  // Handle typing indicators
+  // Draft hydration, restoring an unsent message and generated text are not keystrokes.
   useEffect(() => {
-    if (message.trim()) {
-      startTyping()
-    } else {
-      stopTyping()
-    }
-  }, [message, startTyping, stopTyping])
+    if (disabled) void stopTyping()
+  }, [disabled, stopTyping])
 
   // Handle clicks outside attachment menu
   useEffect(() => {
@@ -317,47 +329,6 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     document.addEventListener('mousedown', handleClickOutside)
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [showAttachmentMenu])
-
-  // Track recording duration
-  useEffect(() => {
-    if (recording) {
-      recordingIntervalRef.current = setInterval(() => {
-        setRecordingDuration(prev => prev + 1)
-      }, 1000)
-    } else {
-      if (recordingIntervalRef.current) {
-        clearInterval(recordingIntervalRef.current)
-      }
-      setRecordingDuration(0)
-    }
-    return () => {
-      if (recordingIntervalRef.current) {
-        clearInterval(recordingIntervalRef.current)
-      }
-    }
-  }, [recording])
-
-  const clearHypeLongPressTimer = useCallback(() => {
-    if (hypeLongPressTimerRef.current !== null) {
-      window.clearTimeout(hypeLongPressTimerRef.current)
-      hypeLongPressTimerRef.current = null
-    }
-    setHypePressing(false)
-  }, [])
-
-  useEffect(() => clearHypeLongPressTimer, [clearHypeLongPressTimer])
-
-
-  // Auto-resize textarea
-  useEffect(() => {
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto'
-      if (message.length === 0) {
-        return
-      }
-      textareaRef.current.style.height = `${textareaRef.current.scrollHeight}px`
-    }
-  }, [message])
 
   const restoreComposerFocus = useCallback((stillCurrent: () => boolean = () => true) => {
     requestAnimationFrame(() => {
@@ -450,6 +421,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   }, [clear, disabled, keyboard.focusIntentRef, onCancelReply, onSendMessage, replyingTo?.id, restoreComposerFocus, setMessage, staged, stopTyping])
 
   const sendCurrentMessage = useCallback(async () => {
+    if (voiceActive) return
     if (staged.items.length > 0) {
       await sendStagedAttachments()
       return
@@ -490,30 +462,55 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     }
 
     try {
-      const aiCommand = currentMessage.match(/^@ai\b[\s:,-]*/i)
-      const question = aiCommand ? currentMessage.slice(aiCommand[0].length).trim() : ''
-      const isSummary = currentMessage.split(' ')[0] === '/summary'
-      const postAIToGeneral = aiReplyDestination === 'general-chat'
-      let approvedAIShare: ApprovedAIShare | null = null
-      if (question || isSummary) {
-        const request: AIShareRequest = {
-          scope: isSummary ? 'summary' : 'question',
-          messages: isSummary ? summaryMessages(messages.slice(-20)) : questionMessages(question),
-          postToChat: !isSummary && postAIToGeneral,
+      const gif = currentMessage.match(/^\/giphy(?:\s+([\s\S]*))?$/i)
+      if (gif) {
+        setShowSlashCommands(false)
+        if (!enableGifPicker) toast.error('GIF search is unavailable here.')
+        else {
+          setGifQuery(gif[1]?.trim() ?? '')
+          setShowGifPicker(true)
         }
-        approvedAIShare = await new Promise(resolve => {
+        return
+      }
+
+      const question = currentMessage.match(/^@ai(?:\s+|[:,]\s*)([\s\S]+)$/i)?.[1].trim()
+      const summary = /^\/summary(?:\s|$)/i.test(currentMessage)
+      const postToChat = aiReplyDestination === 'general-chat' && cacheKey === 'general' && !replyId && !summary
+      const unchanged = () => stillInScope() && replyIdRef.current === replyId && !disabledRef.current
+        && composerEditVersionRef.current === editVersion && messageRef.current.trim() === currentMessage
+      let approved: ApprovedAIShare | null = null
+      if (question || summary) {
+        const recent = messages.filter(item => !item.optimistic && (!item.delivery_status || item.delivery_status === 'sent')
+          && (!item.message_type || item.message_type === 'text') && !!item.content?.trim()).slice(-20)
+        if (summary && !recent.length) {
+          toast.error('There are no delivered text messages to summarize here.')
+          return
+        }
+        const request: AIShareRequest = {
+          scope: summary ? 'summary' : 'question',
+          messages: summary ? summaryMessages(recent) : questionMessages(question!),
+          postToChat,
+        }
+        approved = await new Promise<ApprovedAIShare | null>(resolve => {
           aiDecisionRef.current = resolve
           setPendingAIShare(request)
         })
-        if (!approvedAIShare || !stillInScope()) return
+        if (!approved || !unchanged()) return
+        if (!postToChat) {
+          const result = await completeApprovedAIShare(approved)
+          if (!unchanged()) return
+          if (!result) { toast.error('No answer came back. Try again.'); return }
+          setComposerMessage(result)
+          setShowSlashCommands(false)
+          void stopTyping()
+          return
+        }
       }
-      const processedMessage = approvedAIShare?.request.scope === 'summary'
-        ? await completeApprovedAIShare(approvedAIShare)
-        : await processSlashCommand(currentMessage, messages)
-      if (!stillInScope()) return
+
+      const processedMessage = await processSlashCommand(currentMessage, messages)
+      if (!unchanged()) return
       const finalMessage = processedMessage || currentMessage
 
-      const aiMatch = !processedMessage ? question : null
       const shadowPinImageUrl = !processedMessage && isShadowPinImageShareUrl(currentMessage)
         ? currentMessage
         : null
@@ -531,16 +528,11 @@ export const MessageInput: React.FC<MessageInputProps> = ({
       if (sent === null) return
       completeQueued()
 
-      if (aiMatch) {
+      if (approved && postToChat && !disabledRef.current) {
         try {
-          const answer = approvedAIShare
-            ? await completeApprovedAIShare(approvedAIShare)
-            : await askQuestion(aiMatch, { postToChat: postAIToGeneral })
-          if (!postAIToGeneral && answer && stillInScope()) {
-            await onSendMessage(answer, 'text', undefined, replyId)
-          }
-        } catch (error) {
-          if (stillInScope()) toast.error(error instanceof Error ? error.message : 'The AI request failed. Please try again.')
+          await completeApprovedAIShare(approved)
+        } catch {
+          if (stillInScope()) toast.error('Your question was sent, but Shado could not answer. Check General before retrying.')
         }
       }
     } catch (err) {
@@ -566,6 +558,10 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     }
   }, [
     clear,
+    cacheKey,
+    voiceActive,
+    enableGifPicker,
+    setComposerMessage,
     aiReplyDestination,
     disabled,
     message,
@@ -582,11 +578,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     keyboard.focusIntentRef,
   ])
 
-  const ringHypeFromSendButton = useCallback(async () => {
+  const ringHype = useCallback(async () => {
     if (!hype || !canLongPressHype) return
-
-    hypeLongPressTriggeredRef.current = true
-    setHypePressing(false)
     try {
       await hype.ringBell()
     } catch (error) {
@@ -595,55 +588,15 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     }
   }, [canLongPressHype, hype])
 
-  const handleSendPointerDown = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
-    if (event.pointerType === 'mouse' && event.button !== 0) return
-    suppressNextSendClickRef.current = false
-    hypeLongPressTriggeredRef.current = false
-    beginGesture(event)
-    if (!canLongPressHype) return
-
-    hypeLongPressTriggeredRef.current = false
-    setHypePressing(true)
-    hypeLongPressTimerRef.current = window.setTimeout(() => {
-      hypeLongPressTimerRef.current = null
-      void ringHypeFromSendButton()
-    }, HYPE_SEND_LONG_PRESS_MS)
-  }, [canLongPressHype, beginGesture, ringHypeFromSendButton])
-
-  const handleSendPointerMove = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
-    if (moveGesture(event)) clearHypeLongPressTimer()
-  }, [clearHypeLongPressTimer, moveGesture])
-
-  const handleSendPointerEnd = useCallback((event?: React.PointerEvent<HTMLButtonElement>) => {
-    clearHypeLongPressTimer()
-    if (event?.pointerType !== 'touch' && event?.pointerType !== 'pen') return
-
-    event.preventDefault()
-    suppressNextSendClickRef.current = true
-
-    if (event && endGesture(event)) return
-
-    if (hypeLongPressTriggeredRef.current) {
-      hypeLongPressTriggeredRef.current = false
-      return
-    }
-
-    void sendCurrentMessage()
-  }, [clearHypeLongPressTimer, endGesture, sendCurrentMessage])
-
-  const handleSendClick = useCallback(() => {
-    if (suppressNextSendClickRef.current) {
-      suppressNextSendClickRef.current = false
-      return
-    }
-
-    if (hypeLongPressTriggeredRef.current) {
-      hypeLongPressTriggeredRef.current = false
-      return
-    }
-
-    void sendCurrentMessage()
-  }, [sendCurrentMessage])
+  const sendGesture = useComposerSendGesture({
+    keyboard,
+    scope: composerScopeKey,
+    replyId: replyingTo?.id,
+    disabled: disabled || voiceActive || staged.busy,
+    send: sendCurrentMessage,
+    hype: canLongPressHype ? ringHype : undefined,
+  })
+  const hypePressing = sendGesture.pressing
 
   const handleSubmit = (
     e: React.FormEvent<HTMLFormElement> | React.KeyboardEvent<HTMLTextAreaElement>
@@ -655,7 +608,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
 
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !controls.confirming(e)) {
       e.preventDefault()
       handleSubmit(e)
     }
@@ -666,9 +619,11 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     else if (cacheKey.startsWith('dm-')) measureChatInputFrame('dm')
     else if (cacheKey.startsWith('general-thread:')) measureChatInputFrame('thread')
     const value = setComposerMessage(e.target.value)
+    if (value.trim() && !disabled) void startTyping()
+    else void stopTyping()
 
     // Show slash commands as soon as the user types '/'
-    if (value.startsWith('/')) {
+    if (value.startsWith('/') && !/\s/.test(value)) {
       setShowSlashCommands(true)
     } else {
       setShowSlashCommands(false)
@@ -676,10 +631,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   }
 
   const insertEmoji = (emojiData: EmojiClickData) => {
-    const emoji = emojiData.emoji
-    setComposerMessage(message + emoji)
+    controls.insertEmoji(message, emojiData.emoji, setComposerMessage)
     setShowEmojiPicker(false)
-    textareaRef.current?.focus()
   }
 
   const insertSlashCommand = (command: string) => {
@@ -705,6 +658,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
   const openGifPicker = () => {
     if (!enableGifPicker) return
+    setGifQuery('')
     setShowGifPicker(true)
     setShowAttachmentMenu(false)
     setShowEmojiPicker(false)
@@ -720,6 +674,9 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     const scopeGeneration = scopeRef.current.generation
     const replyId = replyingTo?.id
     const stillInScope = () => scopeRef.current.generation === scopeGeneration
+    const focusIntent = keyboard.focusIntentRef.current
+    const editVersion = composerEditVersionRef.current
+    const command = messageRef.current
     setShowGifPicker(false)
     try {
       const sent = await onSendMessage('', 'image', gif.url, replyId)
@@ -727,6 +684,9 @@ export const MessageInput: React.FC<MessageInputProps> = ({
       if (sent === null) {
         toast.error('Failed to send GIF')
         return
+      }
+      if (composerEditVersionRef.current === editVersion && messageRef.current === command && /^\/giphy(?:\s|$)/i.test(command.trim())) {
+        setComposerMessage('')
       }
       if (replyIdRef.current === replyId) onCancelReply?.()
     } catch (err) {
@@ -736,7 +696,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     } finally {
       if (stillInScope() && submissionIdRef.current === submissionId) {
         submittingRef.current = false
-        restoreComposerFocus(() => scopeRef.current.generation === scopeGeneration && submissionIdRef.current === submissionId)
+        restoreComposerFocus(() => stillInScope() && submissionIdRef.current === submissionId && keyboard.focusIntentRef.current === focusIntent)
       }
     }
   }
@@ -801,133 +761,15 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     stageFiles(files)
   }
 
-  const clearRecordingLimitTimeout = useCallback(() => {
-    if (recordingLimitTimeoutRef.current !== null) {
-      window.clearTimeout(recordingLimitTimeoutRef.current)
-      recordingLimitTimeoutRef.current = null
-    }
-  }, [])
-
-  const releaseRecordingStream = useCallback(() => {
-    mediaStreamRef.current?.getTracks().forEach(track => track.stop())
-    mediaStreamRef.current = null
-  }, [])
-
-  const stopRecording = useCallback(() => {
-    clearRecordingLimitTimeout()
-    const recorder = mediaRecorderRef.current
-    if (recorder && recorder.state !== 'inactive') {
-      recorder.stop()
-    }
-    releaseRecordingStream()
-    setRecording(false)
-  }, [clearRecordingLimitTimeout, releaseRecordingStream])
-
-  const startRecording = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      mediaStreamRef.current = stream
-      const recorder = new MediaRecorder(stream)
-      audioChunksRef.current = []
-      recordedAudioBytesRef.current = 0
-      discardRecordingRef.current = false
-      recorder.ondataavailable = e => {
-        if (!e.data?.size) return
-
-        const nextSize = recordedAudioBytesRef.current + e.data.size
-        if (nextSize > MESSAGE_MEDIA_UPLOAD_MAX_BYTES) {
-          discardRecordingRef.current = true
-          audioChunksRef.current = []
-          recordedAudioBytesRef.current = 0
-          toast.error('Voice message is too large. The recording was not sent.')
-          stopRecording()
-          return
-        }
-
-        recordedAudioBytesRef.current = nextSize
-        audioChunksRef.current.push(e.data)
-      }
-      recorder.onstop = async () => {
-        clearRecordingLimitTimeout()
-        releaseRecordingStream()
-        setRecording(false)
-
-        const mimeType = recorder.mimeType || 'audio/webm'
-        const blob = new Blob(audioChunksRef.current, { type: mimeType })
-        audioChunksRef.current = []
-        recordedAudioBytesRef.current = 0
-
-        if (discardRecordingRef.current) {
-          discardRecordingRef.current = false
-          mediaRecorderRef.current = null
-          return
-        }
-
-        try {
-          onUploadStatusChange(true)
-          const url = await uploadVoiceMessage(blob, mimeType)
-          const sent = await onSendMessage(url, 'audio', undefined, replyingTo?.id)
-          if (sent === null) {
-            toast.error('Failed to send voice message')
-            return
-          }
-          onCancelReply?.()
-        } catch (err) {
-          console.error(err)
-          toast.error(getUploadErrorMessage(err, 'Failed to send voice message'))
-        } finally {
-          onUploadStatusChange(false)
-          mediaRecorderRef.current = null
-        }
-      }
-      mediaRecorderRef.current = recorder
-      recorder.start(1000)
-      setRecording(true)
-      recordingLimitTimeoutRef.current = window.setTimeout(() => {
-        toast(`Voice message reached the ${VOICE_RECORDING_MAX_SECONDS / 60}-minute limit and was sent.`)
-        stopRecording()
-      }, VOICE_RECORDING_MAX_SECONDS * 1000)
-    } catch (err) {
-      console.error(err)
-      clearRecordingLimitTimeout()
-      releaseRecordingStream()
-      mediaRecorderRef.current = null
-      toast.error('Microphone access was denied')
-      setRecording(false)
-    }
-  }
-
-  useEffect(() => () => {
-    clearRecordingLimitTimeout()
-    if (recordingIntervalRef.current) {
-      clearInterval(recordingIntervalRef.current)
-      recordingIntervalRef.current = null
-    }
-
-    const recorder = mediaRecorderRef.current
-    if (recorder && recorder.state !== 'inactive') {
-      recorder.ondataavailable = null
-      recorder.onstop = null
-      recorder.stop()
-    }
-    releaseRecordingStream()
-    mediaRecorderRef.current = null
-    audioChunksRef.current = []
-    recordedAudioBytesRef.current = 0
-    discardRecordingRef.current = false
-  }, [clearRecordingLimitTimeout, releaseRecordingStream])
-
-  const handleRecordClick = async () => {
-    if (recording) {
-      stopRecording()
-    } else {
-      await startRecording()
-    }
+  const handleRecordClick = () => {
+    if (recording) voice.stop()
+    else void voice.start()
   }
 
   return (
     <div
       data-message-composer-surface="true"
+      data-unsaved-media={staged.items.length > 0 || staged.busy || voiceActive ? 'true' : undefined}
       onDragOver={handleDragOver}
       onDrop={handleDrop}
       className={`theme-composer-surface relative border-t border-[var(--border-panel)] px-3 py-2.5 md:p-3 ${className}`}
@@ -945,7 +787,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
           className={`mb-2 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 py-1.5 text-xs text-[var(--text-secondary)] shadow-[var(--shadow-panel)] ${replyHypeTier > 0 ? 'hype-message-shell hype-message-bubble' : ''}`}
           data-hype-tier={replyHypeTier || undefined}
         >
-          <MessageHypeBadge count={replyHypeCount} users={replyingTo.hypeUsers ?? []} className="float-right ml-2" />
+          <MessageHypeBadge messageId={replyingTo.id} count={replyHypeCount} users={replyingTo.hypeUsers ?? []} className="float-right ml-2" />
           <div className="flex items-start justify-between gap-2">
             <div className="flex min-w-0 flex-1 items-start gap-2">
               {replyingTo.messageType === 'image' && replyingTo.fileUrl && (
@@ -986,9 +828,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
           )}
         </div>
       )}
-      {recording && (
-        <RecordingIndicator seconds={recordingDuration} onStop={stopRecording} />
-      )}
+      <RecordingIndicator voice={voice} disabled={disabled} />
       {/* Slash Commands Dropdown */}
       {showSlashCommands && (
         <motion.div
@@ -1004,6 +844,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               </span>
             </div>
             {slashCommands
+              .filter(cmd => enableGifPicker || cmd.command !== '/giphy')
               .filter(cmd => cmd.command.toLowerCase().includes(message.toLowerCase()))
               .map(cmd => (
                 <button
@@ -1058,6 +899,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
       {GifPicker && showGifPicker && enableGifPicker && (
         <Suspense fallback={<div role="status" aria-label="Loading GIF picker" className="mb-2 text-sm text-[var(--text-muted)]">Loading GIF picker…</div>}>
           <GifPicker
+            initialQuery={gifQuery}
             onSelect={gif => void handleGifSelect(gif)}
             onClose={() => setShowGifPicker(false)}
           />
@@ -1072,8 +914,10 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             type="button"
             variant="ghost"
             size="sm"
+            onMouseDown={event => { if (document.activeElement === textareaRef.current) event.preventDefault() }}
             onClick={() => setShowAttachmentMenu(prev => !prev)}
-            disabled={disabled || staged.busy}
+            aria-expanded={showAttachmentMenu}
+            disabled={disabled || staged.busy || voiceActive}
             className={cn('h-12 rounded-xl p-0', keyboard.keyboardVisible ? 'w-8' : 'w-12')}
             aria-label="Add attachment"
           >
@@ -1085,14 +929,14 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               aria-label="Hide keyboard"
               title="Hide keyboard"
               onMouseDown={event => event.preventDefault()}
-              onClick={() => { clearHypeLongPressTimer(); keyboard.dismissKeyboard() }}
+              onClick={() => { sendGesture.cancel(); keyboard.dismissKeyboard() }}
               className="flex h-12 w-8 items-center justify-center rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
             >
               <ChevronDown className="h-3.5 w-3.5" />
             </button>
           )}
           {showAttachmentMenu && (
-            <div className="glass-panel absolute bottom-full left-0 mb-2 min-w-32 rounded-[var(--radius-sm)]">
+            <div data-attachment-menu="true" className="glass-panel absolute bottom-full left-0 z-10 mb-2 min-w-32 overflow-y-auto overscroll-contain rounded-[var(--radius-sm)]">
               <button
                 type="button"
                 onClick={openImageUpload}
@@ -1126,9 +970,9 @@ export const MessageInput: React.FC<MessageInputProps> = ({
               )}
               <button
                 type="button"
-                onClick={async () => {
-                  await startRecording()
+                onClick={() => {
                   setShowAttachmentMenu(false)
+                  void voice.start()
                 }}
                 className="block w-full px-3 py-1.5 text-left text-sm text-[var(--text-secondary)] transition-colors hover:bg-[rgba(255,255,255,0.05)] hover:text-[var(--text-primary)] md:hidden"
               >
@@ -1174,6 +1018,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
           />
         </div>
 
+        {latestSlotRef && <div ref={latestSlotRef} className="flex shrink-0 empty:hidden" />}
         <div className="obsidian-input min-w-0 flex-1 overflow-hidden rounded-[var(--radius-md)]" data-composer-entry="true">
           {pastingVideo && <div role="status" className="px-3.5 pt-2 text-xs text-[var(--text-muted)]">Pasting video…</div>}
           {staged.items.length > 0 && (
@@ -1190,6 +1035,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             ref={textareaRef}
             value={message}
             onChange={handleInputChange}
+            {...controls.fieldProps}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
             placeholder={placeholder}
@@ -1199,7 +1045,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             autoCapitalize="sentences"
             name={`message-composer-${cacheKey}`}
             rows={1}
-            className="no-scrollbar block max-h-32 min-h-12 w-full resize-none border-0 bg-transparent px-3.5 py-3 text-base leading-6 text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:ring-0 md:px-3 md:py-2 md:text-sm"
+            style={{ maxHeight: 'clamp(3rem, calc(var(--shadowchat-visual-viewport-height, 100dvh) * 0.18), 8rem)' }}
+            className="no-scrollbar block min-h-12 w-full resize-none border-0 bg-transparent px-3.5 py-3 text-base leading-6 text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:ring-0 md:px-3 md:py-2 md:text-sm"
           />
         </div>
 
@@ -1208,9 +1055,9 @@ export const MessageInput: React.FC<MessageInputProps> = ({
           variant="ghost"
           size="sm"
           onClick={handleRecordClick}
-          disabled={disabled || staged.busy}
+          disabled={disabled || staged.busy || (voiceActive && !recording)}
           className="hidden h-12 w-12 rounded-xl p-0 md:inline-flex"
-          aria-label="Record audio"
+          aria-label={recording ? 'Stop recording audio' : 'Record audio'}
         >
           <Mic className={`w-4 h-4 ${recording ? 'text-red-300' : ''}`} />
         </Button>
@@ -1229,24 +1076,19 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         <Button
           type="button"
           ref={keyboard.gestureHandleRef}
-          disabled={disabled || (!message.trim() && staged.items.length === 0 && !canLongPressHype && !keyboard.keyboardVisible)}
+          disabled={disabled || voiceActive || (!message.trim() && staged.items.length === 0 && !canLongPressHype && !keyboard.keyboardVisible)}
           aria-disabled={staged.busy || undefined}
           className={cn(
             'hype-send-button h-12 w-12 touch-none rounded-xl p-0',
-            canLongPressHype && 'border-[rgba(var(--theme-accent-strong-rgb),0.28)]',
-            (hypePressing || hype?.ringing) && 'border-[rgba(var(--theme-accent-strong-rgb),0.76)] bg-[rgba(var(--theme-accent-rgb),0.16)] text-[var(--theme-accent-readable)] shadow-[0_0_24px_rgba(var(--theme-accent-rgb),0.26)]'
+            canLongPressHype && 'border-[rgb(var(--theme-accent-strong-rgb)/0.28)]',
+            (hypePressing || hype?.ringing) && 'border-[rgb(var(--theme-accent-strong-rgb)/0.76)] bg-[rgb(var(--theme-accent-rgb)/0.16)] text-[var(--theme-accent-readable)] shadow-[0_0_24px_rgb(var(--theme-accent-rgb)/0.26)]'
           )}
           aria-label={canLongPressHype ? `Send message. Hold for Hype ${hypeRemaining}/${hype?.status?.limit_per_day ?? 2}` : 'Send message'}
           title={canLongPressHype ? `Tap to send. Hold for Hype ${hypeRemaining}/${hype?.status?.limit_per_day ?? 2}.` : 'Send message'}
           onMouseDown={e => e.preventDefault()}
-          onPointerDown={handleSendPointerDown}
-          onPointerMove={handleSendPointerMove}
-          onPointerUp={handleSendPointerEnd}
-          onPointerLeave={clearHypeLongPressTimer}
-          onPointerCancel={() => { clearHypeLongPressTimer(); keyboard.cancelGesture(); suppressNextSendClickRef.current = true }}
+          {...sendGesture.handlers}
           onContextMenu={event => event.preventDefault()}
           draggable={false}
-          onClick={handleSendClick}
         >
           {hype?.ringing ? <BellRing className="h-5 w-5" /> : <Send className="w-5 h-5" />}
         </Button>

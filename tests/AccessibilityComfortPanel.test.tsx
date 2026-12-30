@@ -137,3 +137,13 @@ test('Reset restores the live device-following profile', async () => {
   expect(document.documentElement).toHaveAttribute('data-comfort-text-scale', '100')
   expect(within(profiles).getByRole('button', { name: /follow device/i })).toHaveAttribute('aria-pressed', 'true')
 })
+
+test('Undo is announced after Reset and restores all prior options without a timer', () => {
+  renderPanel()
+  fireEvent.click(screen.getByRole('button', { name: /High visibility/i }))
+  fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
+  expect(screen.getByText(/Choose Undo to restore them/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Undo reset' }))
+  expect(document.documentElement).toHaveAttribute('data-comfort-preset', 'high-visibility')
+  expect(screen.queryByRole('button', { name: 'Undo reset' })).not.toBeInTheDocument()
+})

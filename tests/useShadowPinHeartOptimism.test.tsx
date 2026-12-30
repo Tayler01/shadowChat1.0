@@ -180,3 +180,52 @@ test('hearts a cold exact Pin even when it is outside the loaded category page',
   expect(updated).toMatchObject({ id: coldImage.id, heart_count: 1, viewer_has_hearted: true })
   expect(result.current.images).toEqual([expect.objectContaining({ id: image.id })])
 })
+
+test('a failed heart preserves another heart, comment counts and new pages in state and cache', async () => {
+  const second = { ...image, id: 'second' }
+  const third = { ...image, id: 'third' }
+  mockFetchShadowPinImages.mockResolvedValueOnce({ images: [image, second], hasMore: true })
+    .mockResolvedValueOnce({ images: [third], hasMore: false })
+  let reject!: (reason: Error) => void
+  mockToggleShadowPinImageHeart.mockReturnValueOnce(new Promise((_, fail) => { reject = fail }))
+    .mockResolvedValueOnce({ ...second, heart_count: 1, viewer_has_hearted: true })
+  const { result, unmount } = renderHook(() => useShadowPinImages(category.id))
+  await waitFor(() => expect(result.current.images).toHaveLength(2))
+  let failed!: Promise<unknown>
+  act(() => { failed = result.current.toggleHeart(image.id).catch(error => error) })
+  await act(async () => { await result.current.toggleHeart(second.id) })
+  await act(async () => { await result.current.loadMore() })
+  act(() => { result.current.setCommentCount(image.id, 8) })
+  await act(async () => { reject(new Error('offline')); await failed })
+  const expected = [
+    { id: image.id, viewer_has_hearted: false, heart_count: 0, comment_count: 8 },
+    { id: 'second', viewer_has_hearted: true, heart_count: 1 },
+    { id: 'third' },
+  ]
+  expect(result.current.images).toMatchObject(expected)
+  unmount()
+  const reopened = renderHook(() => useShadowPinImages(category.id))
+  expect(reopened.result.current.images).toMatchObject(expected)
+})
+
+test('a failed append keeps tiles and exposes retry with only one page request', async () => {
+  let reject!: (reason: Error) => void
+  mockFetchShadowPinImages.mockResolvedValueOnce({ images: [image], hasMore: true })
+    .mockReturnValueOnce(new Promise((_, fail) => { reject = fail }))
+    .mockResolvedValueOnce({ images: [{ ...image, id: 'second' }], hasMore: false })
+  const { result } = renderHook(() => useShadowPinImages(category.id))
+  await waitFor(() => expect(result.current.images).toHaveLength(1))
+  let loading!: Promise<void>
+  act(() => { loading = result.current.loadMore(); void result.current.loadMore() })
+  expect(result.current.loadingMore).toBe(true)
+  expect(result.current.loading).toBe(false)
+  expect(mockFetchShadowPinImages).toHaveBeenCalledTimes(2)
+  await act(async () => { reject(new Error('offline')); await loading })
+  expect(result.current.loadMoreError).toMatch(/could not load/i)
+  expect(result.current.error).toBeNull()
+  expect(result.current.images).toHaveLength(1)
+  await act(async () => { await result.current.loadMore() })
+  expect(result.current.images).toHaveLength(2)
+  expect(result.current.loadingMore).toBe(false)
+  expect(result.current.loadMoreError).toBeNull()
+})

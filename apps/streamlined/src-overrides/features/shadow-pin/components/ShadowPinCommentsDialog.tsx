@@ -1,3 +1,4 @@
+import { usePinCommentComposer } from '../../../../../../src/features/shadow-pin/hooks/usePinCommentComposer'
 import { PrivateMediaImage } from '../../../../../../src/components/ui/PrivateMediaImage'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
@@ -15,7 +16,6 @@ import { useAdminAccess } from '../../../../../../src/hooks/useAdminAccess'
 import { useAuth } from '../../../hooks/useAuth'
 import { useDialogAccessibility } from '../../../../../../src/hooks/useDialogAccessibility'
 import {
-  createShadowPinComment,
   fetchShadowPinDiscussionWindow,
   fetchShadowPinNewerComments,
   fetchShadowPinCommentById,
@@ -358,9 +358,8 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
   const { openReport } = useModerationReport()
   const { role } = useAdminAccess({ includeUsers: false })
   const [comments, setComments] = useState<ShadowPinComment[]>([])
-  const [body, setBody] = useState('')
-  const [replyTo, setReplyTo] = useState<ShadowPinComment | null>(null)
-  const [editing, setEditing] = useState<ShadowPinComment | null>(null)
+  const composer = usePinCommentComposer(image.id, userId)
+  const { body, setBody, replyTo, editing, pending } = composer
   const [loading, setLoading] = useState(true)
   const [loadingOlder, setLoadingOlder] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -780,7 +779,7 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
     }),
     send: async (attachment) => {
       const generation = generationRef.current
-      const created = await createShadowPinComment(image.id, '', replyTo?.id, attachment)
+      const created = await composer.post('', attachment)
       if (!aliveRef.current || generation !== generationRef.current) return true
       setComments(current => mergeComments(current, [created]))
       noteCommentCreated(created.id)
@@ -789,17 +788,8 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
       return true
     },
   })
-  const attachmentBatchRef = useRef<{
-    ids: Set<string>
-    firstId: string
-    caption: string
-    draftValue: string
-    captionCommitted: boolean
-    captionAttempted: boolean
-    replyId: string | null
-    imageId: string
-  } | null>(null)
   const stageFiles = (files: File[]) => {
+    if (pending || saving) { setError('Finish the previous send before adding files.'); return 0 }
     if (editing) { setError('Finish editing before attaching files.'); return 0 }
     try {
       const result = attachments.addFiles(files)
@@ -842,29 +832,27 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
   }
 
   const startReply = (comment: ShadowPinComment) => {
-    setEditing(null)
-    setReplyTo(comment.parent_comment_id
-      ? comments.find(candidate => candidate.id === comment.parent_comment_id) ?? comment
-      : comment)
-    setBody('')
+    if (saving || pending) { setError('Finish the previous send before switching replies.'); return }
+    const parent = comment.parent_comment_id ? comments.find(row => row.id === comment.parent_comment_id) : comment
+    if (!parent) { setError('Load the original comment to reply.'); return }
+    composer.chooseReply(parent)
     window.requestAnimationFrame(() => composerRef.current?.focus())
   }
 
   const startEdit = (comment: ShadowPinComment) => {
+    if (saving || pending) { setError('Finish the previous send before editing.'); return }
     if (attachments.items.length) { setError('Remove staged files before editing a comment.'); return }
-    setReplyTo(null)
-    setEditing(comment)
-    setBody(comment.body)
+    composer.chooseEdit(comment)
     window.requestAnimationFrame(() => composerRef.current?.focus())
   }
 
-  const submit = async () => {
-    if ((!body.trim() && attachments.items.length === 0) || saving || attachments.busy || submittingRef.current) return
+  const submit = async (retry = false) => {
+    if (pending && !retry) { setError('Use Retry this send to check the previous comment.'); return }
+    if ((!pending && !body.trim() && attachments.items.length === 0) || saving || attachments.busy || submittingRef.current) return
     submittingRef.current = true
     const finishTiming = beginChatTiming('send-ack', 'pins')
     const generation = generationRef.current
-    const submittedBody = body
-    let finalBodyToClear = submittedBody
+    const submittedBody = pending?.body ?? body
     const focusIntent = keyboard.focusIntentRef.current
     setSaving(true)
     setError(null)
@@ -876,52 +864,23 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
         setComments(previous => previous.map(comment => comment.id === updated.id ? { ...comment, body: updated.body, updated_at: updated.updated_at } : comment))
         toast.success('Comment updated')
       } else if (attachments.items.length) {
-        const stagedIds = attachments.items.map(item => item.clientMessageId)
-        let batch = attachmentBatchRef.current
-        if (!batch || batch.imageId !== image.id || !stagedIds.some(id => batch?.ids.has(id))) {
-          batch = {
-            ids: new Set(stagedIds),
-            firstId: stagedIds[0],
-            caption: submittedBody.trim(),
-            draftValue: submittedBody,
-            captionCommitted: false,
-            captionAttempted: false,
-            replyId: replyTo?.id ?? null,
-            imageId: image.id,
-          }
-          attachmentBatchRef.current = batch
-        }
-        const activeBatch = batch
-        if (!activeBatch.captionCommitted && !activeBatch.captionAttempted && !stagedIds.includes(activeBatch.firstId)) {
-          activeBatch.firstId = stagedIds[0]
-        }
-        finalBodyToClear = activeBatch.draftValue
-        const sentAll = await attachments.sendAll(async (attachment, _file, clientMessageId) => {
-          const caption = clientMessageId === activeBatch.firstId && !activeBatch.captionCommitted ? activeBatch.caption : ''
-          if (caption) activeBatch.captionAttempted = true
-          const created = await createShadowPinComment(image.id, caption, activeBatch.replyId, attachment)
-          if (caption) {
-            activeBatch.captionCommitted = true
-            if (aliveRef.current && generation === generationRef.current) {
-              setBody(current => current === activeBatch.draftValue ? '' : current)
-            }
-          }
+        let caption = submittedBody
+        const sentAll = await attachments.sendAll(async attachment => {
+          const created = await composer.post(caption, attachment)
           if (!aliveRef.current || generation !== generationRef.current) return true
+          if (caption) {
+            setBody(current => current === submittedBody ? '' : current)
+            caption = ''
+          }
           ownSendRef.current = true
           setComments(previous => mergeComments(previous, [created]))
           noteCommentCreated(created.id)
           return true
         })
         if (!sentAll) return
-        attachmentBatchRef.current = null
-        if (activeBatch.caption && !activeBatch.captionCommitted) {
-          setError('Attachments posted, but the comment text was not confirmed. Check the discussion before posting it again.')
-          finishTiming()
-          return
-        }
         toast.success(replyTo ? 'Reply posted' : 'Comment posted')
-      } else if (body.trim()) {
-        const created = await createShadowPinComment(image.id, body, replyTo?.id)
+      } else if (submittedBody.trim()) {
+        const created = await composer.post(submittedBody)
         if (!aliveRef.current || generation !== generationRef.current) return
         ownSendRef.current = true
         setComments(previous => mergeComments(previous, [created]))
@@ -932,9 +891,7 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
       if (!aliveRef.current || generation !== generationRef.current) return
       if (hasNewerRef.current) await jumpToLatest()
       finishTiming()
-      setBody(current => current === finalBodyToClear ? '' : current)
-      setReplyTo(null)
-      setEditing(null)
+      composer.finish(submittedBody)
       if (keyboard.focusIntentRef.current === focusIntent) composerRef.current?.focus({ preventScroll: true })
     } catch (saveError) {
       if (!aliveRef.current || generation !== generationRef.current) return
@@ -967,9 +924,7 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
         .map(candidate => candidate.parent_comment_id === comment.id ? { ...candidate, parent_comment_id: null } : candidate))
       noteCommentDeleted(comment.id)
       if (replyTo?.id === comment.id || editing?.id === comment.id) {
-        setReplyTo(null)
-        setEditing(null)
-        setBody('')
+        composer.restoreDraft()
       }
       if (result?.pendingCleanup) toast.error('Comment deleted. Private file cleanup needs a retry.')
       else toast.success('Comment deleted')
@@ -1083,10 +1038,17 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
 
         {(!autoScroll || hasNewer || pendingCount > 0) && ready && <button type="button" disabled={loadingNewer} onClick={() => void jumpToLatest()} className="min-h-11 shrink-0 text-sm font-semibold text-[var(--theme-accent-readable)]">{pendingCount ? `${pendingCount} new comment${pendingCount === 1 ? '' : 's'} · ` : ''}Jump to latest</button>}
         <div className="shrink-0 border-t border-[var(--border-subtle)] p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] sm:p-4">
+          {pending && (
+            <div role="status" className="mb-2 rounded-xl bg-[var(--theme-accent-softer)] px-3 py-2 text-sm text-[var(--text-primary)]">
+              <p>Delivery unconfirmed{pending.parent ? ' · Reply to ' + authorLabel(pending.parent) : ' · Comment'}</p>
+              <p className="line-clamp-2 break-words">{pending.body || pending.attachment?.name}</p>
+              <button type="button" disabled={saving} className="min-h-11 font-semibold text-[var(--theme-accent-readable)]" onClick={() => void submit(true)}>Retry this send</button>
+            </div>
+          )}
           {(replyTo || editing) && (
             <div className="mb-2 flex items-center justify-between gap-2 rounded-[var(--radius-sm)] bg-[rgba(255,255,255,0.04)] px-3 py-2 text-xs text-[var(--text-muted)]">
               <span className="truncate">{editing ? 'Editing your comment' : `Replying to ${authorLabel(replyTo!)}`}</span>
-              <button type="button" onClick={() => { setReplyTo(null); setEditing(null); setBody('') }} className="min-h-11 rounded-full px-3 text-[var(--text-gold)]">Cancel</button>
+              <button type="button" disabled={saving || Boolean(pending)} onClick={composer.restoreDraft} className="min-h-11 rounded-full px-3 text-[var(--text-gold)]">Cancel</button>
             </div>
           )}
           {error && comments.length > 0 && <p className="mb-2 text-sm text-red-200" role="alert" aria-live="assertive">{error}</p>}
@@ -1094,11 +1056,14 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
           <div className="flex items-end gap-2" onDragOver={event => event.preventDefault()} onDrop={event => { const files = extractComposerFiles(event.dataTransfer); if (files.length) { event.preventDefault(); stageFiles(files) } }}>
             <input ref={fileRef} type="file" multiple className="hidden" aria-label="Attach files to comment" onChange={event => { stageFiles(Array.from(event.target.files ?? [])); event.target.value = '' }} />
             <div className="flex h-12 shrink-0 items-center">
-              <button type="button" disabled={Boolean(editing) || saving || attachments.busy} onClick={() => fileRef.current?.click()} className={`inline-flex h-12 ${keyboard.keyboardVisible ? 'w-8' : 'w-11'} items-center justify-center rounded-full text-[var(--theme-accent-readable)]`} aria-label="Attach files"><Paperclip className="h-5 w-5" /></button>
+              <button type="button" disabled={Boolean(editing) || Boolean(pending) || saving || attachments.busy} onClick={() => fileRef.current?.click()} className={`inline-flex h-12 ${keyboard.keyboardVisible ? 'w-8' : 'w-11'} items-center justify-center rounded-full text-[var(--theme-accent-readable)]`} aria-label="Attach files"><Paperclip className="h-5 w-5" /></button>
               {keyboard.keyboardVisible && <button type="button" onMouseDown={event => event.preventDefault()} onClick={keyboard.dismissKeyboard} className="flex h-12 w-8 items-center justify-center text-[var(--text-muted)]" aria-label="Hide keyboard"><ChevronDown className="h-3.5 w-3.5" /></button>}
             </div>
             <div className="obsidian-input min-w-0 flex-1 rounded-[var(--radius-md)] px-2 py-1.5" data-composer-entry="true" data-testid="shadow-pin-comment-entry-box">
-              <StagedAttachmentList items={attachments.items} onRemove={attachments.remove} onRetry={() => { void submit() }} onCancel={attachments.cancel} />
+              <StagedAttachmentList items={attachments.items} onRemove={id => {
+                if (pending?.attachment && attachments.items[0]?.id === id) composer.clearAttempt()
+                attachments.remove(id)
+              }} onRetry={() => { void submit(true) }} onCancel={attachments.cancel} />
               <textarea
               ref={composerRef}
               value={body}
@@ -1127,7 +1092,7 @@ function ShadowPinCommentsDialogScope({ image, open, onClose, onCountChange, ini
               onPointerMove={keyboard.moveGesture}
               onPointerUp={event => { if (keyboard.endGesture(event)) { event.preventDefault(); suppressSendClickRef.current = true } }}
               onPointerCancel={() => { keyboard.cancelGesture(); suppressSendClickRef.current = true }}
-              disabled={!keyboard.keyboardVisible && ((!body.trim() && attachments.items.length === 0) || saving || attachments.busy)}
+              disabled={Boolean(pending) || !keyboard.keyboardVisible && ((!body.trim() && attachments.items.length === 0) || saving || attachments.busy)}
               aria-disabled={saving || attachments.busy || undefined}
               className="theme-floating-action inline-flex h-12 w-12 shrink-0 touch-none items-center justify-center rounded-full disabled:cursor-not-allowed disabled:opacity-45"
               aria-label={editing ? 'Save edited comment' : replyTo ? 'Post reply' : 'Post comment'}

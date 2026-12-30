@@ -67,6 +67,7 @@ const resume=authenticated?bookmark:null;
 let retryAttempt=0;
 if(authenticated&&transport.userId!==userId)throw new Error('Chess transport identity mismatch');
 const onlineKey=key+(authenticated?'authenticated:':'');
+const PREVIOUS_SEAT_KEY=onlineKey+'previous-seat';
 const SOLO_KEY=key+'solo-v1',SEAT_KEY=onlineKey+'seat',MODE_KEY=key+'mode',DIFFICULTY_KEY=key+'difficulty',PENDING_KEY=onlineKey+'pending-invite',CREATION_KEY=onlineKey+'pending-creation',COMMAND_KEY=onlineKey+'pending-command';
 const engine=createEngineClient(engineFactory||browserEngineFactory(engineUrl));
 const {mountChessUI,createChessScene}=visuals;
@@ -198,6 +199,7 @@ function update(resigned=false){
  ui.update({mode,difficulty,cinematic:comfort.chessBattles!==false,openingEnabled:comfort.chessOpening!==false,
   storyPending:presentationTimer!==null||!!opening?.ending,canReplayEnding:canShowEnding(state.result),
   canResumeMatch:authenticated&&initialOnlineFailed&&!!(storage.read(SEAT_KEY)||resume?.read()),
+  canReturnToMatch:authenticated&&mode==='online'&&!!previousSeat(),
   snapshot:state,history:state.history,lastMove,selectedSquare,legalTargets,promotionChoices,error:error??sceneError,engineFailed,errorKind:engineFailed?'engine':error?'game':sceneError?'scene':null,connected,connectionState,busy,drawOffer:onlineSnapshot?.drawOffer||null,viewerColor:viewer(),sceneReady,matchLink,pairing:onlineSnapshot?.pairing||'waiting',audioAvailable:!!audio,audioUnlocked:audioStatus.unlocked,audioFailed:audioStatus.failed,...comfort});
  scene?.update(state,{selectedSquare,legalTargets,lastMove,viewerColor:viewer(),cinematic:stories(),...comfort});
 }
@@ -269,6 +271,28 @@ function validSeat(v){return v&&/^[a-f0-9-]{36}$/.test(v.id)&&['w','b'].includes
 function clearInvite(){pendingInvite=null;storage.remove(PENDING_KEY);}
 function clearCreation(){pendingCreation=null;storage.remove(CREATION_KEY);}
 function clearCommand(){pendingCommand=null;storage.remove(COMMAND_KEY);}
+function canSwitchInvite(){
+ return !disposed&&!suspended&&identityValid&&!busy&&starting===null&&!pendingCommand&&!pendingInvite&&!pendingCreation;
+}
+function previousSeat(){
+ if(!authenticated)return null;
+ try{
+  const previous=JSON.parse(storage.read(PREVIOUS_SEAT_KEY)||'null');
+  return validSeat(previous)&&previous.id!==connection?.id?previous:null;
+ }catch{return null;}
+}
+function rememberPrevious(seat,nextId){
+ if(!authenticated||!validSeat(seat)||seat.id===nextId)return;
+ // A tab-local bookmark only. Never store an invitation or a bearer token.
+ storage.write(PREVIOUS_SEAT_KEY,JSON.stringify({kind:'authenticated',id:seat.id,userId,color:seat.color}));
+}
+function returnToMatch(){
+ const previous=previousSeat();
+ if(!previous||!canSwitchInvite())return;
+ rememberPrevious(connection,previous.id);
+ invalidate();pendingSeat=previous;connection=null;onlineSnapshot=null;matchLink=null;error=null;
+ void startOnline();
+}
 function rememberSeat(seat){
  pendingSeat=seat;
  resume?.save(seat.id);
@@ -326,7 +350,9 @@ async function startAuthenticated(ticket,{newMatch=false}={}){
    throw e;
   }
   if(!current(ticket))return;
-  seat=joined.connection;if(!validSeat(seat))throw new Error('Invalid authenticated connection');
+  if(!validSeat(joined.connection))throw new Error('Invalid authenticated connection');
+  rememberPrevious(seat,joined.connection.id);
+  seat=joined.connection;
   rememberSeat(seat);clearInvite();clearCreation();
  }
  if(!seat||pendingCreation){
@@ -346,7 +372,7 @@ async function startAuthenticated(ticket,{newMatch=false}={}){
  if(!validSeat(restored.connection)||restored.connection.id!==seat.id)throw new Error('Invalid authenticated connection');
  const needsInvitation=seat.needsInvitation===true;
  seat={...restored.connection,matchLink:seat.matchLink||null,...(needsInvitation?{needsInvitation:true}:{})};connection=seat;saveSeat(seat);
- if(resume&&!restored.game?.result&&!resume.read())resume.save(seat.id);
+ if(resume&&!restored.game?.result&&resume.read()!==seat.id)resume.save(seat.id);
  let latest=restored;
  if(pendingCommand&&pendingCommand.matchId===seat.id){
   try{await request(pendingCommand.route,{seat,body:pendingCommand.body});}
@@ -450,6 +476,7 @@ audio=createAudio?.(root,{comfort,onStatus:value=>{
  audioStatus=value;update();
 }})||null;
 ui=mountChessUI(root,{
+ onReturnToMatch:returnToMatch,
  onPlay:()=>{launchPending=false;void computer();},
  onRetryEngine:()=>{if(engineFailed)void computer();},
  onRotationRequired:required=>{rotated=required;audio?.setActive(!required&&(!opening?.active||opening.ending));opening?.setActive(!required);},
@@ -538,5 +565,5 @@ function roomFailed(e){
 }
  window.addEventListener('pagehide',onPageHide);window.addEventListener('pageshow',onPageShow);window.addEventListener('resize',onResize);window.addEventListener('online',onOnline);
 if(mode==='online')void startOnline();else void computer();
-return {destroy,snapshot:()=>structuredClone(snapshot()),setComfort(value){comfort={...value};opening?.setComfort(comfort);update();}};
+return {destroy,canSwitchInvite,snapshot:()=>structuredClone(snapshot()),setComfort(value){comfort={...value};opening?.setComfort(comfort);update();}};
 }

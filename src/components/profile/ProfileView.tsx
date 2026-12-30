@@ -289,7 +289,12 @@ function AvatarCropDialog({ state, saving, onCancel, onSave }: AvatarCropDialogP
   )
 }
 
-export const ProfileView: React.FC<ProfileViewProps> = ({ onToggleSidebar, embedded = false }) => {
+export const ProfileView: React.FC<ProfileViewProps> = props => {
+  const { profile } = useAuth()
+  return <ProfileEditor key={profile?.id} {...props} />
+}
+
+const ProfileEditor: React.FC<ProfileViewProps> = ({ onToggleSidebar, embedded = false }) => {
   const { profile, updateProfile, uploadAvatar, uploadBanner } = useAuth()
   const myPresence = usePresenceForUser(profile?.id)
   const isDesktop = useIsDesktop()
@@ -359,7 +364,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onToggleSidebar, embed
   const saveAdjustedAvatar = async (file: File) => {
     setUploadingAvatar(true)
     try {
-      await uploadAvatar(file)
+      if (!await uploadAvatar(file)) return
       toast.success('Avatar updated!')
       closeAvatarEditor()
     } catch (err) {
@@ -375,7 +380,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onToggleSidebar, embed
     if (!file) return
     setUploadingBanner(true)
     try {
-      await uploadBanner(file)
+      if (!await uploadBanner(file)) return
       toast.success('Banner updated!')
     } catch (err) {
       console.error(err)
@@ -391,7 +396,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onToggleSidebar, embed
 
     setLoading(true)
     try {
-      await updateProfile(formData)
+      if (!await updateProfile(formData)) return
       setIsEditing(false)
       toast.success('Profile updated successfully!')
     } catch (err) {

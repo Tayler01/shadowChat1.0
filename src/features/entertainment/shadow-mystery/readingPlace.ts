@@ -21,9 +21,13 @@ export function readPlace(key: string): Place | undefined {
 export function useReadingPlace(key: string) {
   const page = useRef<HTMLElement>(null)
   const [progress, setProgress] = useState({ chapter: 0, percent: 0 })
+  const [visitingSources, setVisitingSources] = useState(false)
+  const jumpRef = useRef<(anchor?: string) => void>(() => {})
   useLayoutEffect(() => {
     const root = page.current!
     const points = Array.from(root.querySelectorAll<HTMLElement>('[data-place]'))
+    const sources = points.find(point => point.dataset.place === 'sources')
+    let credits = false
     let place = readPlace(key)
     let timer: number | undefined
     let frame = 0
@@ -42,6 +46,9 @@ export function useReadingPlace(key: string) {
     const measure = () => {
       if (frame) cancelAnimationFrame(frame)
       frame = 0
+      // Short credits clamp to the scroll limit. A paragraph can still be
+      // at the top even though this scroll was a deliberate lookup.
+      if (credits) return
       const y = Math.max(0, root.scrollTop)
       let low = 0
       let high = points.length
@@ -63,6 +70,12 @@ export function useReadingPlace(key: string) {
       setProgress(prev => prev.chapter === chapter && prev.percent === percent ? prev : { chapter, percent })
     }
     const scroll = () => {
+      if (credits && sources && root.scrollTop + root.clientHeight < sources.offsetTop - 1
+        && root.clientWidth === width && getComputedStyle(root).fontSize === fontSize) {
+        // Scrolling back into the text manually also resumes reading.
+        credits = false
+        setVisitingSources(false)
+      }
       if (!frame) frame = requestAnimationFrame(measure)
       clearTimeout(timer)
       timer = window.setTimeout(save, 250)
@@ -70,6 +83,21 @@ export function useReadingPlace(key: string) {
     const flush = () => {
       if (frame) measure()
       save()
+    }
+    jumpRef.current = anchor => {
+      const target = points.find(point => point.dataset.place === anchor)
+      if (anchor && !target) return
+      if (anchor === 'sources' && !credits) {
+        measure()
+        save()
+      }
+      credits = anchor === 'sources'
+      setVisitingSources(credits)
+      if (target) root.scrollTop = target.offsetTop
+      else restore()
+      const focused = target ?? root
+      focused.focus({ preventScroll: true })
+      if (!credits) measure()
     }
     restore()
     measure()
@@ -83,7 +111,8 @@ export function useReadingPlace(key: string) {
       if (root.clientWidth !== width || font !== fontSize) {
         width = root.clientWidth
         fontSize = font
-        restore()
+        if (credits && sources) root.scrollTop = sources.offsetTop
+        else restore()
       }
       measure()
     })
@@ -93,6 +122,7 @@ export function useReadingPlace(key: string) {
     window.addEventListener('pagehide', flush)
     document.addEventListener('visibilitychange', flush)
     return () => {
+      jumpRef.current = () => {}
       observer?.disconnect()
       root.removeEventListener('scroll', scroll)
       window.removeEventListener('pagehide', flush)
@@ -100,5 +130,5 @@ export function useReadingPlace(key: string) {
       flush()
     }
   }, [key])
-  return { page, ...progress }
+  return { page, ...progress, visitingSources, jump: (anchor?: string) => jumpRef.current(anchor) }
 }

@@ -13,7 +13,7 @@ export function ShadowPinGoldPinBadge({ active, className, variant = 'inline' }:
   return (
     <span
       className={cn(
-        'inline-flex h-4 w-4 shrink-0 items-center justify-center align-middle text-[var(--theme-accent-strong)] drop-shadow-[0_0_8px_rgba(var(--theme-accent-strong-rgb),0.42)]',
+        'inline-flex h-4 w-4 shrink-0 items-center justify-center align-middle text-[var(--theme-accent-strong)] drop-shadow-[0_0_8px_rgb(var(--theme-accent-strong-rgb)/0.42)]',
         className
       )}
       title="Shadow Pin top scorer"

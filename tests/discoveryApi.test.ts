@@ -183,6 +183,7 @@ test('keeps Play ordering stable and exposes explicit experience and item routes
     'destination:shadow-chess',
     'destination:shado-tv',
   ])
+  expect(searchPlayDiscoveryCatalog('last dispatch', 5).map(entry => entry.experience)).toEqual(['shadow-runner'])
   expect(searchPlayDiscoveryCatalog('chicken', 5)).toEqual([])
 })
 

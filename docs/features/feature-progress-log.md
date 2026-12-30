@@ -1,3 +1,39 @@
+## December 30, 2026 | Web and internal iPhone 48
+
+Task **web-testflight48** starts from internal 1.0.4 (47). It restores a
+continuous General timeline after a notification jump and keeps quoted replies
+inline. Hold a bubble or use its menu for actions. The app protects decorative
+badges and non-editable interface text from native selection and image previews.
+Editable fields and explicit actions stay available.
+
+Tap a reaction count to see the people and emoji on that item. Tapping the
+emoji still changes your reaction. This includes chat, DMs, photos, pinned
+messages, ShadowPin categories, pins and comments, Live chat and story hearts.
+The Hype seal opens the same member list. The original item and every profile
+must remain visible to the viewer. In Play, each published Will & Kirk chapter
+accepts a private 0–5 rating and an independent heart.
+
+Catch Up reconciles visible General and DM items against both read ledgers.
+The reaction row can be dismissed without a jump. Checkers has bounded
+loading and a playable board fallback. Shadow Runner includes Last Dispatch
+and Classic with recovery and compact-screen control fixes. Publish the full
+web client first and use the same client revision for internal iPhone testing.
+The delivery record is separate from these source notes.
+
+## December 22, 2026 | Internal iPhone beta and mobile web
+
+Internal candidate for task **shado-testflight-polish**. Apple reported 1.0.4 (46)
+in internal beta and 1.0.3 (45) for sale at intake. The candidate combines beta
+777fd8fc, web 59808141 and 18 pending files matched against the December 20
+working copy in 85939972. Last Dispatch and the classic Runner are both retained.
+The [mobile audit](../SHADOCHAT_MOBILE_AUDIT_2026-12-14.md) now records all
+126 findings across 15 packages with separate device and service checks.
+
+- Keep General chronological with an inline parent jump. Failed sends retain their original identity. Two simulated accounts verified short and long histories and DM recovery in both mobile engines.
+- Catch Up tracks each swipe, scatters the row into grains and restores it on failure. Hype waits until the animation is visible before acknowledging each eligible viewer.
+- Voice notes require review. Native notification opens protect media and wait for the target. Settings, Play, Weather, account and operator recovery share the mobile accessibility work.
+- Shared service changes need their own rollout. Retain all deployment and Apple receipts in the local task handoff. Tayler's physical test precedes any public release decision.
+
 ## December 14, 2026 · Shadow Chess opening and menu
 
 On a normal launch, turn the phone sideways to start the opening film.

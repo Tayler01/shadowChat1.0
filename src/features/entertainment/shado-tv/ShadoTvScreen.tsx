@@ -164,7 +164,7 @@ function Viewer({ onExit, initialVideoId, onVideoRoute, isCurrent }: ShadoTvScre
       }
     }}>
       <header className="tv-bar">
-        <button ref={back} aria-label={home ? 'Back to Entertainment' : 'Back within Shado TV'} onClick={goBack}><ArrowLeft /></button>
+        <button ref={back} aria-label={home ? 'Back to Play' : 'Back within Shado TV'} onClick={goBack}><ArrowLeft /></button>
         <img alt="Shado TV" src={SHADO_TV_ASSETS.logoMarquee} />
         {canSearch && catalog && catalog.videos.length > 0
           ? <button data-tv-focus="search" aria-label="Search Shado TV" onClick={() => open({ type: 'search' })}><Search /></button>

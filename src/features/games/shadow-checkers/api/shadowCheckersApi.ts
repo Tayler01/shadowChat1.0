@@ -20,16 +20,16 @@ export interface ShadowCheckersSnapshot {
   myQueuedSessionIds: string[]
   moves: ShadowCheckersMove[]
   chat: ShadowCheckersChatMessage[]
-  leaderboard: ShadowCheckersStats[]
 }
 
-export async function fetchMyShadowCheckersQueuedSessions(userId: string): Promise<string[]> {
+export async function fetchMyShadowCheckersQueuedSessions(userId: string, signal: AbortSignal): Promise<string[]> {
   const workingClient = await client()
   const { data: queueRows, error } = await workingClient
     .from('game_session_queue')
     .select('session_id')
     .eq('user_id', userId)
     .in('status', ['queued', 'invited'])
+    .abortSignal(signal)
   if (error) throw error
   const sessionIds = [...new Set((queueRows ?? []).map((row: { session_id: string }) => row.session_id))]
   if (sessionIds.length === 0) return []
@@ -38,6 +38,7 @@ export async function fetchMyShadowCheckersQueuedSessions(userId: string): Promi
     .select('id')
     .in('id', sessionIds)
     .eq('game_type', 'shadow_checkers')
+    .abortSignal(signal)
   if (sessionsError) throw sessionsError
   return (sessions ?? []).map((session: { id: string }) => session.id)
 }
@@ -54,7 +55,7 @@ export async function ensureShadowCheckersSession() {
   return { workingClient, user }
 }
 
-export async function fetchShadowCheckersSessions(): Promise<GameSession[]> {
+export async function fetchShadowCheckersSessions(signal: AbortSignal): Promise<GameSession[]> {
   const workingClient = await client()
   const { data, error } = await workingClient
     .from('game_sessions')
@@ -67,12 +68,13 @@ export async function fetchShadowCheckersSessions(): Promise<GameSession[]> {
     .eq('game_type', 'shadow_checkers')
     .in('status', ['waiting', 'active'])
     .order('updated_at', { ascending: false })
+    .abortSignal(signal)
 
   if (error) throw error
   return (data ?? []) as GameSession[]
 }
 
-export async function fetchShadowCheckersMatches(): Promise<ShadowCheckersMatch[]> {
+export async function fetchShadowCheckersMatches(signal: AbortSignal): Promise<ShadowCheckersMatch[]> {
   const workingClient = await client()
   const { data, error } = await workingClient
     .from('shadow_checkers_matches')
@@ -85,12 +87,13 @@ export async function fetchShadowCheckersMatches(): Promise<ShadowCheckersMatch[
     `)
     .in('status', ['waiting', 'active'])
     .order('updated_at', { ascending: false })
+    .abortSignal(signal)
 
   if (error) throw error
   return (data ?? []) as ShadowCheckersMatch[]
 }
 
-export async function fetchShadowCheckersMatch(matchId: string): Promise<ShadowCheckersMatch | null> {
+export async function fetchShadowCheckersMatch(matchId: string, signal: AbortSignal): Promise<ShadowCheckersMatch | null> {
   const workingClient = await client()
   const { data, error } = await workingClient
     .from('shadow_checkers_matches')
@@ -102,13 +105,14 @@ export async function fetchShadowCheckersMatch(matchId: string): Promise<ShadowC
       loser:users!loser_id(${USER_SELECT})
     `)
     .eq('id', matchId)
+    .abortSignal(signal)
     .maybeSingle()
 
   if (error) throw error
   return data as ShadowCheckersMatch | null
 }
 
-export async function fetchShadowCheckersQueue(sessionId: string): Promise<GameSessionQueueEntry[]> {
+export async function fetchShadowCheckersQueue(sessionId: string, signal: AbortSignal): Promise<GameSessionQueueEntry[]> {
   const workingClient = await client()
   const { data, error } = await workingClient
     .from('game_session_queue')
@@ -116,12 +120,13 @@ export async function fetchShadowCheckersQueue(sessionId: string): Promise<GameS
     .eq('session_id', sessionId)
     .in('status', ['queued', 'invited'])
     .order('position', { ascending: true })
+    .abortSignal(signal)
 
   if (error) throw error
   return (data ?? []) as GameSessionQueueEntry[]
 }
 
-export async function fetchShadowCheckersMoves(matchId: string): Promise<ShadowCheckersMove[]> {
+export async function fetchShadowCheckersMoves(matchId: string, signal: AbortSignal): Promise<ShadowCheckersMove[]> {
   const workingClient = await client()
   const { data, error } = await workingClient
     .from('shadow_checkers_moves')
@@ -129,12 +134,13 @@ export async function fetchShadowCheckersMoves(matchId: string): Promise<ShadowC
     .eq('match_id', matchId)
     .order('move_number', { ascending: false })
     .limit(5)
+    .abortSignal(signal)
 
   if (error) throw error
   return ((data ?? []) as ShadowCheckersMove[]).reverse()
 }
 
-export async function fetchShadowCheckersChat(matchId: string): Promise<ShadowCheckersChatMessage[]> {
+export async function fetchShadowCheckersChat(matchId: string, signal: AbortSignal): Promise<ShadowCheckersChatMessage[]> {
   const workingClient = await client()
   const { data, error } = await workingClient
     .from('shadow_checkers_chat_messages')
@@ -142,12 +148,13 @@ export async function fetchShadowCheckersChat(matchId: string): Promise<ShadowCh
     .eq('match_id', matchId)
     .order('created_at', { ascending: false })
     .limit(4)
+    .abortSignal(signal)
 
   if (error) throw error
   return ((data ?? []) as ShadowCheckersChatMessage[]).reverse()
 }
 
-export async function fetchShadowCheckersLeaderboard(): Promise<ShadowCheckersStats[]> {
+export async function fetchShadowCheckersLeaderboard(signal: AbortSignal): Promise<ShadowCheckersStats[]> {
   const workingClient = await client()
   const { data, error } = await workingClient
     .from('shadow_checkers_stats')
@@ -156,6 +163,7 @@ export async function fetchShadowCheckersLeaderboard(): Promise<ShadowCheckersSt
     .order('wins', { ascending: false })
     .order('losses', { ascending: true })
     .order('last_win_at', { ascending: false, nullsFirst: false })
+    .abortSignal(signal)
 
   if (error) throw error
   return (data ?? []) as ShadowCheckersStats[]

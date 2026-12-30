@@ -1,3 +1,4 @@
+import { loadBunnyPlayerJs } from '../../../lib/bunnyPlayerJs'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pause, Play } from 'lucide-react'
 import { usePrivateMediaUrl } from '../../../hooks/usePrivateMediaUrl'
@@ -36,6 +37,8 @@ interface ShadoTvStreamFrameProps {
   captions?: ShadoTvCaptionTrack[]
   resumeAt?: number
   onPlaybackEvent?: (event: ShadoTvPlaybackEvent) => void
+  onEmbedReady?: () => void
+  onEmbedFailure?: () => void
   listener?: StoryListener
   poster?: string
 }
@@ -54,8 +57,6 @@ type BunnyPlayerWindow = Window & {
   playerjs?: { Player?: new (iframe: HTMLIFrameElement) => BunnyPlayer }
 }
 
-let bunnyPlayerJsPromise: Promise<void> | null = null
-
 function isDirectVideoUrl(value: string) {
   return /\.(mp4|webm|mov|m4v)(?:$|[?#])/i.test(value)
 }
@@ -68,29 +69,6 @@ function isBunnyEmbed(value: string) {
   } catch {
     return false
   }
-}
-
-function loadBunnyPlayerJs() {
-  if ((window as BunnyPlayerWindow).playerjs?.Player) return Promise.resolve()
-  if (bunnyPlayerJsPromise) return bunnyPlayerJsPromise
-
-  bunnyPlayerJsPromise = new Promise((resolve, reject) => {
-    const existing = document.querySelector<HTMLScriptElement>('script[src*="/playerjs/"]')
-    if (existing) {
-      existing.addEventListener('load', () => resolve(), { once: true })
-      existing.addEventListener('error', () => reject(new Error('Unable to load Bunny playback controls.')), { once: true })
-      return
-    }
-
-    const script = document.createElement('script')
-    script.src = 'https://assets.mediadelivery.net/playerjs/playerjs-latest.min.js'
-    script.async = true
-    script.dataset.shadoTvBunnyPlayerjs = 'true'
-    script.onload = () => resolve()
-    script.onerror = () => reject(new Error('Unable to load Bunny playback controls.'))
-    document.head.appendChild(script)
-  })
-  return bunnyPlayerJsPromise
 }
 
 function buildEmbedUrl(src: string, video?: ShadoTvVideo, captions: ShadoTvCaptionTrack[] = []) {
@@ -120,6 +98,8 @@ export function ShadoTvStreamFrame({
   resumeAt = 0,
   onPlaybackEvent,
   listener,
+  onEmbedReady,
+  onEmbedFailure,
   poster,
 }: ShadoTvStreamFrameProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -177,11 +157,18 @@ export function ShadoTvStreamFrame({
     let cancelled = false
     let player: BunnyPlayer | null = null
 
+    const onFailure = () => {
+      if (cancelled) return
+      listener?.failed()
+      onEmbedFailure?.()
+    }
+
     void loadBunnyPlayerJs().then(() => {
       if (cancelled) return
       const Player = (window as BunnyPlayerWindow).playerjs?.Player
-      if (!Player) return
+      if (!Player) return onFailure()
       player = new Player(iframe)
+      if (!player.on) return onFailure()
 
       const readPosition = (callback: (position: number, duration: number | null) => void) => {
         player?.getCurrentTime?.(position => {
@@ -200,6 +187,7 @@ export function ShadoTvStreamFrame({
       }
       const onReady = () => {
         if (cancelled) return
+        onEmbedReady?.()
         const expected = video ? getShadoTvPremiereOffset(video) : null
         if (expected != null) player?.setCurrentTime?.(expected)
         else if (playbackRef.current.position > 0) player?.setCurrentTime?.(playbackRef.current.position)
@@ -246,26 +234,28 @@ export function ShadoTvStreamFrame({
         }
       }
 
-      player.on?.('ready', onReady)
+      player.on('ready', onReady)
+      player.on('error', onFailure)
       player.on?.('play', onPlay)
       player.on?.('pause', onPause)
       player.on?.('ended', onEnded)
       player.on?.('timeupdate', onTimeUpdate)
       player.on?.('seeked', syncPremiere)
-    }).catch(() => undefined)
+    }).catch(onFailure)
 
     return () => {
       cancelled = true
       player?.off?.()
       listener?.ready(null)
     }
-  }, [embedUrl, emit, emitPlay, listener, resumeAt, src, video])
+  }, [embedUrl, emit, emitPlay, listener, onEmbedReady, onEmbedFailure, resumeAt, src, video])
 
   if (!isDirectVideoUrl(src)) {
     return (
       <>
         <iframe
           ref={iframeRef}
+          onLoad={() => { if (embedUrl && !isBunnyEmbed(src)) onEmbedReady?.() }}
           src={embedUrl}
           title={title}
           className="absolute inset-0 h-full w-full border-0 bg-black"

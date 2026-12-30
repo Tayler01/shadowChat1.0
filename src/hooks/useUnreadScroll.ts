@@ -1,9 +1,10 @@
 import { useRoomReadRetry } from './useRoomReadRetry'
 import { beginChatTiming, type ChatTimingSurface } from '../lib/chatPerformance'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { getNativeForegroundLifecycle } from '../lib/nativeAppBridge'
 import { MOBILE_VIEWPORT_UPDATED_EVENT } from '../lib/mobileViewport'
 import { isMessageAfterCursor, type UserReadCursor } from '../lib/readCursors'
-import { captureMessageScrollAnchor, restoreMessageScrollAnchor, saveMessageScrollAnchor, getSavedMessageScrollAnchor, getMessageReadableViewport, scrollMessageWithinContainer, type MessageScrollAnchor } from '../lib/messageScrollAnchor'
+import { firstLoungeRowAt, captureMessageScrollAnchor, restoreMessageScrollAnchor, saveMessageScrollAnchor, getSavedMessageScrollAnchor, getMessageReadableViewport, scrollMessageWithinContainer, type MessageScrollAnchor } from '../lib/messageScrollAnchor'
 
 const READ_SETTLE_MS = 220
 const TARGET_SETTLE_MS = 180
@@ -11,6 +12,8 @@ const FOLLOW_LATEST_SETTLE_MS = 150
 const FOLLOW_LATEST_MAX_WAIT_MS = 800
 const INITIAL_TARGET_MAX_RAF_ATTEMPTS = 5
 const USER_SCROLL_SETTLE_MS = 180
+
+const canObserveMessages = () => document.visibilityState === 'visible' && getNativeForegroundLifecycle()?.active !== false
 
 const isElasticScroll = (container: HTMLElement) => {
   const max = Math.max(0, container.scrollHeight - container.clientHeight)
@@ -90,7 +93,13 @@ export function useUnreadScroll<TMessage>({
   onMarkReadToLatest,
   onFollowingChange,
 }: UseUnreadScrollOptions<TMessage>) {
-  const savedAnchor = useMemo(() => getSavedMessageScrollAnchor(readerId, surfaceKey), [readerId, surfaceKey])
+  // An exact notification/search destination is a visit, not the normal
+  // reading position to reopen on the next visit to General.
+  const temporaryTarget = Boolean(initialMessageId && surfaceKey === 'general_chat:main')
+  const savedAnchor = useMemo(() => temporaryTarget ? null : getSavedMessageScrollAnchor(readerId, surfaceKey), [readerId, surfaceKey, temporaryTarget])
+  const rememberPosition = useCallback((anchor: MessageScrollAnchor | null) => {
+    if (!temporaryTarget || !anchor) saveMessageScrollAnchor(readerId, surfaceKey, anchor)
+  }, [readerId, surfaceKey, temporaryTarget])
   const positionTargetId = initialMessageId ?? (savedAnchor && messages.some(message => getMessageId(message) === savedAnchor.id) ? savedAnchor.id : null)
   const scopeGenerationRef = useRef({ key: `${readerId ?? ''}:${surfaceKey}`, version: 0 })
   const scopeKey = `${readerId ?? ''}:${surfaceKey}:${initialMessageId ?? ''}`
@@ -123,6 +132,9 @@ export function useUnreadScroll<TMessage>({
   const messagesRef = useRef(messages)
   const hasNewerRef = useRef(hasNewer)
   hasNewerRef.current = hasNewer
+  // The end of a historical General page isn't the end of the conversation.
+  const awaitingPageRef = useRef(false)
+  awaitingPageRef.current = surfaceKey === 'general_chat:main' && hasNewer
   const loadingRef = useRef(loading)
   const cursorLoadingRef = useRef(cursorLoading)
   const restorationReadyRef = useRef(restorationReady)
@@ -251,17 +263,17 @@ export function useUnreadScroll<TMessage>({
 
   const updateLastObservedMessage = useCallback(() => {
     const container = containerRef.current
-    if (!enabled || !container) return lastObservedMessageRef.current
+    if (!enabled || !container || !canObserveMessages()) return null
 
     const readableViewport = getMessageReadableViewport(container)
     let candidate: ObservedMessage<TMessage> | null = null
 
-    const mountedRows = Array.from(
-      container.querySelectorAll<HTMLElement>('[data-message-id]')
-    )
+    const mountedRows = container.querySelectorAll<HTMLElement>('[data-message-id]')
 
     if (mountedRows.length > 0) {
-      for (const element of mountedRows) {
+      const ordered = mountedRows[0].dataset.messageRow === 'true'
+      for (let i = firstLoungeRowAt(mountedRows, readableViewport.top); i < mountedRows.length; i++) {
+        const element = mountedRows[i]
         const id = element.dataset.messageId
         const message = id ? messagesByIdRef.current.get(id) : null
         if (!message || !container.contains(element)) {
@@ -269,6 +281,7 @@ export function useUnreadScroll<TMessage>({
         }
 
         const rect = element.getBoundingClientRect()
+        if (ordered && rect.top >= readableViewport.bottom) break
         if (rect.height <= 0 || rect.bottom <= readableViewport.top || rect.top >= readableViewport.bottom) {
           continue
         }
@@ -482,17 +495,22 @@ export function useUnreadScroll<TMessage>({
       }
       userScrollRef.current.active = false
       if (container) {
-        if (container.scrollHeight - container.scrollTop - container.clientHeight <= 1 && (userScrollRef.current.wasFollowing || userScrollRef.current.direction > 0)) {
+        if (!awaitingPageRef.current && container.scrollHeight - container.scrollTop - container.clientHeight <= 1 && (userScrollRef.current.wasFollowing || userScrollRef.current.direction > 0)) {
           setAutoScroll(true)
           setFeedState('bottomPinned')
           scheduleMarkObservedRead(true)
         }
         anchoredPositionRef.current = captureMessageScrollAnchor(container)
-        if (!autoScrollRef.current) saveMessageScrollAnchor(readerId, surfaceKey, anchoredPositionRef.current)
+        if (!autoScrollRef.current) rememberPosition(anchoredPositionRef.current)
       }
     }
     userScrollSettleTimerRef.current = window.setTimeout(settle, USER_SCROLL_SETTLE_MS)
-  }, [containerRef, readerId, scheduleMarkObservedRead, setAutoScroll, setFeedState, surfaceKey])
+  }, [containerRef, rememberPosition, scheduleMarkObservedRead, setAutoScroll, setFeedState])
+
+  const isFollowingTouchPaused = useCallback(() => {
+    const gesture = userScrollRef.current
+    return gesture.touching && gesture.wasFollowing && !gesture.moved
+  }, [])
 
   const scrollToBottomIfFollowing = useCallback(() => {
     if (autoScrollRef.current && !userScrollRef.current.active) followLatest()
@@ -511,23 +529,26 @@ export function useUnreadScroll<TMessage>({
     const scrollDelta = scrollTop - userScroll.top
     userScroll.top = scrollTop
     if (userScroll.active) {
-      if (Math.abs(scrollDelta) > 0.5) userScroll.moved = true
+      // A shorter stack (for example, the Sent label disappearing) clamps
+      // scrollTop while a finger rests at the bottom. This is not a swipe.
+      const clampedToBottom = userScroll.touching && layoutChanged && Math.abs(bottomGap) <= 1
+      if (!clampedToBottom && Math.abs(scrollDelta) > 0.5) userScroll.moved = true
       settleUserScroll()
     }
     // Keep the generous tolerance while following, but require an actual return
     // to the bottom after the user takes over. The first few swipe pixels count.
-    const atBottom = !isElasticScroll(container) && !userScroll.touching && (autoScrollRef.current ? bottomGap <= 28 : bottomGap <= 1 && (!userScroll.active || scrollDelta > 0))
+    const atBottom = !awaitingPageRef.current && !isElasticScroll(container) && !userScroll.touching && (autoScrollRef.current ? bottomGap <= 28 : bottomGap <= 1 && (!userScroll.active || scrollDelta > 0))
     // Sending, clearing the composer and keyboard layout can emit a native
     // scroll before ResizeObserver. A temporary gap is not a gesture away from
     // latest. Keep follow intent until layout settles; actual contact/wheel/key
     // ownership still cancels it before this path, including elastic rebound.
-    if (!atBottom && previousGeometry.viewport > 0 && autoScrollRef.current && !userScroll.active && !userScroll.touching &&
+    if (!atBottom && !awaitingPageRef.current && previousGeometry.viewport > 0 && autoScrollRef.current && !userScroll.active && !userScroll.touching &&
       (layoutChanged || followSettleTimerRef.current !== null || followMaxTimerRef.current !== null)) {
       followLatest()
       return false
     }
     anchoredPositionRef.current = captureMessageScrollAnchor(container)
-    if (initialUnreadJumpDoneRef.current) saveMessageScrollAnchor(readerId, surfaceKey, atBottom || bottomGap <= 1 ? null : anchoredPositionRef.current)
+    if (initialUnreadJumpDoneRef.current) rememberPosition(atBottom || bottomGap <= 1 && !awaitingPageRef.current ? null : anchoredPositionRef.current)
     updateLastObservedMessage()
 
     if (
@@ -564,8 +585,7 @@ export function useUnreadScroll<TMessage>({
     setFeedState,
     updateLastObservedMessage,
     markVisibleOnScroll,
-    readerId,
-    surfaceKey,
+    rememberPosition,
     settleUserScroll,
     followLatest,
   ])
@@ -573,9 +593,9 @@ export function useUnreadScroll<TMessage>({
   const captureScrollAnchor = useCallback(() => {
     const container = containerRef.current
     if (container) anchoredPositionRef.current = captureMessageScrollAnchor(container)
-    saveMessageScrollAnchor(readerId, surfaceKey, anchoredPositionRef.current)
+    rememberPosition(anchoredPositionRef.current)
     return anchoredPositionRef.current
-  }, [containerRef, readerId, surfaceKey])
+  }, [containerRef, rememberPosition])
   const restoreScrollAnchor = useCallback(() => {
     const container = containerRef.current
     if (container && !isElasticScroll(container) && !autoScrollRef.current && !userScrollRef.current.active && initialUnreadJumpDoneRef.current) {
@@ -591,9 +611,9 @@ export function useUnreadScroll<TMessage>({
       if (!container || !initialUnreadJumpDoneRef.current) return
       const visible = container.isConnected && container.getBoundingClientRect().height > 0
       const anchor = visible ? captureMessageScrollAnchor(container) ?? anchoredPositionRef.current : anchoredPositionRef.current
-      saveMessageScrollAnchor(readerId, surfaceKey, autoScrollRef.current ? null : anchor)
+      rememberPosition(autoScrollRef.current ? null : anchor)
     }
-  }, [containerRef, readerId, renderSignal, surfaceKey])
+  }, [containerRef, rememberPosition, renderSignal])
 
   const completeTargetAfterSettle = useCallback((
     nextState: UnreadScrollFeedState,
@@ -620,11 +640,27 @@ export function useUnreadScroll<TMessage>({
       initialUnreadJumpDoneRef.current = true
       setReadyScope(scopeKey)
       anchoredPositionRef.current = settledAnchor
+      const reachedUnread = Boolean(targetId && targetId === initialUnreadTargetIdRef.current)
       initialUnreadTargetIdRef.current = null
       // A notification for the latest loaded message should resume the normal
       // live feed. A centered historical window must retain its position.
       const latest = messagesRef.current[messagesRef.current.length - 1]
-      const followTarget = Boolean(initialMessageId && targetId === initialMessageId && latest && getMessageId(latest) === targetId && !hasNewerRef.current)
+      const latestId = latest && getMessageId(latest)
+      let followTarget = Boolean(initialMessageId && targetId === initialMessageId && latestId === targetId && !hasNewerRef.current)
+      // A short unread window can fit entirely above the composer. Browsers
+      // then emit no scroll event, leaving the next live reply stranded.
+      const canResume = markAfterSettled || (surfaceKey === 'general_chat:main' && document.visibilityState !== 'hidden')
+      if (canResume && (reachedUnread || temporaryTarget) && !hasNewerRef.current && latestId && container &&
+          target && container.contains(target) && !userScrollRef.current.active && !userScrollRef.current.touching) {
+        const tail = document.getElementById(getElementId(latestId))
+        if (tail && container.contains(tail)) {
+          const viewport = getMessageReadableViewport(container)
+          const first = target.getBoundingClientRect()
+          const last = tail.getBoundingClientRect()
+          followTarget = first.height > 0 && last.height > 0 && first.top >= viewport.top - 1 &&
+            last.bottom <= viewport.bottom + 1 && last.bottom >= first.bottom
+        }
+      }
       initialUnreadReadHoldRef.current = !markAfterSettled && !followTarget
       setTargetMessageId(null)
       setAutoScroll(followTarget)
@@ -651,6 +687,7 @@ export function useUnreadScroll<TMessage>({
     getElementId,
     getMessageId,
     initialMessageId,
+    temporaryTarget,
     readerId,
     scrollContainerToBottom,
     setAutoScroll,
@@ -732,7 +769,7 @@ export function useUnreadScroll<TMessage>({
     const endTouch = () => {
       const gesture = userScrollRef.current
       gesture.touching = false
-      const atBottom = container.scrollHeight - container.scrollTop - container.clientHeight <= 1
+      const atBottom = !awaitingPageRef.current && container.scrollHeight - container.scrollTop - container.clientHeight <= 1
       if (!isElasticScroll(container) && (!gesture.moved && gesture.wasFollowing || gesture.direction > 0 && atBottom)) {
         setAutoScroll(true)
         followLatest()
@@ -741,7 +778,7 @@ export function useUnreadScroll<TMessage>({
     const wheel = (event: WheelEvent) => {
       if (!event.deltaY) return
       // A push toward latest at the boundary is still bottom-follow intent.
-      if (event.deltaY > 0 && container.scrollHeight - container.scrollTop - container.clientHeight <= 1) {
+      if (!awaitingPageRef.current && event.deltaY > 0 && container.scrollHeight - container.scrollTop - container.clientHeight <= 1) {
         setAutoScroll(true)
         followLatest()
         return
@@ -780,24 +817,30 @@ export function useUnreadScroll<TMessage>({
   useEffect(() => {
     if (!enabled) return
 
+    // On background, flush only the last visible candidate. A hidden WebView
+    // can still receive inserts, resize events and read-settle timer callbacks.
     const flushReadCursor = () => {
-      void markObservedRead(false).catch(() => undefined)
+      void markObservedRead(false, { refreshCandidate: canObserveMessages() }).catch(() => undefined)
     }
 
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
-        flushReadCursor()
-      }
+      if (!canObserveMessages()) flushReadCursor()
+      else if (autoScrollRef.current && !hasNewerRef.current) followLatest()
+      else updateLastObservedMessage()
     }
 
     window.addEventListener('pagehide', flushReadCursor)
+    window.addEventListener('pageshow', handleVisibilityChange)
+    window.addEventListener('shadowchat:native-notification-lifecycle', handleVisibilityChange)
     document.addEventListener('visibilitychange', handleVisibilityChange)
 
     return () => {
       window.removeEventListener('pagehide', flushReadCursor)
+      window.removeEventListener('pageshow', handleVisibilityChange)
+      window.removeEventListener('shadowchat:native-notification-lifecycle', handleVisibilityChange)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
-  }, [enabled, markObservedRead])
+  }, [enabled, followLatest, markObservedRead, updateLastObservedMessage])
 
   useEffect(() => {
     const container = containerRef.current
@@ -1070,6 +1113,7 @@ export function useUnreadScroll<TMessage>({
     setAutoScroll,
     setFirstUnreadMessageId,
     handleUnreadScroll: handleScroll,
+    isFollowingTouchPaused,
     scrollToBottom,
     scrollToBottomIfFollowing,
     markLatestRead: markObservedRead,

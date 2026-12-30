@@ -1,5 +1,19 @@
 # Will & Kirk releases
 
+## Listener feedback
+
+Published, released, playable stories show a star score and vote count on the
+cover. Tap the score to choose zero through five whole stars. Zero counts as
+a vote. Removing a rating takes it out of the average. Each listener has one
+equally weighted vote per chapter. The service averages those votes directly
+and rounds once to one decimal place. A chapter with no votes is unrated.
+
+The heart is separate. Tap its count to see who hearted the chapter. Other
+listeners cannot inspect individual scores. Feedback respects blocking and
+the current account. The first two actions can be retried independently
+without resetting listening progress. Scheduling a release requires no
+feedback seed data. The demo library can be empty.
+
 ## Listening room
 
 Open **Play → Will & Kirk**. The original illustrated covers and gold wordmark

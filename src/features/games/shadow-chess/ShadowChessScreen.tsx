@@ -3,6 +3,7 @@ import { useAuth } from '../../../hooks/useAuth'
 import { useComfortPreferences } from '../../../hooks/useComfortPreferences'
 import { getRealtimeClient, refreshSessionLocked, supabase, SUPABASE_ANON_KEY } from '../../../lib/supabase'
 import { ShadowChessLoading } from './ShadowChessEntry'
+import { ChessInviteSwitch } from './ChessInviteSwitch'
 import { clearChessInvite, readChessInvite, resolveChessStorageIdentity } from './identity'
 import { createAuthenticatedChessTransport, createChessBookmark } from './authenticated-transport.mjs'
 import type { ChessComfort, ChessIntegration, ChessMount, ChessTransport } from './types'
@@ -18,6 +19,10 @@ export function ShadowChessScreen({ onExit, transport, integration, takeOpeningA
   const storageIdentity = integration?.identityId ?? resolveChessStorageIdentity(user?.id, window.location)
   const host = useRef<HTMLDivElement>(null)
   const mounted = useRef<ChessMount | null>(null)
+  const invitation = useRef<{ owner: string | null; token: string | null }>({ owner: storageIdentity, token: readChessInvite(window.location) })
+  if (invitation.current.owner !== storageIdentity) {
+    invitation.current = { owner: storageIdentity, token: readChessInvite(window.location) }
+  }
   const exit = useRef(onExit)
   exit.current = onExit
   const updateAudioPreferences = useRef(updatePreferences)
@@ -71,7 +76,7 @@ export function ShadowChessScreen({ onExit, transport, integration, takeOpeningA
           refreshSession: refreshSessionLocked,
         })
       unmountedTransport = activeTransport
-      const inviteToken = integration?.inviteToken ?? (activeTransport ? readChessInvite(window.location) : null)
+      const inviteToken = integration?.inviteToken ?? (activeTransport ? invitation.current.token : null)
       mounted.current = controller.mountShadowChess(root, {
         userId: storageIdentity, onExit: () => exit.current(), comfort: comfort.current,
         transport: activeTransport, inviteToken, bookmark, takeOpeningAudio,
@@ -83,7 +88,10 @@ export function ShadowChessScreen({ onExit, transport, integration, takeOpeningA
           gameSfx: { ...mix.CHESS_AUDIO_MIX.gameSfx, url: '/games/shadow-chess/audio/hearth-audition.mp3?r9' },
         } }),
         visuals: { mountChessUI: ui.mountChessUI, createChessScene: scene.createChessScene },
-        onInviteConsumed: () => clearChessInvite(inviteToken),
+        onInviteConsumed: () => {
+          clearChessInvite(inviteToken)
+          if (invitation.current.token === inviteToken) invitation.current.token = null
+        },
       })
       unmountedTransport = undefined // The mounted controller now owns disposal.
       setLoading(false)
@@ -104,6 +112,14 @@ export function ShadowChessScreen({ onExit, transport, integration, takeOpeningA
     <>
       {(loading || error) && <ShadowChessLoading reducedMotion={effectivePreferences.motion !== 'full'} error={error} onRetry={() => setRetry(value => value + 1)} onExit={onExit} />}
       <div ref={host} className="h-full min-h-0 w-full" hidden={loading || Boolean(error)} />
+      {storageIdentity && !integration && transport !== null && (
+        <ChessInviteSwitch key={storageIdentity} first={invitation.current.token} onAccept={token => {
+          if (!mounted.current?.canSwitchInvite()) return false
+          invitation.current.token = token
+          setRetry(value => value + 1)
+          return true
+        }} />
+      )}
     </>
   )
 }

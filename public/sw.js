@@ -28,6 +28,58 @@ self.addEventListener('activate', (event) => {
   ]))
 })
 
+// The recovery page ships with this worker. No app documents, auth
+// callbacks, user data, or media are added to Cache Storage.
+const OFFLINE_SCRIPT = '/.well-known/shadochat-offline-v1.js'
+const offlinePage = () => new Response(`<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c0c0e">
+<title>Reconnect to ShadoChat</title>
+<style>
+* { box-sizing: border-box }
+body { margin:0; background:#0c0c0e; color:#fffaf0; font:1rem/1.55 system-ui,sans-serif }
+main { margin:auto; max-width:30rem; padding:max(12vh,env(safe-area-inset-top)) max(1.5rem,env(safe-area-inset-right)) max(2rem,env(safe-area-inset-bottom)) max(1.5rem,env(safe-area-inset-left)) }
+strong { color:#f7ce7a }
+h1 { font-size:1.75rem; line-height:1.15; margin:1rem 0 }
+p { color:#d5d1c9 }
+a { display:block; text-align:center; border-radius:1rem; padding:.85rem; margin-top:1.5rem; background:#f7ce7a; color:#19140b; font-weight:700; text-decoration:none }
+a:focus-visible { outline:3px solid white; outline-offset:5px }
+</style></head>
+<body><main><strong>ShadoChat</strong><h1>Let’s reconnect</h1>
+<p id="status" role="status">We couldn’t reach ShadoChat. Check your connection and try again.</p>
+<a href="/">Try again</a></main><script src="${OFFLINE_SCRIPT}"></script></body></html>`, {
+  headers: {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+  },
+})
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event
+  if (request.method !== 'GET') return
+  const url = new URL(request.url)
+  if (url.origin !== self.location.origin) return
+  if (url.pathname === OFFLINE_SCRIPT && request.destination === 'script') {
+    event.respondWith(new Response(`
+      const update = () => {
+        document.getElementById('status').textContent = navigator.onLine
+          ? 'You’re connected to a network. Try opening ShadoChat again.'
+          : 'You’re offline. Connect to Wi-Fi or mobile data, then try again.'
+      }
+      window.addEventListener('online', update)
+      window.addEventListener('offline', update)
+      if (!navigator.onLine) update()
+    `, { headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' } }))
+    return
+  }
+  if (request.mode !== 'navigate' || (url.pathname !== '/' && url.pathname !== '/index.html')) return
+  event.respondWith(fetch(request).catch(offlinePage))
+})
+
 const normalizeBadgeCount = (value) => {
   const numeric = Number(value)
   if (!Number.isFinite(numeric) || numeric <= 0) {
@@ -149,6 +201,14 @@ const updateAppBadge = async (count) => {
   await applyAppBadge(count)
 }
 
+// Older recovered General alerts sometimes carried the parent and reply
+// only in the route. Keep that scope for tray cleanup on upgrading clients.
+const chatRouteIds = data => {
+  const url = new URL(normalizeSameOriginRoute(data.envelopeV2?.route || data.route || data.url), self.location.origin)
+  if (url.searchParams.get('view') !== 'chat') return {}
+  return { messageId: url.searchParams.get('message'), threadId: url.searchParams.get('thread') }
+}
+
 const notificationMatchesClearRequest = (notification, request) => {
   const data = notification.data || {}
   const tag = notification.tag || ''
@@ -192,15 +252,17 @@ const notificationMatchesClearRequest = (notification, request) => {
     }
   }
 
-  if (request.messageId && data.messageId !== request.messageId) {
+  const routeIds = (!data.messageId || (request.threadId && !data.threadId)) ? chatRouteIds(data) : {}
+  const messageId = data.messageId || routeIds.messageId
+  if (request.messageId && messageId !== request.messageId) {
     return false
   }
 
-  if (Array.isArray(request.messageIds) && request.messageIds.length > 0 && !request.messageIds.includes(data.messageId)) {
+  if (Array.isArray(request.messageIds) && request.messageIds.length > 0 && !request.messageIds.includes(messageId)) {
     return false
   }
 
-  if (request.threadId && data.threadId !== request.threadId) {
+  if (request.threadId && (data.threadId || routeIds.threadId) !== request.threadId) {
     return false
   }
 
@@ -273,7 +335,10 @@ const settleAppBadge = async (count) => {
 // A visible tab may be on sign-in or have a suspended coordinator. Give the
 // authenticated client a bounded opportunity to confirm this exact event.
 const confirmForegroundPresentation = (clients, data, eventId) => {
-  const hint = { type: 'SHADOWCHAT_FOREGROUND_PUSH_SUPPRESSED', data }
+  const type = 'SHADOWCHAT_FOREGROUND_PUSH_SUPPRESSED'
+  const hint = eventId
+    ? { type, version: 2, eventId, data: { type: data.type, eventId } }
+    : { type, data }
   if (!eventId) {
     clients.forEach(client => client.postMessage?.(hint))
     // Legacy payloads without a canonical event cannot prove that a tab showed them.
@@ -312,7 +377,7 @@ self.addEventListener('push', (event) => {
     const rawData = asObject(payload.data || payload)
     const envelopeV2 = normalizeEnvelopeV2(payload)
     const data = envelopeV2 ? Object.fromEntries(
-      ['conversationId','messageId','imageId','commentId','matchId','invitationId','isDm','badgeCount','unreadCount']
+      ['conversationId','messageId','threadId','imageId','commentId','matchId','invitationId','isDm','badgeCount','unreadCount']
         .filter(key => Object.prototype.hasOwnProperty.call(rawData, key)).map(key => [key, rawData[key]])
     ) : rawData
     if (envelopeV2?.expired) return
@@ -374,6 +439,8 @@ self.addEventListener('push', (event) => {
   })())
 })
 
+let nextClickIntent = 0
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
 
@@ -420,68 +487,77 @@ self.addEventListener('notificationclick', (event) => {
   } else if (!envelopeV2 && data.type === 'shadow_checkers_invite' && data.invitationId) {
     targetUrl = `/?view=games&experience=shadow-checkers&invite=${encodeURIComponent(data.invitationId)}`
   }
-  targetUrl = normalizeSameOriginRoute(targetUrl)
-  if (action === 'mark_read') {
-    const actionUrl = new URL(targetUrl, self.location.origin)
-    actionUrl.searchParams.set('notificationAction', 'mark_read')
-    const actionEventIds = envelopeV2?.eventIds || data.eventIds || [data.eventId]
-    actionUrl.searchParams.set(
-      'notificationEvents',
-      actionEventIds.filter(value => typeof value === 'string').slice(0, 32).join(',')
-    )
-    targetUrl = `${actionUrl.pathname}${actionUrl.search}${actionUrl.hash}`
+  // Keep action parameters out of a warm tab's history. Only the navigation
+  // fallback needs to carry them for a cold start or an older, silent client.
+  const target = new URL(normalizeSameOriginRoute(targetUrl), self.location.origin)
+  target.searchParams.delete('notificationAction')
+  target.searchParams.delete('notificationEvents')
+  if (target.searchParams.get('view') === 'chat' && target.searchParams.has('message')) {
+    target.searchParams.delete('thread')
   }
-  const targetHref = new URL(targetUrl, self.location.origin).href
+  const eventId = envelopeV2?.eventId || data.eventId
+  const ids = envelopeV2?.eventIds || data.eventIds
+  const eventIds = [...new Set((Array.isArray(ids) ? ids : [eventId])
+    .filter(value => typeof value === 'string' && value.length > 0))].slice(0, 32)
+  const fallback = new URL(target.href)
+  if (action === 'mark_read' && eventIds.length) {
+    fallback.searchParams.set('notificationAction', 'mark_read')
+    fallback.searchParams.set('notificationEvents', eventIds.join(','))
+  }
 
   const sendClickIntent = (client) => {
-    if (!client || !('postMessage' in client)) {
-      return
-    }
-
-    client.postMessage({
-      type: 'SHADOWCHAT_NOTIFICATION_CLICK',
-      targetUrl,
-      targetHref,
-      data,
-      action,
-      eventId: envelopeV2?.eventId || data.eventId,
-      eventIds: envelopeV2?.eventIds || data.eventIds,
+    if (typeof MessageChannel === 'undefined' || typeof client.postMessage !== 'function') return Promise.resolve(false)
+    const intentId = self.crypto?.randomUUID?.() || `${Date.now()}:${++nextClickIntent}`
+    return new Promise(resolve => {
+      const channel = new MessageChannel()
+      const finish = (accepted) => {
+        clearTimeout(timer)
+        channel.port1.close()
+        resolve(accepted)
+      }
+      const timer = setTimeout(() => finish(false), 1_300)
+      channel.port1.onmessage = ({ data: receipt }) => {
+        if (receipt?.accepted === true && receipt.intentId === intentId) finish(true)
+      }
+      try {
+        // A distinct type keeps a pre-upgrade listener from also consuming it.
+        client.postMessage({
+          type: 'SHADOWCHAT_NOTIFICATION_INTENT_V2',
+          intentId,
+          expiresAt: Date.now() + 1_200,
+          targetHref: target.href,
+          action,
+          eventId,
+          eventIds,
+        }, [channel.port2])
+      } catch {
+        finish(false)
+      }
     })
   }
 
-  event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (clients) => {
-      const appClient = clients.find((client) => {
-        try {
-          return new URL(client.url).origin === self.location.origin
-        } catch {
-          return false
-        }
-      })
-
-      if (appClient && 'focus' in appClient) {
-        sendClickIntent(appClient)
-
-        let focusedClient = appClient
-        if ('navigate' in appClient) {
-          try {
-            focusedClient = await appClient.navigate(targetHref) || appClient
-          } catch {
-            focusedClient = appClient
-          }
-        }
-
-        sendClickIntent(focusedClient)
-        return focusedClient.focus()
-      }
-
-      if (self.clients.openWindow) {
-        return self.clients.openWindow(targetHref)
-      }
-
-      return undefined
+  event.waitUntil((async () => {
+    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+    const candidates = clients.filter(client => {
+      try {
+        const url = new URL(client.url)
+        return url.origin === self.location.origin && ['/', '/index.html'].includes(url.pathname)
+      } catch { return false }
     })
-  )
+    const client = candidates.find(item => item.focused) ||
+      candidates.find(item => item.visibilityState === 'visible') || candidates[0]
+    if (client) {
+      try { await client.focus?.() } catch { /* A suspended tab can still accept navigation. */ }
+      if (await sendClickIntent(client)) return
+      if (client.navigate) {
+        try {
+          await client.navigate(fallback.href)
+          return
+        } catch { /* A closing tab needs a new window. */ }
+      }
+    }
+    if (self.clients.openWindow) await self.clients.openWindow(fallback.href)
+  })())
 })
 
 self.addEventListener('message', (event) => {

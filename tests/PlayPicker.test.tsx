@@ -16,7 +16,7 @@ jest.mock('../src/features/entertainment/will-kirk/WillKirkNewEpisodeBadge', () 
   WillKirkNewEpisodeBadge: () => <span>New episode</span>,
 }))
 jest.mock('../src/features/entertainment/will-kirk/WillKirkScreen', () => ({
-  WillKirkScreen: ({ onExit }: { onExit: () => void }) => <button onClick={onExit}>Back to Entertainment</button>,
+  WillKirkScreen: ({ onExit }: { onExit: () => void }) => <button onClick={onExit}>Back to Play</button>,
 }))
 
 const props = { currentView: 'games' as const, onViewChange: jest.fn() }
@@ -41,7 +41,7 @@ test('starts with every enabled launcher and narrows the collection without chan
   expect(onPlayRoute).not.toHaveBeenCalled()
 })
 
-test('restores the filter, scroll position and trigger after on-screen exit and browser Back', () => {
+test('restores the filter, scroll position and trigger after on-screen exit and browser Back', async () => {
   const onPlayRoute = jest.fn()
   const view = render(<GamesHome {...props} onPlayRoute={onPlayRoute} />)
   fireEvent.click(button('Entertainment'))
@@ -53,7 +53,7 @@ test('restores the filter, scroll position and trigger after on-screen exit and 
     expect(screen.queryByRole('list')).not.toBeInTheDocument()
     view.rerender(<GamesHome {...props} initialExperience="will-kirk" onPlayRoute={onPlayRoute} />)
     if (back === 'button') {
-      fireEvent.click(button('Back to Entertainment'))
+      fireEvent.click(await screen.findByRole('button', { name: 'Back to Play' }))
       expect(onPlayRoute).toHaveBeenLastCalledWith('close-experience', 'will-kirk')
     }
     view.rerender(<GamesHome {...props} onPlayRoute={onPlayRoute} />)

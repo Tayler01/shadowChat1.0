@@ -1,4 +1,4 @@
-import { Bell, CloudSun, Gamepad2, Images, ListChecks, MessageSquare, Users, Newspaper, Search, Settings, Moon, Sun, X } from 'lucide-react';
+import { Bell, CloudSun, Gamepad2, Images, ListChecks, Mail, MessageSquare, Users, Newspaper, Search, Settings, Moon, Sun, X } from 'lucide-react';
 import { useOptionalActivity } from '../../features/activity/ActivityContext';
 import { formatActivityBadge } from '../../features/activity/activityModel';
 import { ACTIVITY_FEATURE_ENABLED, CATCH_UP_FEATURE_ENABLED } from '../../config/featureFlags';
@@ -56,7 +56,7 @@ export function Sidebar({
     {
       id: 'dms' as const,
       label: 'Direct Messages',
-      icon: Users,
+      icon: Mail,
       badge: Math.max(totalUnread, badgeState.dm) || null,
     },
     ...(CATCH_UP_FEATURE_ENABLED ? [{
@@ -90,6 +90,12 @@ export function Sidebar({
       badge: badgeState.shadow_pin || null,
     },
     {
+      id: 'active-users' as const,
+      label: 'Active',
+      icon: Users,
+      badge: null,
+    },
+    {
       id: 'discover' as const,
       label: 'Discover',
       icon: Search,
@@ -111,7 +117,7 @@ export function Sidebar({
 
   return (
     <div
-      className={`glass-panel-strong fixed inset-y-0 left-0 z-40 flex h-full w-64 transform flex-col border-r border-[var(--border-panel)] transition-transform md:relative md:translate-x-0 ${
+      className={`sc-sidebar glass-panel-strong fixed inset-y-0 left-0 z-40 flex h-full w-64 transform flex-col border-r border-[var(--border-panel)] transition-transform md:relative md:translate-x-0 ${
         isOpen ? '' : '-translate-x-full'
       }`}
     >
@@ -123,7 +129,7 @@ export function Sidebar({
         <X className="w-4 h-4" />
       </button>
       {/* Header */}
-      <div className="flex h-20 items-center overflow-visible border-b border-[var(--border-panel)] px-5">
+      <div className="sc-sidebar__brand flex h-20 items-center overflow-visible border-b border-[var(--border-panel)] px-5">
         <div className="flex w-full items-center gap-3">
           <img
             src="/icons/app-icon-512.png"
@@ -168,7 +174,7 @@ export function Sidebar({
       </nav>
 
       {/* User Profile */}
-      <div className="border-t border-[var(--border-panel)] px-4 py-4">
+      <div className="sc-sidebar__account border-t border-[var(--border-panel)] px-4 py-4">
         <div className="glass-panel rounded-[var(--radius-lg)] px-4 py-3">
           <div className="mb-3 flex items-center justify-between">
             <span className="text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)]">Signed in</span>

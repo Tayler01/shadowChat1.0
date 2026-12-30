@@ -12,6 +12,7 @@ const mockUpdateCreatorDraft = jest.fn()
 const mockStageCreatorDraftMedia = jest.fn()
 const mockPublishCreatorDraft = jest.fn()
 const mockSyncCreatorDraftStatus = jest.fn()
+const mockGetCreatorDraftForResume = jest.fn()
 const mockListCreatorDrafts = jest.fn()
 const mockLoadCreatorLocalDraft = jest.fn()
 const mockSaveCreatorLocalDraft = jest.fn()
@@ -65,6 +66,7 @@ jest.mock('../src/features/shadow-pin/creator/creatorApi', () => ({
   stageCreatorDraftMedia: (...args: unknown[]) => mockStageCreatorDraftMedia(...args),
   publishCreatorDraft: (...args: unknown[]) => mockPublishCreatorDraft(...args),
   listCreatorDrafts: (...args: unknown[]) => mockListCreatorDrafts(...args),
+  getCreatorDraftForResume: (...args: unknown[]) => mockGetCreatorDraftForResume(...args),
   deleteCreatorDraft: jest.fn(),
   inspectCreatorVideoFile: jest.fn(),
   syncCreatorDraftStatus: (...args: unknown[]) => mockSyncCreatorDraftStatus(...args),
@@ -145,6 +147,7 @@ const publishedImage = {
 beforeEach(() => {
   jest.clearAllMocks()
   mockLoadCreatorLocalDraft.mockReturnValue(null)
+  mockSaveCreatorLocalDraft.mockReturnValue(true)
   mockListCreatorDrafts.mockResolvedValue([])
   mockFetchLinkPreview.mockResolvedValue(null)
   mockCreateCreatorDraft.mockResolvedValue({ draft: draft(1, 'editing'), asset: null })
@@ -339,7 +342,7 @@ test('moves through Preview and requires explicit confirmation before publishing
   })
   await waitFor(() => expect(onPublished).toHaveBeenCalledWith(publishedImage, { isCurrent: expect.any(Function) }))
   expect(mockPublishCreatorDraft).toHaveBeenCalledWith(expect.objectContaining({ id: 'draft-1' }), readyAsset)
-  expect(mockClearCreatorLocalDraft).toHaveBeenCalledWith('user-1')
+  expect(mockClearCreatorLocalDraft).toHaveBeenCalledWith('user-1', expect.objectContaining({ clientMutationId: expect.any(String) }))
   expect(onClose).toHaveBeenCalledTimes(1)
 })
 
@@ -648,4 +651,39 @@ test('keeps the dirty local retry snapshot and closes when Back cannot reach the
     })
   ))
   await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+})
+
+test('a failed draft save and blocked storage keep Studio open until a verified retry', async () => {
+  const onClose = jest.fn()
+  mockCreateCreatorDraft.mockRejectedValue(new Error('offline'))
+  mockSaveCreatorLocalDraft.mockReturnValue(false)
+  render(<ShadowPinCreatorStudio open initialCategoryId="category-1" initialMediaUrl="https://example.com/image.jpg"
+    initialTitle="Unsaved" onClose={onClose} onPublished={jest.fn()} />)
+  await screen.findByLabelText(/public media url/i)
+  fireEvent.click(screen.getByRole('button', { name: 'Save & exit' }))
+  const retry = await screen.findByRole('button', { name: 'Retry save' })
+  expect(onClose).not.toHaveBeenCalled()
+  mockSaveCreatorLocalDraft.mockReturnValue(true)
+  fireEvent.click(retry)
+  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+})
+
+test('retries a missing exact draft without allowing a duplicate create or rewriting the local edit', async () => {
+  const serverDraft = draft(4, 'editing')
+  mockLoadCreatorLocalDraft.mockReturnValue({
+    draftId: serverDraft.id, targetImageId: null, clientMutationId: serverDraft.clientMutationId, step: 'details',
+    values: { categoryId: 'category-1', title: 'Offline edit', description: '', tags: ['lake'], sourceMode: 'url',
+      sourceUrl: 'https://example.com/local.jpg', fileFingerprint: null, keepExistingMedia: false },
+    dirtyRevision: 5, savedRevision: 4, updatedAt: '2026-07-12T00:00:05Z',
+  })
+  mockGetCreatorDraftForResume.mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({ draft: serverDraft, asset: readyAsset })
+  render(<ShadowPinCreatorStudio open onClose={jest.fn()} onPublished={jest.fn()} />)
+  const retry = await screen.findByRole('button', { name: 'Retry loading draft' })
+  expect(mockGetCreatorDraftForResume).toHaveBeenCalledWith('user-1', serverDraft.id)
+  expect(mockCreateCreatorDraft).not.toHaveBeenCalled()
+  expect(mockSaveCreatorLocalDraft).not.toHaveBeenCalled()
+  fireEvent.click(retry)
+  await waitFor(() => expect(screen.getByRole('textbox', { name: /title/i })).toHaveValue('Offline edit'))
+  expect(mockCreateCreatorDraft).not.toHaveBeenCalled()
+  expect(mockGetCreatorDraftForResume).toHaveBeenCalledTimes(2)
 })

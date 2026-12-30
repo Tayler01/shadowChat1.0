@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ActiveUsersView } from '../src/components/chat/ActiveUsersView'
 import { getUserProfile } from '../src/lib/auth'
 
@@ -27,8 +27,8 @@ jest.mock('../src/features/connections/ConnectionControl', () => ({
 }))
 
 jest.mock('../src/components/profile/PublicProfileDialog', () => ({
-  PublicProfileDialog: ({ user, open }: { user: { display_name: string }; open: boolean }) => (
-    open ? <div role="dialog" aria-label="Public profile">{user.display_name}</div> : null
+  PublicProfileDialog: ({ user, open, onClose }: { user: { display_name: string }; open: boolean; onClose: () => void }) => (
+    open ? <div role="dialog" aria-label="Public profile">{user.display_name}<button onClick={onClose}>Close profile</button></div> : null
   ),
 }))
 
@@ -98,4 +98,32 @@ test('refreshes the shared presence store and renders the quiet state', async ()
 
   await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
   expect(screen.getByText('Active users are current.')).toBeInTheDocument()
+})
+
+test('a load failure never announces an empty or current list', async () => {
+  usePresence.mockReturnValue({ refresh, activeUsers: [], freshness: { status: 'unavailable', updatedAt: null } })
+  refresh.mockResolvedValue(false)
+  render(<ActiveUsersView currentView="active-users" onViewChange={jest.fn()} />)
+  expect(screen.queryByText('It is quiet right now')).toBeNull()
+  expect(screen.getByRole('status')).toHaveTextContent(/unable to load active users/i)
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh active users' }))
+  await waitFor(() => expect(refresh).toHaveBeenCalled())
+  expect(screen.queryByText('Active users are current.')).toBeNull()
+})
+
+test('latest profile tap wins even when reopening a previously loaded person, and block closes it', async () => {
+  let complete!: (profile: unknown) => void
+  render(<ActiveUsersView currentView="active-users" onViewChange={jest.fn()} />)
+  const friend = screen.getByRole('button', { name: "Open Friend's profile" })
+  fireEvent.click(friend)
+  fireEvent.click(await screen.findByRole('button', { name: 'Close profile' }))
+  ;(getUserProfile as jest.Mock).mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+    .mockResolvedValueOnce({ id: 'friend', display_name: 'Fresh name' })
+  fireEvent.click(screen.getByRole('button', { name: "Open Me's profile" }))
+  fireEvent.click(friend)
+  expect(await screen.findByRole('dialog')).toHaveTextContent('Fresh name')
+  await act(async () => { complete({ id: 'self', display_name: 'Me' }) })
+  expect(screen.getByRole('dialog')).toHaveTextContent('Fresh name')
+  act(() => { window.dispatchEvent(new CustomEvent('shadowchat:personal-blocks-changed', { detail: { userId: 'friend', blocked: true } })) })
+  expect(screen.queryByRole('dialog')).toBeNull()
 })

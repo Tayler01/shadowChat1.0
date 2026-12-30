@@ -1,6 +1,10 @@
 const EMOJI_HEART = '\u2764\uFE0F'
 const TEXT_HEART = '\u2764'
 
+export function isImageHeart(emoji: string) {
+  return emoji === EMOJI_HEART || emoji === TEXT_HEART
+}
+
 type Reactions = Record<string, { count: number; users: string[] }>
 
 export function getImageHeartReaction(reactions: Reactions | null | undefined, userId?: string | null) {

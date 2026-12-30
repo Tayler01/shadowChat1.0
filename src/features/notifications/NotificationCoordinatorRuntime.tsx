@@ -15,7 +15,8 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { waitForDisplayedSource } from './foregroundNotificationDisplay'
+import { readVisibleGeneralInteraction, waitForDisplayedSource } from './foregroundNotificationDisplay'
+import { recheckChatNotification } from '../../lib/generalReadCleanup'
 import { PERSONAL_BLOCKS_CHANGED_EVENT } from '../../lib/personalBlocking'
 import { clearNativeReadNotification, getNativeForegroundLifecycle, isNativeForegroundPresentationManaged, postNativeAppMessage, requestNativeForegroundPresentation } from '../../lib/nativeAppBridge'
 import type { NativeForegroundAdmission } from './nativeForegroundAdmission'
@@ -35,6 +36,7 @@ import {
   requestAppBadgeRefresh,
 } from '../../lib/appBadge'
 import { NOTIFICATION_PREFERENCES_CHANGED_EVENT } from '../../lib/push'
+import { foregroundPushEventId } from '../../lib/webNotificationBridge'
 import { resetWebNotificationInstallationForUser } from '../../lib/notificationInstallation'
 import { createRealtimeChannelName } from '../../lib/realtimeChannelName'
 import {
@@ -319,6 +321,7 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
   const handleEvent = useCallback(async (event: NotificationEventRecord, live = false) => {
     if (!user?.id || event.user_id !== user.id || excludeEvent?.(event)) return
 
+    const trackedSource = recheckChatNotification(event)
     requestAppBadgeRefresh()
     if (isConnectionNotificationType(event.type)) {
       dispatchConnectionsChanged({
@@ -367,6 +370,15 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
         if (!isCurrentSession()) return
       }
       if (!isNotificationTypeEnabled(event, preferences)) return
+      if (event.type === 'hype_event' && !event.message_id) {
+        const { clearLateRoomHypeAlert } = await import('../../lib/hypeDelivery')
+        const displayed = await clearLateRoomHypeAlert(event, isCurrentSession)
+        if (!isCurrentSession()) return
+        if (displayed) {
+          confirmDisplayed([event.id])
+          return
+        }
+      }
       // On capable iOS, reserving here can consume the opportunity long before
       // a queued banner can paint. The visible group's native arbitration owns it.
       if (!managed && !await claimNotificationEvent(event.id)) return
@@ -387,6 +399,13 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
         // recovered event (or its service worker's display handshake).
         void waitForDisplayedSource(event, 1_000, signal).then(async displayed => {
           if (!displayed || !isCurrentSession()) return
+          // A visible chip for a different member using the same emoji must
+          // not acknowledge a new reactor before that update is rendered.
+          if (!trackedSource || event.type !== 'reaction') {
+            void readVisibleGeneralInteraction(event, signal, () => isCurrentSession() &&
+              preferencesVersion === preferencesVersionRef.current &&
+              isNotificationSourceActive(presentation.route, window.location.href)).catch(() => undefined)
+          }
           const timelineKind = event.type === 'reaction' ? 'reaction' :
             ['group_message', 'dm_message', 'mention', 'reply'].includes(event.type) ? 'message' : null
           const canSound = () => timelineSoundRef.current.enabled && isCurrentSession() &&
@@ -719,7 +738,7 @@ export function NotificationCoordinatorRuntime({ children, Banner, excludeEvent,
     const ports = pendingPorts.current
     const handleSuppressedPush = (event: MessageEvent) => {
       if (event.data?.type !== 'SHADOWCHAT_FOREGROUND_PUSH_SUPPRESSED') return
-      const id = event.data?.eventId
+      const id = foregroundPushEventId(event.data)
       const port = event.ports?.[0]
       if (typeof id === 'string' && port && pageActive && document.visibilityState === 'visible') {
         if (displayedRef.current.has(id)) {

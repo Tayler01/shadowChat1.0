@@ -28,7 +28,7 @@ export function StagedAttachmentList({ items, onRemove, onRetry, onCancel, class
     <div className={`flex gap-2 overflow-x-auto px-3 pt-3 pb-1 ${className}`} aria-label="Staged attachments">
       {items.map(item => (
         <div key={item.id} className="relative w-20 shrink-0 text-xs" data-staged-attachment-kind={item.kind}>
-          <div className="relative h-20 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel-soft)]">
+          <div style={{ height: 'clamp(2.75rem, calc(var(--shadowchat-visual-viewport-height, 100dvh) * 0.14), 5rem)' }} className="relative overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel-soft)]">
           {item.previewUrl && item.kind === 'image' ? (
             <img src={item.previewUrl} alt={item.file.name} className="h-full w-full object-cover" />
           ) : item.previewUrl && item.kind === 'video' ? (

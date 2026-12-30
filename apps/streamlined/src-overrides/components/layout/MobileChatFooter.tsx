@@ -1,3 +1,4 @@
+import { useIsDesktop } from '../../../../../src/hooks/useIsDesktop'
 import React, { useLayoutEffect, useRef } from 'react'
 import { MobileNav } from '../../../../../src/components/layout/MobileNav'
 import type { AppView } from '../../../../../src/types/navigation'
@@ -8,6 +9,8 @@ interface MobileChatFooterProps {
   children: React.ReactNode
   avoidAndroidKeyboardLift?: boolean
   collapseNavOnKeyboard?: boolean
+  desktopInline?: boolean
+  desktopContentClassName?: string
 }
 
 function isIOSLikeNavigator() {
@@ -26,7 +29,11 @@ export function MobileChatFooter({
   children,
   avoidAndroidKeyboardLift = false,
   collapseNavOnKeyboard = true,
+  desktopInline = false,
+  desktopContentClassName,
 }: MobileChatFooterProps) {
+  const isDesktop = useIsDesktop()
+  const inlineLayout = desktopInline && isDesktop
   const footerRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const navRef = useRef<HTMLDivElement>(null)
@@ -42,6 +49,7 @@ export function MobileChatFooter({
   } as React.CSSProperties
 
   useLayoutEffect(() => {
+    if (inlineLayout) return
     const root = document.documentElement
     let disposed = false
     let resizeFrame: number | null = null
@@ -134,20 +142,21 @@ export function MobileChatFooter({
       root.style.removeProperty('--shadowchat-mobile-chat-footer-compact-height')
       root.style.removeProperty('--shadowchat-mobile-chat-footer-expanded-height')
     }
-  }, [collapseNavOnKeyboard])
+  }, [collapseNavOnKeyboard, inlineLayout])
 
   return (
     <div
       ref={footerRef}
-      className="fixed inset-x-0 bottom-[var(--shadowchat-mobile-chat-footer-bottom)] z-50 flex flex-col border-t border-[var(--border-panel)] [background:var(--mobile-footer-bg)] shadow-[var(--mobile-footer-shadow)] md:hidden"
+      className={inlineLayout ? "shrink-0" : "fixed inset-x-0 bottom-[var(--shadowchat-mobile-chat-footer-bottom)] z-50 flex flex-col border-t border-[var(--border-panel)] [background:var(--mobile-footer-bg)] shadow-[var(--mobile-footer-shadow)] md:hidden"}
+      data-footer-layout={inlineLayout ? "inline" : "fixed"}
       data-mobile-chat-footer="true"
       data-android-keyboard-lift={disableAndroidKeyboardLift ? 'disabled' : 'enabled'}
       style={footerStyle}
     >
-      <div ref={contentRef} data-mobile-chat-footer-content="true">
+      <div ref={contentRef} className={desktopInline ? desktopContentClassName : undefined} data-mobile-chat-footer-content="true">
         {children}
       </div>
-      <div ref={navRef} className={collapseNavOnKeyboard ? 'mobile-keyboard-nav' : undefined} data-mobile-chat-footer-nav="true">
+      <div ref={navRef} hidden={inlineLayout} className={collapseNavOnKeyboard ? 'mobile-keyboard-nav' : undefined} data-mobile-chat-footer-nav="true">
         <MobileNav
           currentView={currentView}
           onViewChange={onViewChange}

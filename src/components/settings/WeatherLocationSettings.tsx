@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Loader2, MapPin, Search, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useWeatherPreference } from '../../hooks/useWeatherPreference'
+import { weatherRequest } from '../../lib/weatherRequest'
 import {
   getWeatherLocationLabel,
   searchWeatherLocations,
@@ -13,7 +14,12 @@ const formatCoordinates = (latitude: number, longitude: number) =>
   `${latitude.toFixed(2)}, ${longitude.toFixed(2)}`
 
 export function WeatherLocationSettings() {
-  const { preference, loading, saving, error: preferenceError, refresh, save, clear } = useWeatherPreference()
+  const state = useWeatherPreference()
+  return <LocationSettings key={state.owner || 'signed-out'} state={state} />
+}
+
+function LocationSettings({ state }: { state: ReturnType<typeof useWeatherPreference> }) {
+  const { preference, loading, saving, error: preferenceError, refresh, save, clear } = state
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<WeatherLocationResult[]>([])
   const [searching, setSearching] = useState(false)
@@ -30,8 +36,11 @@ export function WeatherLocationSettings() {
     if (searchTerm.length < 2) return
 
     let active = true
+    let cancel: (() => void) | undefined
     const timer = window.setTimeout(() => {
-      searchWeatherLocations(searchTerm)
+      const request = weatherRequest(signal => searchWeatherLocations(searchTerm, signal))
+      cancel = request.cancel
+      request.result
         .then(nextResults => {
           if (active) setResults(nextResults)
         })
@@ -45,6 +54,7 @@ export function WeatherLocationSettings() {
 
     return () => {
       active = false
+      cancel?.()
       window.clearTimeout(timer)
     }
   }, [searchTerm])

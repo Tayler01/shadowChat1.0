@@ -7,10 +7,12 @@ export interface LocalMessageOutboxEntry {
   content: string
   messageType: ChatMessageType
   fileUrl?: string
+  uploadPath?: string
   thumbnailUrl?: string | null
   replyTo?: string | null
   createdAt: string
   failedAt: string
+  deliveryUncertain?: boolean
 }
 
 const OUTBOX_STORAGE_PREFIX = 'shadowchat:outbox:'
@@ -62,7 +64,7 @@ const saveLocalOutboxEntries = (scope: string, entries: LocalMessageOutboxEntry[
 export const upsertLocalOutboxEntry = (scope: string, entry: LocalMessageOutboxEntry, options: { requirePersistence?: boolean } = {}) => {
   const normalized = normalizeEntry(entry)
   const entries = loadLocalOutboxEntries(scope)
-  const nextEntries = entries.filter(item => item.clientMessageId !== normalized.clientMessageId)
+  const nextEntries = entries.filter(item => item.senderId !== normalized.senderId || item.clientMessageId !== normalized.clientMessageId)
   nextEntries.push(normalized)
   const persisted = saveLocalOutboxEntries(scope, nextEntries)
   if (options.requirePersistence && !persisted) throw new Error('Your device could not save this pending message. Free some storage and try again.')
@@ -71,7 +73,7 @@ export const upsertLocalOutboxEntry = (scope: string, entry: LocalMessageOutboxE
 
 export const removeLocalOutboxEntry = (scope: string, clientMessageId: string, senderId?: string) => {
   const entries = loadLocalOutboxEntries(scope)
-  saveLocalOutboxEntries(
+  return saveLocalOutboxEntries(
     scope,
     entries.filter(entry => (senderId && entry.senderId !== senderId) || (entry.clientMessageId !== clientMessageId && entry.id !== clientMessageId))
   )
@@ -89,4 +91,21 @@ export const clearLocalOutboxScopes = () => {
   } catch {
     // ignore storage errors
   }
+}
+
+/** Remove only the erased member's queued content, including during public retry. */
+export const clearLocalOutboxForSender = (senderId: string) => {
+  if (typeof localStorage === 'undefined') return
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(OUTBOX_STORAGE_PREFIX)) continue
+      try {
+        const entries: unknown = JSON.parse(localStorage.getItem(key) ?? 'null')
+        if (!Array.isArray(entries)) continue
+        const kept = entries.filter(entry => !entry || typeof entry !== 'object' || entry.senderId !== senderId)
+        if (!kept.length) localStorage.removeItem(key)
+        else if (kept.length !== entries.length) localStorage.setItem(key, JSON.stringify(kept))
+      } catch { /* Preserve unrelated/unreadable queues. */ }
+    }
+  } catch { /* Browser storage may have become unavailable. */ }
 }

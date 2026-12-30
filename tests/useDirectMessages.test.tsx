@@ -2,7 +2,7 @@ import { useConversationMessages as useStreamlinedConversationMessages } from '.
 jest.mock('../apps/streamlined/src-overrides/hooks/useAuth', () => jest.requireMock('../src/hooks/useAuth'));
 jest.mock('../apps/streamlined/src-overrides/lib/supabase', () => jest.requireMock('../src/lib/supabase'));
 jest.mock('../apps/streamlined/src-overrides/lib/localMessageOutbox', () => jest.requireActual('../src/lib/localMessageOutbox'));
-import { StrictMode, type ReactNode } from 'react';
+import { StrictMode, useLayoutEffect, type ReactNode } from 'react';
 import { renderHook, act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { useDirectMessages, DirectMessagesProvider } from '../src/hooks/useDirectMessages';
 import { useAuth } from '../src/hooks/useAuth';
@@ -40,8 +40,9 @@ jest.mock('../src/hooks/useSoundEffects', () => ({
 jest.mock('../src/hooks/useTyping', () => ({
   useTyping: () => ({ typingUsers: [], startTyping: jest.fn(), stopTyping: jest.fn() }),
 }));
+const mockCursorState = jest.fn()
 jest.mock('../src/hooks/useReadCursor', () => ({
-  useReadCursor: () => ({ cursor: null, loading: false, markRead: jest.fn() }),
+  useReadCursor: () => mockCursorState() ?? ({ cursor: null, loading: false, markRead: jest.fn() }),
 }));
 jest.mock('../src/hooks/useBoardBadges', () => ({
   useBoardBadges: () => ({
@@ -454,6 +455,32 @@ const windowRaceStrictWrapper = ({ children }: { children: ReactNode }) => <Stri
 const windowRaceSender = { id: 'u2', username: 'bob', display_name: 'Bob', status: 'online' as const, status_message: '', color: 'gold', last_active: '2026-04-21T12:00:00.000Z', created_at: '2026-04-21T12:00:00.000Z', updated_at: '2026-04-21T12:00:00.000Z' };
 
 describe.each([['full', dmModule.useConversationMessages], ['streamlined', useStreamlinedConversationMessages]] as const)('%s deferred DM window reconciliation', (_edition, useEditionConversationMessages) => {
+test.each(['conversation', 'account', 'close', 'sign-out'])('the first commit after a %s switch hides the previous window', async change => {
+  const row = { id: 'private-a', conversation_id: 'conv1', sender_id: 'u2', content: 'Private A', message_type: 'text' as const, created_at: '2026-04-21T12:00:00.000Z', reactions: {}, sender: windowRaceSender };
+  workingClient.from.mockReturnValue(createQuery({ limit: jest.fn().mockResolvedValue({ data: [row], error: null }) }) as any);
+  const commits: { ids: string[]; loaded: string | null; loading: boolean }[] = [];
+  const { result, rerender } = renderHook(({ switched }) => {
+    const conversation = !switched ? 'conv1' : change === 'conversation' ? 'conv2' : change === 'close' ? null : 'conv1';
+    const view = useEditionConversationMessages(conversation);
+    // A post-effect assertion misses a transient commit under the wrong header.
+    useLayoutEffect(() => {
+      if (switched) commits.push({ ids: view.messages.map(message => message.id), loaded: view.conversationId, loading: view.loading });
+    });
+    return view;
+  }, { initialProps: { switched: false }, wrapper: windowRaceStrictWrapper });
+  await waitFor(() => expect(result.current.messages.map(message => message.id)).toEqual(['private-a']));
+  if (change === 'account') (useAuth as jest.Mock).mockReturnValue({ user: { id: 'different-account' } });
+  if (change === 'sign-out') (useAuth as jest.Mock).mockReturnValue({ user: null });
+  const opensAnotherWindow = change === 'conversation' || change === 'account';
+  const nextRow = { ...row, id: 'next-b', conversation_id: change === 'conversation' ? 'conv2' : 'conv1' };
+  workingClient.from.mockReturnValue(createQuery({ limit: jest.fn().mockResolvedValue({ data: [nextRow], error: null }) }) as any);
+  rerender({ switched: true });
+  expect(commits[0]).toEqual({ ids: [], loaded: null, loading: opensAnotherWindow });
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  expect(result.current.messages.map(message => message.id)).toEqual(opensAnotherWindow ? ['next-b'] : []);
+  expect(commits.flatMap(commit => commit.ids)).not.toContain('private-a');
+});
+
 test.each([
   ['read', false], ['target', false], ['read', true], ['target', true],
 ] as const)('keeps post-request DM changes inside a delayed %s window (historical=%s)', async (kind, historical) => {
@@ -1117,6 +1144,34 @@ describe('DirectMessagesView user search', () => {
 
     await waitFor(() => expect(setCurrentConversationMock).toHaveBeenCalledWith(null));
   });
+
+  test('Retry refreshes the failed cursor and reveals this conversation without reopening it', async () => {
+    const refresh = jest.fn().mockResolvedValue(null)
+    const loadReadWindow = jest.fn().mockResolvedValue(true)
+    const markRead = jest.fn()
+    const row = {
+      id: 'seen', conversation_id: 'retry-position', sender_id: 'u2', content: 'Visible after retry',
+      attachments: [], reactions: [], read_by: ['u1'], created_at: '2026-09-30T12:00:00.000Z',
+    }
+    dmSpy.mockReturnValue({
+      conversations: [{ id: 'retry-position', other_user: user, last_message: null, unread_count: 0 }],
+      currentConversation: 'retry-position', messages: [row], messagesConversationId: 'retry-position',
+      loading: false, messagesLoading: false, loadingMore: false, hasMore: false, hasNewer: false, sending: false,
+      setCurrentConversation: setCurrentConversationMock, startConversation: startConversationMock,
+      sendMessage: jest.fn(), editMessage: jest.fn(), deleteMessage: jest.fn(), toggleReaction: jest.fn(),
+      markAsRead: jest.fn(), loadOlderMessages: jest.fn(), loadLatestMessages: jest.fn(), loadReadWindow,
+    } as any)
+    mockCursorState.mockReturnValue({ cursor: null, loading: true, error: new Error('unavailable'), markRead, refresh })
+    const view = () => <DirectMessagesView onToggleSidebar={() => {}} currentView="dms" onViewChange={() => {}} initialConversation="retry-position" />
+    const { rerender } = render(view())
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(markRead).not.toHaveBeenCalled()
+    mockCursorState.mockReturnValue({cursor:null, loading:false, error:null, markRead, refresh})
+    rerender(view())
+    await waitFor(() => expect(loadReadWindow).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByTestId('dm-message-stack')).toBeVisible())
+  })
 
   test('a saved DM return completes across loading and retrieval callback changes', async () => {
     const { saveMessageScrollAnchor } = await import('../src/lib/messageScrollAnchor')
@@ -2194,3 +2249,84 @@ describe.each([['standard', dmModule]] as const)('%s DM reconnect', (_edition, e
     }
   });
 });
+
+test('a slow preflight cannot insert after a timed out message was returned to the outbox', async () => {
+  const session = createDeferred<boolean>()
+  const { result } = renderHook(() => useDirectMessages(), { wrapper: DirectMessagesProvider })
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  await act(async () => result.current.setCurrentConversation('conv1'))
+  await waitFor(() => expect(result.current.messagesLoading).toBe(false))
+  jest.useFakeTimers()
+  try {
+    const insert = jest.fn()
+    workingClient.from.mockImplementation(() => createQuery({ insert }) as any)
+    jest.mocked(ensureSession).mockReturnValueOnce(session.promise)
+    let outcome: unknown
+    await act(async () => {
+      const pending = result.current.sendMessage('held before insert').catch(error => { outcome = error })
+      await jest.advanceTimersByTimeAsync(12_001)
+      await pending
+    })
+    expect(outcome).toBeInstanceOf(Error)
+    await act(async () => { session.resolve(true); await session.promise })
+    expect(insert).not.toHaveBeenCalled()
+    expect(result.current.messages.find(row => row.content === 'held before insert')?.delivery_status).toBe('failed')
+  } finally { jest.useRealTimers() }
+})
+
+test('a late DM receipt stays unconfirmed until it arrives, cannot be discarded, and merges once', async () => {
+  const insertResult = createDeferred<{data: any; error:null}>()
+  const insert = jest.fn(() => ({ select: () => ({ single: () => insertResult.promise }) }))
+  const { result } = renderHook(() => useDirectMessages(), { wrapper: DirectMessagesProvider })
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  await act(async () => result.current.setCurrentConversation('conv1'))
+  await waitFor(() => expect(result.current.messagesLoading).toBe(false))
+  jest.useFakeTimers()
+  try {
+    workingClient.from.mockImplementation(() => createQuery({ insert }) as any)
+    await act(async () => {
+      const pending = result.current.sendMessage('late', 'text', undefined, undefined, undefined, {clientMessageId:'receipt-one'})
+      await jest.advanceTimersByTimeAsync(12_001)
+      await pending
+    })
+    const read = () => result.current.messages.filter(m => m.client_message_id === 'receipt-one')
+    expect(read()).toEqual([expect.objectContaining({delivery_uncertain:true,delivery_status:'sending'})])
+    act(() => result.current.discardFailedMessage('receipt-one'))
+    expect(read()).toHaveLength(1)
+    expect(JSON.parse(localStorage.getItem('shadowchat:outbox:dm:conv1')!)[0].deliveryUncertain).toBe(true)
+    await act(async () => {
+      insertResult.resolve({ data: {id:'receipt-server',client_message_id:'receipt-one',sender_id:'u1',conversation_id:'conv1',
+        content:'late',message_type:'text',created_at:'2026-12-22T08:00:00.000Z',updated_at:'2026-12-22T08:00:00.000Z'}, error:null })
+      await insertResult.promise
+    })
+    expect(read()).toEqual([expect.objectContaining({id:'receipt-server',delivery_status:'sent'})])
+    expect(localStorage.getItem('shadowchat:outbox:dm:conv1')).toBeNull()
+    expect(insert).toHaveBeenCalledTimes(1)
+  } finally { jest.useRealTimers() }
+})
+
+test('an older page error is recoverable and a late page cannot stall the latest window', async () => {
+  const data=Array.from({length:40}, (_,i)=>({
+    id:'00000000-0000-0000-0000-'+String(i+1).padStart(12,'0'), conversation_id:'conv1',
+    sender_id:'u2', message_type:'text', content:'hello',created_at:new Date(1700000000000-i*1000).toISOString(),
+  }))
+  const initial=()=>createQuery({limit:jest.fn().mockResolvedValue({data,error:null})})
+  workingClient.from.mockImplementation(() => initial() as any)
+  const {result} = renderHook(()=>useDirectMessages(), {wrapper:DirectMessagesProvider})
+  await waitFor(()=>expect(result.current.loading).toBe(false))
+  await act(async()=>result.current.setCurrentConversation('conv1'))
+  await waitFor(()=>expect(result.current.messages).toHaveLength(40))
+  workingClient.from.mockImplementationOnce(()=>createQuery({limit:jest.fn().mockRejectedValue(new Error('network'))}) as any)
+  await act(async()=>result.current.loadOlderMessages())
+  expect(result.current.pageError).toBe('older')
+  expect(result.current.loadingMore).toBe(false)
+  const late=createDeferred<{data:null;error:Error}>()
+  workingClient.from.mockImplementationOnce(()=>createQuery({limit:jest.fn().mockReturnValue(late.promise)}) as any)
+  await act(async()=>{ void result.current.loadOlderMessages(); await Promise.resolve() })
+  expect(result.current.loadingMore).toBe(true)
+  await act(async()=>result.current.loadLatestMessages())
+  expect(result.current.loadingMore).toBe(false)
+  await act(async()=>{late.resolve({data:null,error:new Error('retired')});await late.promise})
+  expect(result.current.pageError).toBeNull()
+  expect(result.current.messages).toHaveLength(40)
+})

@@ -112,6 +112,10 @@ verify_jwt = false
 [functions.deliver-notifications-v2]
 verify_jwt = false
 
+# The preview endpoint validates its own installation- and event-bound token.
+[functions.notification-message-preview]
+verify_jwt = false
+
 # Shado Live session and command endpoints authenticate the caller JWT in the
 # shared Edge guard before consulting database authority or LiveKit. The
 # provider webhook has no Supabase JWT and instead verifies LiveKit's signed

@@ -652,7 +652,16 @@ test('full admin can search and change a sub-admin role while the sole admin rem
   const input = screen.getByPlaceholderText(/search name/i)
   fireEvent.change(input, { target: { value: 'shadow@example' } })
   expect(screen.queryByText('caleb@example.com')).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Grant' }))
+  const confirm = jest.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+  const grant = screen.getByRole('button', { name: 'Grant' })
+  grant.focus()
+  fireEvent.click(grant)
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('@shadow from Member to Sub-admin'))
+  expect(mockUpdateSubAdmin).not.toHaveBeenCalled()
+  expect(grant).toHaveFocus()
+  fireEvent.click(grant)
+  fireEvent.click(grant)
+  expect(mockUpdateSubAdmin).toHaveBeenCalledTimes(1)
   await waitFor(() => expect(mockUpdateSubAdmin).toHaveBeenCalledWith('user-2', true))
   fireEvent.change(input, { target: { value: 'no-match' } })
   expect(screen.getByText('No users found')).toBeVisible()
@@ -798,4 +807,25 @@ test('account deletion is bound to the signed-in identity, including a switch ba
     expect(screen.getByRole('button', { name: /permanently delete/i })).toBeDisabled()
   }
   expect(mockDeleteAccount).not.toHaveBeenCalled()
+})
+
+test('a custom quiet window survives an off/on cycle and changing zones only updates the zone', async () => {
+  mockPreferences = {
+    quiet_hours_start: '21:15:00', quiet_hours_end: '05:30:00', quiet_hours_timezone: 'Europe/London',
+  }
+  const view = showSettings()
+  fireEvent.click(screen.getByRole('button', { name: /notifications & audio/i }))
+  mockUpdatePreference.mockRejectedValueOnce(new Error('offline'))
+  fireEvent.click(screen.getByRole('button', { name: 'Use device time zone' }))
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/time zone/i), expect.anything()))
+  expect(mockUpdatePreference).toHaveBeenCalledWith('quiet_hours_timezone', expect.any(String))
+  expect(mockUpdatePreferences).not.toHaveBeenCalled()
+  expect(screen.getByLabelText('Quiet hours start')).toHaveValue('21:15')
+  await act(async () => fireEvent.click(screen.getByRole('switch', { name: 'Toggle Quiet Hours' })))
+  mockPreferences = { quiet_hours_timezone: 'Europe/London' }
+  view.rerender(<SettingsView onToggleSidebar={jest.fn()} />)
+  await act(async () => fireEvent.click(screen.getByRole('switch', { name: 'Toggle Quiet Hours' })))
+  expect(mockUpdatePreferences).toHaveBeenLastCalledWith({
+    quiet_hours_start: '21:15', quiet_hours_end: '05:30', quiet_hours_timezone: 'Europe/London',
+  })
 })

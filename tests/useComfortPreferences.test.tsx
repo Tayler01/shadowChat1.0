@@ -242,3 +242,37 @@ test('renders safely through the server renderer before effects run', () => {
     <ComfortPreferencesProvider><span>Server content</span></ComfortPreferencesProvider>
   )).not.toThrow()
 })
+
+test('undo restores one complete custom profile and cannot replace a later local or cross-tab choice', () => {
+  const { result } = renderHook(() => useComfortPreferences(), { wrapper })
+  act(() => result.current.updatePreferences({
+    textScale: 130, touchTarget: 'large', motion: 'none', autoplay: 'never',
+    soundVolume: 0, haptics: false, contrast: 'high', density: 'spacious',
+  }))
+  const previous = result.current.preferences
+  act(() => result.current.resetPreferences())
+  expect(result.current.canUndoReset).toBe(true)
+  expect(result.current.preferences).toEqual(DEFAULT_COMFORT_PREFERENCES)
+  const undo = result.current.undoReset
+  act(() => undo())
+  expect(result.current.preferences).toEqual(previous)
+  expect(result.current.canUndoReset).toBe(false)
+  expect(JSON.parse(localStorage.getItem(COMFORT_STORAGE_KEY)!)).toEqual(previous)
+
+  act(() => result.current.resetPreferences())
+  act(() => result.current.applyPreset('calm'))
+  act(() => undo())
+  expect(result.current.preferences.preset).toBe('calm')
+  expect(result.current.canUndoReset).toBe(false)
+
+  act(() => result.current.resetPreferences())
+  act(() => {
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: COMFORT_STORAGE_KEY,
+      newValue: JSON.stringify({ ...DEFAULT_COMFORT_PREFERENCES, textScale: 115 }),
+    }))
+  })
+  act(() => undo())
+  expect(result.current.preferences.textScale).toBe(115)
+  expect(result.current.canUndoReset).toBe(false)
+})

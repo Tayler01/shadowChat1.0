@@ -221,7 +221,7 @@ async function runLandscapeProfile(browserInstance, profile) {
       sfxKey: SHADOW_RUNNER_SFX_KEY,
     })
 
-    await page.goto(`${config.baseUrl}/?view=games&localPreview=shadow-runner`, {
+    await page.goto(`${config.baseUrl}/?view=games&localPreview=shadow-runner&runner=classic`, {
       waitUntil: 'domcontentloaded',
     })
     await page.locator('.runner-title').waitFor({ timeout: DEFAULT_TIMEOUT_MS })

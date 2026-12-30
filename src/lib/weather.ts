@@ -216,7 +216,7 @@ export const getWeatherCondition = (
   return { kind: 'unknown', label: 'Weather' }
 }
 
-export async function searchWeatherLocations(query: string): Promise<WeatherLocationResult[]> {
+export async function searchWeatherLocations(query: string, signal?: AbortSignal): Promise<WeatherLocationResult[]> {
   const normalizedQuery = query.trim()
   if (normalizedQuery.length < 2) return []
 
@@ -226,7 +226,7 @@ export async function searchWeatherLocations(query: string): Promise<WeatherLoca
   url.searchParams.set('language', 'en')
   url.searchParams.set('format', 'json')
 
-  const response = await fetch(url.toString())
+  const response = await fetch(url.toString(), { signal })
   if (!response.ok) throw new Error('Unable to search locations')
 
   const payload = await response.json()
@@ -252,13 +252,15 @@ export async function fetchWeatherPreference(userId: string): Promise<WeatherPre
 
 export async function saveWeatherPreference(
   location: WeatherLocationResult,
-  temperatureUnit: WeatherTemperatureUnit = 'fahrenheit'
+  temperatureUnit: WeatherTemperatureUnit = 'fahrenheit',
+  expectedOwner?: string
 ): Promise<WeatherPreference> {
   const workingClient = await getWorkingClient()
   const { data: { user }, error: userError } = await workingClient.auth.getUser()
 
   if (userError) throw userError
   if (!user) throw new Error('Sign in before setting weather')
+  if (expectedOwner && user.id !== expectedOwner) throw new Error('Weather location changed')
 
   const row = {
     user_id: user.id,
@@ -340,9 +342,14 @@ export async function deleteSavedWeatherLocation(locationId: string, userId: str
   if (error) throw error
 }
 
+const isWeatherTime = (time: unknown) =>
+  typeof time === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(time)
+  && Number.isFinite(Date.parse(time + 'Z'))
+
 async function fetchWeatherForecastForScope(
   preference: WeatherPreference,
-  detailed: boolean
+  detailed: boolean,
+  signal?: AbortSignal
 ): Promise<WeatherForecast> {
   const temperatureUnit = normalizeUnit(preference.temperature_unit)
   const metric = temperatureUnit === 'celsius'
@@ -400,7 +407,7 @@ async function fetchWeatherForecastForScope(
   url.searchParams.set('wind_speed_unit', metric ? 'kmh' : 'mph')
   url.searchParams.set('precipitation_unit', metric ? 'mm' : 'inch')
 
-  const response = await fetch(url.toString())
+  const response = await fetch(url.toString(), { signal })
   if (!response.ok) throw new Error('Unable to load weather')
 
   const payload = await response.json()
@@ -408,7 +415,7 @@ async function fetchWeatherForecastForScope(
     throw new Error('Weather response was incomplete')
   }
 
-  if (detailed && (!Number.isFinite(payload.current.temperature_2m) || !payload.current.time)) {
+  if (!Number.isFinite(payload.current.temperature_2m) || !isWeatherTime(payload.current.time)) {
     throw new Error('Weather response was incomplete')
   }
   const currentCode = toNumber(payload.current.weather_code, NaN)
@@ -492,17 +499,17 @@ async function fetchWeatherForecastForScope(
   }
 }
 
-export function fetchWeatherForecast(preference: WeatherPreference): Promise<WeatherForecast> {
-  return fetchWeatherForecastForScope(preference, false)
+export function fetchWeatherForecast(preference: WeatherPreference, signal?: AbortSignal): Promise<WeatherForecast> {
+  return fetchWeatherForecastForScope(preference, false, signal)
 }
 
-export function fetchDetailedWeatherForecast(preference: WeatherPreference): Promise<WeatherForecast> {
-  return fetchWeatherForecastForScope(preference, true)
+export function fetchDetailedWeatherForecast(preference: WeatherPreference, signal?: AbortSignal): Promise<WeatherForecast> {
+  return fetchWeatherForecastForScope(preference, true, signal)
 }
 
 export async function fetchWeatherAlerts(
   preference: WeatherPreference,
-  options?: { throwOnError?: boolean }
+  options?: { throwOnError?: boolean; signal?: AbortSignal }
 ): Promise<WeatherAlert[]> {
   if (preference.country_code && preference.country_code.toUpperCase() !== 'US') return []
   const url = new URL(NWS_ALERTS_ENDPOINT)
@@ -511,6 +518,7 @@ export async function fetchWeatherAlerts(
   try {
     const response = await fetch(url.toString(), {
       headers: { Accept: 'application/geo+json' },
+      signal: options?.signal,
     })
     if (!response.ok) throw new Error('Unable to check NWS alerts')
 
@@ -538,8 +546,8 @@ export async function fetchWeatherAlerts(
   }
 }
 
-export async function fetchWeatherRadarManifest(): Promise<WeatherRadarManifest> {
-  const response = await fetch(RAINVIEWER_ENDPOINT)
+export async function fetchWeatherRadarManifest(signal?: AbortSignal): Promise<WeatherRadarManifest> {
+  const response = await fetch(RAINVIEWER_ENDPOINT, { signal })
   if (!response.ok) throw new Error('Radar is temporarily unavailable')
 
   const payload = await response.json()

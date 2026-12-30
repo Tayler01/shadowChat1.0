@@ -47,6 +47,14 @@ const story = {
   updatedAt: '2026-07-10T00:00:00.000Z',
 }
 
+const ready = {
+  ...story,
+  coverImage: { id: 'cover', alt: 'Cover', asset: 'data:,', updatedAt: story.updatedAt },
+  headerImage: { id: 'header', alt: 'Header', asset: 'data:,', updatedAt: story.updatedAt },
+  chapters: [{ id: 'ch-1', title: 'Opening', chapterKey: 'first', body: ['One'], sortOrder: 10, updatedAt: story.updatedAt }],
+  sources: [{ id: 'ref-1', label: 'Record', url: 'https://example.test', usage: 'Context', sortOrder: 10, updatedAt: story.updatedAt }],
+}
+
 describe('ShadowMysteryStudio', () => {
   beforeEach(() => {
     jest.clearAllMocks()
@@ -139,12 +147,15 @@ describe('ShadowMysteryStudio', () => {
   })
 
   it('lets an operator edit, publish, and add an ordered chapter from a phone-friendly workspace', async () => {
+    const saved = { ...ready, title: 'The Dimming Highway', updatedAt: '2026-07-11T00:00:00Z' }
+    mockFetchStories.mockResolvedValueOnce([ready]).mockResolvedValue([saved])
     render(<ShadowMysteryStudio />)
 
     expect(await screen.findByDisplayValue('The Dimming Road')).toBeInTheDocument()
     expect(screen.getByText(/four bundled v1 stories remain available/i)).toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'The Dimming Highway' } })
+    expect(screen.getByRole('button', { name: /^publish$/i })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
 
     await waitFor(() => {
@@ -154,17 +165,71 @@ describe('ShadowMysteryStudio', () => {
       )
     })
 
+    await screen.findByText(/Ready to publish “The Dimming Highway”/)
     fireEvent.click(screen.getByRole('button', { name: /^publish$/i }))
     await waitFor(() => {
-      expect(mockSetStatus).toHaveBeenCalledWith('story-1', 'published', '2026-07-10')
+      expect(mockSetStatus).toHaveBeenCalledWith('story-1', 'published', '2026-07-10', saved.updatedAt)
     })
 
+    await screen.findByText(/Story published/)
     fireEvent.click(screen.getByRole('button', { name: /add chapter/i }))
     await waitFor(() => {
       expect(mockCreateChapter).toHaveBeenCalledWith(
         'story-1',
-        expect.objectContaining({ title: 'Untitled Chapter', sortOrder: 10 })
+        expect.objectContaining({ title: 'Untitled Chapter', sortOrder: 20 })
       )
     })
+  })
+
+  it('retains sibling edits after a metadata save, refresh and failure, blocking publication until each is saved', async () => {
+    mockFetchStories.mockImplementation(async () => [JSON.parse(JSON.stringify(ready))])
+    jest.mocked(mystery.updateShadowMysteryChapter).mockRejectedValueOnce(new Error('Chapter validation failed'))
+    render(<ShadowMysteryStudio />)
+    await screen.findByText(/Ready to publish/)
+    const publish = screen.getByRole('button', { name: 'Publish' })
+    fireEvent.change(screen.getByLabelText('Chapter title'), { target: { value: 'Revised opening' } })
+    fireEvent.change(screen.getByDisplayValue('Record'), { target: { value: 'County record' } })
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Updated draft' } })
+    expect(publish).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText('Story details saved.')
+    expect(screen.getByLabelText('Chapter title')).toHaveValue('Revised opening')
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save chapter' })).toBeEnabled())
+    expect(screen.getByDisplayValue('County record')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Save chapter' }))
+    await screen.findByText(/Chapter validation failed/)
+    expect(screen.getByLabelText('Chapter title')).toHaveValue('Revised opening')
+    expect(publish).toBeDisabled()
+    expect(mockSetStatus).not.toHaveBeenCalled()
+  })
+
+  it('rejects stale source revisions immediately before publication', async () => {
+    mockFetchStories.mockResolvedValueOnce([ready]).mockResolvedValueOnce([{
+      ...ready, sources: [{ ...ready.sources[0], updatedAt: '2026-08-10T11:05:00Z' }],
+    }])
+    render(<ShadowMysteryStudio />)
+    await screen.findByText(/Ready to publish/)
+    fireEvent.click(screen.getByRole('button', { name: 'Publish' }))
+    await screen.findByText(/draft changed/)
+    expect(mockUpdateStory).not.toHaveBeenCalled()
+    expect(mockSetStatus).not.toHaveBeenCalled()
+  })
+
+  it('preserves pending artwork and a new source across visibility changes without leaking work to another story', async () => {
+    const other = { ...story, id: 'other', title: 'Another case' }
+    mockFetchStories.mockResolvedValueOnce([{ ...ready, status: 'published' }, other]).mockResolvedValue([ready, other])
+    render(<ShadowMysteryStudio />)
+    await screen.findByDisplayValue(story.title)
+    fireEvent.change(screen.getAllByLabelText('Alt text')[0], { target: { value: 'My cover' } })
+    fireEvent.change(screen.getAllByLabelText('Source label').slice(-1)[0], { target: { value: 'Draft credit' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Unpublish' }))
+    await screen.findByText(/Story moved back/)
+    fireEvent.click(screen.getByRole('button', { name: /Another case/i }))
+    expect(screen.getAllByLabelText('Alt text')[0]).toHaveValue('')
+    fireEvent.click(screen.getByRole('button', { name: /The Dimming Road/i }))
+    expect(screen.getAllByLabelText('Alt text')[0]).toHaveValue('My cover')
+    expect(screen.getByDisplayValue('Draft credit')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled()
   })
 })

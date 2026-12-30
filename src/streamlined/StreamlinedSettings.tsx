@@ -1,3 +1,4 @@
+import { confirmAccountRemoval } from '../components/auth/useDeletionRecoveryRoute'
 import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
 import { Accessibility, Bell, ChevronRight, ExternalLink, RotateCcw, Shield, ShieldAlert, UserRound } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -9,7 +10,9 @@ import { useAdminAccess } from '../hooks/useAdminAccess'
 import { usePwaInstallPrompt } from '../hooks/usePwaInstallPrompt'
 import { usePushNotifications } from '../hooks/usePushNotifications'
 import { COMFORT_RESET_EVENT } from '../lib/comfortPreferences'
+import { recallQuietHours, rememberQuietHours } from '../lib/quietHoursWindow'
 import { getBrowserTimeZone, type NotificationPreferences } from '../lib/push'
+import { requestAppBadgeRefresh } from '../lib/appBadge'
 import type { AppView } from '../types/navigation'
 import { canChangeNativeCommunity, requestNativeCommunityChooser } from './nativeCommunity'
 import { NativeBadgeDiagnostics } from './components/NativeBadgeDiagnostics'
@@ -87,6 +90,7 @@ function SettingToggle({ label, description, checked, disabled, onChange }: {
 }
 
 function NotificationsSettings() {
+  const { user } = useAuth()
   const push = usePushNotifications()
   const { canInstall, promptInstall } = usePwaInstallPrompt()
   const [setupOpen, setSetupOpen] = useState(false)
@@ -96,9 +100,21 @@ function NotificationsSettings() {
   const savePreferences = async (updates: Partial<Omit<NotificationPreferences, 'user_id'>>) => {
     try {
       await push.updatePreferences(updates)
+      if (Object.keys(updates).some(key => key.startsWith('badge_'))) requestAppBadgeRefresh()
+      return true
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not save notification settings')
+      return false
     }
+  }
+
+  const toggleQuietHours = async (enabled: boolean) => {
+    if (!user?.id || !preferences) return
+    const { start, end } = recallQuietHours(user.id)
+    const saved = await savePreferences(enabled
+      ? { quiet_hours_start: start, quiet_hours_end: end, quiet_hours_timezone: preferences.quiet_hours_timezone || getBrowserTimeZone() }
+      : { quiet_hours_start: null, quiet_hours_end: null })
+    if (saved && !enabled) rememberQuietHours(user.id, preferences.quiet_hours_start, preferences.quiet_hours_end)
   }
 
   const enablePush = async () => {
@@ -139,9 +155,17 @@ function NotificationsSettings() {
     ['reply_enabled', 'Replies'],
     ['reaction_enabled', 'Reactions'],
     ['hype_enabled', 'Hype'],
+    ['connection_notifications_enabled', 'Connection requests and acceptances'],
     ['shadow_pin_new_post_enabled', 'New ShadowPin posts'],
     ['shadow_pin_comment_enabled', 'ShadowPin comments'],
     ['shadow_pin_reply_enabled', 'ShadowPin replies'],
+  ] as const
+  const badgeTypes = [
+    ['badge_dm_enabled', 'Direct messages'],
+    ['badge_group_enabled', 'General Chat'],
+    ['badge_interactions_enabled', 'Mentions, replies, reactions and Hype'],
+    ['badge_connections_enabled', 'Connections'],
+    ['badge_shadow_pin_enabled', 'ShadowPin'],
   ] as const
 
   return (
@@ -178,9 +202,31 @@ function NotificationsSettings() {
           </details>
         </section>
 
+        <section className="glass-panel rounded-[var(--radius-lg)] p-4 sm:p-5" aria-labelledby="streamlined-presence-settings">
+          <h2 id="streamlined-presence-settings" className="text-lg font-semibold">When members return</h2>
+          <p className="mt-1 text-sm leading-5 text-[var(--text-secondary)]">Get an alert after someone has been offline for at least 15 minutes. Each person can trigger one alert per hour.</p>
+          <SettingToggle label="In-app alerts" description="Show a banner while you’re using ShadoChat." checked={preferences.presence_in_app_enabled} disabled={busy} onChange={value => void savePreferences({ presence_in_app_enabled: value })} />
+          <SettingToggle label="Phone alerts" description="Send a push when the app is in the background." checked={preferences.presence_push_enabled} disabled={busy} onChange={value => void savePreferences({ presence_push_enabled: value })} />
+          <label className="mt-2 block">
+            <span className="mb-2 block font-medium">Who can trigger these alerts?</span>
+            <select value={preferences.presence_notification_scope} disabled={busy} onChange={event => void savePreferences({ presence_notification_scope: event.target.value === 'all' ? 'all' : 'connections' })} className="obsidian-input min-h-12 w-full rounded-[var(--radius-sm)] px-3">
+              <option value="connections">Connections only</option>
+              <option value="all">Everyone</option>
+            </select>
+          </label>
+        </section>
+
+        <details className="glass-panel rounded-[var(--radius-lg)] px-4 sm:px-5">
+          <summary className="min-h-12 cursor-pointer py-3 text-lg font-semibold">Home Screen badge</summary>
+          <p className="mb-2 text-sm leading-5 text-[var(--text-secondary)]">Choose which unread activity counts on the app icon, up to 99.</p>
+          <div className="divide-y divide-[var(--border-subtle)]">
+            {badgeTypes.map(([key, label]) => <SettingToggle key={key} label={label} checked={preferences[key]} disabled={busy} onChange={value => void savePreferences({ [key]: value })} />)}
+          </div>
+        </details>
+
         <section className="glass-panel rounded-[var(--radius-lg)] p-4 sm:p-5" aria-labelledby="streamlined-quiet-settings">
           <h2 id="streamlined-quiet-settings" className="text-lg font-semibold">Quiet time</h2>
-          <SettingToggle label="Daily quiet hours" checked={quietHoursEnabled} disabled={busy} onChange={value => void savePreferences(value ? { quiet_hours_start: '22:00', quiet_hours_end: '07:00', quiet_hours_timezone: getBrowserTimeZone() } : { quiet_hours_start: null, quiet_hours_end: null })} />
+          <SettingToggle label="Daily quiet hours" checked={quietHoursEnabled} disabled={busy} onChange={value => void toggleQuietHours(value)} />
           {quietHoursEnabled && <>
             <div className="grid grid-cols-2 gap-3">
               {(['quiet_hours_start', 'quiet_hours_end'] as const).map((key, index) => <label key={key} className="min-w-0">
@@ -189,6 +235,9 @@ function NotificationsSettings() {
               </label>)}
             </div>
             <p className="mt-2 text-xs text-[var(--text-muted)]">Time zone: {preferences.quiet_hours_timezone}</p>
+            <Button className="mt-2" variant="secondary" disabled={busy} onClick={() => void savePreferences({ quiet_hours_timezone: getBrowserTimeZone() })}>
+              Use device time zone
+            </Button>
           </>}
           <div className="mt-4">
             {snoozedUntil && <p className="mb-3 text-sm text-[var(--text-muted)]">Snoozed until {snoozedUntil.toLocaleString()}.</p>}
@@ -249,7 +298,7 @@ export function StreamlinedAccountSettings({ allowProfileEditing = true }: { all
 
   const removeAccount = async () => {
     if (busy || confirmation.trim().toUpperCase() !== 'DELETE') return
-    if (!window.confirm('Permanently delete your ShadowChat account in both the streamlined and full app? This removes your login and cannot be undone.')) return
+    if (!confirmAccountRemoval(confirmation)) { setConfirmation(''); return }
     setBusy('delete')
     try {
       await deleteAccount()
@@ -304,8 +353,18 @@ export function StreamlinedSettings({ fullAppUrl, privacyUrl = '/?legal=privacy'
 
   useEffect(() => {
     const openMain = () => setSection(null)
+    const syncSection = () => {
+      const url = new URL(window.location.href)
+      if (url.searchParams.get('view') === 'settings') {
+        setSection(parseSettingsSection(url.searchParams.get('settingsSection')))
+      }
+    }
     window.addEventListener('shadowchat:settings-main', openMain)
-    return () => window.removeEventListener('shadowchat:settings-main', openMain)
+    window.addEventListener('popstate', syncSection)
+    return () => {
+      window.removeEventListener('shadowchat:settings-main', openMain)
+      window.removeEventListener('popstate', syncSection)
+    }
   }, [])
 
   useEffect(() => {

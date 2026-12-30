@@ -30,6 +30,7 @@
 /.gitattributes
 /.gitignore
 /.gitleaksignore
+/.gitleaks.toml
 /AGENT.md
 /AGENTS.md
 /deno.lock

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { weatherRequest } from '../../lib/weatherRequest'
 import L, { type Map as LeafletMap, type TileLayer } from 'leaflet'
 import { Pause, Play, RefreshCw } from 'lucide-react'
 import 'leaflet/dist/leaflet.css'
@@ -75,26 +76,36 @@ export function RadarMap({ latitude, longitude, locationName, timezone }: RadarM
     setDisplayedFrameIndex(null)
   }, [clearPending])
 
+  const cancelManifest = useRef<() => void>(undefined)
   const refresh = useCallback(async () => {
+    cancelManifest.current?.()
     clearOverlay()
     setError(null)
     setLoading(true)
+    const request = weatherRequest(fetchWeatherRadarManifest)
+    cancelManifest.current = request.cancel
     try {
-      const nextManifest = await fetchWeatherRadarManifest()
+      const nextManifest = await request.result
+      if (cancelManifest.current !== request.cancel) return
       setManifest(nextManifest)
       const firstForecast = nextManifest.frames.findIndex(item => item.forecast)
       const latestFrameIndex = Math.max(0, (firstForecast < 0 ? nextManifest.frames.length : firstForecast) - 1)
       setFrameIndex(latestFrameIndex)
       setError(nextManifest.frames.length ? null : 'No radar frames are available right now.')
     } catch (nextError) {
+      if (cancelManifest.current !== request.cancel) return
       setError(nextError instanceof Error ? nextError.message : 'Radar is temporarily unavailable.')
     } finally {
-      setLoading(false)
+      if (cancelManifest.current === request.cancel) setLoading(false)
     }
   }, [clearOverlay])
 
   useEffect(() => {
     void refresh()
+    return () => {
+      cancelManifest.current?.()
+      cancelManifest.current = undefined
+    }
   }, [refresh])
 
   useEffect(() => {

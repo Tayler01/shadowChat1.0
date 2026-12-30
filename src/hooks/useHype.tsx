@@ -22,13 +22,11 @@ import {
   type HypeEvent,
   type HypeStatus,
 } from '../lib/supabase'
-import { triggerHypePushNotification } from '../lib/push'
+import { NOTIFICATION_PREFERENCES_CHANGED_EVENT, triggerHypePushNotification } from '../lib/push'
 import { getNativeForegroundLifecycle, isNativeForegroundPresentationManaged } from '../lib/nativeAppBridge'
 import { PERSONAL_BLOCKS_CHANGED_EVENT } from '../lib/personalBlocking'
 import { createRealtimeChannelName } from '../lib/realtimeChannelName'
 import {
-  HALO_EDGE_NOTICE_MS,
-  HALO_STRIKE_ARMED_MS,
   HALO_STRIKE_BURST_WINDOW_MS,
   HALO_STRIKE_STAGE_MS,
   HALO_WAVE_EXIT_MS,
@@ -41,21 +39,13 @@ import { useMessages } from './MessagesContext'
 import { useSoundEffects } from './useSoundEffects'
 import { useComfortPreferences } from './useComfortPreferences'
 
-const HYPE_STACK_WINDOW_MS = 60_000
 const HYPE_STARTUP_ANIMATION_DELAY_MS = 2_000
-// Both queues hold a full server page, so nothing acknowledged is dropped.
-const HYPE_STARTUP_QUEUE_LIMIT = 50
-const HYPE_QUIET_QUEUE_LIMIT = 50
 const HYPE_PENDING_PAGE_SIZE = 50
-const HYPE_ACTIVE_STRIKE_LIMIT = 20
+const HYPE_ACTIVE_STRIKE_LIMIT = 3
 const HYPE_STACK_ACTOR_LIMIT = 3
 const HYPE_ACTOR_LOOKUP_LIMIT = 400
 const HYPE_RECONCILE_MIN_INTERVAL_MS = 5_000
 const HYPE_RECONCILE_RETRY_DELAYS_MS = [2_000, 6_000, 15_000]
-// A delayed event older than this is re-read before it is shown.
-const HYPE_AUTHORIZATION_FRESH_MS = 5_000
-const HYPE_REVALIDATE_CONCURRENCY = 4
-const HYPE_REVALIDATE_ATTEMPT_LIMIT = 2
 const HYPE_LOCAL_RECEIPTS_PREFIX = 'shadowchat:hype-played-events'
 const HYPE_LOCAL_RECEIPT_LIMIT = 360
 
@@ -71,7 +61,8 @@ export type HypeActorSummary = {
 
 export type HypeCelebrationState = {
   key: number
-  // 'live' is the room Wave stage; 'catchup' is the quiet summary card.
+  // Recovered events use the same Wave as live ones, grouped into one stage.
+  recovered?: boolean
   mode: 'live' | 'catchup'
   origin: HypeEventOrigin
   intensity: number
@@ -121,6 +112,7 @@ type HypeContextValue = {
   hypeMessage: (messageId: string) => Promise<HypeEvent | null>
   refreshStatus: () => Promise<void>
   dismissCelebration: () => void
+  confirmWaveDisplayed: (key: number, eventIds: string[]) => void
   dismissEdgeNotice: () => void
   startCharge: () => () => void
 }
@@ -131,19 +123,9 @@ type HypeStack = {
   actors: HypeActorSummary[]
 }
 
-type StartupEntry = {
+type HypeEntry = {
   event: HypeEvent
-  source: 'live' | 'catchup'
-  origin: HypeEventOrigin
-  authorizedAt: number
-}
-
-type QuietEntry = {
-  event: HypeEvent
-  // When the caller last read this event with its own authorization;
-  // 0 forces a fresh read before display.
-  authorizedAt: number
-  attempts: number
+  source: 'live' | 'pending'
 }
 
 type ReconcileReason = 'initial' | 'resume' | 'reconnect' | 'trailing'
@@ -165,44 +147,15 @@ const normalizeRealtimeHypeEvent = (value: any): HypeEvent => ({
   expires_at: String(value.expires_at),
 })
 
-const isExpired = (event: HypeEvent) => new Date(event.expires_at).getTime() <= Date.now()
+const isExpired = (event: HypeEvent) => !(Date.parse(event.expires_at) > Date.now())
 
-const isDocumentVisible = () =>
-  typeof document === 'undefined' || document.visibilityState !== 'hidden'
+// WKWebView can remain document-visible while the native app is inactive.
+const canPresent = () =>
+  (typeof document === 'undefined' || document.visibilityState !== 'hidden') &&
+  (!isNativeForegroundPresentationManaged() || getNativeForegroundLifecycle()?.active === true)
 
 const getActorName = (event: HypeEvent) =>
   event.metadata?.actor_display_name || event.metadata?.actor_username || 'Someone'
-
-const mergeEvents = (current: HypeEvent[], incoming: HypeEvent[], limit: number) => {
-  const ids = new Set(current.map(event => event.id))
-  return [...current, ...incoming.filter(event => !ids.has(event.id))].slice(-limit)
-}
-
-// Re-reads delayed events through the caller's own authorization, a few at a
-// time. A null read means access is gone; a failed read may be retried once.
-const revalidateEntries = async (entries: QuietEntry[], isCurrent: () => boolean) => {
-  const verified = new Map<string, HypeEvent>()
-  const failedIds = new Set<string>()
-  let cursor = 0
-
-  const worker = async () => {
-    while (cursor < entries.length && isCurrent()) {
-      const entry = entries[cursor]
-      cursor += 1
-      try {
-        const fresh = await fetchHypeEvent(entry.event.id)
-        if (fresh && fresh.id === entry.event.id && !isExpired(fresh)) verified.set(fresh.id, fresh)
-      } catch {
-        failedIds.add(entry.event.id)
-      }
-    }
-  }
-
-  await Promise.all(
-    Array.from({ length: Math.min(HYPE_REVALIDATE_CONCURRENCY, entries.length) }, worker)
-  )
-  return { verified, failedIds }
-}
 
 type LocalHypeReceipt = {
   id: string
@@ -335,10 +288,11 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
   const stageEndsAtRef = useRef(0)
   const stageLeaveTimerRef = useRef<number | null>(null)
   const stageEndTimerRef = useRef<number | null>(null)
-  const startupQueueRef = useRef<StartupEntry[]>([])
-  const quietQueueRef = useRef<QuietEntry[]>([])
-  const quietFlushInFlightRef = useRef(false)
-  const quietFlushAgainRef = useRef(false)
+  const queuedRef = useRef(new Map<string, HypeEntry>())
+  const deliveryInFlightRef = useRef(false)
+  const deliveryRevisionRef = useRef(0)
+  const deliveryRetriesRef = useRef(0)
+  const requestReconcileRef = useRef<(reason: ReconcileReason) => void>(() => undefined)
   const startupDelayTimerRef = useRef<number | null>(null)
   const strikesRef = useRef<ReadonlyMap<string, HypeMessageStrike>>(EMPTY_STRIKES)
   const strikeTimersRef = useRef<Map<string, number>>(new Map())
@@ -346,6 +300,7 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
   const edgeNoticeRef = useRef<HypeEdgeNotice | null>(null)
   const edgeNoticeTimerRef = useRef<number | null>(null)
   const pendingLoadedForUserRef = useRef<string | null>(null)
+  const fullPageRef = useRef<{ ids: Set<string>; receiptFollowUp: boolean } | null>(null)
   const pendingInFlightRef = useRef(false)
   const pendingTrailingRef = useRef(false)
   const pendingRetryTimerRef = useRef<number | null>(null)
@@ -421,8 +376,12 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
     if (strikesRef.current.size) commitStrikes(EMPTY_STRIKES)
   }, [commitStrikes])
 
-  // Stops every running effect and cue without touching queued quiet events.
+  // Never carry queued or half-displayed Hype across a visibility or account boundary.
   const stopLiveEffects = useCallback(() => {
+    deliveryRevisionRef.current += 1
+    queuedRef.current.clear()
+    deliveryInFlightRef.current = false
+    stackRef.current = null
     clearStageTimers()
     if (celebrationRef.current) commitCelebration(null)
     clearStrikes()
@@ -436,12 +395,45 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
     if (!ids.length) return
 
     freshEvents.forEach(event => handledEventIdsRef.current.add(event.id))
-    const currentUserId = userIdRef.current
-    if (currentUserId) {
-      rememberLocalHypeReceipts(currentUserId, freshEvents)
+    const owner = captureOwner()
+    const revision = deliveryRevisionRef.current
+    if (!owner.userId) return
+    rememberLocalHypeReceipts(owner.userId, freshEvents)
+    void markHypeEventsPlayed(ids).then(() => {
+      // The first follow-up can race a slow policy read or receipt. A full
+      // page of locally seen events can also hide newer events behind it.
+      // Advance once per page on success, even if the same page was reread.
+      if (!owner.isCurrent() || revision !== deliveryRevisionRef.current || !canPresent()) return
+      const page = fullPageRef.current
+      if (!page || page.receiptFollowUp || !ids.some(id => page.ids.has(id))) return
+      page.receiptFollowUp = true
+      if (messagesLoadingRef.current) pendingLoadedForUserRef.current = null
+      else requestReconcileRef.current('trailing')
+    }).catch(() => undefined)
+  }, [captureOwner])
+
+  // Only the mounted overlay can report a visible Wave. A WebView recreation,
+  // a delayed lazy chunk or suspension before that point leaves the server's
+  // pending rows untouched for the member's next foreground visit.
+  const confirmWaveDisplayed = useCallback((key: number, eventIds: string[]) => {
+    const current = celebrationRef.current
+    if (!current || current.key !== key || !canPresent()) return
+    const displayed = new Set(eventIds)
+    const fresh = current.events.filter(event =>
+      displayed.has(event.id) && !handledEventIdsRef.current.has(event.id) && !isLocallyBlocked(event))
+    if (!fresh.length) return
+    recordPlayed(fresh)
+    // Room alerts have no message cursor. A message Hype remains unread
+    // until the underlying message is actually seen.
+    const owner = captureOwner()
+    const roomIds = fresh.filter(event => event.event_type === 'bell' && !event.message_id &&
+      event.actor_id !== owner.userId && !isExpired(event)).map(event => event.id)
+    const userId = owner.userId
+    if (userId && roomIds.length) {
+      void import('../lib/hypeDelivery').then(({ markDisplayedRoomHypeRead }) =>
+        markDisplayedRoomHypeRead(userId, roomIds, owner.isCurrent)).catch(() => undefined)
     }
-    void markHypeEventsPlayed(ids).catch(() => undefined)
-  }, [])
+  }, [captureOwner, isLocallyBlocked, recordPlayed])
 
   // Resolves a real avatar only through messages the caller already loaded.
   const resolveActor = useCallback((event: HypeEvent): HypeActorSummary => {
@@ -463,143 +455,11 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
     return { id: event.actor_id, name, avatarUrl: null, color: null }
   }, [])
 
-  // Quiet catch-up: one summary card, never a stage and never a cue. Callers
-  // only pass events the caller has just been authorized to read.
-  const showQuietCard = useCallback((events: HypeEvent[]) => {
-    // On these iPhones the notification coordinator already decides whether
-    // the user sees an in-app alert or a push, including on cold open.
-    if (isNativeForegroundPresentationManaged()) return
-    const freshEvents = events.filter(event => !isExpired(event) && !isLocallyBlocked(event))
-    if (!freshEvents.length) return
-
-    const current = celebrationRef.current
-    // Uncapped: every event that reaches the card was acknowledged, so the
-    // card's total has to count all of them.
-    const cardEvents = current?.mode === 'catchup'
-      ? mergeEvents(current.events, freshEvents, Number.POSITIVE_INFINITY)
-      : freshEvents
-    clearStageTimers()
-    celebrationKeyRef.current += 1
-    commitCelebration({
-      key: celebrationKeyRef.current,
-      mode: 'catchup',
-      origin: 'remote',
-      intensity: cardEvents.length,
-      pulse: 0,
-      startedAt: Date.now(),
-      leaving: false,
-      events: cardEvents,
-      latestEvent: cardEvents[cardEvents.length - 1],
-      actors: [],
-    })
-    stageEndTimerRef.current = window.setTimeout(() => {
-      stageEndTimerRef.current = null
-      commitCelebration(null)
-    }, getHypeDisplayDurationMs({ mode: 'catchup', intensity: cardEvents.length }))
-  }, [clearStageTimers, commitCelebration, isLocallyBlocked])
-
-  // Returns the events that fit. An event that does not fit is left
-  // unacknowledged so a later pending read can still deliver it.
-  const enqueueQuiet = useCallback((entries: QuietEntry[]) => {
-    const queuedIds = new Set(quietQueueRef.current.map(entry => entry.event.id))
-    const accepted: HypeEvent[] = []
-    const added: QuietEntry[] = []
-    let room = HYPE_QUIET_QUEUE_LIMIT - quietQueueRef.current.length
-
-    entries.forEach(entry => {
-      if (isExpired(entry.event)) return
-      if (queuedIds.has(entry.event.id)) {
-        accepted.push(entry.event)
-        return
-      }
-      if (room <= 0) return
-      room -= 1
-      queuedIds.add(entry.event.id)
-      added.push(entry)
-      accepted.push(entry.event)
-    })
-
-    if (added.length) quietQueueRef.current = [...quietQueueRef.current, ...added]
-    return accepted
-  }, [])
-
-  const flushQuietQueueRef = useRef<() => void>(() => undefined)
-
-  const flushQuietQueue = useCallback(() => {
-    if (!presentationReadyRef.current || !isDocumentVisible()) return
-    if (celebrationRef.current?.mode === 'live') return
-    if (quietFlushInFlightRef.current) {
-      quietFlushAgainRef.current = true
-      return
-    }
-
-    const entries = quietQueueRef.current.filter(entry => !isExpired(entry.event))
-    quietQueueRef.current = []
-    if (!entries.length) return
-
-    const now = Date.now()
-    const isFresh = (entry: QuietEntry) =>
-      entry.authorizedAt > 0 && now - entry.authorizedAt <= HYPE_AUTHORIZATION_FRESH_MS
-    const stale = entries.filter(entry => !isFresh(entry))
-    if (!stale.length) {
-      showQuietCard(entries.map(entry => entry.event))
-      return
-    }
-
-    const owner = captureOwner()
-    const privacyRevision = privacyRevisionRef.current
-    quietFlushInFlightRef.current = true
-    void revalidateEntries(stale, owner.isCurrent).then(({ verified, failedIds }) => {
-      if (!owner.isCurrent()) return
-      quietFlushInFlightRef.current = false
-
-      // A read authorized before a block cannot undo the subsequent purge.
-      // Retry unaffected entries through a new caller-authorized read.
-      if (privacyRevision !== privacyRevisionRef.current) {
-        enqueueQuiet(entries.filter(entry => !isLocallyBlocked(entry.event)).map(entry => ({ ...entry, authorizedAt: 0 })))
-        quietFlushAgainRef.current = false
-        flushQuietQueueRef.current()
-        return
-      }
-
-      const verifiedAt = Date.now()
-      const ready: QuietEntry[] = []
-      const retry: QuietEntry[] = []
-      entries.forEach(entry => {
-        if (isFresh(entry)) {
-          ready.push(entry)
-          return
-        }
-        const fresh = verified.get(entry.event.id)
-        if (fresh) {
-          ready.push({ event: fresh, authorizedAt: verifiedAt, attempts: 0 })
-        } else if (failedIds.has(entry.event.id) && entry.attempts + 1 < HYPE_REVALIDATE_ATTEMPT_LIMIT) {
-          retry.push({ ...entry, attempts: entry.attempts + 1 })
-        }
-        // Anything else is no longer readable by this caller and is dropped.
-      })
-
-      const blocked = !isDocumentVisible() || celebrationRef.current?.mode === 'live'
-      quietQueueRef.current = [
-        ...(blocked ? ready : []),
-        ...retry,
-        ...quietQueueRef.current,
-      ].slice(-HYPE_QUIET_QUEUE_LIMIT)
-      if (!blocked) showQuietCard(ready.map(entry => entry.event))
-
-      if (quietFlushAgainRef.current) {
-        quietFlushAgainRef.current = false
-        flushQuietQueueRef.current()
-      }
-    })
-  }, [captureOwner, enqueueQuiet, isLocallyBlocked, showQuietCard])
-  flushQuietQueueRef.current = flushQuietQueue
-
   const endStage = useCallback(() => {
     clearStageTimers()
+    stackRef.current = null
     commitCelebration(null)
-    flushQuietQueue()
-  }, [clearStageTimers, commitCelebration, flushQuietQueue])
+  }, [clearStageTimers, commitCelebration])
 
   const scheduleWaveEnd = useCallback((endsAt: number) => {
     clearStageTimers()
@@ -619,20 +479,27 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
     }, remaining)
   }, [clearStageTimers, commitCelebration, endStage])
 
-  const presentWave = useCallback((event: HypeEvent, origin: HypeEventOrigin) => {
+  const presentWave = useCallback((events: HypeEvent[], origin: HypeEventOrigin, recovered: boolean, audible: boolean) => {
     const now = Date.now()
-    const actor = resolveActor(event)
     const previousStack = stackRef.current
-    const continuing = Boolean(previousStack && now - previousStack.startedAt <= HYPE_STACK_WINDOW_MS)
-    const stackActors = [
-      ...(continuing && previousStack ? previousStack.actors : []).filter(item => (
-        item.id ? item.id !== actor.id : item.name !== actor.name
-      )),
-      actor,
-    ].slice(-HYPE_STACK_ACTOR_LIMIT)
+    // Resolve at most three pictures, even for a 50-event recovery page.
+    const stackActors: HypeActorSummary[] = []
+    const keys = new Set<string>()
+    for (let index = events.length - 1; index >= 0 && stackActors.length < HYPE_STACK_ACTOR_LIMIT; index -= 1) {
+      const event = events[index]
+      const key = event.actor_id ?? getActorName(event)
+      if (keys.has(key)) continue
+      keys.add(key)
+      stackActors.unshift(resolveActor(event))
+    }
+    for (const actor of [...(previousStack?.actors ?? [])].reverse()) {
+      if (stackActors.length >= HYPE_STACK_ACTOR_LIMIT) break
+      if (!keys.has(actor.id ?? actor.name)) stackActors.unshift(actor)
+    }
+    const event = events[events.length - 1]
     const stack: HypeStack = {
-      startedAt: continuing && previousStack ? previousStack.startedAt : now,
-      events: continuing && previousStack ? [...previousStack.events, event] : [event],
+      startedAt: previousStack?.startedAt ?? now,
+      events: [...(previousStack?.events ?? []), ...events],
       actors: stackActors,
     }
     stackRef.current = stack
@@ -642,13 +509,14 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
     const stageMs = getHypeDisplayDurationMs({ mode: 'live', intensity, prefersReducedMotion })
     const current = celebrationRef.current
 
-    if (current?.mode === 'live' && continuing) {
+    if (current?.mode === 'live' && previousStack) {
       // Same-window stack: the running stage keeps its timeline and release
       // moment. The newcomer joins the buildup, or pops an encore after it.
       commitCelebration({
         ...current,
         intensity,
         pulse: current.pulse + 1,
+        recovered: current.recovered && recovered,
         leaving: false,
         events: stack.events,
         latestEvent: event,
@@ -660,15 +528,12 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
         stageStartedAtRef.current + stageMs
       ))
     } else {
-      if (current?.mode === 'catchup') {
-        // The live Wave takes the stage; the summary returns once it lands.
-        enqueueQuiet(current.events.map(cardEvent => ({ event: cardEvent, authorizedAt: now, attempts: 0 })))
-      }
       celebrationKeyRef.current += 1
       stageStartedAtRef.current = now
       commitCelebration({
         key: celebrationKeyRef.current,
         mode: 'live',
+        recovered,
         origin,
         intensity,
         pulse: 0,
@@ -681,9 +546,9 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
       scheduleWaveEnd(now + stageMs)
       // A Strike banner never competes with the Wave.
       clearEdgeNotice()
-      soundRef.current.playHypeWave({ startedAt: now })
+      if (audible) soundRef.current.playHypeWave({ startedAt: now })
     }
-  }, [clearEdgeNotice, commitCelebration, enqueueQuiet, resolveActor, scheduleWaveEnd])
+  }, [clearEdgeNotice, commitCelebration, resolveActor, scheduleWaveEnd])
 
   const presentStrike = useCallback((event: HypeEvent, origin: HypeEventOrigin) => {
     const messageId = event.message_id
@@ -719,175 +584,117 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
       next.delete(oldest)
     }
     commitStrikes(next)
-    // The row may start the Strike until the armed window closes; the entry
-    // then outlives one full play so removal never cuts a running Strike.
+    // The global overlay mounts this highlight only on a visible bubble.
     strikeTimersRef.current.set(event.id, window.setTimeout(() => {
       strikeTimersRef.current.delete(event.id)
       if (strikesRef.current.get(messageId)?.eventId !== event.id) return
       const remaining = new Map(strikesRef.current)
       remaining.delete(messageId)
       commitStrikes(remaining)
-    }, HALO_STRIKE_ARMED_MS + HALO_STRIKE_STAGE_MS))
-
-    if (origin === 'remote' && celebrationRef.current?.mode !== 'live') {
-      if (edgeNoticeTimerRef.current !== null) window.clearTimeout(edgeNoticeTimerRef.current)
-      celebrationKeyRef.current += 1
-      const notice: HypeEdgeNotice = {
-        key: celebrationKeyRef.current,
-        eventId: event.id,
-        messageId,
-        actorName: strike.actorName,
-        forAuthor,
-      }
-      edgeNoticeRef.current = notice
-      setEdgeNotice(notice)
-      edgeNoticeTimerRef.current = window.setTimeout(() => {
-        edgeNoticeTimerRef.current = null
-        edgeNoticeRef.current = null
-        setEdgeNotice(null)
-      }, HALO_EDGE_NOTICE_MS)
-    }
-
-    soundRef.current.playHypeStrike({ author: forAuthor, stampOnly })
+    }, HALO_STRIKE_STAGE_MS))
   }, [commitStrikes])
 
-  const presentLive = useCallback((event: HypeEvent, origin: HypeEventOrigin) => {
-    if (isExpired(event) || isLocallyBlocked(event)) return
-    if (origin === 'remote' && isNativeForegroundPresentationManaged()) {
-      const lifecycle = getNativeForegroundLifecycle()
-      const view = new URLSearchParams(window.location.search).get('view') ?? 'chat'
-      // An active chat plays the actual Wave or Strike. Elsewhere, only the
-      // notification coordinator may alert the recipient about this event.
-      if (!lifecycle?.active || view !== 'chat' || Date.parse(event.created_at) < lifecycle.activeSince) return
-    }
-    if (event.event_type === 'message') {
-      presentStrike(event, origin)
-    } else {
-      presentWave(event, origin)
-    }
-  }, [isLocallyBlocked, presentStrike, presentWave])
-
-  // Returns the events that fit; see enqueueQuiet.
-  const queueStartupEntries = useCallback((entries: StartupEntry[]) => {
-    const queuedIds = new Set(startupQueueRef.current.map(entry => entry.event.id))
-    const accepted: HypeEvent[] = []
-    const added: StartupEntry[] = []
-    let room = HYPE_STARTUP_QUEUE_LIMIT - startupQueueRef.current.length
-
-    entries.forEach(entry => {
-      if (isExpired(entry.event)) return
-      if (queuedIds.has(entry.event.id)) {
-        accepted.push(entry.event)
+  // Receipts belong to the member and only follow a visible Wave. Between
+  // arrival and paint the queue and the active stage own deduplication.
+  const flushDeliveryRef = useRef<() => Promise<void>>(async () => undefined)
+  const flushDelivery = useCallback(async () => {
+    const owner = captureOwner()
+    if (!owner.userId || !presentationReadyRef.current || !canPresent() ||
+        deliveryInFlightRef.current || !queuedRef.current.size) return
+    const revision = deliveryRevisionRef.current
+    const privacyRevision = privacyRevisionRef.current
+    const entries = Array.from(queuedRef.current.values()).slice(0, HYPE_PENDING_PAGE_SIZE)
+    const current = () => owner.isCurrent() && revision === deliveryRevisionRef.current && canPresent()
+    deliveryInFlightRef.current = true
+    try {
+      const queuedIds = entries.map(entry => entry.event.id)
+      const { readHypeDelivery } = await import('../lib/hypeDelivery')
+      if (!current()) return
+      const policy = await readHypeDelivery(owner.userId, queuedIds)
+      if (!current()) return
+      if (privacyRevision !== privacyRevisionRef.current) {
+        requestReconcileRef.current('trailing')
         return
       }
-      if (room <= 0) return
-      room -= 1
-      queuedIds.add(entry.event.id)
-      added.push(entry)
-      accepted.push(entry.event)
-    })
+      deliveryRetriesRef.current = 0
+      const local = getLocalHypeReceiptIds(owner.userId)
+      const fresh = entries.filter(({ event }) =>
+        !isExpired(event) && !isLocallyBlocked(event) && !local.has(event.id) &&
+        !handledEventIdsRef.current.has(event.id) && !policy.played.has(event.id) &&
+        !celebrationRef.current?.events.some(item => item.id === event.id) &&
+        (event.actor_id === owner.userId || policy.enabled))
+      if (!fresh.length) return
 
-    if (added.length) startupQueueRef.current = [...startupQueueRef.current, ...added]
-    return accepted
-  }, [])
-
-  const flushStartupQueue = useCallback(() => {
-    const entries = startupQueueRef.current.filter(entry => !isExpired(entry.event))
-    startupQueueRef.current = []
-    if (!entries.length) return
-
-    const visible = isDocumentVisible()
-    const quietEntries: QuietEntry[] = []
-    entries.forEach(entry => {
-      if (entry.source === 'live' && visible) {
-        presentLive(entry.event, entry.origin)
-      } else {
-        quietEntries.push({
-          event: entry.event,
-          authorizedAt: visible ? entry.authorizedAt : 0,
-          attempts: 0,
-        })
+      const origin = fresh.every(({ event }) => event.actor_id === owner.userId) ? 'self' : 'remote'
+      const recovered = fresh.every(entry => entry.source === 'pending')
+      presentWave(fresh.map(entry => entry.event), origin, recovered, policy.audible)
+      // One room-wide cue. Highlight the actual message too if its bubble
+      // is rendered, without scrolling or disclosing the message elsewhere.
+      for (const { event, source } of fresh) {
+        if (source === 'live' && event.event_type === 'message') {
+          presentStrike(event, event.actor_id === owner.userId ? 'self' : 'remote')
+        }
       }
-    })
-    enqueueQuiet(quietEntries)
-    flushQuietQueue()
-  }, [enqueueQuiet, flushQuietQueue, presentLive])
-
-  // `immediate` (the sender's own returned event) skips only the foreground
-  // startup delay. Visibility governs every event.
-  const ingestLive = useCallback((
-    event: HypeEvent,
-    options: { immediate?: boolean; origin?: HypeEventOrigin } = {}
-  ) => {
-    if (isExpired(event) || isLocallyBlocked(event)) return
-
-    const currentUserId = userIdRef.current
-    const localReceiptIds = currentUserId ? getLocalHypeReceiptIds(currentUserId) : new Set<string>()
-    if (handledEventIdsRef.current.has(event.id) || localReceiptIds.has(event.id)) {
-      recordPlayed([event])
-      return
-    }
-
-    const origin = options.origin
-      ?? (event.actor_id && event.actor_id === currentUserId ? 'self' : 'remote')
-
-    if (!isDocumentVisible()) {
-      // Backgrounded: it may join the quiet summary on return, after a fresh
-      // authorized read.
-      recordPlayed(enqueueQuiet([{ event, authorizedAt: 0, attempts: 0 }]))
-      return
-    }
-
-    if (!options.immediate && !presentationReadyRef.current) {
-      recordPlayed(queueStartupEntries([{ event, source: 'live', origin, authorizedAt: Date.now() }]))
-      return
-    }
-
-    recordPlayed([event])
-    presentLive(event, origin)
-  }, [enqueueQuiet, isLocallyBlocked, presentLive, queueStartupEntries, recordPlayed])
-
-  // Returns whether the read delivered anything new that this client kept.
-  const ingestPending = useCallback((events: HypeEvent[]) => {
-    const currentUserId = userIdRef.current
-    const localReceiptIds = currentUserId ? getLocalHypeReceiptIds(currentUserId) : new Set<string>()
-    const skippedEvents: HypeEvent[] = []
-    const freshEvents: HypeEvent[] = []
-
-    events.forEach(event => {
-      if (isExpired(event) || isLocallyBlocked(event)) return
-
-      if (handledEventIdsRef.current.has(event.id) || localReceiptIds.has(event.id)) {
-        skippedEvents.push(event)
-        return
+    } catch {
+      // A failed preference or receipt lookup must not become a default-on
+      // alert or a played receipt. Recover through a fresh authorized page.
+      if (current() && deliveryRetriesRef.current < HYPE_RECONCILE_RETRY_DELAYS_MS.length) {
+        deliveryRetriesRef.current += 1
+        requestReconcileRef.current('trailing')
       }
-
-      freshEvents.push(event)
-    })
-
-    if (skippedEvents.length) {
-      recordPlayed(skippedEvents)
+    } finally {
+      if (owner.isCurrent() && revision === deliveryRevisionRef.current) {
+        for (const { event } of entries) queuedRef.current.delete(event.id)
+        deliveryInFlightRef.current = false
+        if (queuedRef.current.size) void flushDeliveryRef.current()
+      }
     }
+  }, [captureOwner, isLocallyBlocked, presentStrike, presentWave])
+  flushDeliveryRef.current = flushDelivery
 
-    if (!freshEvents.length) return false
+  const ingest = useCallback((events: HypeEvent[], source: HypeEntry['source']) => {
+    const currentUserId = userIdRef.current
+    // Do not retain hidden payloads. get_pending_hype_events reconciles
+    // unseen events under the current privacy policy when the app returns.
+    if (!currentUserId || !canPresent()) return false
 
-    const authorizedAt = Date.now()
-    if (!presentationReadyRef.current) {
-      const queued = queueStartupEntries(freshEvents.map(event => ({
-        event,
-        source: 'catchup',
-        origin: 'remote',
-        authorizedAt,
-      })))
-      recordPlayed(queued)
-      return queued.length > 0
+    const local = getLocalHypeReceiptIds(currentUserId)
+    const seen: HypeEvent[] = []
+    const active = new Set(celebrationRef.current?.events.map(event => event.id))
+    let added = false
+    for (const event of events) {
+      if (isExpired(event) || isLocallyBlocked(event)) continue
+      if (handledEventIdsRef.current.has(event.id) || local.has(event.id)) {
+        if (source === 'pending') seen.push(event)
+        continue
+      }
+      if (active.has(event.id) || queuedRef.current.has(event.id)) continue
+      if (queuedRef.current.size >= HYPE_PENDING_PAGE_SIZE * 2) break
+      queuedRef.current.set(event.id, { event, source })
+      added = true
     }
+    if (seen.length) recordPlayed(seen)
+    if (added) void flushDeliveryRef.current()
+    return added
+  }, [isLocallyBlocked, recordPlayed])
 
-    const accepted = enqueueQuiet(freshEvents.map(event => ({ event, authorizedAt, attempts: 0 })))
-    recordPlayed(accepted)
-    flushQuietQueue()
-    return accepted.length > 0
-  }, [enqueueQuiet, flushQuietQueue, isLocallyBlocked, queueStartupEntries, recordPlayed])
+  const ingestLive = useCallback((event: HypeEvent, options: { immediate?: boolean } = {}) => {
+    if (!options.immediate) {
+      ingest([event], 'live')
+      return
+    }
+    // The sender's successful RPC can win or lose the race with Realtime.
+    // It never waits on notification settings to show its own confirmation.
+    const user = userIdRef.current
+    if (!user || !canPresent() || isExpired(event) || isLocallyBlocked(event) ||
+      handledEventIdsRef.current.has(event.id) || getLocalHypeReceiptIds(user).has(event.id) ||
+      celebrationRef.current?.events.some(item => item.id === event.id)) return
+    queuedRef.current.delete(event.id)
+    presentWave([event], 'self', false, true)
+    if (event.event_type === 'message') presentStrike(event, 'self')
+  }, [ingest, isLocallyBlocked, presentStrike, presentWave])
+
+  const ingestPending = useCallback((events: HypeEvent[]) => ingest(events, 'pending'), [ingest])
 
   const ingestLiveRef = useRef(ingestLive)
   const ingestPendingRef = useRef(ingestPending)
@@ -898,11 +705,9 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
   // read is running or inside the cooldown becomes one trailing read. The
   // loaded flag is only set after a successful read, and a failed read never
   // touches queued events.
-  const requestReconcileRef = useRef<(reason: ReconcileReason) => void>(() => undefined)
-
   const runReconcile = useCallback(() => {
     const owner = captureOwner()
-    if (!owner.userId || pendingInFlightRef.current) return
+    if (!owner.userId || pendingInFlightRef.current || !canPresent()) return
 
     if (pendingTrailingTimerRef.current !== null) {
       window.clearTimeout(pendingTrailingTimerRef.current)
@@ -912,6 +717,10 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
     pendingTrailingRef.current = false
 
     const attempt = (attemptIndex: number) => {
+      if (!canPresent()) {
+        pendingInFlightRef.current = false
+        return
+      }
       const privacyRevision = privacyRevisionRef.current
       void fetchPendingHypeEvents()
         .then(events => {
@@ -924,11 +733,17 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
           }
           pendingLoadedForUserRef.current = owner.userId
           lastPendingSuccessAtRef.current = Date.now()
+          // Overlapping fetches can return the same pending records in a
+          // different order. Keep their existing follow-up budget.
+          const page = fullPageRef.current
+          const isFull = events.length >= HYPE_PENDING_PAGE_SIZE
+          const isNewPage = isFull && (!page || events.some(event => !page.ids.has(event.id)))
+          if (!isFull) fullPageRef.current = null
+          else if (isNewPage) {
+            fullPageRef.current = { ids: new Set(events.map(event => event.id)), receiptFollowUp: false }
+          }
           const hadFresh = ingestPendingRef.current(events)
-
-          // A full page that still held new events may have more behind it.
-          const wantsMore = hadFresh && events.length >= HYPE_PENDING_PAGE_SIZE
-          if (pendingTrailingRef.current || wantsMore) {
+          if (pendingTrailingRef.current || (hadFresh && isNewPage)) {
             pendingTrailingRef.current = false
             requestReconcileRef.current('trailing')
           }
@@ -952,7 +767,7 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
   }, [captureOwner])
 
   const requestReconcile = useCallback((reason: ReconcileReason) => {
-    if (!userIdRef.current || messagesLoadingRef.current) return
+    if (!userIdRef.current || messagesLoadingRef.current || !canPresent()) return
     if (pendingInFlightRef.current) {
       pendingTrailingRef.current = true
       return
@@ -1000,11 +815,9 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
     statusRequestRef.current += 1
     handledEventIdsRef.current = new Set()
     stackRef.current = null
-    startupQueueRef.current = []
-    quietQueueRef.current = []
-    quietFlushInFlightRef.current = false
-    quietFlushAgainRef.current = false
+    deliveryRetriesRef.current = 0
     pendingLoadedForUserRef.current = null
+    fullPageRef.current = null
     pendingInFlightRef.current = false
     pendingTrailingRef.current = false
     lastPendingSuccessAtRef.current = 0
@@ -1030,9 +843,9 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
     try {
       const event = await ringHypeBellRpc()
       if (!owner.isCurrent()) return null
-      celebrate()
+      if (canPresent()) celebrate()
 
-      ingestLiveRef.current(event, { immediate: true, origin: 'self' })
+      ingestLiveRef.current(event, { immediate: true })
       void triggerHypePushNotification(event.id).catch(() => undefined)
       return event
     } finally {
@@ -1055,9 +868,9 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
     try {
       const event = await hypeMessageRpc(messageId)
       if (!owner.isCurrent()) return null
-      celebrate()
+      if (canPresent()) celebrate()
 
-      ingestLiveRef.current(event, { immediate: true, origin: 'self' })
+      ingestLiveRef.current(event, { immediate: true })
       void triggerHypePushNotification(event.id).catch(() => undefined)
       return event
     } finally {
@@ -1081,7 +894,7 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!userId) {
       clearStartupDelayTimer()
-      startupQueueRef.current = []
+      queuedRef.current.clear()
       setPresentationReady(false)
       return
     }
@@ -1109,44 +922,60 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
   }, [clearStartupDelayTimer, messagesLoading, userId])
 
   useEffect(() => {
-    if (!presentationReady) return
-    flushStartupQueue()
-    flushQuietQueue()
-  }, [flushQuietQueue, flushStartupQueue, presentationReady])
+    if (presentationReady) void flushDelivery()
+  }, [flushDelivery, presentationReady])
 
-  // Backgrounding stops stages and cues; returning is quiet and reconciles.
+  // A fresh caller-scoped pending page on return also excludes anything
+  // already played on another device while this app was suspended.
   useEffect(() => {
     if (!userId || typeof document === 'undefined') return
 
     const handleVisibility = () => {
-      if (document.visibilityState === 'hidden' ||
-        (isNativeForegroundPresentationManaged() && !getNativeForegroundLifecycle()?.active)) {
+      if (!canPresent()) {
+        privacyRevisionRef.current += 1
+        lastPendingSuccessAtRef.current = 0
+        pendingLoadedForUserRef.current = null
+        fullPageRef.current = null
         stopLiveEffects()
         return
       }
-      flushQuietQueue()
+      deliveryRetriesRef.current = 0
       requestReconcile('resume')
       void refreshStatus().catch(() => undefined)
     }
-    const handleOnline = () => requestReconcile('reconnect')
+    const handleOnline = () => {
+      deliveryRetriesRef.current = 0
+      requestReconcile('reconnect')
+    }
+    const handlePreferences = (event: Event) => {
+      const owner = (event as CustomEvent<{ userId?: string }>).detail?.userId
+      if (owner && owner !== userId) return
+      // Invalidate any policy read which started before the save.
+      privacyRevisionRef.current += 1
+      stopLiveEffects()
+      requestReconcile('trailing')
+    }
 
     document.addEventListener('visibilitychange', handleVisibility)
     window.addEventListener('shadowchat:native-notification-lifecycle', handleVisibility)
     window.addEventListener('online', handleOnline)
+    window.addEventListener(NOTIFICATION_PREFERENCES_CHANGED_EVENT, handlePreferences)
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility)
       window.removeEventListener('shadowchat:native-notification-lifecycle', handleVisibility)
       window.removeEventListener('online', handleOnline)
+      window.removeEventListener(NOTIFICATION_PREFERENCES_CHANGED_EVENT, handlePreferences)
     }
-  }, [flushQuietQueue, refreshStatus, requestReconcile, stopLiveEffects, userId])
+  }, [refreshStatus, requestReconcile, stopLiveEffects, userId])
 
   // A new personal block removes that person from everything shown or held.
   // Blocks made by the other person are caught by the fresh reads above.
   const purgePerson = useCallback((matches: HypePersonMatcher) => {
     const matchesEvent = (event: HypeEvent) => matches(event.actor_id, event.message_author_id)
 
-    startupQueueRef.current = startupQueueRef.current.filter(entry => !matchesEvent(entry.event))
-    quietQueueRef.current = quietQueueRef.current.filter(entry => !matchesEvent(entry.event))
+    queuedRef.current.forEach(({ event }, id) => {
+      if (matchesEvent(event)) queuedRef.current.delete(id)
+    })
     if (stackRef.current?.events.some(matchesEvent)) stackRef.current = null
 
     const current = celebrationRef.current
@@ -1292,11 +1121,13 @@ export function HypeProvider({ children }: { children: React.ReactNode }) {
     hypeMessage,
     refreshStatus,
     dismissCelebration,
+    confirmWaveDisplayed,
     dismissEdgeNotice: clearEdgeNotice,
     startCharge,
   }), [
     activeCelebration,
     clearEdgeNotice,
+    confirmWaveDisplayed,
     dismissCelebration,
     edgeNotice,
     hypeMessage,

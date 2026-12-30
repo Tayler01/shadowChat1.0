@@ -16,8 +16,6 @@ import {
   Share2,
   ShieldCheck,
   Trash2,
-  Volume2,
-  VolumeX,
   X,
 } from 'lucide-react'
 import {
@@ -76,6 +74,7 @@ type ShadowPinImmersiveViewerProps = {
   categoryTitle?: string
   hasMore: boolean
   loadingMore: boolean
+  loadMoreError?: string | null
   commentsOpen: boolean
   canManageImage: (image: ShadowPinImage) => boolean
   getPosterUrl: (image: ShadowPinImage) => string
@@ -122,6 +121,7 @@ export function ShadowPinImmersiveViewer({
   categoryTitle = 'ShadowPin',
   hasMore,
   loadingMore,
+  loadMoreError,
   commentsOpen,
   canManageImage,
   getPosterUrl,
@@ -177,6 +177,7 @@ export function ShadowPinImmersiveViewer({
   } | null>(null)
   const openedIdsRef = useRef(new Set<string>())
   const requestedMoreRef = useRef<string | null>(null)
+  const advanceAfterLoad = useRef<{ imageId: string; reason: ViewerNavigationReason } | null>(null)
   const preloadedImagesRef = useRef(new Map<string, HTMLImageElement>())
 
   useEffect(() => subscribePrivateMediaInvalidation(() => {
@@ -371,10 +372,10 @@ export function ShadowPinImmersiveViewer({
       loadingMore,
     })
     const requestKey = `${activeImage?.id ?? 'missing'}:${images.length}`
-    if (!shouldLoad || requestedMoreRef.current === requestKey) return
+    if (!shouldLoad || loadMoreError || requestedMoreRef.current === requestKey) return
     requestedMoreRef.current = requestKey
     void Promise.resolve(onLoadMore())
-  }, [activeImage?.id, activeIndex, hasMore, images.length, loadingMore, onLoadMore])
+  }, [activeImage?.id, activeIndex, hasMore, images.length, loadMoreError, loadingMore, onLoadMore])
 
   useEffect(() => {
     if (!commentsOpen) return
@@ -426,10 +427,12 @@ export function ShadowPinImmersiveViewer({
 
   const navigate = useCallback((direction: ViewerDirection, reason: ViewerNavigationReason) => {
     if (motionPhase !== 'idle' || commentsOpen || zoomed) return
+    advanceAfterLoad.current = null
     const neighbor = direction === -1 ? previousImage : nextImage
     if (!neighbor) {
       if (hasMore && direction === 1) {
-        setAnnouncement(loadingMore ? 'Loading more Pins' : 'More Pins are available')
+        advanceAfterLoad.current = { imageId: activeImageId, reason }
+        setAnnouncement('Loading more Pins')
         if (!loadingMore) void onLoadMore()
       } else {
         setAnnouncement(direction === -1 ? 'First Pin in this category' : 'Last Pin in this category')
@@ -448,7 +451,17 @@ export function ShadowPinImmersiveViewer({
     setMotionPhase('settling-navigation')
     updateDragX(direction === 1 ? -getStageWidth() : getStageWidth(), true)
     navigationTimerRef.current = window.setTimeout(commitPendingNavigation, NAVIGATION_FALLBACK_MS)
-  }, [commentsOpen, commitPendingNavigation, getStageWidth, hasMore, loadingMore, motionPhase, nextImage, onActiveImageChange, onLoadMore, previousImage, reducedMotion, updateDragX, zoomed])
+  }, [activeImageId, commentsOpen, commitPendingNavigation, getStageWidth, hasMore, loadingMore, motionPhase, nextImage, onActiveImageChange, onLoadMore, previousImage, reducedMotion, updateDragX, zoomed])
+
+  useEffect(() => {
+    const pending = advanceAfterLoad.current
+    if (!pending) return
+    if (pending.imageId !== activeImageId || commentsOpen || zoomed || (!nextImage && !hasMore)) {
+      advanceAfterLoad.current = null
+      return
+    }
+    if (nextImage && !loadingMore && motionPhase === 'idle') navigate(1, pending.reason)
+  }, [activeImageId, commentsOpen, hasMore, loadingMore, motionPhase, navigate, nextImage, zoomed])
 
   useEffect(() => {
     if (motionPhase !== 'idle' || commentsOpen || zoomed || queuedSwipes.length === 0) return
@@ -515,7 +528,7 @@ export function ShadowPinImmersiveViewer({
       elapsedMs: performance.now() - gesture.startedAt,
       viewportWidth: getStageWidth(),
       hasPrevious: gesture.queued ? true : Boolean(previousImage),
-      hasNext: gesture.queued ? true : Boolean(nextImage),
+      hasNext: gesture.queued || Boolean(nextImage) || hasMore,
     })
     if (direction && (gesture.queued || motionPhase !== 'idle')) {
       setQueuedSwipes(current => current.length >= MAX_QUEUED_SWIPES ? current : [...current, direction])
@@ -544,7 +557,11 @@ export function ShadowPinImmersiveViewer({
       navigate(1, 'keyboard')
     } else if (!interactive && event.key.toLowerCase() === 'm') {
       event.preventDefault()
-      setMuted(value => !value)
+      const video = dialogRef.current?.querySelector('video')
+      if (video) {
+        video.muted = !video.muted
+        setMuted(video.muted)
+      }
     } else if (!interactive && event.key === ' ') {
       const video = dialogRef.current?.querySelector('video')
       if (!video) return
@@ -726,6 +743,12 @@ export function ShadowPinImmersiveViewer({
         </div>
       </header>
 
+      {loadMoreError && hasMore && !loadingMore && (
+        <div className="absolute inset-x-3 top-[calc(env(safe-area-inset-top)+4.5rem)] z-30 mx-auto flex w-fit max-w-[90%] items-center gap-2 rounded-2xl bg-black/90 px-3 text-sm text-white" role="status">
+          Could not load more Pins.
+          <button type="button" className="min-h-12 px-2 font-semibold underline" onClick={() => void onLoadMore()}>Retry</button>
+        </div>
+      )}
       <button
         type="button"
         onClick={() => navigate(-1, 'button')}
@@ -757,15 +780,7 @@ export function ShadowPinImmersiveViewer({
                 </p>
                 <p className="truncate text-xs text-white/55">{categoryTitle}</p>
               </div>
-              {(activeImage.media_type === 'video' || activeImage.media_type === 'external_video') && <button
-                type="button"
-                onClick={() => setMuted(value => !value)}
-                className="inline-flex h-12 w-12 items-center justify-center rounded-full text-white/75 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]"
-                aria-label={muted ? 'Unmute viewer media' : 'Mute viewer media'}
-                aria-pressed={!muted}
-              >
-                {muted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
-              </button>}
+              {/* Native and embedded players own their volume controls. */}
             </div>
 
             <div className="mt-2 grid grid-cols-4 gap-1 sm:grid-cols-6">

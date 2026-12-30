@@ -183,10 +183,10 @@ test('optimistically replaces the full member selection and rolls it back atomic
 
   let pending!: Promise<unknown>
   act(() => {
-    pending = result.current.setMembers([profile('member-2'), profile('member-3')])
+    pending = result.current.setMembers([profile('member-2'), profile('member-3')], { revision: 2, memberIds: ['member-1', 'member-2'] })
   })
   expect(result.current.members.map(item => item.memberId)).toEqual(['member-2', 'member-3'])
-  expect(setMembers).toHaveBeenCalledWith('circle-1', ['member-2', 'member-3'])
+  expect(setMembers).toHaveBeenCalledWith('circle-1', ['member-2', 'member-3'], { revision: 2, memberIds: ['member-1', 'member-2'] })
 
   await act(async () => {
     replacement.reject(new Error('connection changed during save'))

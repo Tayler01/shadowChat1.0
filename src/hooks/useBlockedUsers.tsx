@@ -5,7 +5,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
-  useRef,
+  useLayoutEffect,
   useState,
 } from 'react'
 import { useAuth } from './useAuth'
@@ -22,10 +22,11 @@ type BlockedUsersContextValue = {
   entries: BlockedUserEntry[]
   blockedUserIds: ReadonlySet<string>
   loading: boolean
+  error: string | null
   savingUserIds: ReadonlySet<string>
   isBlockedByMe: (userId?: string | null) => boolean
-  blockUser: (userId: string) => Promise<void>
-  unblockUser: (userId: string) => Promise<void>
+  blockUser: (userId: string) => Promise<boolean>
+  unblockUser: (userId: string) => Promise<boolean>
   refresh: () => Promise<void>
 }
 
@@ -38,6 +39,7 @@ const fallbackValue: BlockedUsersContextValue = {
   entries: [],
   blockedUserIds: EMPTY_IDS,
   loading: false,
+  error: null,
   savingUserIds: EMPTY_IDS,
   isBlockedByMe: () => false,
   blockUser: unavailable,
@@ -57,122 +59,114 @@ const notifyBlocksChanged = (userId: string, blocked: boolean) => {
 
 export function BlockedUsersProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth()
-  const [entries, setEntries] = useState<BlockedUserEntry[]>([])
-  const [blockedUserIds, setBlockedUserIds] = useState<Set<string>>(new Set())
-  const [savingUserIds, setSavingUserIds] = useState<Set<string>>(new Set())
-  const [loading, setLoading] = useState(false)
-  const requestSequenceRef = useRef(0)
+  const ownerId = user?.id
+  // A new session has a distinct scope even for A → B → A. Never render a
+  // previous owner's entries or resolve their pending actions in a new scope.
+  const scope = useMemo(() => ({
+    ownerId, active: true, sequence: 0, pending: new Set<string>(),
+  }), [ownerId])
+  const initial = useMemo(() => ({
+    scope,
+    entries: [] as BlockedUserEntry[],
+    blockedUserIds: new Set<string>(),
+    savingUserIds: new Set<string>(),
+    loading: Boolean(ownerId),
+    error: null as string | null,
+  }), [scope, ownerId])
+  const [snapshot, setSnapshot] = useState(initial)
+  const state = snapshot.scope === scope ? snapshot : initial
+
+  useLayoutEffect(() => {
+    scope.active = true
+    return () => { scope.active = false; scope.sequence += 1 }
+  }, [scope])
+
+  const patch = useCallback((update: (state: typeof initial) => Partial<typeof initial>) => {
+    if (!scope.active) return
+    setSnapshot(current => {
+      if (!scope.active) return current
+      const base = current.scope === scope ? current : initial
+      return { ...base, ...update(base) }
+    })
+  }, [initial, scope])
 
   const refresh = useCallback(async () => {
-    if (!user?.id) {
-      requestSequenceRef.current += 1
-      setEntries([])
-      setBlockedUserIds(new Set())
-      setLoading(false)
+    if (!scope.active || !scope.ownerId) return
+    const sequence = ++scope.sequence
+    patch(() => ({ loading: true }))
+    try {
+      const entries = await fetchMyBlockedUsers()
+      if (sequence !== scope.sequence) return
+      patch(() => ({
+        entries, blockedUserIds: new Set(entries.map(entry => entry.user.id)),
+        loading: false, error: null,
+      }))
+    } catch {
+      if (sequence !== scope.sequence) return
+      patch(() => ({ loading: false, error: 'Unable to load your blocked users. Try again.' }))
+    }
+  }, [patch, scope])
+
+  useEffect(() => {
+    if (!ownerId) {
+      setSnapshot(initial)
       return
     }
-
-    const requestSequence = requestSequenceRef.current + 1
-    requestSequenceRef.current = requestSequence
-    setLoading(true)
-
-    try {
-      const nextEntries = await fetchMyBlockedUsers()
-      if (requestSequence !== requestSequenceRef.current) return
-      setEntries(nextEntries)
-      setBlockedUserIds(new Set(nextEntries.map(entry => entry.user.id)))
-    } finally {
-      if (requestSequence === requestSequenceRef.current) {
-        setLoading(false)
-      }
-    }
-  }, [user?.id])
-
-  useEffect(() => {
-    void refresh().catch(() => undefined)
-  }, [refresh])
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || !user?.id) return
-
+    void refresh()
     const refreshWhenVisible = () => {
-      if (document.visibilityState !== 'hidden') {
-        void refresh().catch(() => undefined)
-      }
+      if (document.visibilityState !== 'hidden') void refresh()
     }
-
     window.addEventListener('focus', refreshWhenVisible)
     document.addEventListener('visibilitychange', refreshWhenVisible)
     return () => {
       window.removeEventListener('focus', refreshWhenVisible)
       document.removeEventListener('visibilitychange', refreshWhenVisible)
     }
-  }, [refresh, user?.id])
+  }, [initial, ownerId, refresh])
 
-  const setSaving = useCallback((userId: string, saving: boolean) => {
-    setSavingUserIds(current => {
-      const next = new Set(current)
-      if (saving) next.add(userId)
-      else next.delete(userId)
-      return next
-    })
-  }, [])
-
-  const blockUser = useCallback(async (userId: string) => {
-    if (!user?.id || userId === user.id || savingUserIds.has(userId)) return
-    setSaving(userId, true)
-    try {
-      await persistBlockUser(userId)
-      setBlockedUserIds(current => new Set(current).add(userId))
-      notifyBlocksChanged(userId, true)
-      await refresh().catch(() => undefined)
-    } finally {
-      setSaving(userId, false)
+  const changeBlock = useCallback(async (userId: string, blocked: boolean) => {
+    if (!scope.active || !scope.ownerId || userId === scope.ownerId || scope.pending.has(userId)) return false
+    const showPending = () => {
+      const savingUserIds = new Set(scope.pending)
+      patch(() => ({ savingUserIds }))
     }
-  }, [refresh, savingUserIds, setSaving, user?.id])
-
-  const unblockUser = useCallback(async (userId: string) => {
-    if (!user?.id || userId === user.id || savingUserIds.has(userId)) return
-    setSaving(userId, true)
+    scope.pending.add(userId)
+    showPending()
     try {
-      await persistUnblockUser(userId)
-      setBlockedUserIds(current => {
-        const next = new Set(current)
-        next.delete(userId)
-        return next
+      if (blocked) await persistBlockUser(userId)
+      else await persistUnblockUser(userId)
+      if (!scope.active) return false
+      patch(current => {
+        const blockedUserIds = new Set(current.blockedUserIds)
+        if (blocked) blockedUserIds.add(userId)
+        else blockedUserIds.delete(userId)
+        return {
+          blockedUserIds,
+          entries: blocked ? current.entries : current.entries.filter(entry => entry.user.id !== userId),
+        }
       })
-      setEntries(current => current.filter(entry => entry.user.id !== userId))
-      notifyBlocksChanged(userId, false)
-      await refresh().catch(() => undefined)
+      notifyBlocksChanged(userId, blocked)
+      await refresh()
+      return scope.active
+    } catch (error) {
+      if (!scope.active) return false
+      throw error
     } finally {
-      setSaving(userId, false)
+      scope.pending.delete(userId)
+      showPending()
     }
-  }, [refresh, savingUserIds, setSaving, user?.id])
+  }, [patch, refresh, scope])
 
+  const blockUser = useCallback((id: string) => changeBlock(id, true), [changeBlock])
+  const unblockUser = useCallback((id: string) => changeBlock(id, false), [changeBlock])
   const isBlockedByMe = useCallback(
-    (userId?: string | null) => Boolean(userId && blockedUserIds.has(userId)),
-    [blockedUserIds]
+    (id?: string | null) => Boolean(id && state.blockedUserIds.has(id)),
+    [state.blockedUserIds],
   )
-
   const value = useMemo<BlockedUsersContextValue>(() => ({
-    entries,
-    blockedUserIds,
-    loading,
-    savingUserIds,
-    isBlockedByMe,
-    blockUser,
-    unblockUser,
-    refresh,
-  }), [
-    blockUser,
-    blockedUserIds,
-    entries,
-    isBlockedByMe,
-    loading,
-    refresh,
-    savingUserIds,
-    unblockUser,
-  ])
+    entries: state.entries, blockedUserIds: state.blockedUserIds, savingUserIds: state.savingUserIds,
+    loading: state.loading, error: state.error, isBlockedByMe, blockUser, unblockUser, refresh,
+  }), [state, blockUser, unblockUser, isBlockedByMe, refresh])
 
   return (
     <BlockedUsersContext.Provider value={value}>

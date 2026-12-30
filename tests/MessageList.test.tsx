@@ -398,10 +398,118 @@ describe('MessageList mobile keyboard layout', () => {
     }
   })
 
+  it('reopens the live feed after a temporary reaction left its provider on a detached page', async () => {
+    const loadLatestMessages = jest.fn().mockResolvedValue(undefined)
+    const loadNewerMessages = jest.fn().mockResolvedValue(undefined)
+    mockUseMessages.mockReturnValue({ ...mockUseMessages(), loadLatestMessages, loadNewerMessages, hasNewer: true, windowMode: 'target' })
+    const { rerender } = renderMessageList()
+    expect(loadLatestMessages).toHaveBeenCalledTimes(1)
+    mockUseMessages.mockReturnValue({ ...mockUseMessages(), hasNewer: false, windowMode: 'latest', messages: [makeMessage(80)] })
+    await act(async () => { rerender(messageListElement()) })
+    expect(screen.getByText('Message 80')).toBeInTheDocument()
+    expect(loadNewerMessages).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull()
+  })
+
+  it('does not shift the chat or offer a jump for a stationary touch at the live bottom', () => {
+    mockUnreadState.autoScroll = false
+    mockUnreadState.feedState = 'bottomPinned'
+    renderMessageList()
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull()
+    expect(screen.queryByText('Load newer messages')).toBeNull()
+  })
+
+  it('keeps the history shortcut beside the composer instead of covering the message being read', () => {
+    mockUnreadState.autoScroll = false
+    const latestSlot = document.createElement('div')
+    renderMessageList({ latestSlot })
+    // Match separate browser frames so the first scroll callback releases its frame id.
+    const frames: FrameRequestCallback[] = []
+    window.requestAnimationFrame = callback => frames.push(callback)
+    const flushFrame = () => act(() => { frames.splice(0).forEach(callback => callback(0)) })
+    const el = screen.getByTestId('message-scroll')
+    Object.defineProperties(el, {
+      scrollTop: { configurable: true, value: 900, writable: true },
+      scrollHeight: { configurable: true, value: 1600 },
+      clientHeight: { configurable: true, value: 600 },
+    })
+    fireEvent.scroll(el)
+    flushFrame()
+    expect(latestSlot.querySelector('button')?.getAttribute('aria-label')).toBe('Jump to latest')
+    expect(el.querySelector('[aria-label="Jump to latest"]')).toBeNull()
+    el.scrollTop = 1000
+    fireEvent.scroll(el)
+    flushFrame()
+    expect(latestSlot).toBeEmptyDOMElement()
+  })
+
+  it('prefetches the next page on approach, with a single retry only after a real error', async () => {
+    mockUnreadState.autoScroll = false
+    const loadNewerMessages = jest.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined)
+    mockUseMessages.mockReturnValue({ ...mockUseMessages(), loadNewerMessages, hasNewer: true, windowMode: 'older' })
+    renderMessageList()
+    const el = screen.getByTestId('message-scroll')
+    Object.defineProperties(el, {
+      scrollTop: { configurable: true, value: 895, writable: true },
+      scrollHeight: { configurable: true, value: 1600 },
+      clientHeight: { configurable: true, value: 600 },
+    })
+    fireEvent.scroll(el)
+    expect(loadNewerMessages).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText('Load newer messages')).toBeNull()
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    expect(screen.getByTestId('conversation-newer-failed')).toContainElement(retry)
+    fireEvent.scroll(el)
+    expect(loadNewerMessages).toHaveBeenCalledTimes(1)
+    fireEvent.click(retry)
+    expect(loadNewerMessages).toHaveBeenCalledTimes(2)
+    expect(screen.queryByTestId('conversation-newer-failed')).toBeNull()
+  })
+
+  it('waits for a routed message to settle before extending its window', () => {
+    mockUnreadState.autoScroll = false
+    mockUnreadState.feedState = 'targetingDeepLink'
+    const loadNewerMessages = jest.fn().mockResolvedValue(undefined)
+    mockUseMessages.mockReturnValue({ ...mockUseMessages(), loadNewerMessages, hasNewer: true, windowMode: 'target' })
+    renderMessageList({ initialMessageId: message.id })
+    const el = screen.getByTestId('message-scroll')
+    Object.defineProperty(el, 'clientHeight', { configurable: true, value: 600 })
+    fireEvent.scroll(el)
+    expect(loadNewerMessages).not.toHaveBeenCalled()
+    expect(screen.queryByText('Load newer messages')).toBeNull()
+  })
+
+  it('rejoins the live feed after reaching the end of a short target page', () => {
+    const compactToLatestMessages = jest.fn()
+    mockUseMessages.mockReturnValue({ ...mockUseMessages(), compactToLatestMessages, windowMode: 'newer', hasNewer: false })
+    renderMessageList()
+    expect(compactToLatestMessages).toHaveBeenCalledTimes(1)
+  })
+
+  it('reveals a newly queued local send from history once without treating remote inserts as send intent', async () => {
+    mockUnreadState.autoScroll = false
+    const loadLatestMessages = jest.fn().mockResolvedValue(undefined)
+    mockUseMessages.mockReturnValue({ ...mockUseMessages(), loadLatestMessages, windowMode: 'older' })
+    const { rerender } = renderMessageList()
+    const other = { ...makeMessage(2), user_id: 'another-reader' }
+    mockUseMessages.mockReturnValue({ ...mockUseMessages(), messages: [message, other], hasNewer: true })
+    rerender(messageListElement())
+    expect(loadLatestMessages).not.toHaveBeenCalled()
+    const sending = { ...makeMessage(3), optimistic: true, delivery_status: 'sending' }
+    mockUseMessages.mockReturnValue({ ...mockUseMessages(), messages: [message, other, sending], sendRevision: 1 })
+    await act(async () => { rerender(messageListElement()) })
+    expect(loadLatestMessages).toHaveBeenCalledTimes(1)
+    expect(mockScrollToBottom).toHaveBeenCalledWith('auto')
+    rerender(messageListElement())
+    expect(loadLatestMessages).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps Jump available at the bottom of a short historical window and retries a failed jump', async () => {
     const loadLatestMessages = jest.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined)
+    mockUnreadState.autoScroll = false
+    const { rerender } = renderMessageList()
     mockUseMessages.mockReturnValue({ ...mockUseMessages(), loadLatestMessages, hasNewer: true, windowMode: 'target' })
-    renderMessageList()
+    rerender(messageListElement())
     const jump = screen.getByRole('button', { name: 'Jump to latest' })
     fireEvent.click(jump)
     fireEvent.click(jump)
@@ -672,14 +780,19 @@ describe('MessageList mobile keyboard layout', () => {
     }
   })
 
-  it('keeps the visible message anchored when older history is prepended', async () => {
+  it.each([false, true])('keeps the visible message anchored when history loads with a preceding pin = %s', async withPin => {
     const loadOlderMessages = jest.fn().mockResolvedValue(undefined)
-    let currentMessages = [makeMessage(10), makeMessage(11)]
+    const pins = withPin ? [{ ...makeMessage(1), pinned: true }] : []
+    let currentMessages = [...pins, makeMessage(10), makeMessage(11)]
     let phase: 'before' | 'after' = 'before'
     const rectSpy = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function getRect(this: HTMLElement) {
       const element = this as HTMLElement
       if (element.dataset.testid === 'message-scroll') {
         return { top: 0, bottom: 600, left: 0, right: 390, width: 390, height: 600, x: 0, y: 0, toJSON: () => {} }
+      }
+
+      if (element.dataset.messageId === 'm1') {
+        return new DOMRect(0, 0, 390, 20)
       }
 
       if (element.dataset.messageId === 'm10') {
@@ -728,7 +841,7 @@ describe('MessageList mobile keyboard layout', () => {
       expect(loadOlderMessages).toHaveBeenCalledTimes(1)
 
       phase = 'after'
-      currentMessages = [makeMessage(8), makeMessage(9), ...currentMessages]
+      currentMessages = [...pins, makeMessage(8), makeMessage(9), ...currentMessages.slice(pins.length)]
       setMessagesMock()
       rerender(messageListElement())
 

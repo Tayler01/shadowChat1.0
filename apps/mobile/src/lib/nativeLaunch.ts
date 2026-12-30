@@ -27,6 +27,14 @@ export const STREAMLINED_LAUNCH_SCRIPT = `
     window.ReactNativeWebView.postMessage(JSON.stringify({version:1,type:'startup_work',progress:state.progress,complete:state.complete === true,failed:state.failed === true}));
     if (state.complete || state.failed) { finished = true; observer.disconnect(); }
   });
+  // Only the pre-React entry module can fail the whole startup here.
+  window.addEventListener('error', function(event) {
+    var script = event.target;
+    if (finished || authoritative || !script || script.tagName !== 'SCRIPT' || script.type !== 'module') return;
+    finished = true;
+    observer.disconnect();
+    window.ReactNativeWebView.postMessage(JSON.stringify({version:1,type:'startup_work',progress:0,complete:false,failed:true}));
+  }, true);
   function check() {
     if (authoritative || finished || pending || !document.documentElement) return;
     var root = document.getElementById('root');
@@ -72,4 +80,14 @@ export function parseLaunchProgress(raw: string): { progress: number; stage: str
     if (message.progress === 1 && message.stage === 'Ready') return { progress: 1, stage: 'Ready' };
   } catch { /* Other bridge traffic is parsed by its own protocol. */ }
   return null;
+}
+
+export function failedMainDocument(statusCode: number, failedUrl: string, requestedUrl: string) {
+  if (!(statusCode >= 400)) return false;
+  try {
+    const failure = new URL(failedUrl);
+    const requested = new URL(requestedUrl);
+    // Android can also report subresources and iframe errors.
+    return failure.origin === requested.origin && failure.pathname === requested.pathname;
+  } catch { return false; }
 }

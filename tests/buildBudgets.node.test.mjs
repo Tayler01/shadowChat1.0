@@ -165,6 +165,38 @@ test('Chess feature, individual room and engine limits independently reject over
   })
 })
 
+test('only bounded, lazy Last Dispatch media earns additional space', () => {
+  chessFixture(({distDir, file, manifest}) => {
+    const verify = patch => verifyBuildBudgets({ distDir, budgets: { ...DEFAULT_BUILD_BUDGETS, ...patch }, log() {} })
+    const before = verify()
+    file('runner-moonfall/world.glb', 'road')
+    file('runner-moonfall/audio/strike.mp3', 'spark')
+    assert.equal(verify({deployRawBytes: before.deployRawBytes}).runnerMediaRawBytes, 9)
+    assert.throws(() => verify({deployRawBytes: before.deployRawBytes-1}), /Total deploy payload/)
+    assert.throws(() => verify({runnerMediaRawBytes:8}), /Runner media.*exceeds/)
+    assert.throws(() => verify({runnerAudioRawBytes:4}), /Runner audio.*exceeds/)
+    assert.throws(() => verify({runnerDistrictRawBytes:3}), /Runner model.*exceeds/)
+    file('runner-moonfall/courier.glb','hero')
+    file('runner-moonfall/home.webp','home')
+    file('runner-moonfall/promise.webp','past')
+    assert.throws(() => verify({runnerModelRawBytes:3}), /Runner model.*exceeds/)
+    file('runner-moonfall/voice/48.mp3','ren')
+    assert.equal(verify({deployRawBytes:before.deployRawBytes}).runnerSpeechRawBytes,3)
+    assert.throws(() => verify({runnerSpeechRawBytes:2}), /Runner dialogue.*exceeds/)
+    file('.vite/manifest.json', JSON.stringify({...manifest, road:{file:'runner-moonfall/world.glb',isEntry:true}}))
+    assert.throws(() => verify(), /Runner media became eager/)
+    file('.vite/manifest.json', JSON.stringify(manifest))
+    file('runner-moonfall/detail/kingsway.webp','4K')
+    assert.equal(verify({deployRawBytes:before.deployRawBytes}).runnerSurfacesRawBytes,2)
+    assert.throws(() => verify({runnerSurfacesRawBytes:1}), /Runner 4K surfaces.*exceeds/)
+    file('.vite/manifest.json', JSON.stringify({...manifest, optional:{file:'runner-moonfall/detail/kingsway.webp',isEntry:true}}))
+    assert.throws(() => verify(), /Runner 4K surface became eager/)
+    file('.vite/manifest.json', JSON.stringify(manifest))
+    file('runner-moonfall/duplicate.glb','road')
+    assert.throws(() => verify(), /Unexpected Runner asset/)
+  })
+})
+
 test('only the six named Chess scores and their credits can use the additional catalogue budget', () => {
   chessFixture(({ distDir, file }) => {
     const check = patch => verifyBuildBudgets({ distDir, budgets: { ...DEFAULT_BUILD_BUDGETS, ...patch }, log() {} })

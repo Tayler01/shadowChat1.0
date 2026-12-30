@@ -407,3 +407,45 @@ test('notification payload preference suppresses in-app presentation', () => {
   expect(shouldPresentConnectionNotification({ notify: true })).toBe(true)
   expect(shouldPresentConnectionNotification({})).toBe(true)
 })
+
+test('only a request presented on the visible tab acknowledges its exact revision', async () => {
+  const original = window.IntersectionObserver
+  let observe: IntersectionObserverCallback | undefined
+  const observer = { observe: jest.fn(), disconnect: jest.fn() }
+  window.IntersectionObserver = jest.fn((callback: IntersectionObserverCallback) => {
+    observe = callback
+    return observer
+  }) as unknown as typeof IntersectionObserver
+  const select = jest.fn().mockReturnThis()
+  const client = {
+    rpc: rpcMock,
+    from: jest.fn().mockReturnThis(), update: jest.fn().mockReturnThis(), eq: jest.fn().mockReturnThis(),
+    in: select, is: jest.fn().mockResolvedValue({ error: null }),
+  }
+  getWorkingClientMock.mockResolvedValue(client)
+  rpcMock.mockImplementation((name: string, args: { target_scope?: string }) => {
+    if (name === 'list_my_connections' && args.target_scope === 'incoming') return Promise.resolve({
+      data: [{ ...sqlListRow, direction: 'incoming', status: 'pending' }], error: null,
+    })
+    return Promise.resolve({ data: null, error: new Error('Offline') })
+  })
+  const user = userEvent.setup()
+  try {
+    render(<ConnectionsHubSheet open initialSection="circles" onClose={jest.fn()} currentUserId="user-1"
+      summary={{ acceptedCount: 1, incomingCount: 1, outgoingCount: 0 }} onMessage={jest.fn()} />)
+    await user.click(screen.getByRole('tab', { name: /People/i }))
+    await screen.findByRole('alert')
+    expect(client.update).not.toHaveBeenCalled()
+    await user.click(screen.getByTestId('connections-tab-incoming'))
+    const target = await screen.findByTestId('connection-row-user-2')
+    expect(client.update).not.toHaveBeenCalled()
+    await act(async () => {
+      observe?.([{ target, isIntersecting: true, intersectionRatio: 1 } as unknown as IntersectionObserverEntry], observer as unknown as IntersectionObserver)
+    })
+    expect(client.eq).toHaveBeenCalledWith('user_id', 'user-1')
+    expect(select).toHaveBeenCalledWith('dedupe_key', ['connection_request:connection-1:3:user-1'])
+    expect(client.update).toHaveBeenCalledTimes(1)
+  } finally {
+    window.IntersectionObserver = original
+  }
+})

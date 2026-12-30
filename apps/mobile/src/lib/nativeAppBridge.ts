@@ -23,6 +23,7 @@ export type NativeNotificationBridgeState = {
   requestId: string | null;
   stage: NativeNotificationStage;
   badgeDiagnostics?: BadgeDiagnostics | null;
+  iosAllowsPreviews?: import('expo-notifications').IosAllowsPreviews | null;
   routeDiagnostics?: RouteDiagnostics | null;
 };
 
@@ -72,15 +73,30 @@ export const publishNativeNotificationEnrollmentChallenge = (
   `);
 };
 
-type RouteListener=(url:string)=>void;
+type RouteListener=(url:string, userId?:string, eventId?:string)=>void;
 let routeListener:{listener:RouteListener;context:ReturnType<typeof requireCommunity>}|null=null;
-let pendingRoute:{url:string;context:ReturnType<typeof requireCommunity>}|null=null;
-export const publishNativeNotificationRoute=(route:string)=>{
+let pendingRoute:{url:string;userId?:string;eventId?:string;context:ReturnType<typeof requireCommunity>}|null=null;
+export const publishNativeNotificationRoute=(route:string, userId?:string, eventId?:string)=>{
  const context=requireCommunity();const url=getNotificationWebUrl(normalizeNotificationRoute(route));
- if(routeListener?.context===context)routeListener.listener(url);else pendingRoute={url,context};
+ if(routeListener?.context===context)routeListener.listener(url,userId,eventId);else pendingRoute={url,context,userId,eventId};
 };
 export const subscribeToNativeNotificationRoutes=(listener:RouteListener)=>{
  const context=requireCommunity();const subscription={listener,context};routeListener=subscription;
- if(pendingRoute?.context===context)listener(pendingRoute.url);pendingRoute=null;
+ if(pendingRoute?.context===context)listener(pendingRoute.url,pendingRoute.userId,pendingRoute.eventId);pendingRoute=null;
  return()=>{if(routeListener===subscription)routeListener=null;};
 };
+
+let foregroundListener: {
+  context: ReturnType<typeof requireCommunity>;
+  signal: () => void;
+} | null = null;
+export function notifyForegroundReceipt() {
+  if (foregroundListener?.context === requireCommunity()) foregroundListener.signal();
+}
+export function listenForForegroundReceipt(signal: () => void) {
+  const listener = { context: requireCommunity(), signal };
+  foregroundListener = listener;
+  return () => {
+    if (foregroundListener === listener) foregroundListener = null;
+  };
+}

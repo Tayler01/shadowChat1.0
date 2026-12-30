@@ -3,6 +3,7 @@ import { createEvent, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps } from 'react'
 import { MessageInput } from '../src/components/chat/MessageInput'
+import { MessageInput as StreamlinedInput } from '../apps/streamlined/src-overrides/components/chat/MessageInput'
 import { isShadowPinImageShareUrl } from '../src/components/chat/shadowPinShareLinks'
 import { enqueuePendingUploadCleanup, readPendingUploadCleanup } from '../src/lib/pendingUploadCleanup'
 import { normalizeContentPolicyError } from '../src/lib/contentPolicy'
@@ -16,8 +17,17 @@ jest.mock('react-hot-toast', () => {
   return { __esModule: true, default: toastFn }
 })
 
+jest.mock('../src/components/chat/EmojiPickerOverlay', () => ({
+  EmojiPickerOverlay: ({ onEmojiClick }: { onEmojiClick: (d: { emoji: string }) => void }) =>
+    <button type="button" onClick={() => onEmojiClick({ emoji: '✨' })}>Pick sparkles</button>,
+}))
+
+const mockStartTyping = jest.fn()
+jest.mock('../apps/streamlined/src-overrides/hooks/useTyping', () => jest.requireMock('../src/hooks/useTyping'))
+jest.mock('../apps/streamlined/src-overrides/lib/supabase', () => jest.requireMock('../src/lib/supabase'))
+jest.mock('../apps/streamlined/src-overrides/config/featureFlags', () => ({ STREAMLINED_EDITION: true }))
 jest.mock('../src/hooks/useTyping', () => ({
-  useTyping: () => ({ startTyping: jest.fn(), stopTyping: jest.fn() })
+  useTyping: () => ({ startTyping: mockStartTyping, stopTyping: jest.fn() })
 }))
 
 jest.mock('../src/hooks/useSuggestedReplies', () => ({
@@ -82,6 +92,7 @@ const dispatchTouchPointer = (
   Object.defineProperties(event, {
     pointerType: { value: 'touch' },
     pointerId: { value: 1 },
+    isPrimary: { value: true },
     clientX: { value: x },
     clientY: { value: y },
   })
@@ -394,7 +405,7 @@ test('shows an error and keeps reply state when uploaded image send resolves to 
       'parent',
       'https://example.com/file-thumb.png',
       expect.any(String),
-      expect.any(Function)
+      expect.any(Function), 'file.png'
     )
   })
   expect(onCancelReply).not.toHaveBeenCalled()
@@ -454,7 +465,7 @@ test('sends selected videos as video attachments', async () => {
       'parent',
       undefined,
       expect.any(String),
-      expect.any(Function)
+      expect.any(Function), 'clip.mp4'
     )
   })
 })
@@ -479,7 +490,7 @@ test('auto-detects videos from the generic file picker', async () => {
       undefined,
       undefined,
       expect.any(String),
-      expect.any(Function)
+      expect.any(Function), 'movie.webm'
     )
   })
 })
@@ -637,7 +648,7 @@ test('classifies an empty-MIME video by its extension', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
   await waitFor(() => expect(onSendMessage).toHaveBeenCalledWith(
     JSON.stringify({ name: 'clip.mp4', size: file.size, type: 'video/mp4' }),
-    'video', 'https://example.com/clip.mp4', undefined, undefined, expect.any(String), expect.any(Function)
+    'video', 'https://example.com/clip.mp4', undefined, undefined, expect.any(String), expect.any(Function), 'clip.mp4'
   ))
 })
 
@@ -764,7 +775,7 @@ test('regular Send queues an image caption and preserves text typed during its a
   expect(screen.queryByRole('button', { name: /^Send \d+ attachments?$/ })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
   await waitFor(() => expect(textarea).toHaveValue(''))
-  expect(onSendMessage).toHaveBeenCalledWith('Photo caption', 'image', 'https://example.com/photo.png', undefined, undefined, expect.any(String), expect.any(Function))
+  expect(onSendMessage).toHaveBeenCalledWith('Photo caption', 'image', 'https://example.com/photo.png', undefined, undefined, expect.any(String), expect.any(Function), 'photo.png')
   fireEvent.change(textarea, { target: { value: 'Next thought' } })
   fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
   expect(onSendMessage).toHaveBeenCalledTimes(1)
@@ -812,7 +823,7 @@ test('a pasted video stays staged until regular Send includes its caption', asyn
   expect(uploadChatFileAsset).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
   await waitFor(() => expect(onSendMessage).toHaveBeenCalledTimes(1))
-  expect(onSendMessage).toHaveBeenCalledWith(JSON.stringify({ name: 'clip.mp4', size: 5, type: 'video/mp4', caption: 'Video caption' }), 'video', 'https://example.com/clip.mp4', undefined, undefined, expect.any(String), expect.any(Function))
+  expect(onSendMessage).toHaveBeenCalledWith(JSON.stringify({ name: 'clip.mp4', size: 5, type: 'video/mp4', caption: 'Video caption' }), 'video', 'https://example.com/clip.mp4', undefined, undefined, expect.any(String), expect.any(Function), 'clip.mp4')
 })
 
 test.each([
@@ -842,7 +853,7 @@ test.each([
     expect(uploadChatFileAsset).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
     await waitFor(() => expect(onSendMessage).toHaveBeenCalledTimes(1))
-    expect(onSendMessage).toHaveBeenCalledWith(JSON.stringify({ name: 'clip.mov', size: 5, type: 'video/quicktime', caption: 'Native video caption' + clipboardText }), 'video', 'https://example.com/clip.mov', undefined, undefined, expect.any(String), expect.any(Function))
+    expect(onSendMessage).toHaveBeenCalledWith(JSON.stringify({ name: 'clip.mov', size: 5, type: 'video/quicktime', caption: 'Native video caption' + clipboardText }), 'video', 'https://example.com/clip.mov', undefined, undefined, expect.any(String), expect.any(Function), 'clip.mov')
   } finally {
     delete window.__SHADOWCHAT_NATIVE_APP__
     delete window.__SHADOWCHAT_NATIVE_CLIPBOARD__
@@ -885,7 +896,7 @@ test('retry preserves attachment caption, reply and message ID while sending new
   fireEvent.change(textarea, { target: { value: 'New text' } })
   fireEvent.click(retry)
   await waitFor(() => expect(onSendMessage).toHaveBeenCalledTimes(3))
-  expect(onSendMessage.mock.calls[1]).toEqual(['Original caption', 'image', 'https://example.com/photo.png', 'original', undefined, originalId, expect.any(Function)])
+  expect(onSendMessage.mock.calls[1]).toEqual(['Original caption', 'image', 'https://example.com/photo.png', 'original', undefined, originalId, expect.any(Function), 'photo.png'])
   expect(onSendMessage.mock.calls[2]).toEqual(['New text', 'text', undefined, 'new-parent', undefined, undefined, expect.any(Function)])
   expect(uploadChatImageAsset).toHaveBeenCalledTimes(1)
   expect(textarea).toHaveValue('')
@@ -1023,7 +1034,7 @@ test('explicitly sending a removed attachment caption as text cannot retarget it
   fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
   await waitFor(() => expect(screen.queryByLabelText('Staged attachments')).not.toBeInTheDocument())
   expect(onSendMessage).toHaveBeenCalledTimes(2)
-  expect(onSendMessage.mock.calls[1]).toEqual(['', 'image', 'https://example.com/later.png', undefined, undefined, expect.any(String), expect.any(Function)])
+  expect(onSendMessage.mock.calls[1]).toEqual(['', 'image', 'https://example.com/later.png', undefined, undefined, expect.any(String), expect.any(Function), 'later.png'])
 })
 
 test('a downward Send swipe dismisses input and cancels Hype without sending or consuming the draft', async () => {
@@ -1240,4 +1251,108 @@ test('downward composer swipe preserves the draft and leaves horizontal movement
   } finally {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
   }
+})
+
+test('keyboard candidate confirmation and Shift+Enter never post a partial message', async () => {
+  const send = jest.fn()
+  render(<MessageInput onSendMessage={send} />)
+  const field = screen.getByRole('textbox')
+  fireEvent.change(field, { target: { value: 'こんにちは' } })
+  for (const event of [{ isComposing: true }, { keyCode: 229 }, { shiftKey: true }]) {
+    fireEvent.keyDown(field, { key: 'Enter', ...event })
+  }
+  fireEvent.compositionStart(field)
+  fireEvent.keyDown(field, { key: 'Enter' })
+  fireEvent.compositionEnd(field)
+  fireEvent.keyDown(field, { key: 'Enter' })
+  await act(async () => { await Promise.resolve() })
+  expect(send).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', {name:'Send message'}))
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+})
+
+test('restoring a draft is silent and Escape restores the attachment trigger', () => {
+  const send = jest.fn()
+  const view = render(<MessageInput onSendMessage={send} cacheKey="dm-one" identityKey="member" />)
+  fireEvent.change(screen.getByRole('textbox'), {target: {value: 'pending'}})
+  expect(mockStartTyping).toHaveBeenCalledTimes(1)
+  view.unmount()
+  render(<MessageInput onSendMessage={send} cacheKey="dm-one" identityKey="member" />)
+  expect(screen.getByRole('textbox')).toHaveValue('pending')
+  expect(mockStartTyping).toHaveBeenCalledTimes(1)
+  const menu = screen.getByRole('button',{name:'Add attachment'})
+  fireEvent.click(menu)
+  expect(menu).toHaveAttribute('aria-expanded','true')
+  fireEvent.keyDown(document,{key:'Escape'})
+  expect(menu).toHaveFocus()
+  expect(menu).toHaveAttribute('aria-expanded','false')
+  expect(send).not.toHaveBeenCalled()
+})
+
+describe.each([['full', MessageInput], ['streamlined', StreamlinedInput]] as const)('%s composer with GIFs enabled', (_edition, Input) => {
+  test.each(['new command', 'retyped command', 'unchanged'])('late GIF success respects a %s and deliberate blur', async change => {
+    let resolve!: () => void
+    const pending = new Promise<void>(done => { resolve = done })
+    const send = jest.fn(() => pending)
+    render(<Input onSendMessage={send} enableGifPicker />)
+    const field = screen.getByRole('textbox')
+    fireEvent.change(field, { target: { value: '/giphy happy' } })
+    fireEvent.keyDown(field, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('button', { name: /send gif celebration/i }))
+    expect(send).toHaveBeenCalledTimes(1)
+    act(() => field.focus())
+    if (change !== 'unchanged') fireEvent.change(field, { target: { value: '/giphy next' } })
+    if (change === 'retyped command') fireEvent.change(field, { target: { value: '/giphy happy' } })
+    act(() => field.blur())
+    await act(async () => { resolve(); await pending })
+    await act(async () => { await new Promise(done => window.requestAnimationFrame(done)) })
+    expect(field).toHaveValue(change === 'unchanged' ? '' : change === 'new command' ? '/giphy next' : '/giphy happy')
+    expect(field).not.toHaveFocus()
+  })
+})
+
+test('a GIF command opens a prefilled picker and cancellation keeps the draft', async () => {
+  const send = jest.fn()
+  render(<MessageInput onSendMessage={send} enableGifPicker />)
+  const input = screen.getByRole('textbox')
+  fireEvent.change(input, {target: {value:'/giphy happy dance'}})
+  fireEvent.keyDown(input, {key:'Enter'})
+  await waitFor(() => expect(searchKlipyGifs).toHaveBeenCalledWith(expect.objectContaining({query:'happy dance'})))
+  expect(send).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', {name:/close/i}))
+  expect(input).toHaveValue('/giphy happy dance')
+  expect(send).not.toHaveBeenCalled()
+})
+
+test('holding Send never spends General Hype in a reply or a DM', () => {
+  mockUseOptionalHype.mockReturnValue({status:{remaining:2,limit_per_day:2},ring:jest.fn()})
+  const send = jest.fn()
+  const view = render(<MessageInput onSendMessage={send} replyingTo={{id:'parent',content:'parent'}}/>)
+  expect(screen.queryByRole('button',{name:/hold for hype/i})).toBeNull()
+  view.rerender(<MessageInput onSendMessage={send} cacheKey="dm-a"/>)
+  expect(screen.queryByRole('button',{name:/hold for hype/i})).toBeNull()
+})
+
+test('inserts an emoji into the captured selection and restores the caret', async () => {
+  render(<MessageInput onSendMessage={() => {}} />)
+  const field = screen.getByRole('textbox') as HTMLTextAreaElement
+  fireEvent.change(field, { target: { value: 'Sky blue tonight' } })
+  field.focus()
+  field.setSelectionRange(4, 8)
+  fireEvent.select(field)
+  fireEvent.click(screen.getByRole('button', { name: 'Insert emoji' }))
+  fireEvent.click(await screen.findByText('Pick sparkles'))
+  expect(field).toHaveValue('Sky ✨ tonight')
+  await waitFor(() => expect(field.selectionStart).toBe(5))
+  expect(field.selectionEnd).toBe(5)
+})
+
+test('keeps the trailing caret visible after growing to the keyboard height cap', () => {
+  render(<MessageInput onSendMessage={() => {}} />)
+  const field = screen.getByRole('textbox') as HTMLTextAreaElement
+  Object.defineProperty(field, 'scrollHeight', { value: 288 })
+  Object.defineProperty(field, 'clientHeight', { value: 90 })
+  field.focus()
+  fireEvent.change(field, { target: { value: 'Long line\\n'.repeat(10) } })
+  expect(field.scrollTop).toBeGreaterThanOrEqual(198)
 })

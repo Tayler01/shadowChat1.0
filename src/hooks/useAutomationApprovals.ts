@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   approveAutomationApprovalPacket,
   archiveAutomationApprovalPacket,
@@ -11,122 +11,113 @@ import {
 
 type UseAutomationApprovalsOptions = {
   enabled?: boolean
+  filter?: 'open' | 'all'
+  selectedPacketId?: string | null
 }
 
-const groupEventsByPacketId = (events: AutomationApprovalPacketEvent[]) =>
-  events.reduce<Record<string, AutomationApprovalPacketEvent[]>>((acc, event) => {
-    acc[event.packet_id] = [...(acc[event.packet_id] ?? []), event]
-    return acc
-  }, {})
-
 export function useAutomationApprovals(options: UseAutomationApprovalsOptions = {}) {
-  const { enabled = true } = options
+  const { enabled = true, filter = 'open', selectedPacketId } = options
   const [packets, setPackets] = useState<AutomationApprovalPacket[]>([])
   const [eventsByPacketId, setEventsByPacketId] = useState<Record<string, AutomationApprovalPacketEvent[]>>({})
   const [loading, setLoading] = useState(enabled)
   const [error, setError] = useState<string | null>(null)
+  const [historyError, setHistoryError] = useState<string | null>(null)
+  const [historyLoading, setHistoryLoading] = useState(false)
   const [activeActionId, setActiveActionId] = useState<string | null>(null)
+  const session = useMemo(() => ({
+    enabled, filter, request: 0, history: 0, busy: false, active: false,
+  }), [enabled, filter])
 
   const refresh = useCallback(async () => {
-    if (!enabled) {
-      setPackets([])
-      setEventsByPacketId({})
-      setLoading(false)
-      setError(null)
-      return
-    }
-
+    if (!session.enabled || !session.active || session.busy) return
+    const request = ++session.request
     setLoading(true)
     try {
-      const nextPackets = await fetchAutomationApprovalPackets()
-      const nextEvents = await fetchAutomationApprovalPacketEvents(nextPackets.map(packet => packet.id))
-      setPackets(nextPackets)
-      setEventsByPacketId(groupEventsByPacketId(nextEvents))
+      const next = await fetchAutomationApprovalPackets(session.filter)
+      if (request !== session.request) return
+      setPackets(next)
       setError(null)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load automation approvals')
+      if (request === session.request) setError(err instanceof Error ? err.message : 'Unable to load automation approvals')
     } finally {
-      setLoading(false)
+      if (request === session.request) setLoading(false)
     }
-  }, [enabled])
+  }, [session])
 
   useEffect(() => {
+    session.active = true
+    setPackets([])
+    setEventsByPacketId({})
+    setError(null)
+    setLoading(false)
+    setActiveActionId(null)
     void refresh()
-  }, [refresh])
+    return () => {
+      session.active = false
+      session.request++
+      session.history++
+    }
+  }, [refresh, session])
 
-  const updatePacket = useCallback((packet: AutomationApprovalPacket) => {
-    setPackets(current => current.map(item => item.id === packet.id ? packet : item))
-  }, [])
-
-  const refreshEventsFor = useCallback(async (packetId: string) => {
+  const packet = packets.find(item => item.id === selectedPacketId) ?? packets[0]
+  const refreshHistory = useCallback(async () => {
+    const request = ++session.history
+    if (!packet || !session.active || !enabled) {
+      setHistoryLoading(false)
+      setHistoryError(null)
+      return
+    }
+    setHistoryLoading(true)
+    setHistoryError(null)
     try {
-      const nextEvents = await fetchAutomationApprovalPacketEvents([packetId])
-      setEventsByPacketId(current => ({
-        ...current,
-        [packetId]: nextEvents,
-      }))
+      const events = await fetchAutomationApprovalPacketEvents([packet.id])
+      if (request !== session.history) return
+      setEventsByPacketId(current => ({ ...current, [packet.id]: events }))
     } catch {
-      await refresh()
+      if (request === session.history) {
+        setHistoryError('The event history may be out of date. Retry to load it without repeating the decision.')
+      }
+    } finally {
+      if (request === session.history) setHistoryLoading(false)
     }
-  }, [refresh])
+  }, [packet, session, enabled])
 
-  const approvePacket = useCallback(async (packetId: string) => {
+  useEffect(() => {
+    void refreshHistory()
+  }, [refreshHistory])
+
+  const decide = useCallback(async (packetId: string, operation: () => Promise<AutomationApprovalPacket>) => {
+    if (!session.enabled || !session.active || session.busy || loading) return
+    session.busy = true
     setActiveActionId(packetId)
     try {
-      const nextPacket = await approveAutomationApprovalPacket(packetId)
-      updatePacket(nextPacket)
-      await refreshEventsFor(packetId)
+      const next = await operation()
+      if (!session.active) return
+      if (next.id !== packetId) throw new Error('Decision receipt unavailable. Refresh the queue.')
+      // Keep the receipt even if the separate history effect fails.
+      setPackets(current => current.map(item => item.id === next.id ? next : item))
       setError(null)
-      return nextPacket
+      return next
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to approve automation packet')
-      throw err
+      if (session.active) setError(err instanceof Error ? err.message : 'Decision unconfirmed. Refresh the queue.')
     } finally {
-      setActiveActionId(null)
+      session.busy = false
+      if (session.active) setActiveActionId(null)
     }
-  }, [refreshEventsFor, updatePacket])
-
-  const rejectPacket = useCallback(async (packetId: string, reason?: string) => {
-    setActiveActionId(packetId)
-    try {
-      const nextPacket = await rejectAutomationApprovalPacket(packetId, reason)
-      updatePacket(nextPacket)
-      await refreshEventsFor(packetId)
-      setError(null)
-      return nextPacket
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to reject automation packet')
-      throw err
-    } finally {
-      setActiveActionId(null)
-    }
-  }, [refreshEventsFor, updatePacket])
-
-  const archivePacket = useCallback(async (packetId: string) => {
-    setActiveActionId(packetId)
-    try {
-      const nextPacket = await archiveAutomationApprovalPacket(packetId)
-      updatePacket(nextPacket)
-      await refreshEventsFor(packetId)
-      setError(null)
-      return nextPacket
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to archive automation packet')
-      throw err
-    } finally {
-      setActiveActionId(null)
-    }
-  }, [refreshEventsFor, updatePacket])
+  }, [session, loading])
 
   return {
     packets,
     eventsByPacketId,
     loading,
     error,
+    historyError,
+    historyLoading,
     activeActionId,
     refresh,
-    approvePacket,
-    rejectPacket,
-    archivePacket,
+    refreshHistory,
+    approvePacket: (id: string) => decide(id, () => approveAutomationApprovalPacket(id)),
+    rejectPacket: (id: string, reason?: string) => decide(id, () => rejectAutomationApprovalPacket(id, reason)),
+    archivePacket: (id: string) => decide(id, () => archiveAutomationApprovalPacket(id)),
   }
 }

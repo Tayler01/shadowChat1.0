@@ -35,8 +35,8 @@ export function CatchUpCard({
   const time = new Date(item.occurredAt)
   const action = presentation?.privacy === 'private' ? 'Open update' : getNotificationTypePolicyV2(item.kind).actionLabel
   const count = item.unreadCount > 1 ? `${item.unreadCount.toLocaleString()} unread` : item.manuallyUnread ? 'Marked unread' : ''
-  const readLabel = `Mark ${item.title} as read`
-  const showName = !onRead && actor && !item.title.includes(name)
+  const readLabel = item.activityEventIds.length ? 'Mark as read' : `Mark ${item.title} as read`
+  const showName = !item.notificationEventIds?.length && actor && !item.title.includes(name)
 
   return (
     <article className="cu-card">
@@ -113,6 +113,7 @@ export function CatchUpCard({
           className="cu-read"
           onClick={onRead}
           aria-label={readLabel}
+          aria-describedby={item.activityEventIds.length ? id : undefined}
           title="Mark as read"
           disabled={disabled}
         >

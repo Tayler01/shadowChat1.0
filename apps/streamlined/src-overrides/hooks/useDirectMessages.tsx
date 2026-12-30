@@ -1,3 +1,4 @@
+import { DMDeliveryPending, runDMDelivery } from '../../../../src/lib/dmDelivery';
 import { isContentPolicyRejection, normalizeContentPolicyError } from '../../../../src/lib/contentPolicy'
 import { prepareMessageMedia } from '../../../../src/lib/privateMediaCopies';
 import { PRIVATE_MEDIA_ENABLED } from '../../../../src/lib/privateMediaUrls';
@@ -75,6 +76,7 @@ interface DirectMessagesContextValue {
   messagesLoading: boolean;
   sending: boolean;
   loadingMore: boolean;
+  pageError?: 'older' | 'newer' | 'latest' | null;
   hasMore: boolean;
   hasNewer: boolean;
   startConversation: (username: string) => Promise<string | null>;
@@ -209,13 +211,15 @@ const localOutboxEntryToDMMessage = (
   updated_at: entry.failedAt,
   sender: user,
   optimistic: true,
-  delivery_status: 'failed',
+  delivery_status: entry.deliveryUncertain ? 'sending' : 'failed',
+  delivery_uncertain: entry.deliveryUncertain,
 } as DMMessage);
 
 type SendDMMessageOptions = {
   clientMessageId?: string;
   onQueued?: () => void;
   createdAt?: string;
+  deliveryUncertain?: boolean;
 }
 
 type FetchConversationMessagesOptions = {
@@ -273,6 +277,7 @@ function useProvideDirectMessages(): DirectMessagesContextValue {
     deleteMessage,
     toggleReaction,
     loadingMore,
+    pageError,
     hasMore,
     hasNewer,
     loadOlderMessages,
@@ -648,6 +653,7 @@ function useProvideDirectMessages(): DirectMessagesContextValue {
     messagesLoading,
     sending,
     loadingMore,
+    pageError,
     hasMore,
     hasNewer,
     startConversation,
@@ -668,8 +674,15 @@ function useProvideDirectMessages(): DirectMessagesContextValue {
 }
 
 export function useConversationMessages(conversationId: string | null) {
-  const [windowState, setWindowState] = useState({ messages: [] as DMMessage[], hasMore: true, hasNewer: false });
-  const { messages, hasMore, hasNewer } = windowState;
+  const { user, profile } = useAuth();
+  const sendScopeKey = `${user?.id}:${conversationId}`;
+  const [windowState, setWindowState] = useState({ scope: sendScopeKey, messages: [] as DMMessage[], hasMore: true, hasNewer: false });
+  // A new account or conversation commits before the fetch effect resets the
+  // previous window. Never expose its rows or pagination under a new header.
+  const currentWindow = windowState.scope === sendScopeKey;
+  const { messages, hasMore, hasNewer } = currentWindow
+    ? windowState
+    : { messages: [], hasMore: false, hasNewer: false };
   const setMessages = useCallback((action: React.SetStateAction<DMMessage[]>) => {
     setWindowState(previous => {
       const next = typeof action === 'function' ? action(previous.messages) : action;
@@ -689,7 +702,7 @@ export function useConversationMessages(conversationId: string | null) {
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  const { user, profile } = useAuth();
+  const [pageError, setPageError] = useState<'older' | 'newer' | 'latest' | null>(null);
   const clientResetRef = useRef<() => Promise<void>>();
   const activeConversationIdRef = useRef<string | null>(conversationId);
   activeConversationIdRef.current = conversationId;
@@ -698,7 +711,6 @@ export function useConversationMessages(conversationId: string | null) {
   const pendingIntentsRef = useRef(new Map<string, string>());
   const activeUserIdRef = useRef(user?.id);
   activeUserIdRef.current = user?.id;
-  const sendScopeKey = `${user?.id}:${conversationId}`;
   const sendScopeEpochRef = useRef({ key: sendScopeKey, version: 0 });
   if (sendScopeEpochRef.current.key !== sendScopeKey) sendScopeEpochRef.current = { key: sendScopeKey, version: sendScopeEpochRef.current.version + 1 };
   const messageRevisionRef = useRef(0);
@@ -749,81 +761,26 @@ export function useConversationMessages(conversationId: string | null) {
         media_processed_at?: string;
         audio_url?: string;
         reply_to?: string;
-      }
+      },
+      dispatch: () => void
     ) => {
       const workingClient = await getWorkingClient();
-      const insertPromise = workingClient
-        .from('dm_messages')
-        .insert(payload)
-        .select(DM_MESSAGE_WITH_SENDER_SELECT)
-        .single();
-
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(
-          () => reject(new Error('DM message insert timeout after 10 seconds')),
-          10000
-        )
-      );
-
-      let result = (await Promise.race([insertPromise, timeoutPromise])) as {
-        data: DMMessage | null;
-        error: any;
-      };
-
+      const insert = async (body: typeof payload) => {
+        dispatch()
+        const { data, error } = await workingClient.from('dm_messages').insert(body).select(DM_MESSAGE_WITH_SENDER_SELECT).single()
+        return { data: data as unknown as DMMessage | null, error: error as any }
+      }
+      let result = await insert(payload)
       if (result.error && isMediaThumbnailSchemaError(result.error)) {
-        const {
-          thumbnail_url: _thumbnailUrl,
-          media_processed_at: _mediaProcessedAt,
-          ...legacyMediaPayload
-        } = payload;
-        const legacyMediaInsertPromise = workingClient
-          .from('dm_messages')
-          .insert(legacyMediaPayload)
-          .select(DM_MESSAGE_WITH_SENDER_SELECT)
-          .single();
-
-        result = (await Promise.race([legacyMediaInsertPromise, timeoutPromise])) as {
-          data: DMMessage | null;
-          error: any;
-        };
+        const { thumbnail_url: _thumbnailUrl, media_processed_at: _processedAt, ...withoutThumbnail } = payload
+        result = await insert(withoutThumbnail)
       }
-
+      // Never silently drop the intended parent or the stable retry key.
       if (result.error && payload.reply_to && isReplyToSchemaError(result.error)) {
-        const {
-          reply_to: _replyTo,
-          ...legacyReplyPayload
-        } = payload;
-        const legacyReplyInsertPromise = workingClient
-          .from('dm_messages')
-          .insert(legacyReplyPayload)
-          .select(DM_MESSAGE_WITH_SENDER_SELECT)
-          .single();
-
-        result = (await Promise.race([legacyReplyInsertPromise, timeoutPromise])) as {
-          data: DMMessage | null;
-          error: any;
-        };
+        throw new Error('Replies are unavailable on this server. Your message was not sent.')
       }
-
       if (result.error && payload.client_message_id && isClientMessageIdSchemaError(result.error)) {
-        throw new Error('This server is missing message retry protection. Please try again after it is updated.');
-      }
-
-      if (result.error && payload.reply_to && isReplyToSchemaError(result.error)) {
-        const {
-          reply_to: _replyTo,
-          ...legacyReplyPayload
-        } = payload;
-        const legacyReplyInsertPromise = workingClient
-          .from('dm_messages')
-          .insert(legacyReplyPayload)
-          .select(DM_MESSAGE_WITH_SENDER_SELECT)
-          .single();
-
-        result = (await Promise.race([legacyReplyInsertPromise, timeoutPromise])) as {
-          data: DMMessage | null;
-          error: any;
-        };
+        throw new Error('This server is missing message retry protection. Please try again after it is updated.')
       }
 
       if (
@@ -835,6 +792,7 @@ export function useConversationMessages(conversationId: string | null) {
           .from('dm_messages')
           .select(DM_MESSAGE_WITH_SENDER_SELECT)
           .eq('sender_id', payload.sender_id)
+          .eq('conversation_id', payload.conversation_id)
           .eq('client_message_id', payload.client_message_id)
           .maybeSingle();
       }
@@ -913,13 +871,14 @@ export function useConversationMessages(conversationId: string | null) {
 
   // Fetch messages for conversation
   useEffect(() => {
-    if (!conversationId) {
+    setPageError(null);
+    setLoadingMore(false);
+    setWindowState({ scope: sendScopeKey, messages: [], hasMore: true, hasNewer: false });
+    hasNewerRef.current = false;
+    setLoadedConversationId(null);
+    if (!conversationId || !user?.id) {
       fetchRequestIdRef.current += 1;
       clientResetRef.current = undefined;
-      setMessages([]);
-      setLoadedConversationId(null);
-      setHasMore(true);
-      updateHasNewer(false);
       setLoading(false);
       return;
     }
@@ -930,6 +889,8 @@ export function useConversationMessages(conversationId: string | null) {
       const snapshotRevision = messageRevisionRef.current;
       const requestId = fetchRequestIdRef.current + 1;
       fetchRequestIdRef.current = requestId;
+      setLoadingMore(false);
+      setPageError(null);
       if (!options.silent) {
         setLoadedConversationId(null);
         setLoading(true);
@@ -981,6 +942,7 @@ export function useConversationMessages(conversationId: string | null) {
         }
       } catch {
         if (!disposed && requestId === fetchRequestIdRef.current) {
+          setPageError('latest');
           if (!options.silent) {
             setMessages(prev => prev.filter(
               message => message.optimistic || message.delivery_status === 'sending' || message.delivery_status === 'failed'
@@ -1002,11 +964,6 @@ export function useConversationMessages(conversationId: string | null) {
     };
 
     clientResetRef.current = resetWithFreshClient;
-
-    setMessages([]);
-    setLoadedConversationId(null);
-    setHasMore(true);
-    updateHasNewer(false);
     void fetchMessages();
 
     return () => {
@@ -1016,7 +973,7 @@ export function useConversationMessages(conversationId: string | null) {
         clientResetRef.current = undefined;
       }
     };
-  }, [conversationId, setHasMore, setMessages, updateHasNewer, user]);
+  }, [conversationId, sendScopeKey, setHasMore, setMessages, updateHasNewer, user?.id]);
 
   useEffect(() => {
     hydrateLocalOutboxMessages();
@@ -1027,6 +984,7 @@ export function useConversationMessages(conversationId: string | null) {
     const oldest = getOldestServerDMCursor(messages);
     if (!oldest) return;
     const requestId = fetchRequestIdRef.current;
+    setPageError(null);
     setLoadingMore(true);
     try {
       const workingClient = await getWorkingClient();
@@ -1059,6 +1017,8 @@ export function useConversationMessages(conversationId: string | null) {
       } else {
         setHasMore(false);
       }
+    } catch {
+      if (activeConversationIdRef.current === conversationId && requestId === fetchRequestIdRef.current) setPageError('older');
     } finally {
       if (activeConversationIdRef.current === conversationId && requestId === fetchRequestIdRef.current) setLoadingMore(false);
     }
@@ -1128,6 +1088,7 @@ export function useConversationMessages(conversationId: string | null) {
     const requestedConversationId = conversationId;
     const snapshotRevision = messageRevisionRef.current;
     const requestId = ++fetchRequestIdRef.current;
+    setPageError(null);
     setLoadingMore(true);
     try {
       const result = await getDMMessageWindow(requestedConversationId, messageId, { limit: 60 });
@@ -1173,7 +1134,7 @@ export function useConversationMessages(conversationId: string | null) {
         const reconciled = reconcileDMWindowSnapshot(
           windowMessages, previous.messages, changes, snapshotRevision, result.hasOlder, result.hasNewer
         );
-        return { messages: reconciled.messages, hasMore: result.hasOlder || reconciled.trimmed, hasNewer: nextHasNewer };
+        return { ...previous, messages: reconciled.messages, hasMore: result.hasOlder || reconciled.trimmed, hasNewer: nextHasNewer };
       });
       setLoadedConversationId(requestedConversationId);
       return true;
@@ -1187,6 +1148,7 @@ export function useConversationMessages(conversationId: string | null) {
     const scope = conversationId;
     const snapshotRevision = messageRevisionRef.current;
     const requestId = ++fetchRequestIdRef.current;
+    setPageError(null);
     setLoadingMore(true);
     try {
       const result = await getDMReadWindow(scope, { readAnchor: true, limit: 60 });
@@ -1199,7 +1161,7 @@ export function useConversationMessages(conversationId: string | null) {
         const reconciled = reconcileDMWindowSnapshot(
           snapshot, previous.messages, changes, snapshotRevision, result.hasOlder, result.hasNewer
         );
-        return { messages: reconciled.messages, hasMore: result.hasOlder || reconciled.trimmed, hasNewer: nextHasNewer };
+        return { ...previous, messages: reconciled.messages, hasMore: result.hasOlder || reconciled.trimmed, hasNewer: nextHasNewer };
       });
       setLoadedConversationId(scope);
       return true;
@@ -1213,15 +1175,19 @@ export function useConversationMessages(conversationId: string | null) {
     const scope = conversationId;
     const newest = latestMessagesRef.current.filter(isServerDMCursorMessage).slice(-1)[0];
     if (!newest) return;
+    const requestId = fetchRequestIdRef.current;
+    setPageError(null);
     setLoadingMore(true);
     try {
       const result = await getDMReadWindow(scope, { after: { createdAt: newest.created_at, id: newest.id }, readAnchor: false, limit: 60 });
-      if (activeConversationIdRef.current !== scope) return;
+      if (activeConversationIdRef.current !== scope || requestId !== fetchRequestIdRef.current) return;
       setMessages(previous => boundDMMessagesForWindow([...previous, ...result.messages.map(retrievedDMToMessage)], 'latest').messages);
       updateHasNewer(result.hasNewer);
       setHasMore(previous => previous || result.hasOlder);
+    } catch {
+      if (activeConversationIdRef.current === scope && requestId === fetchRequestIdRef.current) setPageError('newer');
     } finally {
-      if (activeConversationIdRef.current === scope) setLoadingMore(false);
+      if (activeConversationIdRef.current === scope && requestId === fetchRequestIdRef.current) setLoadingMore(false);
     }
   }, [conversationId, loadingMore, setHasMore, setMessages, updateHasNewer]);
 
@@ -1240,8 +1206,8 @@ export function useConversationMessages(conversationId: string | null) {
       if (!user || !conversationId || (requiresContent && !trimmedContent)) return null;
 
       const finishSendTiming = beginChatTiming('send-ack', 'dm');
-    const finishOptimisticTiming = beginChatTiming('optimistic-insert', 'dm');
-    const clientMessageId = options.clientMessageId || createClientMessageId();
+      const finishOptimisticTiming = beginChatTiming('optimistic-insert', 'dm');
+      const clientMessageId = options.clientMessageId || createClientMessageId();
       const intentKey = `${user.id}:${clientMessageId}`;
       const intentScope = `${user.id}:${conversationId}`;
       const sendScopeEpoch = sendScopeEpochRef.current.version;
@@ -1267,10 +1233,11 @@ export function useConversationMessages(conversationId: string | null) {
         sender: profile ?? user,
         optimistic: true,
         delivery_status: 'sending',
+        delivery_uncertain: false,
       } as DMMessage;
       upsertLocalOutboxEntry(getDMOutboxScope(conversationId), {
         id: clientMessageId, clientMessageId, senderId: user.id, content: trimmedContent,
-        messageType, fileUrl, thumbnailUrl, replyTo, createdAt, failedAt: createdAt,
+        messageType, fileUrl, thumbnailUrl, replyTo, createdAt, failedAt: createdAt, deliveryUncertain: options.deliveryUncertain,
       }, { requirePersistence: true });
       pendingIntentsRef.current.set(intentKey, intentScope);
       setSending(true);
@@ -1280,9 +1247,9 @@ export function useConversationMessages(conversationId: string | null) {
       options.onQueued?.();
 
       try {
-        return await withTimeout(
-          (async () => {
+        return await runDMDelivery(SEND_OPERATION_TIMEOUT_MS, async (check, dispatch) => {
             const sessionValid = await ensureSession();
+            check();
             if (!sessionValid) {
               throw new Error('Authentication session is invalid or expired. Please refresh the page and try again.');
             }
@@ -1294,14 +1261,16 @@ export function useConversationMessages(conversationId: string | null) {
               .eq('client_message_id', clientMessageId).maybeSingle();
             if (lookup.error) throw lookup.error;
             const existing = lookup.data as unknown as DMMessage | null;
+            check();
             const media = !existing && PRIVATE_MEDIA_ENABLED
               ? await prepareMessageMedia({ senderId: user.id, clientMessageId, messageType, content: trimmedContent, fileUrl, thumbnailUrl })
               : { content: trimmedContent, fileUrl, thumbnailUrl };
             if (activeUserIdRef.current !== user.id) throw new Error('The account changed while preparing this attachment.');
+            check();
             preparedMedia = { content: media.content, fileUrl: media.fileUrl, thumbnailUrl: media.thumbnailUrl };
             upsertLocalOutboxEntry(getDMOutboxScope(conversationId), {
               id: clientMessageId, clientMessageId, senderId: user.id, messageType, replyTo,
-              ...media, createdAt, failedAt: createdAt,
+              ...media, createdAt, failedAt: createdAt, deliveryUncertain: options.deliveryUncertain,
             }, { requirePersistence: true });
             const insertPayload = {
               conversation_id: conversationId,
@@ -1315,7 +1284,7 @@ export function useConversationMessages(conversationId: string | null) {
               ...(messageType === 'audio' ? { audio_url: media.content } : {}),
             };
 
-            const { data, error } = existing ? { data: existing, error: null } : await insertConversationMessage(insertPayload);
+            const { data, error } = existing ? { data: existing, error: null } : await insertConversationMessage(insertPayload, dispatch);
 
             let finalData = data as unknown;
             let finalError = error as any;
@@ -1323,13 +1292,13 @@ export function useConversationMessages(conversationId: string | null) {
               if (finalError.status === 401 || /jwt|token|expired/i.test(finalError.message ?? '')) {
                 const forcedSessionValid = await ensureSession(true);
                 if (forcedSessionValid) {
-                  const retry = await insertConversationMessage(insertPayload);
+                  const retry = await insertConversationMessage(insertPayload, dispatch);
                   finalData = retry.data as unknown;
                   finalError = retry.error;
                 } else {
                   const { error: refreshError } = await refreshSessionLocked();
                   if (!refreshError) {
-                    const retry = await insertConversationMessage(insertPayload);
+                    const retry = await insertConversationMessage(insertPayload, dispatch);
                     finalData = retry.data as unknown;
                     finalError = retry.error;
                   }
@@ -1345,26 +1314,38 @@ export function useConversationMessages(conversationId: string | null) {
                 ...(finalData as DMMessage),
                 optimistic: false,
                 delivery_status: 'sent',
+                delivery_uncertain: false,
               } as DMMessage;
               if (activeConversationIdRef.current === conversationId && sendScopeEpochRef.current.version === sendScopeEpoch) {
                 messageChangesRef.current.set(message.id, { revision: ++messageRevisionRef.current, deleted: false });
                 setMessages(prev => upsertMessageIntoState(prev, message));
               }
-              if (message.id) {
+              if (message.id && !existing) {
                 triggerDMPushNotification(message.id).catch(() => {
                   // Push delivery should not block the DM send path.
                 });
               }
               return message;
             }
-            return null;
-          })(),
-          SEND_OPERATION_TIMEOUT_MS,
-          'Message send timed out while reconnecting. Please try again.'
-        );
+            throw new Error('Missing receipt for this message.');
+          }, () => activeUserIdRef.current === user.id, () => {
+            upsertLocalOutboxEntry(getDMOutboxScope(conversationId), {
+              id: clientMessageId, clientMessageId, senderId: user.id, messageType, replyTo,
+              ...preparedMedia, createdAt, failedAt: createdAt, deliveryUncertain: true,
+            }, { requirePersistence: true });
+          });
       } catch (error) {
         const sendError = normalizeContentPolicyError(error);
+        const checking = (error instanceof DMDeliveryPending || !!options.deliveryUncertain) && !isContentPolicyRejection(sendError);
+        const stillVisible = () => activeConversationIdRef.current === conversationId && sendScopeEpochRef.current.version === sendScopeEpoch;
+        if (activeUserIdRef.current !== user.id) return null;
+        const known = latestMessagesRef.current.find(row => row.sender_id === user.id && row.client_message_id === clientMessageId && !row.optimistic && row.delivery_status !== 'failed');
+        if (known) {
+          removeLocalOutboxEntry(getDMOutboxScope(conversationId), clientMessageId, user.id);
+          return known;
+        }
         upsertLocalOutboxEntry(getDMOutboxScope(conversationId), {
+          deliveryUncertain: checking,
           id: clientMessageId,
           clientMessageId,
           senderId: user.id,
@@ -1374,7 +1355,28 @@ export function useConversationMessages(conversationId: string | null) {
           createdAt,
           failedAt: new Date().toISOString(),
         });
-        if (activeConversationIdRef.current === conversationId && sendScopeEpochRef.current.version === sendScopeEpoch) setMessages(prev => markMessageSendFailed(prev, clientMessageId));
+        if (checking) {
+          const pending: DMMessage = { ...optimisticMessage, delivery_uncertain: true };
+          if (stillVisible()) setMessages(prev => prev.map(row =>
+            row.optimistic && row.sender_id === user.id && row.client_message_id === clientMessageId ? pending : row));
+          // A late insert response, this lookup or realtime can all confirm the
+          // same stable client ID. Never downgrade a confirmed row to pending.
+          void (async () => {
+            const client = await getWorkingClient();
+            if (activeUserIdRef.current !== user.id) return;
+            const { data, error: readError } = await client.from('dm_messages').select(DM_MESSAGE_WITH_SENDER_SELECT)
+              .eq('sender_id', user.id).eq('conversation_id', conversationId)
+              .eq('client_message_id', clientMessageId).maybeSingle();
+            if (!data || readError || activeUserIdRef.current !== user.id) return;
+            const found = data as unknown as DMMessage;
+            removeLocalOutboxEntry(getDMOutboxScope(conversationId), clientMessageId, user.id);
+            if (stillVisible()) setMessages(prev => upsertMessageIntoState(prev, {
+              ...found, delivery_status: 'sent', optimistic: false, delivery_uncertain: false,
+            }));
+          })().catch(() => { /* The outbox retains the original ID until recovery. */ });
+          return pending;
+        }
+        if (stillVisible()) setMessages(prev => markMessageSendFailed(prev, clientMessageId));
         if (!isContentPolicyRejection(sendError)) await runRealtimeRecovery('send-error').catch(() => undefined);
         if (sendError instanceof Error) {
           (sendError as Error & { optimisticMessageId?: string }).optimisticMessageId = clientMessageId;
@@ -1392,7 +1394,7 @@ export function useConversationMessages(conversationId: string | null) {
   const retryFailedMessage = useCallback(async (messageId: string) => {
     const failedMessage = latestMessagesRef.current.find(message =>
       (message.id === messageId || message.client_message_id === messageId) &&
-      message.delivery_status === 'failed'
+      (message.delivery_status === 'failed' || (message.optimistic && message.delivery_uncertain))
     );
 
     if (!failedMessage) return null;
@@ -1413,7 +1415,8 @@ export function useConversationMessages(conversationId: string | null) {
       preparedEntry ? preparedEntry.thumbnailUrl : failedMessage.thumbnail_url,
       {
         clientMessageId,
-        createdAt: new Date().toISOString(),
+        deliveryUncertain: failedMessage.delivery_uncertain,
+        createdAt: failedMessage.created_at,
       }
     );
   }, [sendMessage, conversationId]);
@@ -1421,7 +1424,9 @@ export function useConversationMessages(conversationId: string | null) {
   const discardFailedMessage = useCallback((messageId: string) => {
     if (!conversationId) return;
 
-    removeLocalOutboxEntry(getDMOutboxScope(conversationId), messageId);
+    const row = latestMessagesRef.current.find(message => message.id === messageId || message.client_message_id === messageId);
+    if (!row?.optimistic || row.delivery_uncertain || row.sender_id !== activeUserIdRef.current) return;
+    removeLocalOutboxEntry(getDMOutboxScope(conversationId), messageId, row.sender_id);
     setMessages(prev => prev.filter(message => (
       message.id !== messageId &&
       message.client_message_id !== messageId
@@ -1497,10 +1502,11 @@ export function useConversationMessages(conversationId: string | null) {
 
   return {
     messages,
-    conversationId: loadedConversationId,
-    loading,
-    sending,
-    loadingMore,
+    conversationId: currentWindow ? loadedConversationId : null,
+    loading: currentWindow ? loading : Boolean(user?.id && conversationId),
+    sending: currentWindow && sending,
+    loadingMore: currentWindow && loadingMore,
+    pageError: currentWindow ? pageError : null,
     hasMore,
     hasNewer,
     sendMessage,

@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useAppBadgeState } from '../../../../hooks/useAppBadgeState'
+import { markNotificationDestinationRead } from '../../../notifications/notificationApi'
 import { ArrowLeft, RefreshCw } from 'lucide-react'
 import { useAuth } from '../../../../hooks/useAuth'
 import { useShadowWar } from '../hooks/useShadowWar'
@@ -9,7 +11,7 @@ import { ShadowWarMatch } from './ShadowWarMatch'
 import { ShadowWarSwordBadge } from './ShadowWarSwordBadge'
 import { shouldShowLegacyAchievementBadges } from '../../../../lib/achievementBadges'
 
-export function WarOnline({ leave }: { leave: () => void }) {
+export function WarOnline({ leave, initialSessionId, onCloseDuel }: { leave: () => void; initialSessionId?: string; onCloseDuel?: () => void }) {
   const { user } = useAuth()
   const { identity, setIdentity } = useShadowWarIdentity()
   const {
@@ -27,7 +29,7 @@ export function WarOnline({ leave }: { leave: () => void }) {
     error,
     actions,
     refresh,
-  } = useShadowWar()
+  } = useShadowWar(initialSessionId)
   const { users } = useShadowWarLobbyPresence(!id)
   const [customize, toggle] = useState(false)
   const tables = sessions.filter(
@@ -64,7 +66,30 @@ export function WarOnline({ leave }: { leave: () => void }) {
   const run = (fn: () => Promise<unknown>) => {
     void fn().catch(() => {})
   }
-  const back = () => (id ? actions.clearSession() : leave())
+  const back = () => {
+    if (initialSessionId && onCloseDuel) onCloseDuel()
+    else if (id) actions.clearSession()
+    else leave()
+  }
+  const { gameDestinations } = useAppBadgeState()
+  const seen = useRef(new Set<string>())
+  useEffect(() => {
+    if (!playing || !selected || !match || selected.current_match_id !== match.id || match.session_id !== selected.id || error || loading) return
+    const destination = gameDestinations.find(row => row.experience === 'shadow-war' && row.itemId === selected.id)
+    if (!destination) return
+    const acknowledge = () => {
+      if (document.visibilityState !== 'visible') return
+      const ids = destination.eventIds.filter(eventId => !seen.current.has(eventId))
+      if (!ids.length) return
+      ids.forEach(eventId => seen.current.add(eventId))
+      void markNotificationDestinationRead(ids).catch(() => false).then(success => {
+        if (!success) ids.forEach(eventId => seen.current.delete(eventId))
+      })
+    }
+    acknowledge()
+    document.addEventListener('visibilitychange', acknowledge)
+    return () => document.removeEventListener('visibilitychange', acknowledge)
+  }, [playing, selected, match, error, loading, gameDestinations])
   return (
     <>
       <button
@@ -143,13 +168,13 @@ export function WarOnline({ leave }: { leave: () => void }) {
             )}
             {loading ? (
               <p role="status">Finding open seats…</p>
-            ) : id && !selected ? (
-              <p>This table is unavailable. Return to the lobby to try another.</p>
+            ) : id && (!selected || selected.status === 'cancelled') ? (
+              <p role="status">This table is unavailable. Return to the lobby to try another.</p>
             ) : null}
             {!id && !loading && !tables.some((s) => s.status !== 'completed') && (
               <p>No open duels. Create a table for a friend to join.</p>
             )}
-            {(id ? (selected ? [selected] : []) : tables.filter((s) => s.status !== 'completed')).map((s) => {
+            {(id ? (selected && selected.status !== 'cancelled' ? [selected] : []) : tables.filter((s) => s.status !== 'completed')).map((s) => {
               const mine = s.player_one_id === user?.id || s.player_two_id === user?.id
               return (
                 <section key={s.id} className="war-table">

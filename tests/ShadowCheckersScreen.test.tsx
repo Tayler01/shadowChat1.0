@@ -545,6 +545,34 @@ test('the menu owns room controls and can hide the feed independently', () => {
   expect(screen.getByRole('region', { name: 'Match chat composer' })).toBeInTheDocument()
 })
 
+test('a failed lobby offers retry and a direct way back instead of claiming there are no tables', () => {
+  const fixture = mockUseShadowCheckers()
+  const retry = jest.fn()
+  const exit = jest.fn()
+  mockUseShadowCheckers.mockReturnValue({ ...fixture, activeMatch: null, selectedMatchId: null, matches: [], loadFailed: true, retry })
+  render(<ShadowCheckersScreen onExit={exit} />)
+  expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t load tables')
+  expect(screen.queryByText('No open tables')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Create Public Match' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(retry).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Back to modes' }))
+  expect(exit).toHaveBeenCalledTimes(1)
+  expect(fixture.actions.create).not.toHaveBeenCalled()
+})
+
+test('unavailable standings leave the tables tab usable and can be retried', () => {
+  const fixture = mockUseShadowCheckers()
+  const retry = jest.fn()
+  mockUseShadowCheckers.mockReturnValue({ ...fixture, activeMatch: null, selectedMatchId: null, matches: [], leaderboardFailed: true, retry })
+  render(<ShadowCheckersScreen />)
+  expect(screen.getByText('No open tables')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('tab', { name: 'Hall of Fame' }))
+  expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t load the Hall of Fame')
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(retry).toHaveBeenCalledTimes(1)
+})
+
 test('lobby pages tables and opens Hall of Fame without page scrolling', () => {
   const fixture = mockUseShadowCheckers()
   mockUseShadowCheckers.mockReturnValue({ ...fixture, activeMatch: null, selectedMatchId: null, matches: [activeMatch, { ...activeMatch, id: 'match-2' }] })

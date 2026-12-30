@@ -11,7 +11,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react'
-import { Bell, ChevronLeft, ChevronRight, Gamepad2, Images, ListChecks, MessageSquare, Newspaper, Settings, Users } from 'lucide-react'
+import { Bell, ChevronLeft, ChevronRight, Gamepad2, Images, ListChecks, Mail, MessageSquare, Newspaper, Settings, Users } from 'lucide-react'
 import { useOptionalClientReset } from '../../hooks/ClientResetContext'
 import { useAppBadgeState } from '../../hooks/useAppBadgeState'
 import { useDirectMessages } from '../../hooks/useDirectMessages'
@@ -69,7 +69,7 @@ export function MobileNav({
 
   const primaryItems = useMemo(() => [
     { id: 'chat' as const, icon: MessageSquare, label: 'Chat', badge: badgeState.group || null },
-    { id: 'dms' as const, icon: Users, label: 'DMs', badge: Math.max(totalUnread, badgeState.dm) || null },
+    { id: 'dms' as const, icon: Mail, label: 'DMs', badge: Math.max(totalUnread, badgeState.dm) || null },
     ...(CATCH_UP_FEATURE_ENABLED ? [{ id: 'catchup' as const, icon: ListChecks, label: 'Catch-Up', badge: catchUpUnread || null }] : []),
     ...(ACTIVITY_FEATURE_ENABLED ? [{ id: 'activity' as const, icon: Bell, label: 'Activity', badge: activity?.unreadCount || null }] : []),
     ...(boardsEnabled ? [{ id: 'boards' as const, icon: Newspaper, label: 'Boards', badge: boardsBadgeCount || null }] : []),
@@ -111,6 +111,13 @@ export function MobileNav({
     if (toolsPageRef.current) toolsPageRef.current.inert = page === 0
   }, [page])
 
+  const selectedPrimary = primaryItems.find(item => item.id === currentView)?.label
+  const selectedUtility = currentView === 'games' ? 'Play'
+    : currentView === 'discover' ? 'Discover'
+      : currentView === 'weather' ? 'Weather'
+        : currentView === 'settings' ? 'Settings'
+          : null
+
   const changeView = (view: AppView) => {
     setPage(0)
     onViewChange(view)
@@ -126,7 +133,9 @@ export function MobileNav({
     }
 
     window.requestAnimationFrame(() => {
-      pageRef.current?.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus({ preventScroll: true })
+      const selected = pageRef.current?.querySelector<HTMLButtonElement>('button[aria-current="page"]')
+      const first = pageRef.current?.querySelector<HTMLButtonElement>('button:not([disabled])')
+      ;(selected ?? first)?.focus({ preventScroll: true })
     })
   }
 
@@ -211,6 +220,15 @@ export function MobileNav({
       data-mobile-nav-feedback="true"
       data-tab-input={tabInput}
       onBlur={handleNavBlur}
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || event.defaultPrevented || page === (toolsViewOpen ? 1 : 0)) return
+        event.preventDefault()
+        setPage(toolsViewOpen ? 1 : 0)
+        window.requestAnimationFrame(() => {
+          const selectedPage = toolsViewOpen ? toolsPageRef : primaryPageRef
+          selectedPage.current?.querySelector<HTMLButtonElement>('button[aria-current="page"]')?.focus({ preventScroll: true })
+        })
+      }}
     >
       <div
         onPointerDown={handleTabPointerDown}
@@ -244,7 +262,10 @@ export function MobileNav({
                 <button
                   type="button"
                   onClick={() => changeView(item.id)}
-                  aria-label={`${item.label}${item.badge ? `, ${item.badge} unread` : ''}`}
+                  aria-label={item.id === 'catchup' && item.badge
+                    ? `Catch-Up, ${item.badge} unread interaction and connection alerts`
+                    : `${item.label}${item.badge ? `, ${item.badge} unread` : ''}`}
+                  title={item.id === 'catchup' ? 'Badge counts interactions and connections. Inbox includes all alerts.' : undefined}
                   aria-current={currentView === item.id ? 'page' : undefined}
                   className={`${pageButtonClass} ${currentView === item.id ? 'bg-[var(--nav-active-bg)] text-[var(--theme-accent-readable)] shadow-[var(--shadow-accent-soft)]' : ''}`}
                 >
@@ -269,6 +290,8 @@ export function MobileNav({
             <button
               type="button"
               onClick={showMore}
+              title={selectedUtility ? `More tabs · ${selectedUtility} selected` : 'More tabs'}
+              aria-description={selectedUtility ? `Current tab: ${selectedUtility}` : undefined}
               className={pageButtonClass}
               aria-label={`Show more navigation${moreUnread ? `, ${moreUnread} unread` : ''}`}
             >
@@ -280,7 +303,7 @@ export function MobileNav({
                   </span>
                 ) : null}
               </span>
-              <span>More</span>
+              <span>{selectedUtility || 'More'}</span>
             </button>
           </li>
         </ul>
@@ -332,10 +355,17 @@ export function MobileNav({
               <span>Settings</span>
             </button>
           </li>
-          <li className="mobile-nav-tab" {...tabState('back')}>
-            <button type="button" onClick={showPrimary} className={pageButtonClass} aria-label="Return to main navigation">
+          <li className="mobile-nav-tab" {...tabState('back')} data-tab-contains-current={selectedPrimary ? 'true' : undefined}>
+            <button
+              type="button"
+              onClick={showPrimary}
+              className={pageButtonClass}
+              title={selectedPrimary ? `Main tabs · ${selectedPrimary} selected` : 'Main tabs'}
+              aria-label="Return to main navigation"
+              aria-description={selectedPrimary ? `Current tab: ${selectedPrimary}` : undefined}
+            >
               <span className="mb-1 flex h-8 w-8 items-center justify-center rounded-full bg-[var(--nav-icon-bg)]"><ChevronLeft className="h-[1.15rem] w-[1.15rem]" /></span>
-              <span>Back</span>
+              <span>{selectedPrimary || 'Main tabs'}</span>
             </button>
           </li>
         </ul>

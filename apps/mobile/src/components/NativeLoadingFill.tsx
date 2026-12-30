@@ -20,5 +20,6 @@ export function NativeLoadingFill({ progress = 0 }: { progress?: number }) {
     return () => { subscription.remove(); cancelAnimation(fill); };
   }, [fill, target]);
   const style = useAnimatedStyle(() => ({ width: `${fill.value * 100}%` as `${number}%` }));
-  return <Animated.View style={[{ height: '100%', backgroundColor: '#4ade80', alignSelf: 'flex-start' }, style]} />;
+  // Left-anchored warm gold; the track owns the rounded clip.
+  return <Animated.View style={[{ height: '100%', backgroundColor: '#E3BF5E', borderRadius: 2, alignSelf: 'flex-start' }, style]} />;
 }

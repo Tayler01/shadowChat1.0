@@ -1,4 +1,13 @@
 import type { AuthenticatedUser } from './supabase'
+import { isNativeAppWebView } from './nativeAppBridge'
+
+export const isInstalledPhoneApp = () => {
+  if (typeof window === 'undefined') return false
+  const nav = window.navigator as Navigator & { standalone?: boolean }
+  return isNativeAppWebView() ||
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    nav.standalone === true
+}
 
 const STORAGE_PREFIX = 'shadowchat:phone-install-onboarding'
 export const PHONE_INSTALL_ONBOARDING_VERSION = 'v2'

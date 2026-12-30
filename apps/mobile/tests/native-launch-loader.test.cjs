@@ -8,9 +8,14 @@ const ts = require('typescript');
 const source = fs.readFileSync(path.join(__dirname, '../src/components/NativeLaunchLoader.tsx'), 'utf8');
 const moduleStub = { exports: {} };
 const imports = {
+  react: require('react'),
+  // Only the handoff wrapper animates; the lockup below is called directly.
+  'react-native-reanimated': { __esModule: true, default: { View: 'Animated.View' } },
   'react/jsx-runtime': require('react/jsx-runtime'),
   './NativeLoadingFill': { NativeLoadingFill: 'NativeLoadingFill' },
-  'react-native': { Image: 'Image', Text: 'Text', View: 'View', StyleSheet: { create: value => value }, useWindowDimensions: () => ({ height: 844, fontScale: 1 }) },
+  './NativeLoadingAura': { NativeLoadingAura: 'NativeLoadingAura' },
+  'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 0, right: 0 }) },
+  'react-native': { Image: 'Image', ScrollView: 'ScrollView', Text: 'Text', View: 'View', StyleSheet: { create: value => value }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) },
   '../../assets/images/shado-round-mark.png': 'approved-bundled-mark',
 };
 vm.runInNewContext(ts.transpileModule(source, {

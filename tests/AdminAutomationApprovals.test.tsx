@@ -198,3 +198,22 @@ test('refreshes the queue and respects cancelled reject and archive prompts', ()
   expect(mockRejectPacket).not.toHaveBeenCalled()
   expect(mockArchivePacket).not.toHaveBeenCalled()
 })
+
+test('focus moves from packet two to the heading and returns to that row without losing the filter', () => {
+  const state = mockUseAutomationApprovals()
+  const refreshHistory = jest.fn()
+  mockUseAutomationApprovals.mockReturnValue({
+    ...state, refreshHistory, historyError: 'History is out of date',
+    packets: Array.from({ length: 50 }, (_, i) => ({ ...openPacket, title: 'Queue item ' + (i + 1), id: 'row-' + i })),
+  })
+  render(<AdminAutomationApprovals />)
+  const second = screen.getByRole('button', { name: /Queue item 2\b/ })
+  fireEvent.click(second)
+  expect(screen.getByRole('heading', { name: 'Queue item 2' })).toHaveFocus()
+  expect(screen.getByRole('alert')).toHaveTextContent('History is out of date')
+  fireEvent.click(screen.getByRole('button', { name: 'Retry history' }))
+  expect(refreshHistory).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Back to queue' }))
+  expect(second).toHaveFocus()
+  expect(screen.getByRole('button', { name: 'Open' })).toHaveAttribute('aria-pressed', 'true')
+})

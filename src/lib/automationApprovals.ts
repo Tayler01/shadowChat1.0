@@ -1,3 +1,4 @@
+import { readIdBatches, readOperatorPages } from './operatorPages'
 import { getWorkingClient } from './supabase'
 
 export type AutomationApprovalPacketType = 'scan' | 'build' | 'docs' | 'batch_review'
@@ -91,38 +92,28 @@ export const normalizeAutomationApprovalPacketEvent = (
   metadata: normalizeJsonObject(row.metadata),
 })
 
-export const fetchAutomationApprovalPackets = async (): Promise<AutomationApprovalPacket[]> => {
+export const fetchAutomationApprovalPackets = async (
+  filter: 'open' | 'all' = 'all'
+): Promise<AutomationApprovalPacket[]> => {
   const workingClient = await getWorkingClient()
-  const { data, error } = await workingClient
-    .from('automation_approval_packets')
-    .select('*')
-    .order('created_at', { ascending: false })
-    .limit(100)
-
-  if (error) {
-    throw error
-  }
-
-  return ((data ?? []) as AutomationApprovalPacketRow[]).map(normalizeAutomationApprovalPacket)
+  const rows = await readOperatorPages<AutomationApprovalPacketRow>(() => {
+    const query = workingClient.from('automation_approval_packets').select('*')
+    return filter === 'open' ? query.in('status', ['pending', 'ready_for_review']) : query
+  })
+  return rows.map(normalizeAutomationApprovalPacket)
 }
 
 export const fetchAutomationApprovalPacketEvents = async (
   packetIds: string[]
 ): Promise<AutomationApprovalPacketEvent[]> => {
   if (packetIds.length === 0) return []
-
   const workingClient = await getWorkingClient()
-  const { data, error } = await workingClient
-    .from('automation_approval_packet_events')
-    .select('*')
-    .in('packet_id', packetIds)
-    .order('created_at', { ascending: true })
-
-  if (error) {
-    throw error
-  }
-
-  return ((data ?? []) as AutomationApprovalPacketEventRow[]).map(normalizeAutomationApprovalPacketEvent)
+  const rows = await readIdBatches(packetIds, ids =>
+    readOperatorPages<AutomationApprovalPacketEventRow>(() => workingClient
+      .from('automation_approval_packet_events')
+      .select('*')
+      .in('packet_id', ids), true))
+  return rows.map(normalizeAutomationApprovalPacketEvent)
 }
 
 export const approveAutomationApprovalPacket = async (

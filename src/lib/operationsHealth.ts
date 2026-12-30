@@ -65,13 +65,16 @@ export const fetchOperationsHealthSnapshot = async (): Promise<OperationsHealthS
   return (data as OperationsHealthSnapshot | null) ?? null
 }
 
+export const OPERATIONS_SMOKE_FRESH_MS = 35 * 60_000
+
 export const isOperationsSmokeFresh = (
   checkedAt: string | null,
   now = Date.now(),
-  maxAgeMinutes = 35
+  maxAgeMinutes = OPERATIONS_SMOKE_FRESH_MS / 60_000
 ) => {
   if (!checkedAt) return false
   const checkedTime = Date.parse(checkedAt)
   return Number.isFinite(checkedTime)
-    && now - checkedTime <= maxAgeMinutes * 60_000
+    && checkedTime <= now
+    && now - checkedTime < maxAgeMinutes * 60_000
 }

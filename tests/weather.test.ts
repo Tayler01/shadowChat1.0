@@ -95,9 +95,9 @@ test('maps Open-Meteo forecast responses into app weather data', async () => {
 
   const forecast = await fetchDetailedWeatherForecast(preference)
 
-  expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('latitude=36.17'))
-  expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('temperature_unit=fahrenheit'))
-  expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('forecast_days=10'))
+  expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('latitude=36.17'), expect.anything())
+  expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('temperature_unit=fahrenheit'), expect.anything())
+  expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('forecast_days=10'), expect.anything())
   expect(forecast.current.temperature).toBe(71.6)
   expect(forecast.current.condition.kind).toBe('rain')
   expect(forecast.daily[0]).toMatchObject({
@@ -148,6 +148,17 @@ test('keeps current UV in the observed hour while forecasting ahead across sunse
 test('a missing observation is never displayed as zero degrees', async () => {
   fetchMock.mockResolvedValue({ ok: true, json: async () => ({ current: { time: '2026-12-14T17:00' }, daily: {}, hourly: {} }) })
   await expect(fetchDetailedWeatherForecast({
+    user_id: 'user-1', location_name: 'Test', latitude: 0.01, longitude: 0.01, temperature_unit: 'celsius',
+  })).rejects.toThrow('incomplete')
+})
+
+test.each([
+  { time: '2026-12-14T17:00', temperature_2m: null },
+  { temperature_2m: 0 },
+  { temperature_2m: 24, time: 'bad time' },
+])('the compact mapper rejects an incomplete observation %p', async current => {
+  fetchMock.mockResolvedValue({ ok: true, json: async () => ({ current, daily: {} }) })
+  await expect(fetchWeatherForecast({
     user_id: 'user-1', location_name: 'Test', latitude: 0.01, longitude: 0.01, temperature_unit: 'celsius',
   })).rejects.toThrow('incomplete')
 })

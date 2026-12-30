@@ -9,6 +9,7 @@ const CELEBRATION_MS = 5600
 
 type CelebrationState = {
   key: number
+  userId?: string
   displayName: string
   username?: string | null
 }
@@ -23,13 +24,15 @@ const getDisplayName = (user?: Pick<User, 'display_name' | 'username'> | null) =
 export function GoldenEggDiscoveryController() {
   const { profile, refreshProfile } = useAuth()
   const [celebration, setCelebration] = useState<CelebrationState | null>(null)
-  const celebrationTimerRef = useRef<number | null>(null)
+  const memberRef = useRef(profile?.id)
+  memberRef.current = profile?.id
   const awardingRef = useRef(false)
 
   const showCelebration = (nextProfile?: User | null) => {
     const awardedProfile = nextProfile || profile
     const state = {
       key: Date.now(),
+      userId: awardedProfile?.id,
       displayName: getDisplayName(awardedProfile),
       username: awardedProfile?.username,
     }
@@ -40,24 +43,19 @@ export function GoldenEggDiscoveryController() {
         username: awardedProfile?.username,
       },
     }))
-
-    if (celebrationTimerRef.current !== null) {
-      window.clearTimeout(celebrationTimerRef.current)
-    }
-    celebrationTimerRef.current = window.setTimeout(() => {
-      setCelebration(null)
-      celebrationTimerRef.current = null
-    }, CELEBRATION_MS)
   }
 
   const claimEgg = async () => {
     if (awardingRef.current || !profile || profile.gold_easter_egg) return
 
+    const claimant = profile.id
     const celebrate = captureHapticGesture('celebration')
     awardingRef.current = true
     try {
       await claimGoldEasterEgg()
+      if (memberRef.current !== claimant) return
       const nextProfile = await refreshProfile()
+      if (memberRef.current !== claimant || (nextProfile && nextProfile.id !== claimant)) return
       celebrate()
       showCelebration(nextProfile)
     } catch (error) {
@@ -76,19 +74,24 @@ export function GoldenEggDiscoveryController() {
     window.addEventListener(GOLD_EGG_DISCOVERY_REQUEST_EVENT, handleDiscoveryRequest)
     return () => {
       window.removeEventListener(GOLD_EGG_DISCOVERY_REQUEST_EVENT, handleDiscoveryRequest)
-      if (celebrationTimerRef.current !== null) {
-        window.clearTimeout(celebrationTimerRef.current)
-      }
     }
   })
 
-  return celebration ? (
+  // Only the award owns this timer. Refreshing the profile or listener must
+  // never cancel dismissal, even when CSS animation is disabled.
+  useEffect(() => {
+    if (!celebration) return
+    const timer = window.setTimeout(() => setCelebration(null), CELEBRATION_MS)
+    return () => window.clearTimeout(timer)
+  }, [celebration])
+
+  return celebration && celebration.userId === profile?.id ? (
     <Suspense fallback={(
       <div className="sr-only" role="status" aria-live="polite">
         Golden egg celebration loading for {celebration.displayName}.
       </div>
     )}>
-      <LazyGoldEggDiscoveryOverlay key={celebration.key} celebration={celebration} />
+      <LazyGoldEggDiscoveryOverlay key={celebration.key} celebration={celebration} onDismiss={() => setCelebration(null)} />
     </Suspense>
   ) : null
 }

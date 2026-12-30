@@ -61,6 +61,8 @@ const FOCUS_GESTURE_EXCLUSIONS =
 
 export function canStartMessageFocusGesture(target: EventTarget | null, boundary?: Element | null): boolean {
   if (typeof Element === 'undefined' || !(target instanceof Element)) return false
+  // A DM's menu is a React descendant but is portalled outside the bubble.
+  if (boundary && !boundary.contains(target)) return false
   const excluded = target.closest(FOCUS_GESTURE_EXCLUSIONS)
   if (!excluded) return true
   return Boolean(boundary && !boundary.contains(excluded))

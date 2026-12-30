@@ -459,7 +459,7 @@ export function ShadoLivePrototype({ onExit }: { onExit: () => void }) {
     <div className="theme-app-surface flex h-[var(--shadowchat-app-height,var(--shadowchat-visual-viewport-height,100dvh))] min-h-0 flex-col overflow-hidden bg-[#050505] text-sm">
       {!stageOpen && (
         <header className="flex h-[calc(4rem+env(safe-area-inset-top))] shrink-0 items-end gap-3 border-b border-white/10 px-3 pb-2 pt-[env(safe-area-inset-top)] shadow-[0_12px_34px_rgba(0,0,0,0.48)] sm:px-5">
-          <button type="button" onClick={onExit} aria-label="Back to Entertainment" className="inline-flex min-h-11 items-center gap-2 rounded-full px-3 text-[var(--text-secondary)] hover:bg-white/5 hover:text-white focus:outline-none focus:ring-2 focus:ring-[#d7aa46]">
+          <button type="button" onClick={onExit} aria-label="Back to Play" className="inline-flex min-h-11 items-center gap-2 rounded-full px-3 text-[var(--text-secondary)] hover:bg-white/5 hover:text-white focus:outline-none focus:ring-2 focus:ring-[#d7aa46]">
             <ArrowLeft className="h-5 w-5" aria-hidden="true" /> <span>Play</span>
           </button>
           <div className="h-5 w-px bg-white/10" />

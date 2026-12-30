@@ -792,7 +792,7 @@ function CircuitSession({ owner, onExit }: Props & { owner: string }) {
       {screen === 'menu' && (
         <>
           <header className="circuit-bar">
-            <button className="circuit-ghost" aria-label="Back to Shadow Chat" onClick={() => void leave(true)}>
+            <button className="circuit-ghost" aria-label="Back to Play" onClick={() => void leave(true)}>
               <ArrowLeft size={18} />
               Play
             </button>

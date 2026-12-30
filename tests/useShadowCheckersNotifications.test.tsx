@@ -1,4 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
+import { StrictMode } from 'react'
 import { useRealtimeRecovery } from '../src/hooks/useRealtimeRecovery'
 import { useShadowCheckers } from '../src/features/games/shadow-checkers/hooks/useShadowCheckers'
 
@@ -17,6 +18,7 @@ const mockNextChallenger = jest.fn(async (_matchId: string) => ({ sessionId: 'se
 const mockFetchMyQueuedSessions = jest.fn(async (_userId: string): Promise<string[]> => [])
 const mockFetchSessions = jest.fn(async () => [] as unknown[])
 const mockFetchMatches = jest.fn(async () => [activeMatch])
+const mockMatchSignals: AbortSignal[] = []
 const mockFetchMatch = jest.fn(async (matchId: string) => ({ ...activeMatch, id: matchId }))
 const mockFetchLeaderboard = jest.fn(async () => [] as unknown[])
 const mockFetchChat = jest.fn(async () => [] as unknown[])
@@ -72,7 +74,7 @@ jest.mock('../src/lib/push', () => ({
 
 jest.mock('../src/features/games/shadow-checkers/api/shadowCheckersApi', () => ({
   fetchShadowCheckersSessions: () => mockFetchSessions(),
-  fetchShadowCheckersMatches: () => mockFetchMatches(),
+  fetchShadowCheckersMatches: (signal: AbortSignal) => { mockMatchSignals.push(signal); return mockFetchMatches() },
   fetchShadowCheckersMatch: (matchId: string) => mockFetchMatch(matchId),
   fetchShadowCheckersLeaderboard: () => mockFetchLeaderboard(),
   fetchShadowCheckersQueue: jest.fn(async () => []),
@@ -96,6 +98,7 @@ jest.mock('../src/features/games/shadow-checkers/api/shadowCheckersApi', () => (
 describe('Shadow Checkers notification integration', () => {
   beforeEach(() => {
     jest.clearAllMocks()
+    mockMatchSignals.length = 0
     mockCurrentUserId = 'player-one'
     mockFetchMyQueuedSessions.mockImplementation(async () => [])
     mockFetchSessions.mockImplementation(async () => [])
@@ -107,6 +110,100 @@ describe('Shadow Checkers notification integration', () => {
     mockCreate.mockImplementation(async () => ({ sessionId: 'session-1', matchId: 'match-1' }))
     channel.on.mockReturnValue(channel)
     channel.subscribe.mockReturnValue(channel)
+  })
+
+  test('a failed first lobby read ends loading and can be retried without a remount', async () => {
+    mockFetchMatches.mockRejectedValueOnce(new Error('Database unavailable'))
+    const { result } = renderHook(() => useShadowCheckers())
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.loadFailed).toBe(true)
+    expect(result.current.matches).toEqual([])
+    act(() => result.current.retry())
+    await waitFor(() => expect(result.current.matches).toEqual([activeMatch]))
+    expect(result.current.loadFailed).toBe(false)
+    expect(result.current.loading).toBe(false)
+  })
+
+  test('a stalled first request aborts, and its late result cannot replace a successful retry', async () => {
+    jest.useFakeTimers()
+    try {
+      let resolveOld!: (matches: typeof activeMatch[]) => void
+      mockFetchMatches.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve }))
+      const { result } = renderHook(() => useShadowCheckers())
+      expect(result.current.loading).toBe(true)
+      await act(async () => { await jest.advanceTimersByTimeAsync(15_000) })
+      expect(result.current.loading).toBe(false)
+      expect(result.current.loadFailed).toBe(true)
+      expect(mockMatchSignals[0].aborted).toBe(true)
+      await act(async () => result.current.retry())
+      expect(result.current.matches).toEqual([activeMatch])
+      await act(async () => resolveOld([]))
+      expect(result.current.matches).toEqual([activeMatch])
+      expect(result.current.loadFailed).toBe(false)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  test('repeated realtime reconnects cannot restart the first load deadline indefinitely', async () => {
+    jest.useFakeTimers()
+    try {
+      mockFetchMatches.mockImplementation(() => new Promise(() => {}))
+      const { result } = renderHook(() => useShadowCheckers())
+      const recover = jest.mocked(useRealtimeRecovery).mock.calls[0][0]
+      for (let i = 0; i < 3; i++) {
+        await act(async () => { await jest.advanceTimersByTimeAsync(3_500) })
+        act(() => recover({ ok: true } as Parameters<typeof recover>[0]))
+      }
+      expect(mockFetchMatches).toHaveBeenCalledTimes(1)
+      await act(async () => { await jest.advanceTimersByTimeAsync(2_000) })
+      expect(result.current.loading).toBe(false)
+      expect(result.current.loadFailed).toBe(true)
+      expect(mockFetchMatches).toHaveBeenCalledTimes(2)
+      mockFetchMatches.mockResolvedValue([activeMatch])
+      await act(async () => result.current.retry())
+      expect(result.current.matches).toEqual([activeMatch])
+      expect(result.current.loadFailed).toBe(false)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  test('a failed account switch cannot expose the previous player’s lobby or queue', async () => {
+    mockFetchMyQueuedSessions.mockResolvedValueOnce(['old-session'])
+    const { result, rerender } = renderHook(() => useShadowCheckers())
+    await waitFor(() => expect(result.current.myQueuedSessionIds).toEqual(['old-session']))
+    mockFetchMatches.mockRejectedValueOnce(new Error('Network unavailable'))
+    mockCurrentUserId = 'player-two'
+    rerender()
+    expect(result.current.loading).toBe(true)
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.loadFailed).toBe(true)
+    expect(result.current.myQueuedSessionIds).toEqual([])
+    expect(result.current.matches).toEqual([])
+    expect(result.current.activeMatch).toBeNull()
+  })
+
+  test('a slow or failed leaderboard cannot keep the tables behind a spinner', async () => {
+    let rejectLeaderboard!: (error: Error) => void
+    mockFetchLeaderboard.mockImplementationOnce(() => new Promise((_, reject) => { rejectLeaderboard = reject }))
+    const { result } = renderHook(() => useShadowCheckers())
+    await waitFor(() => expect(result.current.matches).toEqual([activeMatch]))
+    expect(result.current.loading).toBe(false)
+    expect(result.current.leaderboardLoading).toBe(true)
+    await act(async () => rejectLeaderboard(new Error('Network unavailable')))
+    expect(result.current.leaderboardFailed).toBe(true)
+    expect(result.current.loadFailed).toBe(false)
+    expect(result.current.matches).toEqual([activeMatch])
+  })
+
+  test('a development remount does not reuse an aborted standings request', async () => {
+    const { result } = renderHook(() => useShadowCheckers(), {
+      wrapper: ({ children }) => <StrictMode>{children}</StrictMode>,
+    })
+    await waitFor(() => expect(result.current.leaderboardLoading).toBe(false))
+    expect(result.current.leaderboardFailed).toBe(false)
+    expect(result.current.matches).toEqual([activeMatch])
   })
 
   test('a recovered table resubscribes and receives the next authoritative turn', async () => {

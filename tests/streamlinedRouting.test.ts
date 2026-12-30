@@ -22,7 +22,7 @@ test('chat search opens existing discovery with its query and clears nested dest
 })
 
 test('exact General thread, DM and ShadowPin destinations retain routing context', () => {
-  expect(readStreamlinedLocation(new URL('https://preview.test/?view=chat&thread=root&message=reply'))).toMatchObject({ view: 'chat', thread: 'root', message: 'reply' })
+  expect(readStreamlinedLocation(new URL('https://preview.test/?view=chat&thread=root&message=reply'))).toMatchObject({ view: 'chat', message: 'reply' })
   expect(readStreamlinedLocation(new URL('https://preview.test/?view=dms&conversation=member&panel=shared'))).toMatchObject({ view: 'dms', conversation: 'member', dmPanel: 'shared' })
   expect(readStreamlinedLocation(new URL('https://preview.test/?view=pins&pin=picture&comment=reply&panel=comments'))).toMatchObject({ view: 'pins', pin: 'picture', comment: 'reply', pinPanel: 'comments' })
 })

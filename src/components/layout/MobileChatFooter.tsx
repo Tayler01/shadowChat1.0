@@ -57,6 +57,8 @@ export function MobileChatFooter({
   useLayoutEffect(() => {
     if (!measuresReserve) return
     const root = document.documentElement
+    let disposed = false
+    let resizeFrame: number | null = null
     // Cleanup removes the exported values, so each run measures afresh.
     measuredHeightsRef.current = { compact: null, expanded: null }
 
@@ -110,9 +112,18 @@ export function MobileChatFooter({
 
     updateFooterHeight()
 
+    const scheduleFooterHeight = () => {
+      if (disposed || resizeFrame !== null) return
+      // Writing the reserve changes the observed chat/footer layout. Keep that
+      // write out of ResizeObserver delivery to avoid a same-frame layout loop.
+      resizeFrame = window.requestAnimationFrame(() => {
+        resizeFrame = null
+        if (!disposed) updateFooterHeight()
+      })
+    }
     const observer =
       typeof ResizeObserver !== 'undefined'
-        ? new ResizeObserver(updateFooterHeight)
+        ? new ResizeObserver(scheduleFooterHeight)
         : null
 
     if (footerRef.current) {
@@ -129,6 +140,8 @@ export function MobileChatFooter({
     window.visualViewport?.addEventListener('resize', updateFooterHeight)
 
     return () => {
+      disposed = true
+      if (resizeFrame !== null) window.cancelAnimationFrame(resizeFrame)
       observer?.disconnect()
       window.removeEventListener('resize', updateFooterHeight)
       window.visualViewport?.removeEventListener('resize', updateFooterHeight)

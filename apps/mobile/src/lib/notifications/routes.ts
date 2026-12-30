@@ -9,7 +9,9 @@ export const normalizeNotificationRoute = (value: unknown) => {
     if (parsed.origin !== appRuntime.origin) return appRuntime.fallbackRoute;
     if (appRuntime.streamlined && parsed.pathname === '/') {
       const view = parsed.searchParams.get('view');
-      if (view && !['chat', 'dms', 'pins', 'settings', 'active-users', 'discover'].includes(view)) return appRuntime.fallbackRoute;
+      const views = ['chat', 'dms', 'pins', 'settings', 'active-users', 'discover'];
+      if (appRuntime.fullTabs) views.push('catchup', 'weather', 'games');
+      if (view && !views.includes(view)) return appRuntime.fallbackRoute;
     }
     return `${parsed.pathname}${parsed.search}${parsed.hash}`;
   } catch {

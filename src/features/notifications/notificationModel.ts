@@ -115,8 +115,7 @@ const getFallbackRoute = (
   ) {
     const params = new URLSearchParams({ view: 'chat' })
     const threadId = asString(payload.thread_id ?? payload.threadId)
-    if (threadId) params.set('thread', threadId)
-    const messageId = event.message_id ?? asString(payload.message_id ?? payload.messageId)
+    const messageId = event.message_id ?? asString(payload.message_id ?? payload.messageId) ?? threadId
     if (messageId) params.set('message', messageId)
     return `/?${params.toString()}`
   }
@@ -139,6 +138,10 @@ const getFallbackRoute = (
       experience: 'shadow-checkers',
       item: matchId,
     }).toString()}`
+  }
+  if (event.type === 'shadow_war_turn') {
+    const sessionId = asString(payload.session_id ?? payload.sessionId) ?? event.entity_id
+    return `/?${new URLSearchParams({ view: 'games', experience: 'shadow-war', item: sessionId }).toString()}`
   }
   if (event.type === 'shadow_checkers_invite') {
     const invitationId = asString(payload.invite_id ?? payload.invitation_id) ?? event.entity_id
@@ -181,7 +184,26 @@ const getDefaultTitle = (
         ? `Your move against ${asString(payload.opponent_name)}`
         : 'Your move in Shadow Checkers'
     case 'shadow_checkers_invite': return `${actor} invited you to Shadow Checkers`
+    case 'shadow_war_turn': return 'Your Shadow War turn is ready'
     default: return 'New ShadowChat update'
+  }
+}
+
+// Keep old push and durable inbox records useful after the switch to
+// inline replies. Preserve foreign routes and unrelated query parameters.
+function normalizeLegacyChatRoute(route: string, messageId: string | null) {
+  if (!route.includes('thread=')) return route
+  try {
+    const url = new URL(route, 'https://shadochat.online')
+    if (url.searchParams.get('view') !== 'chat' || !url.searchParams.has('thread')) return route
+    const target = url.searchParams.get('message') || messageId || url.searchParams.get('thread')
+    url.searchParams.delete('thread')
+    if (target) url.searchParams.set('message', target)
+    if (route.startsWith('?')) return url.search + url.hash
+    if (route.startsWith('/') && !route.startsWith('//')) return url.pathname + url.search + url.hash
+    return url.href
+  } catch {
+    return route
   }
 }
 
@@ -213,7 +235,7 @@ export const buildNotificationPresentation = (
       asString(payload.preview) ??
       asString(payload.content)
     ),
-    route,
+    route: normalizeLegacyChatRoute(route, event.message_id),
     actorLabel,
     avatarUrl: asString(actor.avatar_thumbnail_url ?? actor.avatar_url),
     autoRead: event.type === 'presence_active',
@@ -319,6 +341,7 @@ export const isNotificationTypeEnabled = (
     case 'shado_live_participant_removed':
       return preferences.shado_live_in_app_enabled !== false
     case 'shadow_checkers_turn': return preferences.checkers_turn_enabled !== false
+    case 'shadow_war_turn': return preferences.war_turn_enabled === true
     case 'shadow_checkers_invite': return true
     default: return false
   }

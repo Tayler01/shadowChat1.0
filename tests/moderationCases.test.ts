@@ -1,5 +1,6 @@
 import {
   applyShadoLiveCaseAction,
+  beginModerationReport,
   formatModerationCaseReference,
   getModerationCase,
   getShadoLiveModerationCase,
@@ -238,4 +239,33 @@ test('uses only the dedicated Live operator list, detail, and action RPCs', asyn
     p_duration_minutes: 60, p_public_reason: 'Safety review',
     p_internal_note: 'Evidence checked',
   })
+})
+
+test('an incomplete signing response never assigns a second report image to the first report', async () => {
+  rpc.mockResolvedValue({ data: {
+    case: { id: 'case' },
+    reports: ['one', 'two'].map(id => ({ id, attachments: [{ id, path: id + '.png' }] })),
+  }, error: null })
+  createSignedUrls.mockResolvedValue({ data: [{ path: 'two.png', signedUrl: 'https://signed.example/two' }], error: null })
+  const detail = await getModerationCase('case')
+  expect(detail.reports[0].attachments?.[0].signedUrl).toBeNull()
+  expect(detail.reports[1].attachments?.[0].signedUrl).toBe('https://signed.example/two')
+})
+
+test('a lost receipt retries the exact report and uploaded path without another upload or deletion', async () => {
+  const input = {
+    attempt: beginModerationReport(), target, category: 'harassment' as const, details: 'Repeated contact',
+    attachments: [new File(['proof'], 'proof.png', { type: 'image/png' })],
+  }
+  rpc.mockRejectedValueOnce(new Error('timeout')).mockResolvedValueOnce({
+    data: [{ report_id: 'r', case_id: 'c', case_number: 7, case_status: 'new' }], error: null,
+  })
+  await expect(submitModerationReport(input)).rejects.toThrow(/timeout/)
+  await expect(submitModerationReport(input)).resolves.toMatchObject({ reportId: 'r' })
+  expect(rpc.mock.calls[1]).toEqual(rpc.mock.calls[0])
+  expect(upload).toHaveBeenCalledTimes(1)
+  expect(remove).not.toHaveBeenCalled()
+  getUser.mockResolvedValueOnce({ data: { user: { id: 'other' } } })
+  await expect(submitModerationReport(input)).rejects.toThrow(/account changed/)
+  expect(rpc).toHaveBeenCalledTimes(2)
 })

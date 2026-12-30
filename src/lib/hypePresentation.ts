@@ -18,10 +18,10 @@ export const getHaloSealLevel = (count = 0): HaloSealLevel => {
   return 0
 }
 
-// Every Hype lands in General Chat. Only its composer and its thread
-// composers may spend one; DMs and boards never do.
+// Only the General composer may spend a room Hype. Old thread draft
+// keys can still be present after an upgrade.
 export const isGeneralHypeSurface = (cacheKey: string | null | undefined) =>
-  cacheKey === 'general' || Boolean(cacheKey?.startsWith('general-thread:'))
+  cacheKey === 'general'
 
 export type HypeCelebrationMode = 'live' | 'catchup'
 

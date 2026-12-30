@@ -36,7 +36,7 @@ export function InnerCirclesHubTabs({
     <div
       role="tablist"
       aria-label="Connections hub sections"
-      className="grid min-h-12 grid-cols-2 gap-1 rounded-[var(--radius-lg)] border border-[var(--border-panel)] bg-[rgba(5,6,8,0.72)] p-1 shadow-[var(--shadow-panel)]"
+      className="sc-list-filters"
       data-testid="inner-circles-hub-tabs"
     >
       {TABS.map((tab, index) => {
@@ -70,15 +70,15 @@ export function InnerCirclesHubTabs({
               }
             }}
             className={cn(
-              'inline-flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-[calc(var(--radius-lg)-0.25rem)] border px-2 text-sm font-semibold transition-[background-color,border-color,color,box-shadow] focus:outline-none focus:ring-2 focus:ring-[var(--theme-focus-ring)] disabled:opacity-60',
+              'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border text-sm font-semibold transition-[background-color,border-color,color,box-shadow] focus:outline-none focus:ring-2 focus:ring-[var(--theme-focus-ring)] disabled:opacity-60',
               isSelected
-                ? 'border-[var(--theme-accent-border)] bg-[var(--theme-accent-soft)] text-[var(--theme-accent-readable)] shadow-[inset_0_0_0_1px_var(--theme-accent-border-soft)]'
+                ? 'border-[var(--border-glow)] bg-[var(--theme-accent-soft)] text-[var(--theme-accent-readable)] shadow-[inset_0_0_0_1px_var(--theme-accent-border-soft)]'
                 : 'border-transparent text-[var(--text-secondary)] hover:bg-[rgba(255,255,255,0.055)] hover:text-[var(--text-primary)]'
             )}
           >
-            <span className="truncate">{tab.label}</span>
-            {typeof count === 'number' && (
-              <span aria-label={`${count} ${tab.label.toLowerCase()}`} className="min-w-5 rounded-full bg-[rgba(255,255,255,0.07)] px-1 text-center text-[0.65rem] leading-5">
+            <span>{tab.label}</span>
+            {typeof count === 'number' && count > 0 && (
+              <span aria-label={`${count} ${tab.label.toLowerCase()}`} className="min-w-5 rounded-full bg-[var(--bg-panel-soft)] px-1 text-center text-[0.65rem] leading-5">
                 {count > 99 ? '99+' : count}
               </span>
             )}

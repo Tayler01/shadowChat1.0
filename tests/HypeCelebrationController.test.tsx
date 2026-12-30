@@ -316,3 +316,40 @@ test('mounts nothing while idle', () => {
   expect(screen.queryByTestId('hype-celebration-overlay')).not.toBeInTheDocument()
   expect(screen.queryByTestId('hype-edge-pill')).not.toBeInTheDocument()
 })
+
+test('a message Hype has one across-screen Wave and only highlights a currently visible bubble', async () => {
+  const message = addMessageElement('m1')
+  const bubble = document.createElement('div')
+  bubble.dataset.testid = 'message-bubble-shell'
+  bubble.getBoundingClientRect = rectOf({ top: 200, bottom: 270, width: 230, height: 70 })
+  message.append(bubble)
+  const event = makeEvent('msg-hype', {
+    event_type: 'message',
+    message_id: 'm1',
+    metadata: { actor_display_name: 'Alice', message_preview: 'private text' },
+  })
+  const strike = {
+    eventId: event.id, messageId: 'm1', actorName: 'Alice', forAuthor: false, origin: 'remote', stampOnly: true,
+  }
+  const activeCelebration = makeWave({ events: [event], latestEvent: event })
+  mockHype({ activeCelebration, messageStrikes: new Map([['m1', strike]]) })
+  render(<HypeCelebrationController />)
+  const stage = await screen.findByTestId('hype-celebration-overlay')
+  expect(stage).toHaveTextContent('Alice hyped a message in General Chat')
+  expect(stage).not.toHaveTextContent('private text')
+  expect(bubble).toContainElement(screen.getByTestId('halo-strike'))
+  expect(message.scrollIntoView).not.toHaveBeenCalled()
+})
+
+test.each([true, false])('the overlay waits for its visible banner before sending the Wave receipt, reduced motion %s', async reduced => {
+  mockReducedMotion = reduced
+  const confirmWaveDisplayed = jest.fn()
+  mockHype({ activeCelebration: makeWave({ startedAt: Date.now() }), confirmWaveDisplayed })
+  render(<HypeCelebrationController />)
+  const stage = await screen.findByTestId('hype-celebration-overlay')
+  expect(confirmWaveDisplayed).not.toHaveBeenCalled()
+  const banner = stage.querySelector<HTMLElement>('.halo-wave__banner')!
+  banner.getBoundingClientRect = rectOf({ width: 220, height: 100, top: 100, bottom: 200, left: 20, right: 240 })
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 700)) })
+  expect(confirmWaveDisplayed.mock.calls).toEqual([[1, ['hype-event-1']]])
+})

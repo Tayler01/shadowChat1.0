@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { isInstalledPhoneApp } from '../lib/phoneInstallOnboarding'
 
 export interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>
@@ -8,6 +9,8 @@ export interface BeforeInstallPromptEvent extends Event {
 type InstallPromptListener = (event: BeforeInstallPromptEvent | null) => void
 
 let installPromptEvent: BeforeInstallPromptEvent | null = null
+type InstallOutcome = 'accepted' | 'dismissed' | null
+let pending: Promise<InstallOutcome> | null = null
 let listenersInstalled = false
 const listeners = new Set<InstallPromptListener>()
 
@@ -21,6 +24,7 @@ const ensureInstallPromptListeners = () => {
   }
 
   const handleBeforeInstallPrompt = (event: Event) => {
+    if (isInstalledPhoneApp()) return
     event.preventDefault()
     installPromptEvent = event as BeforeInstallPromptEvent
     notifyListeners()
@@ -52,24 +56,32 @@ export const usePwaInstallPrompt = () => {
     }
   }, [])
 
-  const promptInstall = useCallback(async () => {
+  const promptInstall = useCallback((): Promise<InstallOutcome> => {
+    if (pending) return pending
     const event = installPromptEvent
-    if (!event) {
-      return null
-    }
+    if (!event || isInstalledPhoneApp()) return Promise.resolve(null)
 
-    try {
-      await event.prompt()
-      const choice = await event.userChoice.catch(() => null)
-      return choice?.outcome ?? null
-    } finally {
-      installPromptEvent = null
-      notifyListeners()
+    // One browser event can be consumed only once. All mounted entry points
+    // share that attempt. A replacement event arriving meanwhile stays valid.
+    installPromptEvent = null
+    notifyListeners()
+    const request = async (): Promise<InstallOutcome> => {
+      try {
+        await event.prompt()
+        return (await event.userChoice).outcome
+      } catch {
+        return null
+      }
     }
+    pending = request().finally(() => {
+      pending = null
+      notifyListeners()
+    })
+    return pending
   }, [])
 
   return {
-    canInstall: Boolean(promptEvent),
+    canInstall: Boolean(promptEvent) && !isInstalledPhoneApp(),
     promptInstall,
   }
 }

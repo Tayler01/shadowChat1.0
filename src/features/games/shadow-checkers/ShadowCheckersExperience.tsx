@@ -7,8 +7,9 @@ import { SHADOW_CHECKERS_AI_LEVELS, type ShadowCheckersAiDifficulty } from './en
 import type { ShadowCheckersScreenProps } from './ShadowCheckersScreen'
 import { ShadowCheckersSoloScreen } from './ShadowCheckersSoloScreen'
 import { useLandscapeGate } from '../shared/useLandscapeGate'
+import { deferredFeature } from '../../../components/ui/deferredFeature'
 
-const LazyShadowCheckersScreen = React.lazy(() => import('./ShadowCheckersScreen').then(module => ({ default: module.ShadowCheckersScreen })))
+const LazyShadowCheckersScreen = deferredFeature('multiplayer tables', () => import('./ShadowCheckersScreen').then(module => ({ default: module.ShadowCheckersScreen })))
 
 type ExperienceMode = 'choose' | 'solo-setup' | 'solo' | 'multiplayer'
 
@@ -95,7 +96,12 @@ export function ShadowCheckersExperience(props: ShadowCheckersExperienceProps) {
 
   let content: React.ReactNode
   if (mode === 'multiplayer') {
-    content = <React.Suspense fallback={<div role="status" className="flex h-full items-center justify-center bg-black text-sm text-[#d9c79f]">Opening multiplayer tables…</div>}><LazyShadowCheckersScreen {...props} onExit={() => props.initialMatchId ? props.onExit?.() : setMode('choose')} /></React.Suspense>
+    const exit = () => props.initialMatchId ? props.onExit?.() : setMode('choose')
+    content = <LazyShadowCheckersScreen
+      {...props}
+      recovery={{ exit, exitLabel: props.initialMatchId ? 'Back to Play' : 'Back to modes' }}
+      onExit={exit}
+    />
   } else if (mode === 'solo') {
     content = (
       <ShadowCheckersSoloScreen
@@ -120,7 +126,7 @@ export function ShadowCheckersExperience(props: ShadowCheckersExperienceProps) {
         <section className="text-center">
           <p>Turn sideways for the 3D study, or keep playing in 2D if landscape is unavailable.</p>
           <button autoFocus className="sc-primary" onClick={() => { void requestLandscape(); setLeavingStudy(false); setFlat(true) }}>Enter landscape</button>
-          <button onClick={props.onExit}>Back to entertainment</button>
+          <button onClick={props.onExit}>Back to Play</button>
         </section>
       </div>
     </div>
@@ -132,7 +138,7 @@ export function ShadowCheckersExperience(props: ShadowCheckersExperienceProps) {
           <p className="sc-engraving">American checkers</p>
           <div className="sc-links">
             <button onClick={() => { if (rules) setRules(false); else if (setup) { setReplace(false); setMode('choose') } else props.onExit?.() }}>
-              <ChevronLeft />{rules ? 'Back' : setup ? 'Modes' : 'Entertainment'}
+              <ChevronLeft />{rules ? 'Back' : setup ? 'Modes' : 'Back to Play'}
             </button>
             {!rules && <button onClick={() => setRules(true)}><BookOpen />How to play</button>}
           </div>

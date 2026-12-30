@@ -64,7 +64,11 @@ test.each(['scope', 'target', 'expiry'] as const)('a voice upload invalidated by
     onstop: (() => void) | null = null
     constructor() { MockRecorder.latest = this }
     start() { this.state = 'recording' }
-    stop() { this.state = 'inactive'; this.onstop?.() }
+    stop() {
+      this.state = 'inactive'
+      this.ondataavailable?.({ data: new Blob(['recorded']) } as BlobEvent)
+      this.onstop?.()
+    }
   }
   Object.defineProperty(global, 'MediaRecorder', { configurable: true, value: MockRecorder })
   let finishUpload!: () => void
@@ -78,6 +82,8 @@ test.each(['scope', 'target', 'expiry'] as const)('a voice upload invalidated by
   const { rerender, unmount } = render(<MessageInput {...props} />)
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: /record audio/i })); await Promise.resolve() })
   await act(async () => { MockRecorder.latest.stop(); await Promise.resolve() })
+  expect(uploadVoiceMessage).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Send voice note' }))
   expect(uploadVoiceMessage).toHaveBeenCalledTimes(1)
   const next = reason === 'scope' ? { ...props, cacheKey: 'dm-two' }
     : { ...props, replyingTo: { ...props.replyingTo, ...(reason === 'target' ? { id: 'parent-two' } : { authorizedUntil: 1 }) } }
@@ -193,6 +199,10 @@ test('stops and sends a voice recording at the two-minute limit', async () => {
     await Promise.resolve()
   })
   expect(MockRecorder.latest?.start).toHaveBeenCalledWith(1000)
+  const add = screen.getByRole('button', { name: 'Add attachment' })
+  fireEvent.click(add)
+  expect(add).toBeDisabled()
+  expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(1)
 
   await act(async () => {
     jest.advanceTimersByTime(VOICE_RECORDING_MAX_SECONDS * 1000)
@@ -202,6 +212,12 @@ test('stops and sends a voice recording at the two-minute limit', async () => {
 
   expect(MockRecorder.latest?.stop).toHaveBeenCalledTimes(1)
   expect(trackStop).toHaveBeenCalledTimes(1)
+  expect(uploadVoiceMessage).not.toHaveBeenCalled()
+  expect(onSendMessage).not.toHaveBeenCalled()
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Send voice note' }))
+    await Promise.resolve()
+  })
   expect(uploadVoiceMessage).toHaveBeenCalledWith(expect.any(Blob), 'audio/webm', expect.any(Function))
   expect(onSendMessage).toHaveBeenCalledWith(
     'https://example.com/voice.webm',
@@ -209,7 +225,7 @@ test('stops and sends a voice recording at the two-minute limit', async () => {
     undefined,
     undefined
   )
-  expect(toast).toHaveBeenCalledWith('Voice message reached the 2-minute limit and was sent.')
+  expect(toast).toHaveBeenCalledWith('Recording limit reached. Review your voice note before sending.')
 
   unmount()
   jest.useRealTimers()

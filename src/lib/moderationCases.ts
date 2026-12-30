@@ -271,17 +271,38 @@ export const validateModerationEvidenceFiles = (files: File[]) => {
   return files
 }
 
+export type ModerationReportAttempt = {
+  id: string
+  owner?: string
+  uploads: ModerationAttachmentUpload[]
+}
+
+export const beginModerationReport = (): ModerationReportAttempt => ({ id: getRandomId(), uploads: [] })
+
+export const discardStagedEvidence = async (attempt: ModerationReportAttempt) => {
+  if (!attempt.owner || !attempt.uploads.length) return
+  try {
+    const client = await getWorkingClient()
+    const { data, error } = await client.auth.getUser()
+    if (error || data.user?.id !== attempt.owner) return
+    // Storage RLS refuses deletion of any object attached to a committed report.
+    await client.storage.from(MODERATION_EVIDENCE_BUCKET).remove(attempt.uploads.map(item => item.path))
+  } catch { /* No automatic retry under another account. */ }
+}
+
 export const submitModerationReport = async ({
   target,
   category,
   details,
   attachments = [],
-  clientReportId = getRandomId(),
+  attempt,
+  clientReportId = attempt?.id ?? getRandomId(),
 }: {
   target: ModerationReportTarget
   category: ModerationReportCategory
   details: string
   attachments?: File[]
+  attempt?: ModerationReportAttempt
   clientReportId?: string
 }): Promise<ModerationReportReceipt> => {
   validateModerationEvidenceFiles(attachments)
@@ -289,6 +310,12 @@ export const submitModerationReport = async ({
   const { data: { user }, error: userError } = await client.auth.getUser()
   if (userError) throw userError
   if (!user) throw new Error('Sign in before sending a report')
+  if (attempt) {
+    if ((attempt.owner && attempt.owner !== user.id) || attempt.id !== clientReportId) {
+      throw new Error('The account changed. Reopen the report before sending.')
+    }
+    attempt.owner = user.id
+  }
 
   const isShadoLiveTarget = target.type === 'live_room'
     || target.type === 'live_participant'
@@ -315,9 +342,10 @@ export const submitModerationReport = async ({
     }
   }
 
-  const uploaded: ModerationAttachmentUpload[] = []
+  const uploaded: ModerationAttachmentUpload[] = attempt?.uploads ?? []
   try {
     for (const [index, file] of attachments.entries()) {
+      if (uploaded[index]) continue
       const path = `${user.id}/${clientReportId}/${index}-${getRandomId()}-${sanitizeFileName(file.name)}`
       const { error } = await client.storage.from(MODERATION_EVIDENCE_BUCKET).upload(path, file, {
         cacheControl: '3600',
@@ -346,7 +374,7 @@ export const submitModerationReport = async ({
       status: row.case_status as ModerationCaseStatus,
     }
   } catch (error) {
-    if (uploaded.length > 0) {
+    if (!attempt && uploaded.length > 0) {
       await client.storage.from(MODERATION_EVIDENCE_BUCKET).remove(uploaded.map(item => item.path)).catch(() => undefined)
     }
     throw error
@@ -443,6 +471,7 @@ export const listShadoLiveModerationCases = async ({
   category,
   search,
   limit = 30,
+  cursor,
 }: {
   queue?: ModerationCaseQueue
   status?: ModerationCaseStatus | null
@@ -451,6 +480,7 @@ export const listShadoLiveModerationCases = async ({
   category?: ModerationReportCategory | null
   search?: string
   limit?: number
+  cursor?: { updatedAt: string; id: string } | null
 } = {}): Promise<ModerationCaseSummary[]> => {
   const client = await getWorkingClient()
   const { data, error } = await client.rpc('list_shado_live_moderation_cases', {
@@ -461,8 +491,8 @@ export const listShadoLiveModerationCases = async ({
     p_category: category ?? null,
     p_search: search?.trim() || null,
     p_limit: Math.max(1, Math.min(limit, 50)),
-    p_before_updated_at: null,
-    p_before_id: null,
+    p_before_updated_at: cursor?.updatedAt ?? null,
+    p_before_id: cursor?.id ?? null,
   })
   if (error) throw error
   return (data ?? []).map((row: Record<string, unknown>) => ({
@@ -527,17 +557,23 @@ const getModerationCaseFromRpc = async (
     const { data: signedRows, error: signedError } = await client.storage
       .from(MODERATION_EVIDENCE_BUCKET)
       .createSignedUrls(paths, MODERATION_ATTACHMENT_SIGNED_URL_SECONDS)
+      .catch(() => ({ data: null, error: { message: 'Attachment unavailable' } }))
     if (signedError) {
       paths.forEach(path => signedByPath.set(path, { error: signedError.message }))
     } else {
       const typedSignedRows = (signedRows ?? []) as Array<{
+        path?: string | null
         signedUrl?: string | null
         error?: { message?: string } | string | null
       }>
-      typedSignedRows.forEach((row, index) => signedByPath.set(paths[index], {
-        signedUrl: row.signedUrl,
-        error: typeof row.error === 'string' ? row.error : row.error?.message ?? null,
-      }))
+      typedSignedRows.forEach((row, index) => {
+        const path = row.path ?? (typedSignedRows.length === paths.length ? paths[index] : null)
+        if (!path || !paths.includes(path)) return
+        signedByPath.set(path, {
+          signedUrl: row.error ? null : row.signedUrl,
+          error: typeof row.error === 'string' ? row.error : row.error?.message ?? null,
+        })
+      })
     }
   }
   return {

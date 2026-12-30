@@ -1,4 +1,7 @@
-import type { ReactNode } from 'react'
+import { useLayoutEffect, type ReactNode } from 'react'
+import { startupWork } from './loading/startupWork'
+import { MEMBER_REPORTING_FEATURE_ENABLED, SHADO_LIVE_REAL_ENABLED } from '../config/featureFlags'
+import { IOS_FULL } from '../lib/iosFull'
 import { STREAMLINED_POLICY_EFFECTIVE_DATE, STREAMLINED_POLICY_VERSION } from './streamlinedPolicyVersion'
 
 export type StreamlinedLegalPage = 'privacy' | 'terms' | 'safety' | 'delete-account'
@@ -61,7 +64,12 @@ function PrivacyPolicy() {
         <li><strong>Supabase:</strong> sign-in, account and conversation records, realtime delivery, files, reports and server functions.</li>
         <li><strong>Netlify:</strong> web hosting and media-related server functions. Requests can include IP addresses, browser details and the resource requested.</li>
         <li><strong>Bunny Stream:</strong> uploaded ShadowPin video processing, storage and playback delivery. Playback requests expose network and technical playback information to Bunny. Removing a video from the active service is separate from copies in a viewer&apos;s browser, caches and provider operational records.</li>
+        {IOS_FULL ? <>
+          <li><strong>GIF search and playback:</strong> ShadoChat sends searches through its GIF service to KLIPY. Displaying a GIF connects your device to the media provider, which receives network and device information. Sending a GIF shares its link with the conversation.</li>
+          <li><strong>Weather:</strong> Choose a city or allow location access to get a forecast. Your selected place is saved privately. Open-Meteo receives location searches and forecast coordinates. Radar and alert providers receive requests for the area being viewed. Sharing a forecast requires a separate action.</li>
+        </> : (
         <li><strong>GIF availability:</strong> KLIPY search and KLIPY-hosted media are unavailable in this edition, including the demonstration community. Existing messages are preserved and show an unavailable-media notice instead of loading that provider. The full web app still offers KLIPY GIFs under its separate enabled features; shared accounts and conversations do not make those provider requests part of this edition. Uploaded images, including animated GIF files, remain available.</li>
+        )}
         <li><strong>AI features:</strong> before each <code>@ai</code> or <code>/summary</code> request, a confirmation shows the text to share and the configured AI recipient. If you approve, <code>@ai</code> shares your question and <code>/summary</code> shares up to 20 recent loaded message texts. The app does not add account identifiers or media files to that request, but message text may itself contain personal information or links. The currently configured recipient is OpenRouter and the model hosting provider it selects; the current default model is Mistral Nemo. The confirmation identifies the recipient and model for your request. Canceling the confirmation does not send that request. Do not approve information you do not want processed by the named AI service.</li>
         <li><strong>Linked media:</strong> link previews can request a shared page and its information from the destination site. Previews and automatically playing linked videos can contact YouTube, Pinterest and other external hosts as you browse, before you open an item. Choosing to load an external player can send additional requests. These providers receive your IP address and browser information and apply their own privacy practices. This edition uses YouTube&apos;s privacy-enhanced player mode; that mode still contacts Google to load and operate the player. A playback confirmation does not prevent earlier image, preview or automatically playing video requests.</li>
         <li><strong>Push and diagnostics:</strong> browser push services handle subscription endpoints and delivery. Native iPhone notifications use Expo Push Service and Apple Push Notification service, which process device tokens, delivery metadata and notification payloads. Notifications can display content according to your settings. Hosting and infrastructure providers also process diagnostic and security records.</li>
@@ -111,7 +119,7 @@ function TermsOfUse() {
       <a href="/?legal=safety" className={linkClass}>Read the community safety standards</a>
     </Section>
     <Section title="Reporting and enforcement">
-      <p>Report objectionable content or abusive members through the in-app reporting controls. Blocking is available to manage unwanted contact. Authorized operators may review reports and relevant evidence, remove content, restrict accounts, and take further action required by applicable law.</p>
+      <p>{MEMBER_REPORTING_FEATURE_ENABLED ? 'Report objectionable content or abusive members through the in-app reporting controls.' : 'Contact support below to report objectionable content or abusive members.'} Blocking is available to manage unwanted contact. Authorized operators may review reports and relevant evidence, remove content, restrict accounts, and take further action required by applicable law.</p>
       <p>Reports go to the operator Safety Case Center. Caleb Y Polder is the sole reviewer and checks that center and the support/privacy inbox daily. Daily review is not a guaranteed response time or continuous emergency coverage. In-app reports are not an emergency service.</p>
     </Section>
     <Section title="Privacy and account choices">
@@ -134,12 +142,16 @@ function CommunitySafety() {
     </Section>
     <Section title="Child safety: no abuse or exploitation">
       <p>ShadowChat prohibits child sexual abuse and exploitation (CSAE), including grooming, sexual extortion, trafficking and any conduct that sexually exploits or endangers a child. Creating, sharing, requesting or promoting child sexual abuse material (CSAM) is prohibited.</p>
-      <p>Report suspected exploitation using the in-app report control on the relevant content or member. Describe the concern without downloading, forwarding or reposting suspected illegal material. If someone is in immediate danger, contact local emergency services.</p>
+      <p>{MEMBER_REPORTING_FEATURE_ENABLED ? 'Report suspected exploitation using the in-app report control on the relevant content or member.' : 'Contact support below about suspected exploitation. Include the location of the content.'} Describe the concern without downloading, forwarding or reposting suspected illegal material. If someone is in immediate danger, contact local emergency services.</p>
     </Section>
     <Section title="Report a concern or block a member">
-      <p>Open the relevant content or member menu and choose Report, then describe the concern and submit it. View submitted reports and operator updates in Settings &gt; Safety reports.</p>
+      {MEMBER_REPORTING_FEATURE_ENABLED
+        ? <p>Open the relevant content or member menu and choose Report, then describe the concern and submit it. View submitted reports and operator updates in Settings &gt; Safety reports.</p>
+        : <p>Use the support email below. Include the member name, where it happened and the approximate time. {SHADO_LIVE_REAL_ENABLED && 'In Live you can also report a room, participant or message from its menu.'}</p>}
       <p>Use the member blocking controls to manage unwanted contact. You can review your blocked members in Settings &gt; Privacy. A report and a block are separate actions; submitting a report does not automatically block someone.</p>
-      <a href="/?view=settings&settingsSection=safety" className={linkClass}>Open my safety reports</a>
+      {MEMBER_REPORTING_FEATURE_ENABLED
+        ? <a href="/?view=settings&settingsSection=safety" className={linkClass}>Open my safety reports</a>
+        : <a href="#support" className={linkClass}>Find support contact details</a>}
     </Section>
     <Section title="Operator response">
       <p>Reports need review by authorized operators, with action on prohibited content and abusive accounts. Suspected CSAM must be handled under applicable child-safety and reporting law.</p>
@@ -177,6 +189,13 @@ function AccountDeletion({ privacyEmail }: { privacyEmail: string | null }) {
 }
 
 export function StreamlinedPolicies({ page, supportEmail, privacyEmail, operatorName }: StreamlinedPoliciesProps) {
+  useLayoutEffect(() => {
+    // A direct policy page does not mount the member auth and timeline hooks.
+    // Its own committed module is all the work needed for this public route.
+    if (!IOS_FULL) {
+      for (const step of ['auth', 'membership', 'modules', 'data', 'view'] as const) startupWork.finish(step)
+    }
+  }, [])
   const support = validContact(supportEmail)
   const privacy = validContact(privacyEmail)
   const operator = operatorName?.trim() || 'Caleb Y Polder'
@@ -186,7 +205,7 @@ export function StreamlinedPolicies({ page, supportEmail, privacyEmail, operator
     <div className="mx-auto max-w-3xl space-y-7">
       <header>
         <a href="/" className={linkClass}>Back to ShadowChat</a>
-        <p className="mt-2 text-xs font-semibold uppercase tracking-widest text-[var(--text-muted)]">ShadowChat Streamlined</p>
+        <p className="mt-2 text-xs font-semibold uppercase tracking-widest text-[var(--text-muted)]">{IOS_FULL ? 'ShadoChat for iOS' : 'ShadowChat Streamlined'}</p>
         <h1 className="mt-3 text-3xl font-semibold tracking-tight">{title}</h1>
         <p className="mt-3 text-sm text-[var(--text-muted)]">Policy version {STREAMLINED_POLICY_VERSION} · Effective {STREAMLINED_POLICY_EFFECTIVE_DATE}</p>
       </header>
@@ -199,7 +218,7 @@ export function StreamlinedPolicies({ page, supportEmail, privacyEmail, operator
         {page === 'safety' && <CommunitySafety />}
         {page === 'delete-account' && <AccountDeletion privacyEmail={privacy} />}
       </article>
-      <footer className="space-y-3 border-t border-[var(--border-panel)] pt-6">
+      <footer id="support" className="space-y-3 border-t border-[var(--border-panel)] pt-6">
         <h2 className="text-lg font-semibold">Contact and operator</h2>
         <p className={paragraphClass}>Service operator: {operator}</p>
         <div className="space-y-2 text-sm">

@@ -7,10 +7,12 @@ export interface LocalMessageOutboxEntry {
   content: string
   messageType: ChatMessageType
   fileUrl?: string
+  uploadPath?: string
   thumbnailUrl?: string | null
   replyTo?: string | null
   createdAt: string
   failedAt: string
+  deliveryUncertain?: boolean
 }
 
 export class MessageOutboxStorageError extends Error {
@@ -20,7 +22,7 @@ export class MessageOutboxStorageError extends Error {
   }
 }
 
-export interface MessageSendOptions { clientMessageId?: string; onQueued?: () => void }
+export interface MessageSendOptions { clientMessageId?: string; onQueued?: () => void; uploadPath?: string }
 
 const OUTBOX_STORAGE_PREFIX = 'shadowchat:outbox:'
 
@@ -71,7 +73,7 @@ const saveLocalOutboxEntries = (scope: string, entries: LocalMessageOutboxEntry[
 export const upsertLocalOutboxEntry = (scope: string, entry: LocalMessageOutboxEntry, options: { requirePersistence?: boolean } = {}) => {
   const normalized = normalizeEntry(entry)
   const entries = loadLocalOutboxEntries(scope)
-  const nextEntries = entries.filter(item => item.clientMessageId !== normalized.clientMessageId)
+  const nextEntries = entries.filter(item => item.senderId !== normalized.senderId || item.clientMessageId !== normalized.clientMessageId)
   nextEntries.push(normalized)
   const persisted = saveLocalOutboxEntries(scope, nextEntries)
   if (options.requirePersistence && !persisted) throw new MessageOutboxStorageError()
@@ -80,7 +82,7 @@ export const upsertLocalOutboxEntry = (scope: string, entry: LocalMessageOutboxE
 
 export const removeLocalOutboxEntry = (scope: string, clientMessageId: string, senderId?: string) => {
   const entries = loadLocalOutboxEntries(scope)
-  saveLocalOutboxEntries(
+  return saveLocalOutboxEntries(
     scope,
     entries.filter(entry => (senderId && entry.senderId !== senderId) || (entry.clientMessageId !== clientMessageId && entry.id !== clientMessageId))
   )

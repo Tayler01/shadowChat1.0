@@ -39,10 +39,10 @@ const emptySnapshot: ShadowWarSnapshot = {
   leaderboard: [],
 }
 
-export function useShadowWar() {
+export function useShadowWar(initialSessionId?: string) {
   const { user } = useAuth()
   const [snapshot, setSnapshot] = useState<ShadowWarSnapshot>(emptySnapshot)
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null)
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(initialSessionId ?? null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -87,7 +87,7 @@ export function useShadowWar() {
         setError(null)
         return next
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Unable to load entertainment'
+        const message = err instanceof Error ? err.message : 'Unable to load Shadow War'
         if (mine === ticket.current) setError(message)
         throw err
       } finally {

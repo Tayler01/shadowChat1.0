@@ -53,7 +53,7 @@ test('uses revision-guarded updates without a client completion shortcut', async
     data: { ...row, revision: 2, presentation_state: 'minimized', dismissed_at: '2026-07-13T00:01:00Z' },
     error: null,
   })
-  ;(getWorkingClient as jest.Mock).mockResolvedValue({ rpc })
+  ;(getWorkingClient as jest.Mock).mockResolvedValue({ rpc, auth: { getSession: async () => ({ data: { session: { user: { id: row.user_id } } } }) } })
   const current = normalizeActivationJourney(row)!
 
   await expect(updateMyActivationJourney(current, 'presentation', 'minimized')).resolves.toMatchObject({ revision: 2, presentationState: 'minimized' })
@@ -62,5 +62,7 @@ test('uses revision-guarded updates without a client completion shortcut', async
     target_step: 'presentation',
     target_choice: 'minimized',
   })
+  await expect(updateMyActivationJourney({ ...current, userId: 'other' }, 'presentation', 'expanded')).rejects.toThrow(/current account/)
+  expect(rpc).toHaveBeenCalledTimes(1)
   expect(rpc).not.toHaveBeenCalledWith('complete_my_activation_journey', expect.anything())
 })

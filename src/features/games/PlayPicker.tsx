@@ -13,7 +13,6 @@ import { WillKirkNewEpisodeBadge } from '../entertainment/will-kirk/WillKirkNewE
 import { SHADOW_CHECKERS_ASSETS } from './shadow-checkers/assets/manifest'
 import { ShadowChessPickerCard } from './shadow-chess/ShadowChessEntry'
 import circuitPickerBanner from './shadow-circuit/assets/branding/picker-banner.webp'
-import { SHADOW_RUNNER_ASSETS } from './shadow-runner/assets/manifest'
 import { SHADOW_WAR_ASSETS } from './shadow-war/assets/manifest'
 import { WarTitle } from './shadow-war/components/WarInsignia'
 import './PlayPicker.css'
@@ -54,7 +53,7 @@ const entries: Entry[] = [
   },
   {
     id: 'shadow-runner', title: 'Shadow Runner', category: 'Games',
-    description: 'Arcade adventure', icon: Gamepad2, image: SHADOW_RUNNER_ASSETS.pickerBanner,
+    description: 'The Last Dispatch · 3D adventure', icon: Gamepad2, image: '/runner-moonfall/banner.webp',
   },
   {
     id: 'shado-tv', title: 'Shado TV', category: 'Entertainment',
@@ -91,12 +90,12 @@ interface PlayPickerProps {
   reducedMotion: boolean
 }
 
-function Banner({ entry, count, open }: { entry: Entry; count: number; open: () => void }) {
+function Banner({ entry, count, open, eager }: { entry: Entry; count: number; open: () => void; eager: boolean }) {
   const { id, image, logo, title } = entry
   const [missing, setMissing] = useState(false)
   const prototype = id === 'shado-live' && !SHADO_LIVE_REAL_ENABLED
   const updates = count > 0 ? `${count} unread ${title} ${count === 1 ? 'update' : 'updates'}` : undefined
-  const loading = id === 'shadow-checkers' ? 'lazy' : 'eager'
+  const loading = eager ? 'eager' : 'lazy'
 
   return (
     <button
@@ -112,6 +111,8 @@ function Banner({ entry, count, open }: { entry: Entry; count: number; open: () 
             src={image}
             alt={logo || id === 'shadow-war' ? '' : title}
             decoding="async"
+            width={1100}
+            height={400}
             loading={loading}
             onError={() => setMissing(true)}
           />
@@ -180,14 +181,13 @@ export function PlayPicker({ position, launch, unread, reducedMotion }: PlayPick
       </div>
       <div className="play-scroll" ref={viewport}>
         <ul className="play-gallery" aria-label={filter === 'All' ? 'Games and entertainment' : filter}>
-          {entries.map(entry => {
-            if (entry.disabled || (filter !== 'All' && filter !== entry.category)) return null
+          {entries.filter(entry => !entry.disabled && (filter === 'All' || filter === entry.category)).map((entry, index) => {
             const openEntry = () => open(entry.id)
             return (
               <li key={entry.id} data-experience={entry.id}>
                 {entry.id === 'shadow-chess'
                   ? <ShadowChessPickerCard onClick={openEntry} reducedMotion={reducedMotion} />
-                  : <Banner entry={entry} count={unread(entry.id)} open={openEntry} />}
+                  : <Banner entry={entry} count={unread(entry.id)} open={openEntry} eager={index < 3} />}
                 <span aria-hidden="true" className="play-description">
                   <entry.icon />
                   {entry.description}

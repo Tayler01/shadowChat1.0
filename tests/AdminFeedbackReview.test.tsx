@@ -3,7 +3,7 @@ import { AdminFeedbackReview } from '../src/components/settings/AdminFeedbackRev
 
 const mockRefresh = jest.fn()
 const mockRefreshBuildRuns = jest.fn()
-const mockDeleteSubmission = jest.fn()
+const mockArchiveSubmission = jest.fn()
 const mockStartBuildRun = jest.fn()
 const mockRetryBuildRun = jest.fn()
 const mockApproveMerge = jest.fn()
@@ -36,6 +36,7 @@ beforeEach(() => {
         title: 'App crashes after upload',
         description: 'Opening the image picker and submitting a large screenshot closes the app.',
         status: 'new',
+        operator_archived_at: null,
         user_agent: 'Test Browser',
         created_at: '2026-05-01T12:30:00.000Z',
         updated_at: '2026-05-01T12:30:00.000Z',
@@ -67,6 +68,7 @@ beforeEach(() => {
         title: 'Add saved drafts',
         description: 'Messages should keep draft text while switching sections.',
         status: 'planned',
+        operator_archived_at: null,
         user_agent: null,
         created_at: '2026-05-01T13:30:00.000Z',
         updated_at: '2026-05-01T13:30:00.000Z',
@@ -85,7 +87,7 @@ beforeEach(() => {
     ],
     loading: false,
     error: null,
-    deletingId: null,
+    archivingId: null,
     buildRuns: [],
     buildLogsByRunId: {},
     buildLoading: false,
@@ -93,7 +95,7 @@ beforeEach(() => {
     activeBuildActionId: null,
     refresh: mockRefresh,
     refreshBuildRuns: mockRefreshBuildRuns,
-    deleteSubmission: mockDeleteSubmission,
+    archiveSubmission: mockArchiveSubmission,
     startBuildRun: mockStartBuildRun,
     retryBuildRun: mockRetryBuildRun,
     approveMerge: mockApproveMerge,
@@ -136,17 +138,17 @@ test('does not show a manual refresh command in the feedback header', () => {
   expect(screen.queryByRole('button', { name: /refresh feedback submissions/i })).not.toBeInTheDocument()
 })
 
-test('deletes a feedback submission after confirmation', async () => {
+test('archives a feedback submission after confirmation', async () => {
   jest.spyOn(window, 'confirm').mockReturnValueOnce(true)
-  mockDeleteSubmission.mockResolvedValueOnce(undefined)
+  mockArchiveSubmission.mockResolvedValueOnce(undefined)
   render(<AdminFeedbackReview />)
 
   fireEvent.click(screen.getByRole('button', { name: /app crashes after upload/i }))
-  fireEvent.click(screen.getByRole('button', { name: /delete feedback submission/i }))
+  fireEvent.click(screen.getByRole('button', { name: /archive feedback submission/i }))
 
   expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('App crashes after upload'))
   await waitFor(() => {
-    expect(mockDeleteSubmission).toHaveBeenCalledWith(expect.objectContaining({ id: 'feedback-1' }))
+    expect(mockArchiveSubmission).toHaveBeenCalledWith(expect.objectContaining({ id: 'feedback-1' }))
   })
 })
 
@@ -196,6 +198,8 @@ test('hides feedback build controls from sub-admins', () => {
   expect(screen.queryByRole('button', { name: /feedback builds/i })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: /app crashes after upload/i }))
   expect(screen.queryByRole('button', { name: /start feedback build/i })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /delete feedback/i })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /archive feedback submission/i })).toBeVisible()
 })
 
 test('shows build logs, keeps the merge confirmation separate, and archives only on confirmation', async () => {
@@ -296,15 +300,15 @@ test('keeps one dialog active, traps Tab and returns keyboard focus after two Es
   expect(trigger).toHaveFocus()
 })
 
-test('preserves search and filter on return and cancels deleting a submission', () => {
+test('preserves search and filter on return and cancels archiving a submission', () => {
   jest.spyOn(window, 'confirm').mockReturnValueOnce(false)
   render(<AdminFeedbackReview />)
   const search = screen.getByLabelText('Search feedback')
   fireEvent.change(search, { target: { value: 'drafts' } })
   fireEvent.click(screen.getByRole('button', { name: 'Suggestions' }))
   fireEvent.click(screen.getByRole('button', { name: /add saved drafts/i }))
-  fireEvent.click(screen.getByLabelText('Delete feedback submission'))
-  expect(mockDeleteSubmission).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByLabelText('Archive feedback submission'))
+  expect(mockArchiveSubmission).not.toHaveBeenCalled()
   fireEvent.click(screen.getByLabelText('Close feedback submission'))
   expect(search).toHaveValue('drafts')
   expect(screen.getByRole('button', { name: 'Suggestions' })).toHaveAttribute('aria-pressed', 'true')
@@ -351,4 +355,24 @@ test('retry uses the failed run and respects updated recognition and screenshot 
   expect(mockRetryBuildRun).toHaveBeenCalledWith(expect.objectContaining({
     previousRunId: 'run-2', recognitionEnabled: false, includedAttachments: [],
   }))
+})
+
+test('archived reports retain their private images and can be restored, legacy review has no delete fallback', async () => {
+  const state = mockUseAdminFeedback()
+  const saved = { ...state.submissions[0], operator_archived_at: '2026-12-20T00:00:00Z' }
+  const legacy = { ...state.submissions[1], operator_archived_at: undefined }
+  mockUseAdminFeedback.mockReturnValue({ ...state, submissions: [saved, legacy] })
+  jest.spyOn(window, 'confirm').mockReturnValueOnce(true)
+  render(<AdminFeedbackReview />)
+  expect(screen.queryByText(saved.title)).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: /Add saved drafts/ }))
+  expect(screen.getByText(/Archive is unavailable/)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /delete feedback/i })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByLabelText('Close feedback submission'))
+  fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
+  fireEvent.click(screen.getByRole('button', { name: /App crashes/ }))
+  expect(within(screen.getByRole('dialog')).getByRole('img', { name: /attachment 1/i })).toBeVisible()
+  fireEvent.click(screen.getByLabelText('Restore feedback submission'))
+  expect(window.confirm).toHaveBeenCalledWith(expect.stringMatching(/Restore.*history will be kept/))
+  await waitFor(() => expect(mockArchiveSubmission).toHaveBeenCalledWith(saved))
 })

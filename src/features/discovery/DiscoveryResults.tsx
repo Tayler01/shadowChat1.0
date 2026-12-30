@@ -27,8 +27,8 @@ const targetColumns = {
 
 type SaveRecord = { id: string; collection_id: string | null }
 
-// Only check membership for visible targets. Re-saving an existing target
-// would reset its collection, so wait for an explicit answer before enabling Save.
+// Only check membership for visible targets. Wait for an explicit answer
+// before offering Save or the existing bookmark's collection controls.
 function useSavedTargets(ownerId: string, groups: DiscoveryGroups) {
   const [saved, setSaved] = useState<Map<string, SaveRecord> | null>()
   const [attempt, setAttempt] = useState(0)
@@ -238,7 +238,7 @@ export function DiscoveryResults({ query, scope, ownerId, onScope, onProfile, on
               <div key={item.source + ':' + item.messageId} className="discover-row">
                 <MessageLink item={item} query={query} />
                 <SaveButton label={'message from ' + authorLabel(item)} saved={item.isSaved}
-                  onSave={() => saveMessageToLibrary({ source: item.source, messageId: item.messageId, collectionId: null })}
+                  onSave={() => saveMessageToLibrary({ source: item.source, messageId: item.messageId })}
                   onRemove={() => removeMessageFromLibrary(item.source, item.messageId)} />
               </div>
             ))}

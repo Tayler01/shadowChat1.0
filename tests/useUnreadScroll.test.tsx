@@ -170,6 +170,31 @@ describe.each([['full', useFullUnreadScroll], ['streamlined', useStreamlinedUnre
     surface.remove()
   })
 
+  it('does not carry a temporary reaction target into the next ordinary General open', () => {
+    useFakeTimersWithImmediateRaf()
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    setScrollMetrics(container, 2000)
+    setRect(container, 0, 400)
+    const target = document.createElement('div')
+    target.id = 'message-older'
+    target.dataset.messageId = 'older'
+    target.getBoundingClientRect = () => ({ top: 750 - container.scrollTop, bottom: 810 - container.scrollTop, height: 60 } as DOMRect)
+    container.appendChild(target)
+    const readerId = 'reader-reaction'
+    const surfaceKey = 'general_chat:main'
+    const { unmount } = renderHook(() => useUnreadScroll<TestMessage>({
+      containerRef: { current: container }, readerId, surfaceKey, cursor: null, initialMessageId: 'older', hasNewer: true,
+      messages: [makeMessage('older', 1)], getElementId: id => 'message-' + id,
+      getMessageId: message => message.id, getMessageCreatedAt: message => message.created_at, onMarkReadToLatest: jest.fn(),
+    }))
+    act(() => jest.advanceTimersByTime(200))
+    expect(target.getBoundingClientRect().top).toBe(170)
+    unmount()
+    expect(getSavedMessageScrollAnchor(readerId, surfaceKey)).toBeNull()
+    container.remove()
+  })
+
   it('keeps an exact history target through delayed media without following newer history or overriding a swipe', async () => {
     useFakeTimersWithImmediateRaf()
     const container = document.createElement('div')
@@ -210,6 +235,50 @@ describe.each([['full', useFullUnreadScroll], ['streamlined', useStreamlinedUnre
     expect(result.current.autoScroll).toBe(false)
     unmount()
     container.remove()
+  })
+
+  it.each([
+    { label: 'all unread rows fit', bottom: 310, more: false, follow: true },
+    { label: 'General fits', bottom: 310, more: false, follow: true, general: true },
+    { label: 'General needs scrolling', bottom: 390, more: false, follow: false, general: true },
+    { label: 'composer obscures latest', bottom: 390, more: false, follow: false },
+    { label: 'another page exists', bottom: 310, more: true, follow: false },
+  ])('resolves unread following when $label', async ({ bottom, more, follow, general }) => {
+    useFakeTimersWithImmediateRaf()
+    const surface = document.createElement('div')
+    const container = document.createElement('div')
+    const footer = document.createElement('div')
+    footer.dataset.mobileChatFooter = 'true'
+    surface.append(container, footer)
+    document.body.appendChild(surface)
+    setScrollMetrics(container, 400)
+    setRect(container, 0, 400)
+    setRect(footer, 330, 400)
+    const items = [makeMessage('incoming', 2), makeMessage('tail', 3)]
+    items.forEach(({ id }, i) => {
+      const row = document.createElement('div')
+      row.id = 'dm-' + id
+      row.dataset.messageId = id
+      container.appendChild(row)
+      setRect(row, i ? 240 : 20, i ? bottom : 100)
+    })
+    const markRead = jest.fn()
+    const following = jest.fn()
+    const { result, unmount } = renderHook(() => useUnreadScroll<TestMessage>({
+      containerRef: { current: container }, messages: items, cursor: makeCursor('read', 1),
+      surfaceKey: general ? 'general_chat:main' : 'dm:short', hasNewer: more, markInitialVisibleRead: !general,
+      getMessageId: message => message.id, getMessageCreatedAt: message => message.created_at,
+      getElementId: id => 'dm-' + id, onMarkReadToLatest: markRead, onFollowingChange: following,
+    }))
+    await act(async () => { jest.advanceTimersByTime(350) })
+    expect(result.current.autoScroll).toBe(follow)
+    expect(following).toHaveBeenLastCalledWith(follow)
+    if (follow) {
+      expect(markRead).toHaveBeenCalledWith(items[1])
+      expect(result.current.firstUnreadMessageId).toBeNull()
+    }
+    unmount()
+    surface.remove()
   })
 
   it('continues following incoming messages after an own-send jump cancels unread targeting', () => {
@@ -910,6 +979,33 @@ describe.each([['full', useFullUnreadScroll], ['streamlined', useStreamlinedUnre
     unmount()
   })
 
+  it('keeps follow intent when layout clamps the bottom during a stationary touch', () => {
+    useFakeTimersWithImmediateRaf()
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    setScrollMetrics(container, 1000)
+    setRect(container, 0, 400)
+    container.scrollTo = jest.fn((options: ScrollToOptions) => { container.scrollTop = options.top ?? 0 }) as typeof container.scrollTo
+    const { result, rerender, unmount } = renderHook(({ waiting }) => useUnreadScroll<TestMessage>({
+      containerRef: { current: container }, messages: [makeMessage('m1', 1)], cursor: null,
+      surfaceKey: 'general_chat:main', hasNewer: waiting, getElementId: id => 'message-' + id,
+      getMessageId: message => message.id, getMessageCreatedAt: message => message.created_at, onMarkReadToLatest: jest.fn(),
+    }), { initialProps: { waiting: false } })
+    act(() => { container.dispatchEvent(Object.assign(new Event('touchstart'), { touches: [] })) })
+    rerender({ waiting: true })
+    act(() => {
+      setScrollMetrics(container, 980)
+      container.scrollTop = 580
+      result.current.handleUnreadScroll()
+    })
+    expect(result.current.isFollowingTouchPaused()).toBe(true)
+    act(() => { container.dispatchEvent(new Event('touchend')) })
+    expect(result.current.autoScroll).toBe(true)
+    expect(result.current.isFollowingTouchPaused()).toBe(false)
+    unmount()
+    container.remove()
+  })
+
   it('resumes following the next append after a tap with no native scroll event', () => {
     useFakeTimersWithImmediateRaf()
     const container = document.createElement('div')
@@ -1434,6 +1530,65 @@ describe.each([['full', useFullUnreadScroll], ['streamlined', useStreamlinedUnre
     } finally {
       unmount()
       container.remove()
+    }
+  })
+
+  it.each([
+    ['general_chat:main', 'web'], ['dm:friend', 'web'],
+    ['general_chat:main', 'native'], ['dm:friend', 'native'],
+  ])('does not acknowledge a background arrival in %s on %s until the conversation resumes', async (surfaceKey, platform) => {
+    useFakeTimersWithImmediateRaf()
+    const visibility = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+    const managed = window.__SHADOWCHAT_NATIVE_FOREGROUND_ARBITRATION__
+    const lifecycle = window.__SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__
+    const setVisible = (visible: boolean) => {
+      if (platform === 'native') {
+        window.__SHADOWCHAT_NATIVE_FOREGROUND_ARBITRATION__ = true
+        window.__SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__ = { active: visible, generation: visible ? 2 : 1, activeSince: Date.now() }
+        window.dispatchEvent(new Event('shadowchat:native-notification-lifecycle'))
+        return
+      }
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: visible ? 'visible' : 'hidden' })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    setScrollMetrics(container, 400)
+    setRect(container, 0, 400)
+    const rows = [makeMessage('before', 1), makeMessage('after', 2)]
+    const add = (i: number) => {
+      const element = document.createElement('div')
+      element.id = 'message-' + rows[i].id
+      element.dataset.messageId = rows[i].id
+      setRect(element, 70 + i * 140, 150 + i * 140)
+      container.appendChild(element)
+    }
+    add(0)
+    const mark = jest.fn()
+    const { rerender, unmount } = renderHook(({ messages }) => useUnreadScroll<TestMessage>({
+      containerRef: { current: container }, messages, cursor: makeCursor('before', 1),
+      surfaceKey, getElementId: id => 'message-' + id, getMessageId: message => message.id,
+      getMessageCreatedAt: message => message.created_at, onMarkReadToLatest: mark,
+    }), { initialProps: { messages: [rows[0]] } })
+    try {
+      await act(async () => { await jest.advanceTimersByTimeAsync(500) })
+      act(() => setVisible(false))
+      add(1)
+      rerender({ messages: rows })
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(800)
+        window.dispatchEvent(new Event('pagehide'))
+      })
+      expect(mark).not.toHaveBeenCalled()
+      await act(async () => { setVisible(true); await jest.advanceTimersByTimeAsync(800) })
+      expect(mark).toHaveBeenCalledWith(rows[1])
+    } finally {
+      unmount()
+      container.remove()
+      if (visibility) Object.defineProperty(document, 'visibilityState', visibility)
+      else Reflect.deleteProperty(document, 'visibilityState')
+      window.__SHADOWCHAT_NATIVE_FOREGROUND_ARBITRATION__ = managed
+      window.__SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__ = lifecycle
     }
   })
 

@@ -1,14 +1,15 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { Bookmark, FolderPlus, MoreHorizontal, Trash2, X } from 'lucide-react'
 import {
-  createMessageCollection, deleteMessageCollection, listMessageCollections, listSavedDiscoveryItems,
-  listSavedMessages, moveDiscoveryItemToCollection, removeDiscoveryItemFromLibrary, removeMessageFromLibrary,
-  saveMessageToLibrary, type MessageCollection, type MessageLibraryItem, type SavedDiscoveryItem,
+  createMessageCollection, deleteMessageCollection, listMessageCollections,
+  moveDiscoveryItemToCollection, removeDiscoveryItemFromLibrary, removeMessageFromLibrary,
+  moveMessageToCollection, type MessageCollection, type MessageLibraryItem, type SavedDiscoveryItem,
 } from '../../lib/messageLibrary'
 import { CollectionEditor, Loading, MediaLink, MessageLink, Notice, Retry } from './DiscoveryRows'
 import { authorLabel } from './discoveryModel'
 import { savedLink } from './discoveryNavigation'
 import { useLibraryChange, waitForLibraryWrites } from './libraryWrites'
+import { useSavedLibrary, type SavedDepth } from './useSavedLibrary'
 
 type SavedItem = MessageLibraryItem | SavedDiscoveryItem
 const sourceLabels = { shadow_pin: 'ShadowPin', shado_tv_video: 'Shado TV', shadow_mystery_story: 'Shadow Mystery' }
@@ -23,7 +24,8 @@ function itemKey(item: SavedItem) {
 
 async function move(item: SavedItem, collectionId: string | null) {
   if ('messageId' in item) {
-    await saveMessageToLibrary({ source: item.source, messageId: item.messageId, collectionId, note: item.note })
+    if (!item.savedId) throw new Error('Missing saved message')
+    await moveMessageToCollection(item.savedId, collectionId)
   } else {
     await moveDiscoveryItemToCollection(item.savedId, collectionId)
   }
@@ -39,16 +41,20 @@ interface LibraryProps {
   collection: string
   onFilter: (value: string) => void
   onReady: () => void
+  depth?: SavedDepth
 }
 
-export function DiscoveryLibrary({ ownerId, collection, onFilter, onReady }: LibraryProps) {
+export function DiscoveryLibrary({ ownerId, collection, onFilter, onReady, depth }: LibraryProps) {
   const [collections, setCollections] = useState<MessageCollection[]>()
-  const [items, setItems] = useState<SavedItem[]>()
   const [error, setError] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const { busy, change } = useLibraryChange()
   const [newName, setNewName] = useState<string | null>(null)
   const [editing, setEditing] = useState('')
+  const valid = !!collections && (!collection || collections.some(entry => entry.id === collection))
+  const sources = useSavedLibrary(ownerId, collection, valid, false, depth)
+  const items = [...sources.messages.items, ...sources.media.items].sort((a, b) =>
+    (b.savedAt ?? '').localeCompare(a.savedAt ?? '') || (b.savedId ?? '').localeCompare(a.savedId ?? ''))
 
   useEffect(() => {
     let current = true
@@ -61,28 +67,23 @@ export function DiscoveryLibrary({ ownerId, collection, onFilter, onReady }: Lib
   }, [attempt, ownerId])
 
   useEffect(() => {
-    if (!collections) return
-    if (collection && !collections.some(entry => entry.id === collection)) {
-      onFilter('')
-      return
-    }
-    let current = true
-    void Promise.all([listSavedMessages(collection || null), listSavedDiscoveryItems(collection || null)])
-      .then(([messages, media]) => {
-        if (!current) return
-        const byDate = (a: SavedItem, b: SavedItem) => (b.savedAt ?? '').localeCompare(a.savedAt ?? '')
-        setItems([...messages, ...media].sort(byDate))
-      })
-      .catch(() => { if (current) setError(true) })
-    return () => { current = false }
-  }, [collection, collections, onFilter])
+    if (collections && !valid) onFilter('')
+  }, [collections, valid, onFilter])
 
   useLayoutEffect(() => {
-    if (items) onReady()
-  }, [items, onReady])
+    if (valid && !sources.loading) onReady()
+  }, [valid, sources.loading, onReady])
+
+  function update(item: SavedItem, collectionId?: string | null) {
+    const change = <T extends SavedItem>(rows: T[]) =>
+      collectionId === undefined || (collection && collection !== collectionId)
+        ? rows.filter(row => row.savedId !== item.savedId)
+        : rows.map(row => row.savedId === item.savedId ? { ...row, collectionId } : row)
+    if ('messageId' in item) sources.messages.update(change)
+    else sources.media.update(change)
+  }
 
   function filter(id: string) {
-    setItems(undefined)
     setError(false)
     setEditing('')
     onFilter(id)
@@ -141,8 +142,8 @@ export function DiscoveryLibrary({ ownerId, collection, onFilter, onReady }: Lib
         setCollections(undefined)
         setError(false)
         setAttempt(value => value + 1)
-      }}>Couldn’t load your Library.</Retry> : !items ? <Loading>Loading your Library…</Loading>
-        : !items.length ? (
+      }}>Couldn’t load your Library.</Retry> : !valid || (sources.loading && !items.length) ? <Loading>Loading your Library…</Loading>
+        : !items.length && !sources.error ? (
           <Notice icon={Bookmark} title={collection ? 'This collection is empty' : 'Nothing saved yet'}>
             {collection
               ? <button type="button" className="discover-action" onClick={() => filter('')}>Show all saved items</button>
@@ -150,7 +151,9 @@ export function DiscoveryLibrary({ ownerId, collection, onFilter, onReady }: Lib
           </Notice>
         ) : (
           <>
-            <div className="discover-heading"><h2>Saved <span className="discover-count">{items.length}</span></h2>
+            <div className="discover-heading" data-saved-messages={sources.messages.pages} data-saved-media={sources.media.pages}><h2>Saved <span className="discover-count" aria-live="polite">
+              {items.length}{(sources.error || sources.loading || sources.messages.hasMore || sources.media.hasMore) ? ' shown' : ''}
+            </span></h2>
               <span className="discover-detail">Only you</span>
             </div>
             {items.map(item => {
@@ -173,17 +176,28 @@ export function DiscoveryLibrary({ ownerId, collection, onFilter, onReady }: Lib
                     <CollectionEditor label={title} collectionId={item.collectionId} collections={collections} busy={busy} onCancel={() => setEditing('')}
                       onMove={collectionId => void change(async () => {
                         await move(item, collectionId)
-                        setItems(collection ? items.filter(row => row !== item)
-                          : items.map(row => row === item ? { ...row, collectionId } : row))
+                        update(item, collectionId)
                         setEditing('')
                       }, 'Moved in Library')}
                       onRemove={() => void change(async () => {
                         await remove(item)
-                        setItems(items.filter(row => row !== item))
+                        update(item)
                         setEditing('')
                       }, 'Removed from Library')} />
                   )}
                 </div>
+              )
+            })}
+            {(['messages', 'media'] as const).map(key => {
+              const source = sources[key]
+              if (source.error) return (
+                <Retry key={key} label={'Retry saved ' + key} onRetry={source.load}>Couldn’t load saved {key}.</Retry>
+              )
+              if (source.loading) return <Loading key={key}>Loading saved {key}…</Loading>
+              return source.hasMore && (
+                <button key={key} type="button" disabled={busy} className="discover-action" onClick={source.load}>
+                  Load earlier {key}
+                </button>
               )
             })}
           </>

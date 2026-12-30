@@ -1,11 +1,11 @@
 import { toCanvas } from 'html-to-image'
 
-export const NOTIFICATION_SAND_DURATION_MS = 650
+export const NOTIFICATION_SAND_DURATION_MS = 360
 export const SAND_LEFT_GUTTER_PX = 112
 export const SAND_RIGHT_GUTTER_PX = 24
 export const SAND_VERTICAL_GUTTER_PX = 32
 
-const MAX_PARTICLES = 7_200
+const MAX_PARTICLES = 2_800
 
 export type NotificationSandSnapshot = {
   canvas: HTMLCanvasElement
@@ -94,9 +94,9 @@ export const createNotificationSandParticles = (
         y,
         birth,
         life: 0.26 + (noiseAt(x, y, 83) * 0.28),
-        travelX: -44 - (grain * 104) - (horizontalProgress * 18),
-        travelY: -34 + (lift * 60),
-        sway: 3 + (drift * 9),
+        travelX: -14 - (grain * 42) - (horizontalProgress * 8),
+        travelY: -15 + (lift * 22),
+        sway: 1 + (drift * 4),
         phase: noiseAt(x, y, 97) * Math.PI * 2,
         size: Math.max(0.8, sampleStep * (0.38 + (noiseAt(x, y, 109) * 0.34))),
         red: Math.round(((pixels[offset] ?? 0) * sourceAlpha) + (backdrop[0] * (1 - sourceAlpha))),
@@ -128,17 +128,12 @@ export async function captureNotificationSandSnapshot(
   const bounds = node.getBoundingClientRect()
   if (!node.isConnected || bounds.width < 2 || bounds.height < 2) return null
 
-  try {
-    await document.fonts?.ready
-  } catch {
-    // The browser can still rasterize with its current fallback font.
-  }
-
-  const pixelRatio = clamp(globalThis.devicePixelRatio || 1, 1, 2)
+  // The erosion field samples one pixel per CSS pixel, even on Retina.
   const canvas = await toCanvas(node, {
     backgroundColor: 'transparent',
     cacheBust: false,
-    pixelRatio,
+    pixelRatio: 1,
+    skipFonts: true,
     skipAutoScale: true,
     style: {
       transform: 'none',

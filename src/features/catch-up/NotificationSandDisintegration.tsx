@@ -11,12 +11,6 @@ import {
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 
-function easeInOutCubic(progress: number) {
-  return progress < 0.5
-    ? 4 * progress * progress * progress
-    : 1 - (Math.pow(-2 * progress + 2, 3) / 2)
-}
-
 export function NotificationSandDisintegration({
   itemId,
   snapshot,
@@ -26,7 +20,7 @@ export function NotificationSandDisintegration({
   itemId: string
   snapshot: NotificationSandSnapshot
   originX?: number
-  onComplete: () => void
+  onComplete: (rendered: boolean) => void
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const onCompleteRef = useRef(onComplete)
@@ -39,7 +33,10 @@ export function NotificationSandDisintegration({
     const outputCanvas = canvasRef.current
     if (!outputCanvas) return
 
-    const width = Math.max(1, Math.round(snapshot.width))
+    // Only erode the pixels still on screen. Starting at the original left
+    // edge spent nearly the entire animation dissolving already clipped text.
+    const clipped = Math.max(0, Math.round(-originX))
+    const width = Math.max(1, Math.round(snapshot.width) - clipped)
     const height = Math.max(1, Math.round(snapshot.height))
     const outputWidth = width + SAND_LEFT_GUTTER_PX + SAND_RIGHT_GUTTER_PX
     const outputHeight = height + (SAND_VERTICAL_GUTTER_PX * 2)
@@ -62,19 +59,18 @@ export function NotificationSandDisintegration({
     remainingCanvas.height = height
     const remainingContext = remainingCanvas.getContext('2d', { alpha: true })
     if (!outputContext || !sampleContext || !remainingContext) {
-      onCompleteRef.current()
+      onCompleteRef.current(false)
       return
     }
 
     sampleContext.imageSmoothingEnabled = true
     sampleContext.imageSmoothingQuality = 'high'
-    sampleContext.drawImage(snapshot.canvas, 0, 0, width, height)
-
     let sourceImage: ImageData
     try {
+      sampleContext.drawImage(snapshot.canvas, clipped, 0, width, height, 0, 0, width, height)
       sourceImage = sampleContext.getImageData(0, 0, width, height)
     } catch {
-      onCompleteRef.current()
+      onCompleteRef.current(false)
       return
     }
 
@@ -98,6 +94,11 @@ export function NotificationSandDisintegration({
       height,
       snapshot.backdrop
     )
+    // A WebKit foreignObject capture may succeed with transparent pixels.
+    if (particles.length < 16) {
+      onCompleteRef.current(false)
+      return
+    }
     outputCanvas.setAttribute('data-sand-particle-count', String(particles.length))
     outputCanvas.setAttribute('data-sand-source', 'captured-card-pixels')
 
@@ -109,16 +110,15 @@ export function NotificationSandDisintegration({
     const complete = () => {
       if (completed) return
       completed = true
-      onCompleteRef.current()
+      onCompleteRef.current(true)
     }
 
     const render = (timestamp: number) => {
       if (!startedAt) startedAt = timestamp
       const rawProgress = clamp((timestamp - startedAt) / NOTIFICATION_SAND_DURATION_MS, 0, 1)
-      const erosionProgress = easeInOutCubic(rawProgress)
-      // Continue from the released position, with no reset to the row origin.
-      const remaining = Math.max(0, width + originX)
-      outputCanvas.style.transform = `translate3d(${-remaining * rawProgress ** 2}px, 0, 0)`
+      const erosionProgress = rawProgress * rawProgress * (3 - 2 * rawProgress)
+      const shift = Math.min(width, 36) * rawProgress ** 2
+      outputCanvas.style.transform = `translate3d(${-shift}px, 0, 0)`
       outputCanvas.setAttribute('data-sand-progress', erosionProgress.toFixed(3))
 
       const targetBucket = Math.min(
@@ -146,13 +146,14 @@ export function NotificationSandDisintegration({
       )
 
       for (const particle of particles) {
-        if (erosionProgress < particle.birth) continue
+        // Don't shade particles that have already travelled beyond the clipped row.
+        if (particle.x - shift + particle.size < 0 || erosionProgress < particle.birth) continue
         const age = clamp((erosionProgress - particle.birth) / particle.life, 0, 1)
         if (age >= 1) continue
 
         const fade = Math.pow(1 - age, 1.45)
         const horizontalTravel = particle.travelX * ((age * 0.28) + (age * age * 0.72))
-        const verticalTravel = (particle.travelY * age) + (18 * age * age)
+        const verticalTravel = (particle.travelY * age) + (6 * age * age)
         const windSway = Math.sin((age * Math.PI * 2.4) + particle.phase) * particle.sway * age
         const particleX = SAND_LEFT_GUTTER_PX + particle.x + horizontalTravel
         const particleY = SAND_VERTICAL_GUTTER_PX + particle.y + verticalTravel + windSway
@@ -169,7 +170,8 @@ export function NotificationSandDisintegration({
       animationFrame = globalThis.requestAnimationFrame(render)
     }
 
-    animationFrame = globalThis.requestAnimationFrame(render)
+    // Paint in the layout pass that hides the real card to avoid a blank frame.
+    render(performance.now())
     return () => {
       globalThis.cancelAnimationFrame(animationFrame)
       completed = true
@@ -181,7 +183,6 @@ export function NotificationSandDisintegration({
       data-testid={`notification-disintegration-${itemId}`}
       data-notification-sand-effect="active"
       className="pointer-events-none absolute inset-0 z-[3] overflow-visible"
-      style={{ transform: `translate3d(${originX}px, 0, 0)` }}
       aria-hidden="true"
     >
       <canvas

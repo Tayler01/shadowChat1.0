@@ -1792,10 +1792,7 @@ test('opens Bunny embed videos in the fullscreen viewer when direct renditions a
     expect(viewerFrame).not.toHaveAttribute('referrerpolicy')
     expect(viewerFrame).toHaveAttribute('src', expect.stringContaining('autoplay=true'))
     expect(viewerFrame).toHaveAttribute('src', expect.not.stringContaining('controls=false'))
-    const srcBeforeUnmute = viewerFrame.getAttribute('src')
-    fireEvent.click(screen.getByLabelText('Unmute viewer media'))
-    expect(viewerFrame).toHaveAttribute('src', srcBeforeUnmute)
-    expect(screen.getByLabelText('Mute viewer media')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Unmute viewer media')).not.toBeInTheDocument()
   } finally {
     jest.useRealTimers()
   }
@@ -1846,7 +1843,7 @@ test('opens uploaded Bunny videos with native renditions in the fullscreen viewe
   }
 })
 
-test('unmutes Bunny fullscreen players after the iframe player is ready', async () => {
+test('uses embedded controls without an unsolicited play command', async () => {
   jest.useFakeTimers()
   const readyCallbacks: Array<() => void> = []
   const mute = jest.fn()
@@ -1896,24 +1893,22 @@ test('unmutes Bunny fullscreen players after the iframe player is ready', async 
 
     const viewerFrame = screen.getByTitle('Pin bunny-audio')
     fireEvent.load(viewerFrame)
-    await waitFor(() => expect(mute).toHaveBeenCalled())
-
-    fireEvent.click(screen.getByLabelText('Unmute viewer media'))
-    await waitFor(() => expect(unmute).toHaveBeenCalled())
+    await act(async () => { await Promise.resolve() })
+    expect(screen.queryByLabelText('Unmute viewer media')).not.toBeInTheDocument()
+    expect(Player).not.toHaveBeenCalledWith(viewerFrame)
 
     act(() => {
       readyCallbacks.forEach(callback => callback())
       jest.advanceTimersByTime(900)
     })
-    expect(unmute).toHaveBeenCalled()
-    expect(play).toHaveBeenCalled()
+    expect(play).not.toHaveBeenCalled()
   } finally {
     delete (window as unknown as { playerjs?: unknown }).playerjs
     jest.useRealTimers()
   }
 })
 
-test('shows iframe video sound controls in pin details without reloading the player', () => {
+test('lets YouTube display the actual sound state inside Pin details', () => {
   jest.useFakeTimers()
   mockUseShadowPinImages.mockReturnValue({
     category,
@@ -1948,8 +1943,8 @@ test('shows iframe video sound controls in pin details without reloading the pla
 
     openPinFromCard(videoCard!)
     expect(screen.queryByRole('button', { name: 'Load YouTube' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByLabelText('Unmute viewer media'))
-    expect(screen.getByLabelText('Mute viewer media')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Unmute viewer media')).not.toBeInTheDocument()
+    expect(screen.getByTitle('Pin youtube-detail')).toHaveAttribute('src', expect.stringContaining('controls=1'))
   } finally {
     jest.useRealTimers()
   }
@@ -2239,13 +2234,10 @@ test.each([true, false])('a main-feed YouTube tap opens the inline player withou
     expect(viewerFrame).toHaveAttribute('src', expect.stringContaining('www.youtube.com/embed/Czrv1RX19G0'))
     expect(viewerFrame).toHaveAttribute('src', expect.stringContaining(`autoplay=${autoplay ? '1' : '0'}`))
     expect(viewerFrame).toHaveAttribute('referrerpolicy', 'strict-origin-when-cross-origin')
-    expect(viewerFrame).toHaveAttribute('src', expect.stringContaining('mute=1'))
+    expect(viewerFrame).toHaveAttribute('src', expect.stringContaining(autoplay ? 'mute=1' : 'mute=0'))
     expect(viewerFrame).toHaveAttribute('src', expect.stringContaining('controls=1'))
     expect(viewerFrame).toHaveAttribute('allowfullscreen')
-    const srcBeforeUnmute = viewerFrame.getAttribute('src')
-    fireEvent.click(screen.getByLabelText('Unmute viewer media'))
-    expect(viewerFrame).toHaveAttribute('src', srcBeforeUnmute)
-    expect(screen.getByLabelText('Mute viewer media')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Unmute viewer media')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /^Details$/ }))
     expect(screen.getByRole('link', { name: /^Open source$/ })).toHaveAttribute('href', 'https://www.youtube.com/shorts/Czrv1RX19G0')
   } finally {
@@ -2543,7 +2535,7 @@ test('ShadowPin image single tap opens Theater with accessible engagement contro
     // The count is a separate tap target from the image opener.
     const tileHeartCounts = screen.getAllByTestId('shadow-pin-image-like-count')
     expect(tileHeartCounts).toHaveLength(1)
-    expect(tileHeartCounts[0]).toHaveTextContent('4')
+    expect(screen.getByRole('button', { name: 'See who hearted Pin one (4)' })).toHaveTextContent('4')
     expect(tileHeartCounts[0]).toHaveAttribute('aria-label', 'Heart Pin one, 4 hearts')
     expect(tileHeartCounts[0]).toHaveAttribute('data-hearted', 'false')
     await act(async () => { fireEvent.click(tileHeartCounts[0]) })
@@ -2727,7 +2719,7 @@ test('ShadowPin image single tap opens Theater with accessible engagement contro
     // The count is a separate tap target from the image opener.
     const tileHeartCounts = screen.getAllByTestId('shadow-pin-image-like-count')
     expect(tileHeartCounts).toHaveLength(1)
-    expect(tileHeartCounts[0]).toHaveTextContent('4')
+    expect(screen.getByRole('button', { name: 'See who hearted Pin one (4)' })).toHaveTextContent('4')
     expect(tileHeartCounts[0]).toHaveAttribute('aria-label', 'Heart Pin one, 4 hearts')
     expect(tileHeartCounts[0]).toHaveAttribute('data-hearted', 'false')
     await act(async () => { fireEvent.click(tileHeartCounts[0]) })

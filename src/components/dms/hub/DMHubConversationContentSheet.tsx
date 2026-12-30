@@ -408,7 +408,7 @@ export function DMHubConversationContentSheet({
                         aria-label={`${sender}, ${typeLabel}${time ? `, ${time}` : ''}. ${snippet}`}
                         className="flex min-h-12 w-full items-start gap-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.025)] px-3 py-3 text-left transition-colors hover:border-[var(--border-glow)] hover:bg-[var(--theme-surface-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--theme-focus-ring)]"
                       >
-                        <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[rgba(var(--theme-accent-rgb),0.1)] text-[var(--theme-accent-readable)]" aria-hidden="true">
+                        <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[rgb(var(--theme-accent-rgb)/0.1)] text-[var(--theme-accent-readable)]" aria-hidden="true">
                           <MessageSquare className="h-4 w-4" />
                         </span>
                         <span className="min-w-0 flex-1">
@@ -482,7 +482,7 @@ export function DMHubConversationContentSheet({
                         {previewUrl ? (
                           <PrivateMediaImage src={previewUrl} alt="" loading="lazy" decoding="async" className="aspect-square w-full object-cover" />
                         ) : (
-                          <span className="flex aspect-square w-full items-center justify-center bg-[rgba(var(--theme-accent-rgb),0.06)] text-[var(--theme-accent-readable)]" aria-hidden="true">
+                          <span className="flex aspect-square w-full items-center justify-center bg-[rgb(var(--theme-accent-rgb)/0.06)] text-[var(--theme-accent-readable)]" aria-hidden="true">
                             <Icon className="h-7 w-7" />
                           </span>
                         )}

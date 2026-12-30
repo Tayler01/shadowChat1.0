@@ -21,11 +21,11 @@
 .chat-image-radial-heart-shell.shadow-pin-action-card--active {
   touch-action: none;
   z-index: 4;
-  border-color: rgba(var(--theme-accent-strong-rgb), 0.48);
+  border-color: rgb(var(--theme-accent-strong-rgb) / 0.48);
   box-shadow:
     0 24px 58px rgba(0, 0, 0, 0.36),
     0 0 0 1px rgba(255, 77, 95, 0.16),
-    0 0 30px rgba(var(--theme-accent-strong-rgb), 0.16);
+    0 0 30px rgb(var(--theme-accent-strong-rgb) / 0.16);
 }
 
 .chat-image-radial-heart-shell.shadow-pin-action-card--active-left {
@@ -72,7 +72,7 @@
   background:
     radial-gradient(circle at 50% 18%, rgba(255, 255, 255, 0.18), transparent 48%),
     linear-gradient(180deg, rgba(27, 24, 18, 0.94), rgba(7, 8, 10, 0.94));
-  border: 1px solid rgba(var(--theme-accent-strong-rgb), 0.26);
+  border: 1px solid rgb(var(--theme-accent-strong-rgb) / 0.26);
   border-radius: 999px;
   color: var(--text-primary);
   display: inline-flex;
@@ -94,7 +94,7 @@
 .shadow-pin-radial-action--selected {
   background:
     radial-gradient(circle at 50% 18%, rgba(255, 255, 255, 0.28), transparent 45%),
-    linear-gradient(180deg, rgba(255, 77, 95, 0.92), rgba(var(--theme-accent-strong-rgb), 0.88));
+    linear-gradient(180deg, rgba(255, 77, 95, 0.92), rgb(var(--theme-accent-strong-rgb) / 0.88));
   border-color: rgba(255, 255, 255, 0.42);
   color: #fff9f9;
   transform: translate(-50%, -50%) scale(1.12);
@@ -111,12 +111,12 @@
   z-index: 1;
   height: 3.45rem;
   width: 3.45rem;
-  border: 1px solid rgba(var(--theme-accent-strong-rgb), 0.4);
+  border: 1px solid rgb(var(--theme-accent-strong-rgb) / 0.4);
   border-radius: 999px;
   box-shadow:
-    inset 0 0 14px rgba(var(--theme-accent-strong-rgb), 0.18),
+    inset 0 0 14px rgb(var(--theme-accent-strong-rgb) / 0.18),
     0 0 18px rgba(255, 77, 95, 0.12),
-    0 0 28px rgba(var(--theme-accent-strong-rgb), 0.12);
+    0 0 28px rgb(var(--theme-accent-strong-rgb) / 0.12);
   opacity: 0;
   transform: translate(-50%, -50%) scale(0.62) rotate(-12deg);
   animation: shadow-pin-radial-aperture var(--shadow-pin-radial-total-duration) var(--ease-premium) both;

@@ -70,10 +70,10 @@ describe('ShadoLivePrototype', () => {
     }
   })
 
-  test('returns to Entertainment from the lobby', () => {
+  test('returns to Play from the lobby', () => {
     const onExit = jest.fn()
     render(<ShadoLivePrototype onExit={onExit} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Back to Entertainment' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Play' }))
     expect(onExit).toHaveBeenCalledTimes(1)
   })
 })

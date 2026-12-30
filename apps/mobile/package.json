@@ -55,7 +55,7 @@
     "lint": "expo lint",
     "doctor": "expo-doctor",
     "test:dependency-security": "node --test tests/dependency-security.test.cjs",
-    "test:streamlined": "node --test tests/streamlined-configuration.test.cjs",
+    "test:streamlined": "node --test tests/streamlined-configuration.test.cjs tests/scoped-notification-native.test.cjs tests/native-notification-ios-transport.test.cjs",
     "postinstall": "node scripts/apply-tooling-security.cjs && node scripts/apply-webview-navigation.cjs",
     "test:tooling-security": "node --test tests/tooling-security.test.cjs",
     "audit:release": "node scripts/audit-native-release.cjs"
@@ -74,9 +74,10 @@
     "cross-spawn@^7": "7.1.1",
     "glob": "14.0.7",
     "minimatch@>=9": "11.0.10",
-    "node-forge": "1.4.4",
+    "node-forge": "1.6.0",
     "terser@^5": "5.51.4",
-    "ws@^7": "7.5.14"
+    "ws@^7": "7.5.14",
+    "plist": "5.0.1"
   },
   "expo": {
     "doctor": {

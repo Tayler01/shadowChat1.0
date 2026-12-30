@@ -198,3 +198,15 @@ describe('DM Hub presentational components', () => {
     await waitFor(() => expect(onRowRemovedFocusFallback).toHaveBeenCalledTimes(1))
   })
 })
+
+test('compact filters keep exact spoken totals, omit empty counters and reserve clear space only during search', () => {
+  render(<DMHubInboxControls
+    query="" onQueryChange={jest.fn()} mode="inbox" onModeChange={jest.fn()}
+    counts={{ inbox: 113, unread: 0, archived: 1 }}
+  />)
+  expect(screen.getByRole('button', { name: 'Inbox, 113' })).toHaveTextContent('99+')
+  expect(screen.getByRole('button', { name: 'Unread, 0' })).toHaveTextContent(/^Unread$/)
+  expect(screen.getByRole('button', { name: 'Archived, 1' })).toHaveTextContent('Archived1')
+  expect(screen.getByRole('searchbox')).toHaveClass('pr-2')
+  expect(screen.getByRole('searchbox')).toHaveAttribute('placeholder', 'Search')
+})

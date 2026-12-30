@@ -12,7 +12,6 @@ export type AppLocationState = {
   view: AppView
   conversation: string | null
   message: string | null
-  thread?: string | null
   dmPanel: 'details' | 'search' | 'shared' | 'connections' | null
   dmConnectionsSection?: 'circles' | null
   dmCircle?: string | null
@@ -35,60 +34,15 @@ export const shouldPersistDMPanelInUrl = ({
   panel: AppLocationState['dmPanel']
 }) => view === 'dms' && Boolean(panel) && (panel === 'connections' || Boolean(conversation))
 
-export type ChatThreadRouteAction = 'push-thread' | 'replace-thread' | 'close-thread'
-export type ChatThreadHistoryLayer = 'chat-thread' | null
-export type ChatThreadRouteMutation =
-  | { method: 'back' }
-  | { method: 'push' | 'replace'; url: URL; layer: ChatThreadHistoryLayer }
-
 const normalizeChatMessageId = (value: string | null | undefined) => {
   const normalized = value?.trim()
   return normalized && normalized.length <= 160 ? normalized : null
 }
 
-export const resolveChatThreadRouteMutation = ({
-  currentUrl,
-  currentLayer,
-  action,
-  threadRootId,
-  targetMessageId,
-}: {
-  currentUrl: URL
-  currentLayer: ChatThreadHistoryLayer
-  action: ChatThreadRouteAction
-  threadRootId?: string
-  targetMessageId?: string
-}): ChatThreadRouteMutation | null => {
-  if (action === 'close-thread' && currentLayer === 'chat-thread') return { method: 'back' }
-
-  const url = new URL(currentUrl)
-  url.searchParams.set('view', 'chat')
-  url.searchParams.delete('conversation')
-  url.searchParams.delete('pin')
-  url.searchParams.delete('comment')
-  url.searchParams.delete('panel')
-  url.searchParams.delete('experience')
-  url.searchParams.delete('item')
-
-  if (action === 'close-thread') {
-    url.searchParams.delete('thread')
-    url.searchParams.delete('message')
-    return { method: 'replace', url, layer: null }
-  }
-
-  const nextThreadRootId = normalizeChatMessageId(threadRootId)
-  if (!nextThreadRootId) return null
-
-  const nextTargetMessageId = normalizeChatMessageId(targetMessageId) ?? nextThreadRootId
-  url.searchParams.set('thread', nextThreadRootId)
-  url.searchParams.set('message', nextTargetMessageId)
-
-  return {
-    method: action === 'push-thread' ? 'push' : 'replace',
-    url,
-    layer: action === 'push-thread' ? 'chat-thread' : currentLayer,
-  }
-}
+// Older push payloads and bookmarks include a root in addition to the
+// selected message. Keep their exact target in the single General timeline.
+export const getInlineChatTarget = (params: URLSearchParams) =>
+  normalizeChatMessageId(params.get('message')) ?? normalizeChatMessageId(params.get('thread'))
 
 export type PlayExperience =
   | 'shadow-circuit'
@@ -102,7 +56,7 @@ export type PlayExperience =
   | 'will-kirk'
 
 export type PlayRouteAction = 'push-experience' | 'push-item' | 'replace-item' | 'close-item' | 'close-experience'
-export type PlayHistoryLayer = 'play-experience' | 'play-item' | null
+export type PlayHistoryLayer = 'play-experience' | 'play-item' | 'catch-up-result' | null
 export type PlayRouteMutation =
   | { method: 'back' }
   | { method: 'push' | 'replace'; url: URL; layer: PlayHistoryLayer }
@@ -121,6 +75,7 @@ const PLAY_EXPERIENCES = new Set<PlayExperience>([
 const SHADO_LIVE_ENABLED = SHADO_LIVE_REAL_ENABLED || SHADO_LIVE_PROTOTYPE_ENABLED
 const PLAY_EXPERIENCES_WITH_ITEMS = new Set<PlayExperience>([
   'shadow-checkers',
+  'shadow-war',
   'shado-tv',
   'shadow-mystery',
   ...(SHADO_LIVE_REAL_ENABLED ? ['shado-live' as const] : []),
@@ -149,6 +104,9 @@ export const resolvePlayRouteMutation = ({
   experience?: PlayExperience
   item?: string
 }): PlayRouteMutation | null => {
+  if (currentLayer === 'catch-up-result' && (action === 'close-item' || action === 'close-experience')) {
+    return { method: 'back' }
+  }
   if (action === 'close-item' && currentLayer === 'play-item') return { method: 'back' }
   if (action === 'close-experience' && currentLayer === 'play-experience') return { method: 'back' }
 
@@ -158,6 +116,7 @@ export const resolvePlayRouteMutation = ({
     url.hash = ''
   }
   url.searchParams.set('view', 'games')
+  url.searchParams.delete('invite')
   url.searchParams.delete('conversation')
   url.searchParams.delete('message')
   url.searchParams.delete('pin')
@@ -183,7 +142,7 @@ export const resolvePlayRouteMutation = ({
     const nextItem = normalizePlayItem(item ?? null)
     if (!PLAY_EXPERIENCES_WITH_ITEMS.has(nextExperience) || !nextItem) return null
     url.searchParams.set('item', nextItem)
-    return { method: action === 'push-item' ? 'push' : 'replace', url, layer: 'play-item' }
+    return { method: action === 'push-item' ? 'push' : 'replace', url, layer: action === 'push-item' ? 'play-item' : currentLayer }
   }
 
   url.searchParams.delete('item')
@@ -539,8 +498,8 @@ export const getLocationStateFromUrl = (url: URL): AppLocationState => {
   return {
     view,
     conversation: view === 'dms' ? params.get('conversation') : null,
-    message: !pausedActivityRoute && (view === 'dms' || view === 'chat') ? params.get('message') : null,
-    thread: !pausedActivityRoute && view === 'chat' ? normalizeChatMessageId(params.get('thread')) : null,
+    message: view === 'dms' ? params.get('message')
+      : !pausedActivityRoute && view === 'chat' ? getInlineChatTarget(params) : null,
     dmPanel: dmPanelParam === 'details' || dmPanelParam === 'search' || dmPanelParam === 'shared' || dmPanelParam === 'connections'
       ? dmPanelParam
       : null,

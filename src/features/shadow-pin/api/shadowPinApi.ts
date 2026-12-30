@@ -1426,34 +1426,60 @@ export async function fetchShadowPinComments(
 export async function createShadowPinComment(
   imageId: string,
   body: string,
-  parentCommentId?: string | null,
-  attachment?: ShadowPinCommentAttachment
+  parentCommentId: string | null | undefined,
+  attachment: ShadowPinCommentAttachment | undefined,
+  intent: { id: string; authorId: string; retry: boolean }
 ) {
-  const normalizedBody = normalizeShadowPinText(body.trim() || attachment?.name || '', 1000, 'Comment', true)
   const client = await getWorkingClient()
   const { data: { user } } = await client.auth.getUser()
-  if (!user) throw new Error('Sign in to comment.')
-
-  const { data, error } = await client
-    .from('shadow_pin_comments')
-    .insert({
-      image_id: imageId,
-      author_id: user.id,
-      parent_comment_id: parentCommentId || null,
-      body: normalizedBody,
-      ...(attachment ? { id: attachment.path.split('/').pop(), attachment } : {}),
-    })
-    .select(SHADOW_PIN_COMMENT_SELECT)
-    .single()
-  if (error && attachment) {
-    const existing = await client.from('shadow_pin_comments').select(SHADOW_PIN_COMMENT_SELECT)
-      .eq('id', attachment.path.split('/').pop()!).eq('image_id', imageId).eq('author_id', user.id).maybeSingle()
-    if (existing.data) return (await resolveShadowPinCommentAttachments([normalizeShadowPinCommentRecord(existing.data as unknown as ShadowPinCommentRecord)]))[0]
+  if (!user || user.id !== intent.authorId) throw new Error('Sign in again before commenting.')
+  const normalizedBody = normalizeShadowPinText(body.trim() || attachment?.name || '', 1000, 'Comment', true)
+  const id = attachment?.path.split('/').pop() || intent.id
+  const payload = {
+    id,
+    image_id: imageId,
+    author_id: user.id,
+    parent_comment_id: parentCommentId || null,
+    body: normalizedBody,
+    ...(attachment ? { attachment } : {}),
   }
-  if (error) throw normalizeContentPolicyError(error)
-  const comment = normalizeShadowPinCommentRecord(data as unknown as ShadowPinCommentRecord)
+
+  // A retry may be recovering a lost success response. Never reuse a receipt
+  // for different text, a different reply or a different attachment.
+  const readReceipt = async () => {
+    const result = await client.from('shadow_pin_comments').select(SHADOW_PIN_COMMENT_SELECT)
+      .eq('id', id).eq('image_id', imageId).eq('author_id', user.id).maybeSingle()
+    if (result.error) throw result.error
+    const row = result.data as unknown as ShadowPinCommentRecord | null
+    if (row && (row.id !== id || row.author_id !== user.id || row.image_id !== imageId ||
+      row.body !== normalizedBody || row.parent_comment_id !== payload.parent_comment_id ||
+      row.attachment?.path !== attachment?.path)) {
+      throw new Error('This comment changed. Check the discussion before posting again.')
+    }
+    return row
+  }
+
+  let row = intent.retry ? await readReceipt() : null
+  if (!row) {
+    try {
+      const result = await client.from('shadow_pin_comments').insert(payload).select(SHADOW_PIN_COMMENT_SELECT).single()
+      if (result.error) throw result.error
+      row = result.data as unknown as ShadowPinCommentRecord
+    } catch (error) {
+      row = await readReceipt()
+      if (!row) {
+        const failure = normalizeContentPolicyError(error)
+        if (isContentPolicyRejection(error) || /^(22|23|42|P0)/.test(String((error as { code?: string })?.code))) {
+          throw Object.assign(failure instanceof Error ? failure : new Error('Comment could not be posted.'), { safeToReviseComment: true })
+        }
+        throw failure
+      }
+    }
+  }
+  const comment = normalizeShadowPinCommentRecord(row)
+  const resolved = await resolveShadowPinCommentAttachments([comment])
   void triggerShadowPinCommentPushNotification(comment.id).catch(() => undefined)
-  return (await resolveShadowPinCommentAttachments([comment]))[0]
+  return resolved[0]
 }
 
 export async function updateShadowPinComment(commentId: string, body: string) {

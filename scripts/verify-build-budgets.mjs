@@ -45,6 +45,14 @@ export const DEFAULT_BUILD_BUDGETS = Object.freeze({
   shadowChessEndingRawBytes: 185_000,
   shadowChessModelRawBytes: 4_500_000,
   shadowChessEngineRawBytes: 2_100_000,
+  // The Last Dispatch has a closed set of four models, six images, three
+  // movements and eight effects. Keep all code on the existing budgets.
+  runnerMediaRawBytes: 21_500_000,
+  runnerSurfacesRawBytes: 13_100_000,
+  runnerDistrictRawBytes: 6_600_000,
+  runnerModelRawBytes: 4_600_000,
+  runnerAudioRawBytes: 4_000_000,
+  runnerSpeechRawBytes: 1_550_000,
 
   // The v6 pair adds about 0.943 MB over v5 and fits the existing total cap.
   // Keep bounded total headroom for the requested detail revision. Initial,
@@ -139,11 +147,36 @@ export function verifyBuildBudgets({
 
   // Iterate physical output files once: manifest aliases must not double-count
   // an asset, while duplicate copies at different paths still cost deploy bytes.
-  const shadowChessAssets = allFiles.map(filePath => ({
+  const physicalAssets = allFiles.map(filePath => ({
     filePath,
     relativePath: path.relative(resolvedDistDir, filePath).replace(/\\/g, '/'),
     rawBytes: statSync(filePath).size,
-  })).filter(asset => asset.relativePath.startsWith(CHESS_PUBLIC_PREFIX) || CHESS_ROOM_PATTERN.test(asset.relativePath) || CHESS_FIRE_PATTERN.test(asset.relativePath))
+  }))
+  const runnerVoice = physicalAssets.filter(asset => /^runner-moonfall\/voice\/(?:0[1-9]|[1-3][0-9]|4[0-8])\.mp3$/.test(asset.relativePath))
+  const runnerSpeechRawBytes = sumBy(runnerVoice, 'rawBytes')
+  checkLimit(failures, 'Runner dialogue', runnerSpeechRawBytes, budgets.runnerSpeechRawBytes)
+  for (const asset of runnerVoice) {
+    if (eagerFiles.has(asset.relativePath)) failures.push(`Runner dialogue became eager: ${asset.relativePath}`)
+  }
+  const surfaces = physicalAssets.filter(asset => /^runner-moonfall\/detail\/(brocade|court|kingsway|weave|courier|sentry|regalia)\.webp$/.test(asset.relativePath))
+  const runnerSurfacesRawBytes=sumBy(surfaces,'rawBytes')
+  checkLimit(failures,'Runner 4K surfaces',runnerSurfacesRawBytes,budgets.runnerSurfacesRawBytes)
+  for (const asset of surfaces) {
+    if (eagerFiles.has(asset.relativePath)) failures.push(`Runner 4K surface became eager: ${asset.relativePath}`)
+  }
+  const runnerMedia = physicalAssets.filter(asset => asset.relativePath.startsWith('runner-moonfall/') && !runnerVoice.includes(asset) && !surfaces.includes(asset))
+  const runnerMediaRawBytes = sumBy(runnerMedia, 'rawBytes')
+  const runnerNames = /^(?:(?:courier|sentry|world|regalia|shield|home-slot)\.glb|(?:night|eclipse|dawn|banner|promise|home)\.webp|audio\/(?:title|run|finale|gate|hit|hurt|jump|mark|slide|strike|win)\.mp3)$/
+  for (const asset of runnerMedia) {
+    const name = asset.relativePath.slice('runner-moonfall/'.length)
+    if (!runnerNames.test(name)) failures.push(`Unexpected Runner asset: ${name}`)
+    if (eagerFiles.has(asset.relativePath)) failures.push(`Runner media became eager: ${name}`)
+    if (name.endsWith('.glb')) checkLimit(failures, `Runner model ${name}`, asset.rawBytes,
+      name==='world.glb'?budgets.runnerDistrictRawBytes:budgets.runnerModelRawBytes)
+  }
+  checkLimit(failures, 'Runner media', runnerMediaRawBytes, budgets.runnerMediaRawBytes)
+  checkLimit(failures, 'Runner audio', sumBy(runnerMedia.filter(asset => asset.relativePath.endsWith('.mp3')), 'rawBytes'), budgets.runnerAudioRawBytes)
+  const shadowChessAssets = physicalAssets.filter(asset => asset.relativePath.startsWith(CHESS_PUBLIC_PREFIX) || CHESS_ROOM_PATTERN.test(asset.relativePath) || CHESS_FIRE_PATTERN.test(asset.relativePath))
   const shadowChessModels = shadowChessAssets.filter(asset => /\.glb$/i.test(asset.relativePath))
   const shadowChessEngineAssets = shadowChessAssets.filter(asset => (
     asset.relativePath.startsWith(CHESS_ENGINE_PREFIX)
@@ -238,7 +271,7 @@ export function verifyBuildBudgets({
     checkLimit(failures, `${babylonAsset.relativePath} (gzip)`, babylonAsset.gzipBytes, budgets.babylonGzipBytes)
   }
 
-  checkLimit(failures, 'Total deploy payload (raw)', deployRawBytes, budgets.deployRawBytes + shadowChessScoreRawBytes)
+  checkLimit(failures, 'Total deploy payload (raw)', deployRawBytes, budgets.deployRawBytes + shadowChessScoreRawBytes + runnerMediaRawBytes + runnerSpeechRawBytes + runnerSurfacesRawBytes)
 
   if (failures.length > 0) {
     throw new Error(`Build budget check failed:\n- ${failures.join('\n- ')}`)
@@ -262,10 +295,16 @@ export function verifyBuildBudgets({
   if (babylonAsset) log(`  Lazy Babylon exception: ${babylonAsset.relativePath}, ${formatBytes(babylonAsset.rawBytes)} raw / ${formatBytes(babylonAsset.gzipBytes)} gzip`)
   if (shadowChessAssets.length) log(`  Shadow Chess assets: ${shadowChessAssets.length} files, ${formatBytes(shadowChessAssetRawBytes)} raw (engine ${formatBytes(shadowChessEngineRawBytes)}; corresponding source included)`)
   if (scoreFiles.length) log(`  Included optional chess scores: ${scoreFiles.length} files, ${formatBytes(shadowChessScoreRawBytes)} raw`)
+  if (surfaces.length) log(`  Optional Runner 4K textures: ${surfaces.length} files, ${formatBytes(runnerSurfacesRawBytes)} raw`)
+  if (runnerMedia.length) log(`  Shadow Runner media: ${runnerMedia.length} files, ${formatBytes(runnerMediaRawBytes)} raw`)
+  if (runnerVoice.length) log(`  Shadow Runner dialogue: ${runnerVoice.length} files, ${formatBytes(runnerSpeechRawBytes)} raw`)
   log(`  Total deploy payload: ${allFiles.length} files, ${formatBytes(deployRawBytes)} raw`)
 
   return {
     deployRawBytes,
+    runnerMediaRawBytes,
+    runnerSpeechRawBytes,
+    runnerSurfacesRawBytes,
     shadowChessAssetRawBytes,
     shadowChessScoreRawBytes,
     shadowChessEngineRawBytes,

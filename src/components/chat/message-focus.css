@@ -49,24 +49,6 @@
   opacity: 1;
 }
 
-/* Long-hold opens Message Focus on touch; the system text callout would race it. */
-@media (any-pointer: coarse), (hover: none) {
-  .message-focus-holdable,
-  .message-focus-holdable *,
-  .message-focus-preview,
-  .message-focus-preview * {
-    -webkit-touch-callout: none;
-    -webkit-user-select: none;
-    user-select: none;
-  }
-
-  .message-focus-holdable :is(input, textarea, [contenteditable="true"], [contenteditable="true"] *) {
-    -webkit-touch-callout: default;
-    -webkit-user-select: text;
-    user-select: text;
-  }
-}
-
 /* Reaction chips: 28px faces inside 44px hit areas that do not add row height. */
 .message-reactions {
   display: flex;

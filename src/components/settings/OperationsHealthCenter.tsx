@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
   BellRing,
@@ -15,6 +15,7 @@ import { CURRENT_APP_COMMIT_SHA } from '../../lib/appReleases'
 import {
   fetchOperationsHealthSnapshot,
   isOperationsSmokeFresh,
+  OPERATIONS_SMOKE_FRESH_MS,
   type OperationsHealthSnapshot,
 } from '../../lib/operationsHealth'
 import { Button } from '../ui/Button'
@@ -82,35 +83,48 @@ export function OperationsHealthCenter() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
+  const request = useRef(0)
+  const [, observeTime] = useState(Date.now)
   const refresh = useCallback(async () => {
+    const attempt = ++request.current
     setLoading(true)
-    setError(null)
+    observeTime(Date.now())
     try {
-      setSnapshot(await fetchOperationsHealthSnapshot())
+      const next = await fetchOperationsHealthSnapshot()
+      if (request.current !== attempt) return
+      setSnapshot(next)
+      setError(null)
     } catch {
-      setError('Operations evidence could not be loaded. Confirm this account still has operator access and try again.')
+      if (request.current === attempt) {
+        setError('Operations evidence could not be loaded. Confirm this account still has operator access and try again.')
+      }
     } finally {
-      setLoading(false)
+      if (request.current === attempt) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    let active = true
-    setLoading(true)
-    fetchOperationsHealthSnapshot()
-      .then(nextSnapshot => {
-        if (active) setSnapshot(nextSnapshot)
-      })
-      .catch(() => {
-        if (active) {
-          setError('Operations evidence could not be loaded. Confirm this account still has operator access and try again.')
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => { active = false }
-  }, [])
+    const resume = () => {
+      if (document.visibilityState !== 'hidden') void refresh()
+    }
+    void refresh()
+    window.addEventListener('focus', resume)
+    window.addEventListener('pageshow', resume)
+    document.addEventListener('visibilitychange', resume)
+    return () => {
+      window.removeEventListener('focus', resume)
+      window.removeEventListener('pageshow', resume)
+      document.removeEventListener('visibilitychange', resume)
+    }
+  }, [refresh])
+
+  useEffect(() => {
+    const checkedAt = snapshot?.smoke_checked_at
+    if (!checkedAt || !isOperationsSmokeFresh(checkedAt)) return
+    const expires = Date.parse(checkedAt) + OPERATIONS_SMOKE_FRESH_MS
+    const timer = window.setTimeout(() => observeTime(Date.now()), Math.max(0, expires - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [snapshot])
 
   if (loading && !snapshot) {
     return (
@@ -140,7 +154,7 @@ export function OperationsHealthCenter() {
   const smokeFresh = isOperationsSmokeFresh(snapshot.smoke_checked_at)
   const smokeReady = snapshot.smoke_status === 'passed' && smokeFresh
   const pausedDomainsSafe = snapshot.news_state === 'paused' && snapshot.bridge_state === 'paused'
-  const allReady = snapshot.migrations_current
+  const allReady = !error && snapshot.migrations_current
     && snapshot.functions_current
     && smokeReady
     && snapshot.push_ready

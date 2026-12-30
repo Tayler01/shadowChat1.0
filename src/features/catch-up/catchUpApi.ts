@@ -8,17 +8,17 @@ import {
   type CatchUpNotificationPresentation,
   type CatchUpSnapshot,
 } from './catchUpModel'
-import { normalizeNotificationMediaUrl } from '../notifications/notificationEnvelopeV2'
+import {
+  getNotificationTypePolicyV2, normalizeNotificationMediaUrl, notificationTypeFilter,
+  type NotificationPresentationCategory,
+} from '../notifications/notificationEnvelopeV2'
 
 type RawNotificationEvent = {
   id: string
   type: string
-  category: string | null
-  actor_id: string | null
   route: string | null
   payload: unknown
   created_at: string
-  actor: unknown
 }
 
 type RawNotificationEnvelopeV2 = {
@@ -50,10 +50,19 @@ type PendingNotificationRead = {
   queuedAt: number
 }
 
+type InboxCursor = { id: string; created_at: string }
+export type InboxFilter = NotificationPresentationCategory | ''
 export type NotificationInboxPage = {
   items: CatchUpItem[]
   totalCount: number
+  filter?: InboxFilter
+  next?: InboxCursor | null
+  pages?: number
 }
+
+const PAGE_SIZE = 30
+const PRIVATE_TITLE = 'New ShadoChat notification'
+const PRIVATE_BODY = 'Open ShadoChat to view it.'
 
 const PENDING_NOTIFICATION_READ_STORAGE_PREFIX = 'shadowchat:pending-notification-reads:v1:'
 const PENDING_NOTIFICATION_READ_TTL_MS = 7 * 24 * 60 * 60 * 1_000
@@ -140,41 +149,17 @@ export const clearPendingNotificationRead = (userId: string, eventId: string) =>
   )
 }
 
-const notificationActor = (
-  payload: Record<string, unknown>,
-  actorId: string | null,
-  currentActor: unknown
-): CatchUpActor | null => {
-  const raw = asRecord(currentActor) ?? asRecord(payload.actor)
-  const id = asText(raw?.id) || actorId
+const notificationEnvelopeActor = (id: string | null, currentActor: unknown, media: boolean): CatchUpActor | null => {
   if (!id) return null
+  const raw = asRecord(currentActor)
   return {
     id,
     display_name: asText(raw?.display_name),
     username: asText(raw?.username),
-    avatar_url: asText(raw?.avatar_url),
-    avatar_thumbnail_url: asText(raw?.avatar_thumbnail_url),
+    avatar_url: media ? asText(raw?.avatar_url) : null,
+    avatar_thumbnail_url: media ? asText(raw?.avatar_thumbnail_url) : null,
     color: asText(raw?.color),
   }
-}
-
-const notificationEnvelopeActor = (
-  actorId: string | null,
-  currentActor: unknown,
-): CatchUpActor | null => {
-  if (!actorId) return null
-  const actor = notificationActor({}, actorId, currentActor)
-  return actor ? { ...actor, id: actorId } : null
-}
-
-const categoryTitle = (category: string | null) => {
-  if (category === 'dm') return 'Direct message'
-  if (category === 'group') return 'General Chat'
-  if (category === 'interactions') return 'Interaction'
-  if (category === 'connections') return 'Connection'
-  if (category === 'shadow_pin') return 'ShadowPin'
-  if (category === 'games') return 'Play'
-  return 'ShadowChat update'
 }
 
 const getNotificationInboxRoute = (
@@ -237,10 +222,36 @@ const normalizeShadowPinMedia = (
   }
 }
 
+type PreviewPolicy = { mode: CatchUpNotificationPresentation['privacy']; media: boolean }
+
+// The envelope can be older than a privacy change. Apply the stricter of
+// the saved recipient preference and the event projection, including media.
+async function fetchPreviewPolicy(userId: string): Promise<PreviewPolicy> {
+  const hidden: PreviewPolicy = { mode: 'private', media: false }
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 5_000)
+  try {
+    const { data, error } = await supabase.from('notification_preferences')
+      .select('notification_preview_mode,notification_media_enabled')
+      .eq('user_id', userId)
+      .abortSignal(controller.signal)
+      .maybeSingle()
+    const mode = data?.notification_preview_mode
+    if (error || (mode !== 'full' && mode !== 'sender_only')) return hidden
+    return { mode, media: mode === 'full' && data.notification_media_enabled === true }
+  } catch {
+    return hidden
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
 const fetchNotificationEnvelopes = async (
   eventIds: string[],
 ): Promise<RawNotificationEnvelopeV2[]> => {
   if (eventIds.length === 0) return []
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 5_000)
   try {
     const { data, error } = await supabase
       .from('notification_envelopes_v2')
@@ -259,12 +270,13 @@ const fetchNotificationEnvelopes = async (
         ${embedPublicProfile('actor', 'users!notification_envelopes_v2_actor_id_fkey')}
       `)
       .in('event_id', eventIds)
-    if (error) return []
-    return (data ?? []) as unknown as RawNotificationEnvelopeV2[]
+      .abortSignal(controller.signal)
+    if (error || !Array.isArray(data)) return []
+    return data.filter(row => row && eventIds.includes(row.event_id)) as unknown as RawNotificationEnvelopeV2[]
   } catch {
-    // Presentation v2 is additive and runtime-gated. Production without the
-    // projection must continue to use the canonical notification event.
     return []
+  } finally {
+    clearTimeout(timeout)
   }
 }
 
@@ -297,87 +309,52 @@ const fetchEnvelopeMedia = async (
   }
 }
 
-const normalizeEnvelopePresentation = (
-  raw: RawNotificationEnvelopeV2,
-  mediaById: Map<string, CatchUpNotificationPresentation['media']>,
-) => {
-  const eventId = asText(raw.event_id)
-  const category = asText(raw.category_key)
-  const title = asText(raw.title)
-  const privateTitle = asText(raw.private_title)
-  const privacy = raw.privacy_level === 'sender_only' || raw.privacy_level === 'private'
-    ? raw.privacy_level
-    : raw.privacy_level === 'full'
-      ? 'full'
-      : null
-  const route = asText(raw.route)
-  if (
-    raw.schema_version !== 2
-    || !eventId
-    || !category
-    || !title
-    || !privateTitle
-    || !privacy
-    || !isCatchUpRoute(route)
-  ) return null
-
-  const actor = privacy === 'private'
-    ? null
-    : notificationEnvelopeActor(asText(raw.actor_id), raw.actor)
-  const mediaRefId = getEnvelopeMediaRefId(raw.media_ref)
-  const media = privacy === 'full'
-    ? getDirectEnvelopeMedia(raw.media_ref) || (mediaRefId ? mediaById.get(mediaRefId) ?? null : null)
-    : null
-  return {
-    eventId,
-    actor,
-    title: privacy === 'private' ? privateTitle : title,
-    preview: privacy === 'private'
-      ? asText(raw.private_body) || 'Open ShadowChat to view it.'
-      : privacy === 'sender_only'
-        ? 'Open ShadowChat to view it.'
-        : asText(raw.body) || 'Open the exact source to review this update.',
-    route,
-    presentation: {
-      schemaVersion: 2,
-      category,
-      privacy,
-      media,
-    } satisfies CatchUpNotificationPresentation,
-  }
-}
-
 const normalizeNotificationInboxItem = (
   raw: RawNotificationEvent,
   envelope: RawNotificationEnvelopeV2 | undefined,
+  policy: PreviewPolicy,
   mediaById: Map<string, CatchUpNotificationPresentation['media']>,
-): CatchUpItem | null => {
-  const payload = asRecord(raw.payload) ?? {}
-  const envelopePresentation = envelope
-    ? normalizeEnvelopePresentation(envelope, mediaById)
+): CatchUpItem => {
+  const kind = asText(raw.type) ?? 'system'
+  const category = getNotificationTypePolicyV2(kind).category
+  const envelopeRoute = asText(envelope?.route)
+  const valid = envelope?.schema_version === 2 && asText(envelope.category_key)
+    && asText(envelope.title) && asText(envelope.private_title)
+    && isCatchUpRoute(envelopeRoute)
+    && ['private', 'sender_only', 'full'].includes(envelope.privacy_level)
+  // A legacy, missing or malformed projection is not permission to expose
+  // raw content. Retain the event ID and route so it can still be acted on.
+  const route = valid ? envelopeRoute : getNotificationInboxRoute(raw, asRecord(raw.payload) ?? {})
+  const available = isCatchUpRoute(route)
+  const privacy = !valid || !available || policy.mode === 'private' || envelope.privacy_level === 'private'
+    ? 'private'
+    : policy.mode === 'sender_only' || envelope.privacy_level === 'sender_only' ? 'sender_only' : 'full'
+  const showMedia = privacy === 'full' && policy.media
+  const actor = privacy === 'private' || !envelope
+    ? null
+    : notificationEnvelopeActor(asText(envelope.actor_id), envelope.actor, showMedia)
+  const mediaRefId = getEnvelopeMediaRefId(envelope?.media_ref)
+  const media = showMedia
+    ? getDirectEnvelopeMedia(envelope?.media_ref) || (mediaRefId ? mediaById.get(mediaRefId) ?? null : null)
     : null
-  // A malformed restricted projection must never fall back to raw message text.
-  if (envelope && envelope.privacy_level !== 'full' && !envelopePresentation) return null
-  const route = envelopePresentation?.route ?? getNotificationInboxRoute(raw, payload)
-  if (!raw.id || !raw.type || !isCatchUpRoute(route)) return null
-  const actor = envelopePresentation
-    ? envelopePresentation.actor
-    : notificationActor(payload, raw.actor_id, raw.actor)
+  const privateTitle = valid ? asText(envelope.private_title) || PRIVATE_TITLE : PRIVATE_TITLE
+  const privateBody = valid ? asText(envelope.private_body) || PRIVATE_BODY : PRIVATE_BODY
+
   return {
     id: `notification:${raw.id}`,
-    kind: raw.type,
+    kind,
     occurredAt: raw.created_at,
     actor,
-    title: envelopePresentation?.title || asText(payload.title) || categoryTitle(raw.category),
-    preview: envelopePresentation?.preview || asText(payload.body) || asText(payload.body_preview) || 'Open the exact source to review this update.',
+    title: privacy === 'full' ? asText(envelope?.title) || privateTitle
+      : actor?.display_name || actor?.username || privateTitle,
+    preview: !available ? 'This update is unavailable. You can still mark it as read.'
+      : privacy === 'full' ? asText(envelope?.body) || 'Open the source to review this update.' : privateBody,
     unreadCount: 1,
     manuallyUnread: false,
-    target: { kind: 'app_route', route },
+    target: { kind: 'app_route', route: available ? route : '' },
     activityEventIds: [],
     notificationEventIds: [raw.id],
-    ...(envelopePresentation
-      ? { notificationPresentation: envelopePresentation.presentation }
-      : {}),
+    notificationPresentation: { schemaVersion: 2, category, privacy, media },
   }
 }
 
@@ -394,46 +371,93 @@ export async function fetchCatchUpSnapshot(): Promise<CatchUpSnapshot> {
 
 export async function acknowledgeCatchUpEvents(eventIds: string[]) {
   if (eventIds.length === 0) return 0
+  const ids = [...new Set(eventIds)].slice(0, 50)
   const { data, error } = await supabase.rpc('acknowledge_my_catch_up_events', {
-    target_event_ids: [...new Set(eventIds)].slice(0, 50),
+    target_event_ids: ids,
   })
   if (error) throw error
-  return typeof data === 'number' ? data : Number(data ?? 0)
+  // Zero is a valid replay of an already-read item. No receipt is not.
+  if (typeof data !== 'number' || !Number.isInteger(data) || data < 0 || data > ids.length) {
+    throw new Error('Activity read acknowledgement was not confirmed.')
+  }
+  return data
 }
 
-export async function fetchNotificationInbox(): Promise<NotificationInboxPage> {
-  const { data, error, count } = await supabase
-    .from('notification_events')
-    .select(`
-      id,
-      type,
-      category,
-      actor_id,
-      route,
-      payload,
-      created_at,
-      ${embedPublicProfile('actor', 'users!notification_events_actor_id_fkey')}
-    `, { count: 'exact' })
-    .is('read_at', null)
-    .is('resolved_at', null)
-    .order('created_at', { ascending: false })
-    .limit(30)
+function earlierThan(cursor: InboxCursor) {
+  // Database timestamps can carry microseconds. Don't round with Date.
+  if (!/^[a-z0-9-]+$/iu.test(cursor.id) || !/^[0-9T:.+Z-]+$/iu.test(cursor.created_at)) {
+    throw new Error('Invalid inbox cursor')
+  }
+  return `created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`
+}
 
+const unreadEvents = (userId: string, columns: string, head = false) => supabase
+  .from('notification_events')
+  .select(columns, { count: 'exact', head })
+  .eq('user_id', userId)
+  .is('read_at', null)
+  .is('resolved_at', null)
+
+async function fetchInboxRows(userId: string, filter: InboxFilter, cursor?: InboxCursor) {
+  let query = unreadEvents(userId, 'id,type,route,payload,created_at')
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(PAGE_SIZE)
+  if (filter) {
+    const { exclude, types } = notificationTypeFilter(filter)
+    query = exclude ? query.not('type', 'in', `(${types.join(',')})`) : query.in('type', types)
+  }
+  if (cursor) query = query.or(earlierThan(cursor))
+  const { data, error, count } = await query
   if (error) throw error
   const events = (data ?? []) as unknown as RawNotificationEvent[]
-  const envelopes = await fetchNotificationEnvelopes(events.map(event => event.id))
-  const mediaById = await fetchEnvelopeMedia(envelopes)
-  const envelopesByEventId = new Map(envelopes.map(envelope => [envelope.event_id, envelope]))
-  const items = events
-    .map(event => normalizeNotificationInboxItem(
-      event,
-      envelopesByEventId.get(event.id),
-      mediaById,
-    ))
-    .filter((item): item is CatchUpItem => Boolean(item))
+  const last = events[events.length - 1]
+  const more = count == null ? events.length === PAGE_SIZE : count > events.length
   return {
-    items,
-    totalCount: Math.max(items.length, count ?? items.length),
+    events, count,
+    next: last && more ? { id: last.id, created_at: last.created_at } : null,
+  }
+}
+
+export async function fetchNotificationInbox(
+  userId: string, filter: InboxFilter = '', pages = 1, previous?: NotificationInboxPage,
+): Promise<NotificationInboxPage> {
+  const items = [...(previous?.items ?? [])]
+  const seen = new Set(items.map(item => item.id))
+  let next = previous?.next
+  let totalCount = previous?.totalCount
+  let loaded = previous?.pages ?? 0
+  const policy = fetchPreviewPolicy(userId)
+  for (let i = 0; i < pages; i++) {
+    const [batch, all, preferences] = await Promise.all([
+      fetchInboxRows(userId, filter, next ?? undefined),
+      filter && totalCount === undefined ? unreadEvents(userId, 'id', true) : null,
+      policy,
+    ])
+    if (all?.error) throw all.error
+    totalCount ??= all?.count ?? batch.count ?? batch.events.length
+    const envelopes = await fetchNotificationEnvelopes(batch.events.map(event => event.id))
+    const mediaById = preferences.media ? await fetchEnvelopeMedia(envelopes) : new Map()
+    const byId = new Map(envelopes.map(envelope => [envelope.event_id, envelope]))
+    for (const event of batch.events) {
+      const item = normalizeNotificationInboxItem(event, byId.get(event.id), preferences, mediaById)
+      if (seen.has(item.id)) continue
+      seen.add(item.id)
+      items.push(item)
+    }
+    loaded++
+    next = batch.next
+    if (!next) break
+  }
+  return { items, totalCount: Math.max(items.length, totalCount ?? 0), filter, pages: loaded, next }
+}
+
+export async function sessionStillOwnsInbox(userId: string) {
+  try {
+    const { data, error } = await supabase.auth.getSession()
+    return !error && data?.session?.user?.id === userId
+  } catch {
+    return false
   }
 }
 
@@ -448,14 +472,49 @@ export async function acknowledgeNotificationInboxEvent(eventId: string) {
   return true
 }
 
-export async function acknowledgeAllNotificationInboxEvents() {
-  const { data, error } = await supabase.rpc('mark_all_my_notification_events_read')
-  if (error) throw error
-  const count = typeof data === 'number' ? data : Number(data ?? Number.NaN)
-  if (!Number.isFinite(count) || count < 0) {
-    throw new Error('Notification inbox acknowledgement returned an invalid count.')
+// Snapshot only canonical IDs, before asking for confirmation. Each new event
+// has a new ID even when timestamps match or an older ID is read elsewhere.
+export async function snapshotNotificationReads(userId: string) {
+  const ids = new Set<string>()
+  let cursor: InboxCursor | undefined
+  for (;;) {
+    let query = unreadEvents(userId, 'id,created_at')
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(500)
+    if (cursor) query = query.or(earlierThan(cursor))
+    const { data, error, count } = await query
+    if (error) throw error
+    const events = (data ?? []) as InboxCursor[]
+    const last = events[events.length - 1]
+    if (!last) break
+    if (ids.has(last.id)) throw new Error('Unexpected duplicate inbox page')
+    for (const event of events) ids.add(event.id)
+    if (count == null ? events.length < 500 : events.length >= count) break
+    cursor = last
   }
-  return count
+  return [...ids]
+}
+
+// Older servers expose only an unbounded "mark all" and an exact read RPC.
+// Keep the latter's owner checks and Activity sync. Cap concurrent writes
+// and stop on a failed batch so an offline device cannot flood retries.
+export async function acknowledgeAllNotificationInboxEvents(
+  ids: string[],
+  onProgress: (confirmed: string[], completed: number) => void,
+  active: () => boolean,
+) {
+  const unique = [...new Set(ids)]
+  const remaining = new Set(unique)
+  for (let offset = 0; offset < unique.length && active(); offset += 3) {
+    const batch = unique.slice(offset, offset + 3)
+    const results = await Promise.allSettled(batch.map(acknowledgeNotificationInboxEvent))
+    const confirmed = batch.filter((_, index) => results[index].status === 'fulfilled')
+    confirmed.forEach(id => remaining.delete(id))
+    onProgress(confirmed, unique.length - remaining.size)
+    if (confirmed.length !== batch.length) break
+  }
+  return [...remaining]
 }
 
 export async function findUnreadNotificationEventIds(eventIds: string[]): Promise<string[]> {

@@ -12,6 +12,7 @@ export function resolveAppConfiguration(extra?: Record<string, unknown> | null) 
   return {
     origin: url.origin,
     streamlined,
+    ...(streamlined && extra?.fullTabs === true ? { fullTabs: true } : {}),
     fallbackRoute: streamlined ? '/?view=chat' : '/?view=catchup',
   };
 }

@@ -394,3 +394,27 @@ test('queues a rapid follow-up swipe instead of dropping it during the first set
     { direction: 1, reason: 'swipe' }
   )
 })
+
+test('Next remembers a pending advance across a failed append and Retry', () => {
+  jest.useFakeTimers()
+  const props = renderViewer({ activeImageId: 'three', hasMore: true, loadingMore: true })
+  fireEvent.click(screen.getByLabelText('Loading next Pin'))
+  expect(props.onLoadMore).not.toHaveBeenCalled()
+  props.rerenderViewer({ loadingMore: false, loadMoreError: 'Offline' })
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(props.onLoadMore).toHaveBeenCalledTimes(1)
+  const next = image('four', '2026-07-11T09:00:00.000Z')
+  props.rerenderViewer({ loadingMore: false, hasMore: false, images: [...images, next] })
+  act(() => jest.advanceTimersByTime(800))
+  expect(props.onActiveImageChange).toHaveBeenCalledTimes(1)
+  expect(props.onActiveImageChange).toHaveBeenCalledWith(next, { direction: 1, reason: 'button' })
+})
+
+test('a pending advance never moves a different active Pin', () => {
+  jest.useFakeTimers()
+  const props = renderViewer({ activeImageId: 'three', hasMore: true, loadingMore: true })
+  fireEvent.click(screen.getByLabelText('Loading next Pin'))
+  props.rerenderViewer({ activeImageId: 'two', loadingMore: false, hasMore: false })
+  act(() => jest.advanceTimersByTime(800))
+  expect(props.onActiveImageChange).not.toHaveBeenCalled()
+})

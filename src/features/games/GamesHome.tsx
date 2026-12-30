@@ -1,22 +1,13 @@
 import circuitPickerBanner from './shadow-circuit/assets/branding/picker-banner.webp'
 import { enterCircuitLandscape, leaveCircuitLandscape } from './shadow-circuit/ui/landscape'
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { deferredFeature } from '../../components/ui/deferredFeature'
 import { PlayPicker, type PickerPosition } from './PlayPicker'
 import { createGameSoundtrackController, type GameSoundtrackController } from './gameSoundtrack'
-import { ShadowWarScreen } from './shadow-war/ShadowWarScreen'
 import { createWarSound } from './shadow-war/sound'
-import { ShadowCheckersExperience } from './shadow-checkers/ShadowCheckersExperience'
 import { ShadowChessLoading } from './shadow-chess/ShadowChessEntry'
 import { SHADOW_CHECKERS_ASSETS } from './shadow-checkers/assets/manifest'
-import { ShadowRunnerScreen } from './shadow-runner/ShadowRunnerScreen'
 import { SHADOW_RUNNER_ASSETS } from './shadow-runner/assets/manifest'
-import {
-  SHADOW_RUNNER_MUSIC_ENABLED_STORAGE_KEY,
-  readShadowRunnerAudioPreference,
-} from './shadow-runner/audio'
-import { ShadoTvScreen } from '../entertainment/shado-tv/ShadoTvScreen'
-import { ShadowMysteryScreen } from '../entertainment/shadow-mystery/ShadowMysteryScreen'
-import { WillKirkScreen } from '../entertainment/will-kirk/WillKirkScreen'
 import { SHADO_LIVE_PROTOTYPE_ENABLED, SHADO_LIVE_REAL_ENABLED, SHADOW_CIRCUIT_ENABLED } from '../../config/featureFlags'
 import { MobileAppHeader } from '../../components/layout/MobileAppHeader'
 import { useAppBadgeState } from '../../hooks/useAppBadgeState'
@@ -35,20 +26,39 @@ interface GamesHomeProps {
 
 type SelectedEntertainment = PlayExperience | null
 
-const LazyShadowChess = lazy(() =>
+const ShadowWarScreen = deferredFeature('Shadow War', () =>
+  import('./shadow-war/ShadowWarScreen').then(module => ({ default: module.ShadowWarScreen }))
+)
+const LastDispatch = deferredFeature('Shadow Runner', () => import('./shadow-runner/moonfall/LastDispatch'))
+const ClassicRunner = deferredFeature('Classic Runner', () =>
+  import('./shadow-runner/ShadowRunnerScreen').then(module => ({ default: module.ShadowRunnerScreen }))
+)
+const ShadowCheckersExperience = deferredFeature('Shadow Checkers', () =>
+  import('./shadow-checkers/ShadowCheckersExperience').then(module => ({ default: module.ShadowCheckersExperience }))
+)
+const ShadoTvScreen = deferredFeature('Shado TV', () =>
+  import('../entertainment/shado-tv/ShadoTvScreen').then(module => ({ default: module.ShadoTvScreen }))
+)
+const ShadowMysteryScreen = deferredFeature('Shadow Mystery', () =>
+  import('../entertainment/shadow-mystery/ShadowMysteryScreen').then(module => ({ default: module.ShadowMysteryScreen }))
+)
+const WillKirkScreen = deferredFeature('Will & Kirk', () =>
+  import('../entertainment/will-kirk/WillKirkScreen').then(module => ({ default: module.WillKirkScreen }))
+)
+const LazyShadowChess = deferredFeature('Shadow Chess', () =>
   import('./shadow-chess/ShadowChessScreen').then(module => ({ default: module.ShadowChessScreen }))
 )
 
 const LazyShadowCircuit = SHADOW_CIRCUIT_ENABLED
-  ? lazy(() => import('./shadow-circuit/ShadowCircuitScreen').then(module => ({ default: module.ShadowCircuitScreen })))
+  ? deferredFeature('Shadow Circuit', () => import('./shadow-circuit/ShadowCircuitScreen').then(module => ({ default: module.ShadowCircuitScreen })))
   : null
 
 const LazyShadoLivePrototype = SHADO_LIVE_PROTOTYPE_ENABLED
-  ? lazy(() => import('../entertainment/shado-live/ShadoLivePrototype').then(module => ({ default: module.ShadoLivePrototype })))
+  ? deferredFeature('Shado Live preview', () => import('../entertainment/shado-live/ShadoLivePrototype').then(module => ({ default: module.ShadoLivePrototype })))
   : null
 
 const LazyShadoLiveExperience = SHADO_LIVE_REAL_ENABLED
-  ? lazy(() => import('../entertainment/shado-live/real').then(module => ({ default: module.ShadoLiveExperience })))
+  ? deferredFeature('Shado Live', () => import('../entertainment/shado-live/real').then(module => ({ default: module.ShadoLiveExperience })))
   : null
 
 const SHADO_LIVE_ENABLED = SHADO_LIVE_REAL_ENABLED || SHADO_LIVE_PROTOTYPE_ENABLED
@@ -89,43 +99,40 @@ function readLocalPreviewEntertainment(): SelectedEntertainment {
   return null
 }
 
-async function requestShadowRunnerLandscapeMode() {
-  if (typeof window === 'undefined') return
-
-  try {
-    if (!document.fullscreenElement && typeof document.documentElement.requestFullscreen === 'function') {
-      await document.documentElement.requestFullscreen()
+// Only Classic needs landscape. The Last Dispatch supports both orientations.
+// Keep ownership tied to this mounted screen, including late browser responses.
+function requestClassicLandscape(root: HTMLElement) {
+  let active = true
+  let ownsFullscreen = false
+  let locked = false
+  const orientation = getLockableScreenOrientation()
+  const release = () => {
+    active = false
+    if (locked && (!document.fullscreenElement || document.fullscreenElement === root)) {
+      try { orientation?.unlock?.() } catch { /* Optional on installed mobile browsers. */ }
     }
-  } catch {
-    // Fullscreen is a best-effort Android browser assist; installed PWAs can still use orientation lock directly.
-  }
-
-  try {
-    const orientation = getLockableScreenOrientation()
-    if (typeof orientation?.lock !== 'function') return
-
-    await orientation.lock('landscape')
-  } catch {
-    // Unsupported browsers fall back to the in-game rotate gate.
-  }
-}
-
-function releaseShadowRunnerLandscapeMode() {
-  if (typeof window === 'undefined') return
-
-  try {
-    getLockableScreenOrientation()?.unlock?.()
-  } catch {
-    // Unlock is best-effort; the portrait manifest remains the app-wide fallback.
-  }
-
-  try {
-    if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
-      void document.exitFullscreen().catch(() => undefined)
+    if (ownsFullscreen && document.fullscreenElement === root) {
+      void document.exitFullscreen?.().catch(() => undefined)
     }
-  } catch {
-    // Exiting fullscreen is best-effort.
   }
+  void (async () => {
+    if (document.fullscreenElement && document.fullscreenElement !== root) return
+    if (!document.fullscreenElement && root.requestFullscreen) {
+      try {
+        await root.requestFullscreen()
+        ownsFullscreen = true
+      } catch { /* The rotate screen remains available. */ }
+    }
+    if (!active) return release()
+    if (orientation?.lock) {
+      try {
+        await orientation.lock('landscape')
+        locked = true
+        if (!active) release()
+      } catch { /* A lock may be denied outside fullscreen. */ }
+    }
+  })()
+  return release
 }
 
 export function GamesHome({
@@ -260,27 +267,34 @@ export function GamesHome({
     openExperience('shadow-checkers')
   }
 
+  const [classicRunner, setClassicRunner] = useState(() => readLocalPreviewEntertainment() === 'shadow-runner'
+    && new URLSearchParams(window.location.search).get('runner') === 'classic')
+  const releaseClassic = useRef<(() => void) | undefined>()
+  const runnerRoot = useRef<HTMLDivElement>(null)
   const enterShadowRunner = () => {
-    void requestShadowRunnerLandscapeMode()
-
-    if (readShadowRunnerAudioPreference(SHADOW_RUNNER_MUSIC_ENABLED_STORAGE_KEY, true)) {
-      void playMusic(SHADOW_RUNNER_ASSETS.music)
-    } else {
-      pauseMusic()
-    }
-    setAudioBlocked(false)
+    pauseMusic()
+    setClassicRunner(false)
     openExperience('shadow-runner')
+  }
+  const enterClassic = () => {
+    releaseClassic.current?.()
+    if (runnerRoot.current) releaseClassic.current = requestClassicLandscape(runnerRoot.current)
+    setClassicRunner(true)
   }
 
   // Browser Back and invite navigation can replace a game without firing its Exit button.
   useEffect(() => {
     if (selectedEntertainment === 'shadow-circuit') return leaveCircuitLandscape
+    if (selectedEntertainment === 'shadow-war') return warSound.suspend
     if (selectedEntertainment !== 'shadow-runner' && selectedEntertainment !== 'shadow-checkers') return
     return () => {
-      if (selectedEntertainment === 'shadow-runner') releaseShadowRunnerLandscapeMode()
+      if (selectedEntertainment === 'shadow-runner') {
+        releaseClassic.current?.()
+        releaseClassic.current = undefined
+      }
       pauseMusic({ closeContext: true })
     }
-  }, [selectedEntertainment, pauseMusic])
+  }, [selectedEntertainment, pauseMusic, warSound])
 
   const enterShadoTv = () => {
     pauseMusic()
@@ -343,7 +357,7 @@ export function GamesHome({
       pauseMusic()
       return
     }
-    if (selectedEntertainment === 'shadow-runner') void playMusic(SHADOW_RUNNER_ASSETS.music)
+
   }
 
   const toggleMasterSound = () => {
@@ -353,8 +367,8 @@ export function GamesHome({
   }
 
   const playShadowRunnerMusic = useCallback(() => {
-    void playMusic(SHADOW_RUNNER_ASSETS.music)
-  }, [playMusic])
+    if (effectivePreferences.gameMusic && classicRunner) void playMusic(SHADOW_RUNNER_ASSETS.music)
+  }, [playMusic, effectivePreferences.gameMusic, classicRunner])
 
   useEffect(() => {
     onImmersiveChange?.(selectedEntertainment !== null)
@@ -420,6 +434,18 @@ export function GamesHome({
     }
   }, [stopMusicForBackground, playMusic])
 
+  const backToPlay = (experience: PlayExperience) => ({
+    exit: () => closeExperience(experience),
+    exitLabel: 'Back to Play',
+    onFailure: () => {
+      pauseMusic({ closeContext: true })
+      if (experience === 'shadow-war') warSound.suspend()
+      if (experience === 'shadow-runner') releaseClassic.current?.()
+      if (experience === 'shadow-circuit') leaveCircuitLandscape()
+      if (experience === 'shadow-chess') void takeChessAudio()?.close().catch(() => undefined)
+    },
+  })
+
   const unreadForExperience = (experience: PlayExperience) => badgeState.gameDestinations
     .filter(destination => destination.experience === experience)
     .reduce((total, destination) => total + destination.unreadCount, 0)
@@ -428,32 +454,60 @@ export function GamesHome({
     <>
       {selectedEntertainment === 'shadow-circuit' && LazyShadowCircuit ? (
         <div className="h-full min-h-0 overflow-hidden bg-black">
-          <Suspense fallback={<div role="status" aria-live="polite" className="flex h-full flex-col items-center justify-center gap-5 bg-[#033516] p-6 text-[#efffe8]"><img src={circuitPickerBanner} alt="Shadow Circuit" className="w-full max-w-xl rounded-2xl border-4 border-[#adbaa6] shadow-2xl"/><p className="text-lg font-semibold">Powering up Shadow Circuit…</p><progress aria-label="Loading game" className="h-3 w-56 accent-green-400"/></div>}>
-            <LazyShadowCircuit onExit={() => closeExperience('shadow-circuit')} />
-          </Suspense>
+          <LazyShadowCircuit
+            recovery={{ ...backToPlay('shadow-circuit'), opening: (
+              <div className="flex h-full flex-col items-center justify-center gap-4 overflow-auto bg-[#033516] p-6 text-[#efffe8]">
+                <img src={circuitPickerBanner} alt="" className="max-h-[35%] w-full max-w-xl rounded-2xl object-contain" />
+                <p role="status" className="font-semibold">Powering up Shadow Circuit…</p>
+                <progress aria-label="Loading game" className="h-3 w-56 accent-green-400" />
+                <button type="button" className="min-h-11 rounded-xl border px-4" onClick={() => closeExperience('shadow-circuit')}>Back to Play</button>
+              </div>
+            ) }}
+            onExit={() => closeExperience('shadow-circuit')}
+          />
         </div>
       ) : selectedEntertainment === 'shadow-runner' ? (
-        <div className="h-full min-h-0 overflow-hidden bg-black">
-          <ShadowRunnerScreen
-            onExit={() => closeExperience('shadow-runner')}
-            musicPlaying={musicPlaying}
-            onPlayMusic={playShadowRunnerMusic}
-            onPauseMusic={pauseMusic}
-          />
+        <div ref={runnerRoot} className="h-full min-h-0 overflow-hidden bg-black">
+          {classicRunner ? (
+            <ClassicRunner
+              recovery={backToPlay('shadow-runner')}
+              onExit={() => closeExperience('shadow-runner')}
+              musicPlaying={musicPlaying}
+              onPlayMusic={playShadowRunnerMusic}
+              onPauseMusic={pauseMusic}
+            />
+          ) : (
+            <LastDispatch
+              recovery={backToPlay('shadow-runner')}
+              onExit={() => closeExperience('shadow-runner')}
+              onClassic={enterClassic}
+            />
+          )}
         </div>
       ) : selectedEntertainment === 'shadow-war' ? (
         <div className="h-full min-h-0 overflow-hidden bg-black">
-          <ShadowWarScreen onExit={exitShadowWar} audio={warSound} />
+          <ShadowWarScreen
+            recovery={backToPlay('shadow-war')}
+            onExit={exitShadowWar}
+            audio={warSound}
+            initialSessionId={initialItem}
+            onCloseDuel={() => onPlayRoute?.('close-item', 'shadow-war')}
+          />
         </div>
       ) : selectedEntertainment === 'shadow-chess' ? (
         <div className="h-full min-h-0 overflow-hidden bg-black">
-          <Suspense fallback={<ShadowChessLoading reducedMotion={effectivePreferences.motion !== 'full'} onRetry={() => undefined} onExit={() => closeExperience('shadow-chess')} />}>
-            <LazyShadowChess onExit={() => closeExperience('shadow-chess')} takeOpeningAudio={takeChessAudio} />
-          </Suspense>
+          <LazyShadowChess
+            recovery={{ ...backToPlay('shadow-chess'), opening: (
+              <ShadowChessLoading reducedMotion={effectivePreferences.motion !== 'full'} onRetry={() => undefined} onExit={() => closeExperience('shadow-chess')} />
+            ) }}
+            onExit={() => closeExperience('shadow-chess')}
+            takeOpeningAudio={takeChessAudio}
+          />
         </div>
       ) : selectedEntertainment === 'shadow-checkers' ? (
         <div className="h-full min-h-0 overflow-hidden bg-black">
           <ShadowCheckersExperience
+            recovery={backToPlay('shadow-checkers')}
             onExit={() => closeExperience('shadow-checkers')}
             initialMatchId={initialItem}
             onMatchRoute={(action, matchId) => onPlayRoute?.(action, 'shadow-checkers', matchId)}
@@ -473,6 +527,7 @@ export function GamesHome({
       ) : selectedEntertainment === 'shado-tv' ? (
         <div className="h-full min-h-0 overflow-hidden bg-black">
           <ShadoTvScreen
+            recovery={backToPlay('shado-tv')}
             onExit={exitShadoTv}
             initialVideoId={initialItem}
             onVideoRoute={(action, videoId) => onPlayRoute?.(action, 'shado-tv', videoId)}
@@ -481,6 +536,7 @@ export function GamesHome({
       ) : selectedEntertainment === 'shadow-mystery' ? (
         <div className="h-full min-h-0 overflow-hidden bg-black">
           <ShadowMysteryScreen
+            recovery={backToPlay('shadow-mystery')}
             onExit={exitShadowMystery}
             initialStoryId={initialItem}
             onStoryRoute={(action, storyId) => onPlayRoute?.(action, 'shadow-mystery', storyId)}
@@ -488,30 +544,27 @@ export function GamesHome({
         </div>
       ) : selectedEntertainment === 'will-kirk' ? (
         <div className="h-full min-h-0 overflow-hidden bg-black">
-          <WillKirkScreen onExit={exitWillKirk} />
+          <WillKirkScreen recovery={backToPlay('will-kirk')} onExit={exitWillKirk} />
         </div>
       ) : selectedEntertainment === 'shado-live' && SHADO_LIVE_REAL_ENABLED && LazyShadoLiveExperience ? (
         <div className="h-full min-h-0 overflow-hidden bg-black">
-          <Suspense fallback={<div className="grid h-full place-items-center bg-black text-sm text-[var(--text-muted)]">Opening Shado Live...</div>}>
-            <LazyShadoLiveExperience
-              onExit={exitShadoLive}
-              initialRoomId={initialItem}
-              onRoomRoute={(action, roomId) => onPlayRoute?.(
-                action === 'open' ? 'push-item' : 'close-item',
-                'shado-live',
-                roomId,
-              )}
-              unreadRooms={badgeState.gameDestinations.filter(
-                destination => destination.experience === 'shado-live'
-              )}
-            />
-          </Suspense>
+          <LazyShadoLiveExperience
+            recovery={backToPlay('shado-live')}
+            onExit={exitShadoLive}
+            initialRoomId={initialItem}
+            onRoomRoute={(action, roomId) => onPlayRoute?.(
+              action === 'open' ? 'push-item' : 'close-item',
+              'shado-live',
+              roomId,
+            )}
+            unreadRooms={badgeState.gameDestinations.filter(
+              destination => destination.experience === 'shado-live'
+            )}
+          />
         </div>
       ) : selectedEntertainment === 'shado-live' && SHADO_LIVE_PROTOTYPE_ENABLED && LazyShadoLivePrototype ? (
         <div className="h-full min-h-0 overflow-hidden bg-black">
-          <Suspense fallback={<div className="grid h-full place-items-center bg-black text-sm text-[var(--text-muted)]">Opening Shado Live preview...</div>}>
-            <LazyShadoLivePrototype onExit={exitShadoLive} />
-          </Suspense>
+          <LazyShadoLivePrototype recovery={backToPlay('shado-live')} onExit={exitShadoLive} />
         </div>
       ) : (
         <div className="theme-app-surface play-home">

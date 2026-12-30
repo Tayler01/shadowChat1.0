@@ -17,8 +17,8 @@ export const PLAY_DISCOVERY_CATALOG: readonly PlayDiscoveryEntry[] = [
     id: 'destination:shadow-runner',
     kind: 'destination',
     title: 'Shadow Runner',
-    subtitle: 'Arcade adventure',
-    keywords: ['game', 'runner', 'arcade', 'knight'],
+    subtitle: 'The Last Dispatch · 3D adventure',
+    keywords: ['game', 'runner', 'arcade', 'knight', 'courier', 'combat', 'last dispatch'],
     experience: 'shadow-runner',
   },
   {

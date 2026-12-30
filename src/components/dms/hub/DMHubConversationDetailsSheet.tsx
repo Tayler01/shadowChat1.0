@@ -64,7 +64,7 @@ function DetailsAction({
       className={cn(
         'flex min-h-12 w-full items-center gap-3 rounded-[var(--radius-md)] border px-3 py-3 text-left transition-[background-color,border-color,color] focus:outline-none focus:ring-2 focus:ring-[var(--theme-focus-ring)] disabled:cursor-wait disabled:opacity-60',
         danger
-          ? 'border-[rgba(190,52,85,0.3)] bg-[rgba(132,24,45,0.08)] text-red-100 hover:bg-[rgba(132,24,45,0.16)]'
+          ? 'border-[rgba(190,52,85,0.3)] bg-[rgba(132,24,45,0.08)] text-[var(--state-danger)] hover:bg-[rgba(132,24,45,0.16)]'
           : pressed
             ? 'border-[var(--border-glow)] bg-[var(--theme-accent-soft)] text-[var(--text-primary)]'
             : 'border-[var(--border-subtle)] bg-[rgba(255,255,255,0.025)] text-[var(--text-primary)] hover:border-[var(--border-glow)] hover:bg-[var(--theme-surface-hover)]'
@@ -72,7 +72,7 @@ function DetailsAction({
     >
       <span className={cn(
         'inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full',
-        danger ? 'bg-[rgba(190,52,85,0.12)] text-red-200' : 'bg-[rgba(var(--theme-accent-rgb),0.1)] text-[var(--theme-accent-readable)]'
+        danger ? 'bg-[rgba(190,52,85,0.12)] text-[var(--state-danger)]' : 'bg-[rgb(var(--theme-accent-rgb)/0.1)] text-[var(--theme-accent-readable)]'
       )} aria-hidden="true">
         <Icon className="h-4 w-4" />
       </span>
@@ -194,7 +194,7 @@ export function DMHubConversationDetailsSheet({
         />
         {confirmingBlock && !blockedByMe && (
           <div role="alertdialog" aria-label={`Confirm blocking ${displayName}`} aria-describedby={blockDescriptionId} className="rounded-[var(--radius-md)] border border-[rgba(190,52,85,0.34)] bg-[rgba(24,10,14,0.96)] p-3">
-            <p id={blockDescriptionId} className="text-sm leading-5 text-red-100">
+            <p id={blockDescriptionId} className="text-sm leading-5 text-[var(--state-danger)]">
               Block {displayName}? You will no longer see each other across chat, search, DMs, or notifications.
             </p>
             <div className="mt-3 grid grid-cols-2 gap-2">
@@ -212,7 +212,7 @@ export function DMHubConversationDetailsSheet({
                   setConfirmingBlock(false)
                   void onToggleBlock(conversationId, true)
                 }}
-                className="min-h-12 rounded-[var(--radius-md)] border border-[rgba(190,52,85,0.4)] bg-[rgba(132,24,45,0.24)] text-sm font-semibold text-red-100 focus:outline-none focus:ring-2 focus:ring-red-300"
+                className="min-h-12 rounded-[var(--radius-md)] border border-[rgba(190,52,85,0.4)] bg-[var(--state-danger-soft)] text-sm font-semibold text-[var(--state-danger)] focus:outline-none focus:ring-2 focus:ring-red-300"
               >
                 Confirm block
               </button>

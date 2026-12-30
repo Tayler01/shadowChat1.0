@@ -148,11 +148,12 @@ final class NotificationService: UNNotificationServiceExtension, URLSessionTaskD
     do {
       let updated = try content.updating(from: intent)
       if let mutableUpdated = updated.mutableCopy() as? UNMutableNotificationContent {
+        mutableUpdated.sound = content.sound
         mutableUpdated.attachments = content.attachments
         setBestAttempt(mutableUpdated)
         finish(mutableUpdated)
       } else {
-        finish(updated)
+        finish(content)
       }
     } catch {
       finish(content)

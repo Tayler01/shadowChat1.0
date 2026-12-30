@@ -18,8 +18,6 @@
   "src/features/discovery/discoveryApi.ts": "apps/streamlined/src-overrides/features/discovery/discoveryApi.ts",
   "src/features/discovery/discoveryModel.ts": "apps/streamlined/src-overrides/features/discovery/discoveryModel.ts",
   "src/features/general-chat-threads/GeneralChatThreadSheet.tsx": "apps/streamlined/src-overrides/features/general-chat-threads/GeneralChatThreadSheet.tsx",
-  "src/features/moderation/MemberReportSheet.tsx": "apps/streamlined/src-overrides/features/moderation/MemberReportSheet.tsx",
-  "src/features/moderation/ModerationCaseCenter.tsx": "apps/streamlined/src-overrides/features/moderation/ModerationCaseCenter.tsx",
   "src/features/notifications/NotificationBannerV2.tsx": "apps/streamlined/src-overrides/features/notifications/NotificationBannerV2.tsx",
   "src/features/notifications/NotificationCoordinator.tsx": "apps/streamlined/src-overrides/features/notifications/NotificationCoordinator.tsx",
   "src/features/shadow-pin/ShadowPin.tsx": "apps/streamlined/src-overrides/features/shadow-pin/ShadowPin.tsx",

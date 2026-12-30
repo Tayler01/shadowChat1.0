@@ -6,7 +6,9 @@ export function useComposerKeyboardDismiss(fieldRef: RefObject<HTMLTextAreaEleme
   const isDesktop = useIsDesktop()
   const [focused, setFocused] = useState(false)
   const focusIntentRef = useRef(0)
-  const gestureRef = useRef<{ id: number; x: number; y: number; moved: boolean; dismissed: boolean } | null>(null)
+  const gestureRef = useRef<{
+    id: number; x: number; y: number; moved: boolean; dismissed: boolean; onMove?: () => void
+  } | null>(null)
   const removeTouchListenersRef = useRef<(() => void) | null>(null)
 
   useEffect(() => {
@@ -80,9 +82,18 @@ export function useComposerKeyboardDismiss(fieldRef: RefObject<HTMLTextAreaEleme
     }
   }, [chatGestures, dismissKeyboard, fieldRef, isDesktop])
 
-  const beginGesture = useCallback((event: PointerEvent<HTMLButtonElement>) => {
+  const beginGesture = useCallback((event: PointerEvent<HTMLButtonElement>, onMove?: () => void) => {
     if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return
-    gestureRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false, dismissed: false }
+    // Some WebViews deliver touchstart before pointerdown. Keep one gesture
+    // object so either native or pointer movement can disarm a pending hold.
+    const touch = gestureRef.current
+    if (touch?.id === -1) {
+      touch.id = event.pointerId
+      touch.onMove = onMove
+      if (touch.moved) onMove?.()
+    } else {
+      gestureRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false, dismissed: false, onMove }
+    }
     // Capture prevents leaving the small handle from turning a swipe into a tap.
     // It does not stop Safari's native pan; the handle's touch listener below does.
     event.stopPropagation()
@@ -92,7 +103,10 @@ export function useComposerKeyboardDismiss(fieldRef: RefObject<HTMLTextAreaEleme
   const updateGesture = useCallback((gesture: NonNullable<typeof gestureRef.current>, x: number, y: number) => {
     const dx = x - gesture.x
     const dy = y - gesture.y
-    if (Math.abs(dx) > 12 || Math.abs(dy) > 12) gesture.moved = true
+    if (!gesture.moved && (Math.abs(dx) > 12 || Math.abs(dy) > 12)) {
+      gesture.moved = true
+      gesture.onMove?.()
+    }
     if (!gesture.dismissed && dy >= 28 && dy > Math.abs(dx) * 1.2) {
       gesture.dismissed = true
       dismissKeyboard()
@@ -118,7 +132,13 @@ export function useComposerKeyboardDismiss(fieldRef: RefObject<HTMLTextAreaEleme
     if (!handle || isDesktop) return
     let touchGesture: { identifier: number; gesture: NonNullable<typeof gestureRef.current> } | null = null
     const start = (event: TouchEvent) => {
-      if (event.touches.length !== 1) return
+      if (event.touches.length !== 1) {
+        if (touchGesture) {
+          touchGesture.gesture.moved = true
+          touchGesture.gesture.onMove?.()
+        }
+        return
+      }
       const touch = event.touches[0]
       const gesture = gestureRef.current ?? { id: -1, x: touch.clientX, y: touch.clientY, moved: false, dismissed: false }
       gestureRef.current = gesture
@@ -131,6 +151,7 @@ export function useComposerKeyboardDismiss(fieldRef: RefObject<HTMLTextAreaEleme
       event.stopPropagation()
       if (event.touches.length !== 1) {
         touchGesture.gesture.moved = true
+        touchGesture.gesture.onMove?.()
         return
       }
       const touch = Array.from(event.touches).find(item => item.identifier === touchGesture?.identifier)
@@ -138,6 +159,10 @@ export function useComposerKeyboardDismiss(fieldRef: RefObject<HTMLTextAreaEleme
     }
     const end = (event: TouchEvent) => {
       if (!touchGesture) return
+      if (event.type === 'touchcancel') {
+        touchGesture.gesture.moved = true
+        touchGesture.gesture.onMove?.()
+      }
       if (touchGesture.gesture.moved && event.cancelable) event.preventDefault()
       event.stopPropagation()
       // pointerup owns send/Hype. A touch-only cancellation must never send.
@@ -161,8 +186,9 @@ export function useComposerKeyboardDismiss(fieldRef: RefObject<HTMLTextAreaEleme
     gestureRef.current = null
     event.stopPropagation()
     try { event.currentTarget.releasePointerCapture(event.pointerId) } catch { /* No active capture. */ }
-    return Boolean(gesture && gesture.id === event.pointerId && gesture.moved)
-  }, [])
+    if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return false
+    return !gesture || gesture.id !== event.pointerId || updateGesture(gesture, event.clientX, event.clientY)
+  }, [updateGesture])
 
   const cancelGesture = useCallback(() => { gestureRef.current = null }, [])
 

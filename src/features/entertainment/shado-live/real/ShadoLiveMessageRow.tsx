@@ -70,7 +70,7 @@ export function ShadoLiveMessageRow({
       window.clearTimeout(reactionCloseTimerRef.current)
       reactionCloseTimerRef.current = null
     }
-    setShowQuickReactions(true)
+    setShowQuickReactions(!document.querySelector('dialog.reaction-people[open]'))
   }
 
   const scheduleQuickReactionsClose = () => {
@@ -214,7 +214,13 @@ export function ShadoLiveMessageRow({
         <div
           ref={messageRef}
           className="relative min-w-0"
-          onMouseEnter={keepQuickReactionsOpen}
+          onPointerEnter={event => {
+            if (event.pointerType === 'mouse' && event.target instanceof Element &&
+              event.currentTarget.contains(event.target) && !event.target.closest('.reactor-button')) keepQuickReactionsOpen()
+          }}
+          onClickCapture={event => {
+            if (event.target instanceof Element && event.target.closest('.reactor-button')) setShowQuickReactions(false)
+          }}
           onMouseLeave={scheduleQuickReactionsClose}
           onPointerDown={handleMessagePointerDown}
           onPointerMove={handleMessagePointerMove}
@@ -224,11 +230,12 @@ export function ShadoLiveMessageRow({
             setShowQuickReactions(false)
           }}
         >
-          <p className="max-w-full select-text break-words py-0.5 text-sm leading-5 text-[var(--text-secondary)]">
+          <p className="max-w-full break-words py-0.5 text-sm leading-5 text-[var(--text-secondary)]">
             {message.body}
           </p>
 
           <MessageReactions
+            target={{ kind: 'live', targetId: message.id }}
             reactions={reactionSummary}
             currentUserId={currentUserId}
             onReact={emoji => void handleReaction(emoji)}

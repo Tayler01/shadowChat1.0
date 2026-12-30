@@ -27,7 +27,7 @@ jest.mock('../src/hooks/useAppBadgeState', () => ({
 }))
 
 jest.mock('../src/components/search/GlobalSearchButton', () => ({
-  GlobalSearchButton: ({ variant }: { variant?: string }) => <button type="button" aria-label="Open search and saved messages">{variant === 'nav' ? 'Search' : null}</button>,
+  GlobalSearchButton: ({ variant }: { variant?: string }) => <button type="button" aria-label="Open search and saved messages">{variant === 'nav' ? 'Discover' : null}</button>,
 }))
 
 jest.mock('../src/components/chat/WeatherWidget', () => ({
@@ -84,7 +84,8 @@ test('mobile navigation makes every badge category findable at its source', asyn
 
   expect(screen.getByRole('button', { name: 'Chat, 3 unread' })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'DMs, 2 unread' })).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Catch-Up, 5 unread' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Catch-Up, 5 unread interaction and connection alerts' }))
+    .toHaveAttribute('title', 'Badge counts interactions and connections. Inbox includes all alerts.')
   expect(screen.getByRole('button', { name: 'Pins, 3 unread' })).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Show more navigation, 2 unread' }))
   expect(await screen.findByRole('button', { name: 'Open Play, 2 unread' })).toBeInTheDocument()
@@ -99,7 +100,7 @@ test('mobile navigation slides to utility controls and back', async () => {
   expect(screen.getByTestId('mobile-nav-pages')).toHaveClass('-translate-x-1/2')
   expect(await screen.findByText('Weather')).toBeInTheDocument()
   expect(await screen.findByText('Play')).toBeInTheDocument()
-  expect(await screen.findByText('Search')).toBeInTheDocument()
+  expect(await screen.findByText('Discover')).toBeInTheDocument()
   expect(screen.getByText('Settings')).toBeInTheDocument()
 
   fireEvent.click(screen.getByRole('button', { name: 'Open Play, 2 unread' }))
@@ -284,4 +285,23 @@ test('settings header identifies the current destination and can hide duplicate 
     />
   )
   expect(screen.queryByRole('button', { name: 'Open app preferences' })).not.toBeInTheDocument()
+})
+
+test('switching the visible row names the current destination and Escape returns to it', async () => {
+  const onViewChange = jest.fn()
+  const { rerender } = render(<MobileNav currentView="dms" onViewChange={onViewChange} />)
+  fireEvent.click(screen.getByRole('button', { name: /Show more navigation/ }))
+  const main = screen.getByRole('button', { name: 'Return to main navigation' })
+  expect(main).toHaveTextContent('DMs')
+  expect(main).toHaveAttribute('aria-description', 'Current tab: DMs')
+  fireEvent.keyDown(main, { key: 'Escape' })
+  expect(screen.getByRole('button', { name: /DMs, 2 unread/ })).toHaveAttribute('aria-current', 'page')
+
+  rerender(<MobileNav currentView="settings" onViewChange={onViewChange} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Return to main navigation' }))
+  const more = screen.getByRole('button', { name: /Show more navigation/ })
+  expect(more).toHaveTextContent('Settings')
+  fireEvent.keyDown(more, { key: 'Escape' })
+  expect(screen.getByRole('button', { name: 'Open app preferences' })).toHaveAttribute('aria-current', 'page')
+  expect(onViewChange).not.toHaveBeenCalled()
 })

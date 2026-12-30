@@ -1,7 +1,12 @@
 {
   "reviewed_on": "2026-11-17",
-  "expected_total_security_definers": 163,
+  "expected_total_security_definers": 174,
   "private_security_definers": [
+    "private.confirm_notification_reply(uuid,uuid)",
+    "private.get_story_feedback_impl(uuid[],uuid)",
+    "private.protected_reaction_rows(text,uuid,uuid)",
+    "private.set_story_feedback_impl(uuid,text,numeric,uuid)",
+    "private.record_shadow_pin_revision()",
     "private.can_operator_access_moderation_case(uuid,uuid)",
     "private.can_operator_read_moderation_evidence(uuid,uuid)",
     "private.can_read_captured_moderation_media(text)",
@@ -30,6 +35,7 @@
     "private.generate_signup_invite_code()",
     "private.guard_account_deletion_write()",
     "private.guard_bunny_pin_identity()",
+    "private.guard_ios_notification_provider_attempt_v1()",
     "private.guard_moderation_storage_removal()",
     "private.guard_notification_outbox_v2_insert()",
     "private.guard_reported_media_storage()",
@@ -137,17 +143,27 @@
     "shadow_pin_private.set_my_feed_mode_impl(text)"
   ],
   "anon_signatures": [
+    "claim_notification_foreground_by_credential_v1(uuid,text,uuid,boolean,uuid)",
+    "confirm_notification_foreground_display_by_credential_v2(uuid,text,uuid[])",
+    "enable_notification_presentation_arbitration_v1(uuid,text,uuid)",
     "is_username_available(text)",
+    "mark_notification_read_by_credential_v2(uuid,text,uuid)",
     "redeem_native_notification_enrollment_ticket_v2(text,text,uuid,text,text,text,text,text,text,text,integer,text)",
     "redeem_scoped_native_notification_enrollment_ticket_v2(text,text,uuid,text,text,text,integer,text,text,text,text,integer,text)",
+    "redeem_scoped_native_notification_enrollment_ticket_v3(text,text,uuid,text,text,text,integer,text,text,text,text,integer,text)",
     "register_native_notification_token_by_credential_v2(uuid,text,text)",
     "revoke_notification_installation_by_credential_v2(uuid,text)",
     "revoke_notification_installation_with_proof_v1(uuid,uuid,text)",
     "set_notification_installation_foreground_by_credential_v2(uuid,text,timestamp with time zone)",
+    "set_notification_installation_rich_capability_v1(uuid,text,uuid)",
     "settle_native_notification_enrollment_attempt_v1(uuid,uuid,text,text,text,text)"
   ],
   "internal_signatures": [
+    "get_ios_notification_message_text_v1(uuid,uuid,uuid,uuid,boolean)",
+    "ios_notification_sender_visible_v1(uuid,uuid,uuid,uuid)",
+    "ios43_notification_read_granted(uuid,uuid,uuid,uuid)",
     "acquire_native_notification_worker_v2(text)",
+    "begin_native_notification_submissions_v1(uuid,uuid,jsonb)",
     "block_hype_message_reactions()",
     "bridge_mark_dm_messages_read(uuid,uuid)",
     "claim_edge_request(uuid,text,text,integer,integer)",
@@ -357,6 +373,10 @@
       "justification": "Owner-scoped web installation, foreground lease, and presentation claims cross service-only credential and receipt tables without exposing raw device data.",
       "signatures": [
         "claim_my_notification_presentation_v2(uuid,uuid,text)",
+        "claim_notification_foreground_by_credential_v1(uuid,text,uuid,boolean,uuid)",
+        "confirm_my_notification_foreground_display(uuid,uuid[])",
+        "confirm_notification_foreground_display_by_credential_v2(uuid,text,uuid[])",
+        "enable_notification_presentation_arbitration_v1(uuid,text,uuid)",
         "register_my_notification_installation_v2(uuid,text,text,text,text,text,text,text,text,integer)",
         "revoke_my_notification_installation_v2(uuid)",
         "set_my_notification_installation_foreground_v2(uuid,timestamp with time zone)"
@@ -591,6 +611,46 @@
         "tests/sql/immediate-native-notification-wake.sql"
       ],
       "reviewed_on": "2026-10-29"
+    },
+    {
+      "scope": "rich_notification_transport_capability",
+      "signatures": [
+        "redeem_scoped_native_notification_enrollment_ticket_v3(text,text,uuid,text,text,text,integer,text,text,text,text,integer,text)",
+        "set_notification_installation_rich_capability_v1(uuid,text,uuid)"
+      ],
+      "justification": "The ticket wrapper reuses canonical redemption and then requires the same active installation credential, exact user, scoped binary registration and key. Existing devices may attest that same capability with the unrevoked hash under the lifecycle advisory lock. These anon-only methods never grant account access or return credential data.",
+      "reviewed_on": "2026-11-25"
+    },
+    {
+      "scope": "rich_notification_background_read",
+      "signatures": [
+        "mark_notification_read_by_credential_v2(uuid,text,uuid)"
+      ],
+      "justification": "A current installation credential and opted-in rich presentation authorize marking only its own eligible recipient event read after delivery to that installation. The background device action cannot list notifications or read message content.",
+      "reviewed_on": "2026-11-25"
+    },
+    {
+      "scope": "confirmed_native_foreground_display",
+      "signatures": [
+        "confirm_notification_foreground_display_by_credential_v2(uuid,text,uuid[])"
+      ],
+      "justification": "A checked native installation credential restricts this bounded acknowledgement to the matching recipient and installation. It records only confirmed foreground presentation, without granting event or message reads.",
+      "reviewed_on": "2026-11-25"
+    },
+    {
+      "scope": "same_iphone_notification_presentation",
+      "signatures": [
+        "claim_notification_foreground_by_credential_v1(uuid,text,uuid,boolean,uuid)",
+        "enable_notification_presentation_arbitration_v1(uuid,text,uuid)",
+        "begin_native_notification_submissions_v1(uuid,uuid,jsonb)",
+        "private.guard_ios_notification_provider_attempt_v1()"
+      ],
+      "justification": "An active, scoped iPhone credential can opt only its own installation into arbitration and request a one-shot foreground grant for a current unmuted, unblocked recipient event. The Expo worker requires the service role and current outbox lease. Both paths use the same device lifecycle lock and event owner row. The private guard is invoked only by the target trigger.",
+      "sources": [
+        "supabase/migrations/20261125161000_atomic_ios_notification_presentation.sql",
+        "tests/atomicIosNotificationPresentation.node.test.mjs"
+      ],
+      "reviewed_on": "2026-11-25"
     }
   ],
   "schema_usage_contract": [

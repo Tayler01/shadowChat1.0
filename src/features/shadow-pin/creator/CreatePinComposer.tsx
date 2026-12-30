@@ -34,7 +34,6 @@ import {
   replaceCreatorStudioHistory,
   requestCreatorStudioClose,
 } from './creatorHistory'
-import { clearCreatorLocalDraft } from './creatorLocalStore'
 import {
   createCreatorClientMutationId,
   createInitialCreatorState,
@@ -558,12 +557,6 @@ export function CreatePinComposer({
     resetSession()
   }, [resetSession, userId])
 
-  // Earlier builds kept a resumable snapshot on the device. Nothing reads it
-  // any more, so it is dropped rather than left to go stale.
-  useEffect(() => {
-    if (open && userId) clearCreatorLocalDraft(userId)
-  }, [open, userId])
-
   useEffect(() => {
     const sourceUrl = state.values.sourceMode === 'url' ? state.values.sourceUrl.trim() : ''
     const requestToken = ++previewRequestTokenRef.current
@@ -664,7 +657,6 @@ export function CreatePinComposer({
     )
     if (!isCurrent()) return
     apply({ type: 'operation', operation: 'published', error: null, progress: 100 })
-    if (owner) clearCreatorLocalDraft(owner)
     replaceCreatorStudioHistory()
     try {
       await onPublishedRef.current(image, { isCurrent })
@@ -1156,7 +1148,7 @@ export function CreatePinComposer({
             <p className="cp-field__help">
               {isEdit
                 ? 'Saving updates this Pin for everyone who can see it. Members are not notified again.'
-                : 'Posting makes this Pin visible in ShadowPin and may notify members.'}
+                : 'Posts to Discover. Your feed filter does not limit who can see this Pin. Members may be notified.'}
             </p>
           </fieldset>
         </main>

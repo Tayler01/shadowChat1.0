@@ -74,10 +74,9 @@ jest.mock('../src/hooks/MessagesContext', () => ({
 }))
 
 jest.mock('../src/components/chat/MessageList', () => ({
-  MessageList: ({ onReply, onOpenThread }: React.ComponentProps<typeof MessageList>) => {
+  MessageList: ({ onReply, initialMessageId }: React.ComponentProps<typeof MessageList>) => {
     const row = mockMessagesState.messages[0] as Parameters<NonNullable<typeof onReply>>[0]
-    return <div data-testid="message-list"><button onClick={() => onReply?.(row)}>Reply</button>
-      <button onClick={() => onOpenThread?.(row, row.id)}>Open thread</button></div>
+    return <div data-testid="message-list" data-target={initialMessageId}><button onClick={() => onReply?.(row)}>Reply</button></div>
   },
 }))
 
@@ -213,29 +212,27 @@ test('keeps the mobile composer enabled while a send is pending so iOS preserves
   expect(composers[0]).toHaveAttribute('data-disabled', 'false')
 })
 
-test('unmounts the Lounge footer while the routed thread owns the mobile composer and navigation', async () => {
-  await act(async () => {
-    render(
-      <ChatView
-        currentView="chat"
-        onViewChange={() => {}}
-        initialThreadId="pinned-1"
-      />
-    )
-  })
-
-  expect(await screen.findByTestId('mock-thread-sheet')).toHaveAttribute('data-current-view', 'chat')
-  expect(screen.queryByTestId('mobile-chat-footer')).not.toBeInTheDocument()
-})
-
-test('Reply sets the inline composer parent and Open thread retains the web thread route', async () => {
-  const onThreadRoute = jest.fn()
-  await act(async () => {
-    render(<ChatView currentView="chat" onViewChange={() => {}} onThreadRoute={onThreadRoute} />)
-  })
+test('links target a row in the Lounge and Reply keeps its one mounted composer', async () => {
+  const props = { currentView: 'chat' as const, onViewChange: jest.fn() }
+  const { rerender } = render(<ChatView {...props} initialMessageId="pinned-1" />)
+  const composer = screen.getByTestId('message-input')
+  expect(screen.getByTestId('message-list')).toHaveAttribute('data-target', 'pinned-1')
+  expect(screen.getByTestId('mobile-chat-footer')).toContainElement(composer)
   fireEvent.click(screen.getByRole('button', { name: 'Reply' }))
-  expect(screen.getByTestId('message-input')).toHaveAttribute('data-reply-id', 'pinned-1')
-  expect(onThreadRoute).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: 'Open thread' }))
-  expect(onThreadRoute).toHaveBeenCalledWith('push-thread', 'pinned-1', 'pinned-1')
+  expect(composer).toHaveAttribute('data-reply-id', 'pinned-1')
+  const previousWidth = window.innerWidth
+  try {
+    for (const width of [390, 844, 390]) {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
+      fireEvent(window, new Event('resize'))
+      rerender(<ChatView {...props} initialMessageId="reply-2" />)
+      expect(screen.getByTestId('message-input')).toBe(composer)
+      expect(screen.getByTestId('message-list')).toHaveAttribute('data-target', 'reply-2')
+      expect(composer).toHaveAttribute('data-reply-id', 'pinned-1')
+      expect(screen.queryByTestId('mock-thread-sheet')).not.toBeInTheDocument()
+    }
+  } finally {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: previousWidth })
+    fireEvent(window, new Event('resize'))
+  }
 })

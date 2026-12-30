@@ -141,9 +141,9 @@ test('summarises catch-up from actor names and event kinds only', () => {
   expect(crowded.detail).toBe('From A, B, C and 2 others · 5 for General Chat')
 })
 
-test('only General Chat and its threads are Hype surfaces', () => {
+test('only General Chat can spend a room Hype', () => {
   expect(isGeneralHypeSurface('general')).toBe(true)
-  expect(isGeneralHypeSurface('general-thread:thread-1')).toBe(true)
+  expect(isGeneralHypeSurface('general-thread:thread-1')).toBe(false)
 
   expect(isGeneralHypeSurface('dm-conversation-1')).toBe(false)
   expect(isGeneralHypeSurface('dm-general')).toBe(false)

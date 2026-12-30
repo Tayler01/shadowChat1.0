@@ -10,7 +10,7 @@ const origin = 'https://shadowchat-streamlined.netlify.app';
 
 function withEnv(env, run) {
   const original = { ...process.env };
-  for (const key of ['SHADOWCHAT_APP_EDITION', 'SHADOWCHAT_STREAMLINED_WEB_ORIGIN', 'SHADOWCHAT_IOS_BUILD_NUMBER']) delete process.env[key];
+  for (const key of ['SHADOWCHAT_APP_EDITION', 'SHADOWCHAT_STREAMLINED_WEB_ORIGIN', 'SHADOWCHAT_IOS_BUILD_NUMBER', 'SHADOWCHAT_STREAMLINED_APP_VERSION']) delete process.env[key];
   Object.assign(process.env, env);
   try { return run(); } finally { process.env = original; }
 }
@@ -40,6 +40,7 @@ test('streamlined build uses an isolated HTTPS origin and advances only its buil
     assert.equal(config.extra.webAppUrl, origin);
     assert.equal(config.extra.appEdition, 'streamlined');
     assert.equal(config.ios.buildNumber, '26');
+    assert.equal(config.version, expo.version);
     assert.equal(config.ios.bundleIdentifier, expo.ios.bundleIdentifier);
     const isSplash = plugin => Array.isArray(plugin) && plugin[0] === 'expo-splash-screen';
     assert.deepEqual(config.plugins.slice(0, -1).filter(plugin => !isSplash(plugin)), expo.plugins.filter(plugin => !isSplash(plugin)));
@@ -74,7 +75,10 @@ test('the store build profile resolves the reviewed streamlined build and origin
     const config = configure({ config: {} });
     assert.equal(config.ios.buildNumber, build.streamlined.env.SHADOWCHAT_IOS_BUILD_NUMBER);
     assert.equal(config.extra.appEdition, 'streamlined');
-    assert.equal(config.extra.webAppUrl, origin);
+    assert.equal(config.extra.webAppUrl, 'https://settings-build42--shadowchat-streamlined.netlify.app');
+    assert.equal(config.extra.communities.demo.origin, 'https://settings-build42--shadowchat-review-demo.netlify.app');
+    assert.equal(config.ios.buildNumber, '42');
+    assert.equal(config.version, '1.0.2');
     assert.equal(config.ios.bundleIdentifier, expo.ios.bundleIdentifier);
     assert.equal(config.extra.eas.projectId, expo.extra.eas.projectId);
   });
@@ -120,6 +124,28 @@ test('store permissions are pruned after earlier Expo mods can insert defaults',
   });
 });
 
+for (const buildNumber of ['46', '47', '48']) test('full iOS profile ' + buildNumber + ' preserves community isolation and accepts all three additional destinations', () => {
+  const { build } = require('../eas.json');
+  const { resolveAppConfiguration } = loadTs('src/lib/appConfiguration.ts');
+  withEnv({ ...build.streamlined.env, ...build['testflight' + buildNumber].ios.env }, () => {
+    const release = configure({ config: {} });
+    assert.equal(release.ios.bundleIdentifier, 'com.shadowchat.mobile');
+    assert.equal(release.ios.buildNumber, buildNumber);
+    assert.equal(release.extra.webAppUrl, 'https://ios' + buildNumber + '--shadowchat-streamlined.netlify.app');
+    assert.equal(release.extra.communities.demo.origin, 'https://ios' + buildNumber + '--shadowchat-review-demo.netlify.app');
+    assert.equal(release.version, '1.0.4');
+    assert.ok(release.ios.infoPlist.NSLocationWhenInUseUsageDescription.includes('Weather'));
+    assert.notEqual(release.extra.webAppUrl, release.extra.communities.demo.origin);
+    const appRuntime = resolveAppConfiguration(release.extra);
+    const routes = loadTs('src/lib/notifications/routes.ts', { '../appRuntime': { appRuntime } });
+    for (const route of ['/?view=catchup', '/?view=weather', '/?view=games&game=shadow-chess']) {
+      assert.equal(routes.getNotificationWebUrl(route), release.extra.webAppUrl + route);
+    }
+    assert.equal(routes.normalizeNotificationRoute('/?view=boards'), appRuntime.fallbackRoute);
+    assert.equal(routes.normalizeNotificationRoute('//example.org/?view=games'), appRuntime.fallbackRoute);
+  });
+});
+
 test('native routes preserve exact chat/DM/Pin destinations and reject cross-origin navigation', () => {
   const { resolveAppConfiguration } = loadTs('src/lib/appConfiguration.ts');
   for (const streamlined of [false, true]) {
@@ -135,11 +161,30 @@ test('native routes preserve exact chat/DM/Pin destinations and reject cross-ori
   }
 });
 
-test('only the streamlined build selects the media-free iOS extension', () => {
+test('streamlined extension fails closed and keeps its shared group separate from the full build', () => {
   const plugin = fs.readFileSync(path.resolve(__dirname, '../plugins/with-shadowchat-notification-service-extension.js'), 'utf8');
-  assert.match(plugin, /dangerousConfig\.extra\?\.appEdition === 'streamlined'/);
-  const streamlined = fs.readFileSync(path.resolve(__dirname, '../plugins/NotificationService.streamlined.swift'), 'utf8');
-  assert.doesNotMatch(streamlined, /URLSession|download\(|UNNotificationAttachment\(/);
-  const full = fs.readFileSync(path.resolve(__dirname, '../plugins/notification-service-extension/NotificationService.swift'), 'utf8');
-  assert.match(full, /URLSession/);
+  assert.ok(plugin.includes("config.extra?.appEdition === 'streamlined'"));
+  const scoped = fs.readFileSync(path.resolve(__dirname, '../plugins/NotificationService.streamlined.swift'), 'utf8');
+  assert.ok(scoped.indexOf('retainTextBeforeMedia(content, binding: binding)') < scoped.indexOf('async let avatarFile'));
+  assert.ok(scoped.includes('finish(available?.0, binding: available?.1)'));
+  const intentResult = scoped.slice(scoped.indexOf('let result = updated.mutableCopy()'), scoped.indexOf('finish(result, binding:binding)'));
+  for (const field of ['title', 'subtitle', 'body', 'categoryIdentifier', 'attachments', 'userInfo']) {
+    assert.ok(intentResult.includes('result.' + field + ' = content.' + field), field);
+  }
+  assert.ok(scoped.indexOf('ScopedNotificationPresentation.validated(safe.userInfo)') < scoped.indexOf('async let avatarFile'));
+  assert.match(scoped, /ScopedNotificationPresentation.binding\(\) == binding/);
+  assert.match(scoped, /completionHandler\(nil\)/);
+  const plist = fs.readFileSync(path.resolve(__dirname,'../plugins/notification-content-extension/ShadowChatNotificationContent-Info.plist'),'utf8');
+  assert.match(plist,/shadowchat_scoped_reply_read_v1/);
+  assert.match(plist,/UNNotificationExtensionDefaultContentHidden/);
+});
+
+test('streamlined marketing override cannot change the full native edition', () => {
+  withEnv({ SHADOWCHAT_STREAMLINED_APP_VERSION: '1.0.2' }, () => assert.deepEqual(configure({ config: {} }), expo));
+});
+
+test('streamlined marketing override rejects malformed versions', () => {
+  for (const version of ['', '1.0', 'next', '1.0.2.3', '1.0.2\n']) {
+    withEnv({ SHADOWCHAT_APP_EDITION: 'streamlined', SHADOWCHAT_STREAMLINED_WEB_ORIGIN: origin, SHADOWCHAT_STREAMLINED_APP_VERSION: version }, () => assert.throws(() => configure({ config: {} })));
+  }
 });

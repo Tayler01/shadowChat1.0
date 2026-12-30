@@ -7,7 +7,7 @@ const ts = require('typescript');
 const mod = { exports: {} };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/lib/nativeLaunch.ts'), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS },
-}).outputText, { module: mod, exports: mod.exports });
+}).outputText, { module: mod, exports: mod.exports, URL });
 const { advanceLaunch, pageLaunchProgress, parseLaunchProgress, STREAMLINED_LAUNCH_SCRIPT } = mod.exports;
 
 test('completed milestones never regress or restart after ready, including redirect and invalid progress', () => {
@@ -34,7 +34,7 @@ function page() {
   const state = { children: [], documentStartup: true, busy: true, frames: [], messages: [], disconnected: false };
   let callback;
   vm.runInNewContext(STREAMLINED_LAUNCH_SCRIPT, {
-    window: { addEventListener: () => {}, ReactNativeWebView: { postMessage: raw => state.messages.push(JSON.parse(raw)) } },
+    window: { addEventListener: (name, fn) => { if (name === "error") state.onError = fn }, ReactNativeWebView: { postMessage: raw => state.messages.push(JSON.parse(raw)) } },
     document: {
       documentElement: {},
       getElementById: id => id === 'root' ? { get children() { return state.children; } } : state.documentStartup ? {} : null,
@@ -80,3 +80,22 @@ test('actual work protocol cannot announce readiness with unfinished work', () =
   assert.equal(parseLaunchProgress(raw({progress: 1, complete: true, failed: false})).stage, 'Ready');
   assert.equal(parseLaunchProgress(raw({progress: .5, complete: false, failed: true})).stage, 'Connection interrupted');
 });
+
+test('main document errors include 404 while media and third-party subframes cannot fail startup', () => {
+  const { failedMainDocument } = mod.exports;
+  const main='https://demo.example.com/?nativeApp=1'
+  assert.equal(failedMainDocument(404,main,main),true)
+  assert.equal(failedMainDocument(503,main,main),true)
+  assert.equal(failedMainDocument(200,main,main),false)
+  assert.equal(failedMainDocument(404,'https://demo.example.com/cover.png',main),false)
+  assert.equal(failedMainDocument(503,'https://iframe.example.com/',main),false)
+})
+test('a failed entry module signals a recovery screen without claiming successful startup', () => {
+  const state = page()
+  state.onError({target:{tagName:'IMG'}})
+  assert.equal(state.messages.length,0)
+  state.onError({target:{tagName:'SCRIPT',type:'module'}})
+  assert.equal(state.messages.length,1)
+  assert.equal(parseLaunchProgress(JSON.stringify(state.messages[0])).stage,'Connection interrupted')
+  assert.equal(state.disconnected,true)
+})

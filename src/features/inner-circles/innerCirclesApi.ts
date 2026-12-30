@@ -150,9 +150,33 @@ export const mutateMyInnerCircleMember = async (
   return normalizeInnerCircleMemberMutationResult(data)
 }
 
+export interface InnerCircleSelection {
+  revision: number
+  memberIds: string[]
+}
+
+async function verifyInnerCircleSelection(circleId: string, expected: InnerCircleSelection) {
+  const [circles, members] = await Promise.all([listMyInnerCircles(), listMyInnerCircleMembers(circleId)])
+  const circle = circles.find(item => item.id === circleId)
+  if (!circle || circle.memberCount !== members.length) {
+    throw new Error('This circle is unavailable or changing. Reload your members before saving.')
+  }
+  const previous = new Set(expected.memberIds)
+  const current = new Set(members.map(member => member.memberId))
+  const added = members.filter(member => !previous.has(member.memberId))
+  const removed = expected.memberIds.filter(id => !current.has(id))
+  if (circle.revision !== expected.revision || added.length || removed.length) {
+    const names = added.map(member => member.profile.display_name || member.profile.username).join(', ')
+    const additions = names ? ` Added ${names}.` : ''
+    const removals = removed.length ? ` ${removed.length} removed.` : ''
+    throw new Error(`This circle changed.${additions}${removals} Reopen the picker to review the latest members.`)
+  }
+}
+
 export const setMyInnerCircleMembers = async (
   circleId: string,
   memberIds: string[],
+  expected: InnerCircleSelection,
 ): Promise<InnerCircleMemberSetResult> => {
   const normalizedMemberIds = Array.from(new Set(
     memberIds.map(memberId => requireId(memberId, 'Member')),
@@ -160,13 +184,29 @@ export const setMyInnerCircleMembers = async (
   if (normalizedMemberIds.length > 50) {
     throw new Error('An Inner Circle can contain at most 50 Connections.')
   }
-  const client = await getWorkingClient()
-  const { data, error } = await client.rpc('set_my_inner_circle_members', {
+  const args = {
     target_circle_id: requireId(circleId, 'Circle'),
     target_member_ids: normalizedMemberIds,
+  }
+  await verifyInnerCircleSelection(circleId, expected)
+  const client = await getWorkingClient()
+  const guarded = await client.rpc('set_my_inner_circle_members_if_current', {
+    ...args, expected_revision: expected.revision,
   })
-  if (error) throw error
-  return normalizeInnerCircleMemberSetResult(data)
+  if (guarded.error?.message === 'inner_circle_revision_conflict') {
+    await verifyInnerCircleSelection(circleId, expected)
+    throw new Error('This circle changed. Reopen the picker to review the latest members.')
+  }
+  if (guarded.error?.code === 'PGRST202') {
+    // Only an explicitly missing RPC can use the compatibility path. Never
+    // issue a second mutation on timeout, conflict or permission failure.
+    await verifyInnerCircleSelection(circleId, expected)
+    const legacy = await client.rpc('set_my_inner_circle_members', args)
+    if (legacy.error) throw legacy.error
+    return normalizeInnerCircleMemberSetResult(legacy.data)
+  }
+  if (guarded.error) throw guarded.error
+  return normalizeInnerCircleMemberSetResult(guarded.data)
 }
 
 export const listMyShadowPinCircleFeed = async (

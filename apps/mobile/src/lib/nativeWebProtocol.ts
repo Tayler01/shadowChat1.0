@@ -5,9 +5,29 @@ export type NativeWebSession = {
   userId: string;
 };
 
+type HapticStyle = 'light' | 'standard';
+type HapticCue = 'selection' | 'confirmation' | 'warning' | 'celebration';
+
 export type NativeWebMessage =
+  | { version: 1; type: 'haptic_preferences'; enabled: boolean; style: HapticStyle }
+  | { version: 1; type: 'play_haptic'; cue: HapticCue; style: HapticStyle }
+  | { version:1; type:'notifications_foreground_authorize'; userId:string; eventId:string; requestId:string; generation:number }
   | { version: 1; type: 'community_choose' }
   | { version: 1; type: 'notifications_badge_refresh' }
+  | {
+      version: 1;
+      type: 'notification_preferences_changed';
+      userId: string;
+      previewMode: 'private' | 'sender_only' | 'full';
+      mediaEnabled: boolean;
+      quickActionsEnabled: boolean;
+      pending: boolean;
+    }
+  | {
+      version: 1;
+      type: 'notifications_foreground_displayed' | 'notifications_clear_events';
+      eventIds: string[];
+    }
   | { version: 1; type: 'bridge_ready' }
   | { version: 1; type: 'auth_session'; session: NativeWebSession | null }
   | {
@@ -84,6 +104,21 @@ export const parseNativeWebMessage = (raw: string): NativeWebMessage | null => {
     return null;
   }
 
+  if (value.type === 'haptic_preferences' || value.type === 'play_haptic') {
+    const { style, cue } = value;
+    if (style !== 'light' && style !== 'standard') return null;
+    if (value.type === 'haptic_preferences') {
+      return typeof value.enabled === 'boolean' ? { version: 1, type: value.type, enabled: value.enabled, style } : null;
+    }
+    if (cue !== 'selection' && cue !== 'confirmation' && cue !== 'warning' && cue !== 'celebration') return null;
+    return { version: 1, type: value.type, cue, style };
+  }
+  if(value.type==='notifications_foreground_authorize') {
+    const {userId,eventId,generation}=value;
+    const requestId=parseRequestId(value.requestId);
+    if(!requestId || !UUID_PATTERN.test(requestId) || typeof userId!=='string' || !UUID_PATTERN.test(userId) || typeof eventId!=='string' || !UUID_PATTERN.test(eventId) || typeof generation!=='number' || !Number.isSafeInteger(generation) || generation<0)return null;
+    return {version:1,type:value.type,requestId,userId,eventId,generation};
+  }
   if (
     value.type === 'bridge_ready' ||
     value.type === 'community_choose' ||
@@ -94,6 +129,42 @@ export const parseNativeWebMessage = (raw: string): NativeWebMessage | null => {
     return { version: 1, type: value.type };
   }
 
+  if (
+    value.type === 'notifications_foreground_displayed' ||
+    value.type === 'notifications_clear_events'
+  ) {
+    const ids = value.eventIds;
+    if (
+      !Array.isArray(ids) ||
+      ids.length < 1 ||
+      ids.length > 32 ||
+      !ids.every((id: unknown) => typeof id === 'string' && UUID_PATTERN.test(id)) ||
+      new Set(ids).size !== ids.length
+    )
+      return null;
+    return { version: 1, type: value.type, eventIds: ids };
+  }
+  if (value.type === 'notification_preferences_changed') {
+    const { userId, previewMode, mediaEnabled, quickActionsEnabled, pending } = value;
+    if (
+      typeof userId !== 'string' ||
+      !UUID_PATTERN.test(userId) ||
+      !(previewMode === 'private' || previewMode === 'sender_only' || previewMode === 'full') ||
+      typeof mediaEnabled !== 'boolean' ||
+      typeof quickActionsEnabled !== 'boolean' ||
+      typeof pending !== 'boolean'
+    )
+      return null;
+    return {
+      version: 1,
+      type: value.type,
+      userId,
+      previewMode,
+      mediaEnabled,
+      quickActionsEnabled,
+      pending,
+    };
+  }
   if (value.type === 'notifications_disable') {
     return {
       version: 1,

@@ -76,3 +76,22 @@ test('exact target centers inside the area between mobile header and composer', 
 
   expect(container.scrollTop).toBe(228)
 })
+
+test('finds the first visible Lounge row without measuring the whole history on every scroll', () => {
+  const container = document.createElement('div')
+  container.getBoundingClientRect = () => rect(0, 560)
+  let measurements = 0
+  for (let i = 0; i < 90; i++) {
+    const row = document.createElement('div')
+    row.dataset.messageId = String(i)
+    row.dataset.messageRow = 'true'
+    row.getBoundingClientRect = () => { measurements++; return rect((i - 82) * 80 - 16) }
+    container.append(row)
+  }
+  expect(captureMessageScrollAnchor(container)).toEqual({ id: '82', offset: -16 })
+  expect(measurements).toBeLessThan(12)
+  // Other message layouts are not assumed to be sorted by their physical top.
+  delete (container.firstElementChild as HTMLElement).dataset.messageRow
+  ;(container.firstElementChild as HTMLElement).getBoundingClientRect = () => rect(10)
+  expect(captureMessageScrollAnchor(container)).toEqual({ id: '0', offset: 10 })
+})

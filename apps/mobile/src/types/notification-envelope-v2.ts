@@ -259,9 +259,53 @@ export const normalizeNativeNotificationMediaUrl = (value: unknown) => {
 
 export const parseNotificationEnvelopeV2 = (
   value: unknown,
-  options: { interaction?: boolean } = {}
+  options: { interaction?: boolean; scopedProjectRef?: string } = {}
 ): NotificationEnvelopeV2 | null => {
-  const record = asRecord(value);
+  let record = asRecord(value);
+  if (options.scopedProjectRef) {
+    const project = options.scopedProjectRef;
+    const allowed = (url: unknown, actorId?: string) => {
+      if (typeof url !== 'string' || url.length > 2048 || !/^[a-z0-9]{20}$/.test(project))
+        return false;
+      try {
+        const parsed = new URL(url);
+        if (
+          parsed.origin !== 'https://' + project + '.supabase.co' ||
+          parsed.username ||
+          parsed.password ||
+          parsed.hash
+        )
+          return false;
+        const path = parsed.pathname.split('/').filter(Boolean);
+        const access =
+          path[2] === 'object' ? 3 : path[2] === 'render' && path[3] === 'image' ? 4 : -1;
+        if (path[0] !== 'storage' || path[1] !== 'v1' || access < 0 || path.length < access + 3)
+          return false;
+        return actorId
+          ? path[access] === 'public' &&
+              path[access + 1] === 'avatars' &&
+              path[access + 2] === actorId &&
+              Array.from(parsed.searchParams.keys()).every((key) =>
+                ['width', 'height', 'resize', 'quality', 'format'].includes(key)
+              )
+          : path[access] === 'sign' &&
+              path[access + 1] === 'shadow-pin' &&
+              !!parsed.searchParams.get('token');
+      } catch {
+        return false;
+      }
+    };
+    const actor = record.actor === null ? null : asRecord(record.actor);
+    const media = record.media === null ? null : asRecord(record.media);
+    record = {
+      ...record,
+      actor: actor && {
+        ...actor,
+        avatarUrl: allowed(actor.avatarUrl, String(actor.id)) ? actor.avatarUrl : null,
+      },
+      media: media && allowed(media.thumbnailUrl) ? media : null,
+    };
+  }
   const eventIds = Array.isArray(record.eventIds) ? record.eventIds : [];
   const actor = record.actor === null ? null : asRecord(record.actor);
   const content = asRecord(record.content);
@@ -269,13 +313,13 @@ export const parseNotificationEnvelopeV2 = (
   const actions = Array.isArray(record.actions) ? record.actions : [];
   const expiresAt = notificationDateTimeMilliseconds(record.expiresAt);
 
-  const valid = (
+  const valid =
     hasExactKeys(record, envelopeKeys) &&
     record.schemaVersion === NOTIFICATION_ENVELOPE_VERSION &&
     isBoundedString(record.eventId, 128) &&
     eventIds.length >= 1 &&
     eventIds.length <= 32 &&
-    eventIds.every(id => isBoundedString(id, 128)) &&
+    eventIds.every((id) => isBoundedString(id, 128)) &&
     new Set(eventIds).size === eventIds.length &&
     eventIds.includes(record.eventId) &&
     isBoundedString(record.type, 64) &&
@@ -288,46 +332,30 @@ export const parseNotificationEnvelopeV2 = (
     /^[a-z0-9_:-]+$/.test(record.groupKey) &&
     prioritySet.has(String(record.priority)) &&
     privacySet.has(String(record.privacy)) &&
-    (
-      actor === null ||
-      (
-        hasExactKeys(actor, ['id', 'label', 'avatarUrl']) &&
+    (actor === null ||
+      (hasExactKeys(actor, ['id', 'label', 'avatarUrl']) &&
         isBoundedString(actor.id, 128) &&
         isBoundedString(actor.label, 80) &&
-        (
-          actor.avatarUrl === null ||
-          (
-            isBoundedString(actor.avatarUrl, MAX_NOTIFICATION_MEDIA_URL_LENGTH) &&
-            normalizeNativeNotificationMediaUrl(actor.avatarUrl) !== null
-          )
-        )
-      )
-    ) &&
-    hasExactKeys(content, [
-      'eyebrow',
-      'title',
-      'body',
-      'privateTitle',
-      'privateBody',
-    ]) &&
+        (actor.avatarUrl === null ||
+          (isBoundedString(actor.avatarUrl, MAX_NOTIFICATION_MEDIA_URL_LENGTH) &&
+            (!!options.scopedProjectRef ||
+              normalizeNativeNotificationMediaUrl(actor.avatarUrl) !== null))))) &&
+    hasExactKeys(content, ['eyebrow', 'title', 'body', 'privateTitle', 'privateBody']) &&
     isBoundedString(content.eyebrow, 40) &&
     isBoundedString(content.title, 120) &&
     isNullableBoundedString(content.body, 240) &&
     isBoundedString(content.privateTitle, 120) &&
     isNullableBoundedString(content.privateBody, 160) &&
-    (
-      media === null ||
-      (
-        hasExactKeys(media, ['kind', 'thumbnailUrl', 'alt']) &&
+    (media === null ||
+      (hasExactKeys(media, ['kind', 'thumbnailUrl', 'alt']) &&
         (media.kind === 'image' || media.kind === 'video') &&
         isBoundedString(media.thumbnailUrl, MAX_NOTIFICATION_MEDIA_URL_LENGTH) &&
-        normalizeNativeNotificationMediaUrl(media.thumbnailUrl) !== null &&
-        isBoundedString(media.alt, 120, true)
-      )
-    ) &&
+        (!!options.scopedProjectRef ||
+          normalizeNativeNotificationMediaUrl(media.thumbnailUrl) !== null) &&
+        isBoundedString(media.alt, 120, true))) &&
     actions.length >= 1 &&
     actions.length <= 2 &&
-    actions.every(action => actionSet.has(String(action))) &&
+    actions.every((action) => actionSet.has(String(action))) &&
     new Set(actions).size === actions.length &&
     soundSet.has(String(record.soundId)) &&
     androidChannelSet.has(String(record.androidChannelKey)) &&
@@ -337,14 +365,14 @@ export const parseNotificationEnvelopeV2 = (
     isNotificationDateTime(record.expiresAt) &&
     Number.isFinite(expiresAt) &&
     (expiresAt > Date.now() || options.interaction === true) &&
-    (!options.interaction || (
-      notificationDateTimeMilliseconds(record.createdAt) <= Date.now() + 60_000 &&
-      expiresAt > notificationDateTimeMilliseconds(record.createdAt)
-    ))
-  );
+    (!options.interaction ||
+      (notificationDateTimeMilliseconds(record.createdAt) <= Date.now() + 60_000 &&
+        expiresAt > notificationDateTimeMilliseconds(record.createdAt)));
 
   if (!valid) return null;
   // A user can open an already-delivered notification after its presentation
   // TTL. Never reuse its expired enrichment; the destination fetches as caller.
-  return (options.interaction ? { ...record, actor: null, media: null } : record) as unknown as NotificationEnvelopeV2;
+  return (options.interaction
+    ? { ...record, actor: null, media: null }
+    : record) as unknown as NotificationEnvelopeV2;
 };

@@ -1,2 +1,4 @@
+import { registerAndroidNotificationResponses } from './src/lib/notifications/androidResponses';
 import './src/lib/notifications/background';
-import 'expo-router/entry';
+registerAndroidNotificationResponses();
+require('expo-router/entry');

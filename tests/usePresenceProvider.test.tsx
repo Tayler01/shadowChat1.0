@@ -3,6 +3,7 @@ import { useRef } from 'react'
 import {
   PresenceProvider,
   useActiveUsers,
+  usePresence,
   usePresenceForUser,
 } from '../src/hooks/usePresence'
 import {
@@ -171,4 +172,24 @@ test('removing a failed presence channel cannot schedule an endless chain of CLO
   } finally {
     jest.useRealTimers()
   }
+})
+
+test('a failed request retains the last good list only for the same viewer', async () => {
+  ;(fetchPresenceStates as jest.Mock)
+    .mockResolvedValueOnce([createPresenceRow()])
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce([])
+  function FreshnessProbe() {
+    const { activeUsers, freshness, refresh } = usePresence()
+    return <button onClick={() => void refresh()}>{freshness.status} {freshness.updatedAt ? 'cached' : 'none'} {activeUsers.length}</button>
+  }
+  const { rerender } = render(<PresenceProvider userId="a"><FreshnessProbe /></PresenceProvider>)
+  expect(await screen.findByText('current cached 1')).toBeVisible()
+  await act(async () => screen.getByRole('button').click())
+  expect(await screen.findByText('unavailable cached 1')).toBeVisible()
+  rerender(<PresenceProvider userId="b"><FreshnessProbe /></PresenceProvider>)
+  expect(await screen.findByText('unavailable none 0')).toBeVisible()
+  await act(async () => screen.getByRole('button').click())
+  expect(await screen.findByText('current cached 0')).toBeVisible()
 })

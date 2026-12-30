@@ -646,6 +646,7 @@ const RESUMABLE_UPLOAD_CHUNK_BYTES = 6 * 1024 * 1024
 export type ChatUploadProgressOptions = {
   signal?: AbortSignal
   onProgress?: (percent: number) => void
+  expectedOwnerId?: string
 }
 
 const uploadResumableStorageObject = async (
@@ -822,6 +823,7 @@ export const uploadChatImageAsset = async (
   const workingClient = await getWorkingClient()
   const { data: { user } } = await workingClient.auth.getUser()
   if (!user) throw new Error('Not authenticated')
+  if (options.expectedOwnerId && user.id !== options.expectedOwnerId) throw new Error('Upload account changed')
   const uploadFile = await optimizeImageFile(file, {
     maxWidth: 1600,
     maxHeight: 1600,
@@ -1760,6 +1762,7 @@ export interface DMConversation {
 }
 
 export interface DMMessage {
+  delivery_uncertain?: boolean
   id: string
   client_message_id?: string | null
   conversation_id: string
@@ -1981,10 +1984,9 @@ export const markUserOffline = async () => {
 export const fetchPresenceStates = async () => {
   const workingClient = await getWorkingClient()
   const { data, error } = await workingClient.rpc('list_presence_states')
-  if (error) {
-    return [] as PresenceSnapshot[]
-  }
-  return (data ?? []) as PresenceSnapshot[]
+  if (error) throw error
+  if (!Array.isArray(data)) throw new Error('Presence data is unavailable.')
+  return data as PresenceSnapshot[]
 }
 
 export const fetchActiveUsers = async () => {
@@ -2212,6 +2214,10 @@ export const fetchAdminAccessUsers = async () => {
 }
 
 export const setSubAdminStatus = async (targetUserId: string, enabled: boolean) => {
+  const target = (await fetchAdminAccessUsers()).find(account => account.id === targetUserId)
+  if (!target || target.admin_role === 'admin' || (target.admin_role === 'sub_admin') === enabled) {
+    throw new Error('Access changed. Refresh this member before trying again.')
+  }
   const workingClient = await getWorkingClient()
   const { error } = await workingClient.rpc('set_sub_admin_status', {
     target_user_id: targetUserId,

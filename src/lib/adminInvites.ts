@@ -20,6 +20,13 @@ export interface AdminInviteRecord {
   status?: AdminInviteStatus
 }
 
+export function getInviteStatus(invite: AdminInviteRecord): AdminInviteStatus {
+  if (invite.redeemedAt || invite.status === 'redeemed') return 'redeemed'
+  if (invite.revokedAt || invite.status === 'revoked') return 'revoked'
+  if (invite.status === 'expired' || !(Date.parse(invite.expiresAt) > Date.now())) return 'expired'
+  return 'active'
+}
+
 export interface CreateAdminInviteInput {
   emailLock?: string | null
 }

@@ -15,7 +15,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CommunityChoice } from './CommunityChoice';
 import { advanceLaunch } from '../lib/nativeLaunch';
-import { NativeLaunchLoader } from '../components/NativeLaunchLoader';
+import { NativeLaunchHandoff, NativeLaunchLoader } from '../components/NativeLaunchLoader';
 import type { CommunityContext, CommunityId } from './communityRuntime';
 
 import {
@@ -32,6 +32,7 @@ import {
   subscribeCommunity,
 } from './communityBindings';
 import { createScopedRegistration } from '../lib/notifications/registration';
+import { replaceRichBinding, supportsRichNotifications } from '../lib/notifications/richPolicy';
 import { abortCommunityRequests, disposeCommunityClient } from '../lib/supabase';
 
 const SELECTION = 'shadowchat-community-selection-v1';
@@ -73,6 +74,8 @@ export function NativeCommunityBoundary({ children }: { children: ReactNode }) {
         } else
           next = await communityController.switchCommunity(id, {
             abortAndDrainCommands: async (old) => {
+              if (baseAppRuntime.streamlined && supportsRichNotifications())
+                replaceRichBinding(null);
               abortCommunityRequests(old);
               await drainCommunity(old);
             },
@@ -164,6 +167,18 @@ export function NativeCommunityBoundary({ children }: { children: ReactNode }) {
     setChoosing(true);
   };
   const blocked = communityController?.status().phase === 'blocked';
+  const covering = !ready || choosing || !context || blocked || busy || (baseAppRuntime.streamlined && launch.progress < 1);
+  const choice = Boolean(ready && communityRegistry && (choosing || !context || blocked || busy));
+  // Presentation only: when the launch loader is released by a page that is
+  // ready, it fades over that page instead of cutting. Errors and the chooser
+  // are never faded, and a launch fades at most once.
+  const [loaderCovered, setLoaderCovered] = useState(false);
+  const [fadedLaunch, setFadedLaunch] = useState<typeof launch | null>(null);
+  // Remembers what the cover last showed, so only the loader itself is faded.
+  const coveredByLoader = covering ? Boolean(baseAppRuntime.streamlined && !choice && !error) : loaderCovered;
+  if (coveredByLoader !== loaderCovered) setLoaderCovered(coveredByLoader);
+  const leaving = !covering && coveredByLoader && launch.stage === 'Ready' && fadedLaunch !== launch;
+  const finishHandoff = useCallback(() => setFadedLaunch(launch), [launch]);
   return (
     <View style={styles.fill}>
       {context && isCurrentCommunity(context) ? (
@@ -176,9 +191,10 @@ export function NativeCommunityBoundary({ children }: { children: ReactNode }) {
           </View>
         </BindingContext.Provider>
       ) : null}
-      {!ready || choosing || !context || blocked || busy || (baseAppRuntime.streamlined && launch.progress < 1) ? (
+      {covering || leaving ? (
+        <NativeLaunchHandoff leaving={leaving} onLeft={finishHandoff}>
         <SafeAreaView edges={baseAppRuntime.streamlined && !choosing && !busy && !blocked ? [] : undefined} style={[styles.cover, styles.fill]}>
-          {ready && communityRegistry && (choosing || !context || blocked || busy) ? (
+          {choice && communityRegistry ? (
             <CommunityChoice
               registry={communityRegistry}
               busy={busy}
@@ -212,6 +228,7 @@ export function NativeCommunityBoundary({ children }: { children: ReactNode }) {
             </View>
           )}
         </SafeAreaView>
+        </NativeLaunchHandoff>
       ) : null}
     </View>
   );

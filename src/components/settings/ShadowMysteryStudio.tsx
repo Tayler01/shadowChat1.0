@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ChangeEvent, type Dispatch, type SetStateAction } from 'react'
 import { Eye, EyeOff, ImagePlus, Plus, RefreshCw, Save, Send, Trash2, Upload } from 'lucide-react'
 import { Button } from '../ui/Button'
 import './AdminPanels.css'
@@ -28,6 +28,53 @@ import {
 } from '../../features/entertainment/shadow-mystery/api'
 
 type StudioAction = (key: string, action: () => Promise<void>, success: string) => void
+
+type Drafts = Record<string, { label: string; values: object }>
+type Workspace = {
+  storyId: string
+  drafts: Drafts
+  setDrafts: Dispatch<SetStateAction<Drafts>>
+}
+const WorkspaceContext = createContext<Workspace | null>(null)
+
+// Keep only edits, scoped to one story and section. Reloaded server rows
+// supply the baseline without overwriting work in another editor.
+function section<T extends object>({ storyId, drafts, setDrafts }: Workspace, key: string, label: string, saved: T) {
+  const id = storyId + ':' + key
+  const values = (drafts[id]?.values as T | undefined) ?? saved
+  function change<K extends keyof T>(field: K, value: T[K]) {
+    setDrafts(previous => {
+      const next = { ...previous }
+      const updated = { ...(previous[id]?.values as T | undefined ?? saved), [field]: value }
+      if ((Object.keys(saved) as (keyof T)[]).every(k => Object.is(saved[k], updated[k]))) delete next[id]
+      else next[id] = { label, values: updated }
+      return next
+    })
+  }
+  return { values, change }
+}
+
+function reviewedRows(story: ShadowMysteryAdminStory) {
+  return [story, story.coverImage, story.headerImage, ...story.sources,
+    ...story.chapters.flatMap(chapter => [chapter, chapter.image])]
+    .flatMap(row => row ? [{ id: row.id, updatedAt: row.updatedAt }] : [])
+}
+
+function revision(story: ShadowMysteryAdminStory) {
+  return reviewedRows(story).map(row => row.id + ':' + row.updatedAt).sort().join('|')
+}
+
+function savedTime(story: ShadowMysteryAdminStory) {
+  return new Date(Math.max(...reviewedRows(story).map(row => Date.parse(row.updatedAt) || 0))).toLocaleString()
+}
+
+function publishIssue(story: ShadowMysteryAdminStory) {
+  if (!story.publishedAt) return 'Save a publish date first.'
+  if (!story.coverImage || !story.headerImage) return 'Add cover and header artwork before publishing.'
+  if (!story.chapters.length || story.chapters.some(chapter => !chapter.body.length)) return 'Add a complete chapter before publishing.'
+  if (!story.sources.length || story.sources.some(source => !/^https:\/\//i.test(source.url))) return 'Add an HTTPS source before publishing.'
+  return null
+}
 
 const fieldClass = 'w-full rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2.5 text-sm text-[var(--text-primary)] outline-none transition focus:border-[var(--border-glow)] focus:ring-2 focus:ring-[var(--theme-focus-ring)]'
 const labelClass = 'grid min-w-0 gap-1.5 text-sm font-medium text-[var(--text-secondary)]'
@@ -59,23 +106,13 @@ function ArtworkEditor({
   saving: boolean
   runAction: StudioAction
 }) {
-  const [file, setFile] = useState<File | null>(null)
-  const [alt, setAlt] = useState(artwork?.alt ?? '')
-  const [caption, setCaption] = useState(artwork?.caption ?? '')
-  const [sourceLabel, setSourceLabel] = useState(artwork?.sourceLabel ?? '')
-  const [sourceUrl, setSourceUrl] = useState(artwork?.sourceUrl ?? '')
-  const [credit, setCredit] = useState(artwork?.credit ?? '')
-  const [license, setLicense] = useState(artwork?.license ?? '')
-
-  useEffect(() => {
-    setFile(null)
-    setAlt(artwork?.alt ?? '')
-    setCaption(artwork?.caption ?? '')
-    setSourceLabel(artwork?.sourceLabel ?? '')
-    setSourceUrl(artwork?.sourceUrl ?? '')
-    setCredit(artwork?.credit ?? '')
-    setLicense(artwork?.license ?? '')
-  }, [artwork])
+  const id = `artwork-${role}-${chapterId ?? storyId}`
+  const { values: fields, change } = section(useContext(WorkspaceContext)!, id, role + ' artwork', {
+    file: null as File | null,
+    alt: artwork?.alt ?? '', caption: artwork?.caption ?? '', sourceLabel: artwork?.sourceLabel ?? '',
+    sourceUrl: artwork?.sourceUrl ?? '', credit: artwork?.credit ?? '', license: artwork?.license ?? '',
+  })
+  const { file, alt, caption, sourceLabel, sourceUrl, credit, license } = fields
 
   const values = {
     storyId,
@@ -91,13 +128,13 @@ function ArtworkEditor({
   }
 
   const handleFile = (event: ChangeEvent<HTMLInputElement>) => {
-    setFile(event.target.files?.[0] ?? null)
+    change('file', event.target.files?.[0] ?? null)
   }
 
   const upload = () => {
     if (!file) return
     runAction(
-      `artwork-${role}-${chapterId ?? storyId}`,
+      id,
       () => uploadShadowMysteryArtwork(file, values),
       `${role === 'chapter' ? 'Chapter' : role === 'cover' ? 'Cover' : 'Header'} artwork saved.`
     )
@@ -106,7 +143,7 @@ function ArtworkEditor({
   const saveCredits = () => {
     if (!artwork) return
     runAction(
-      `credits-${artwork.id}`,
+      id,
       () => updateShadowMysteryArtworkMetadata(artwork.id, values),
       'Artwork description and credits saved.'
     )
@@ -115,7 +152,7 @@ function ArtworkEditor({
   const remove = () => {
     if (!artwork || !window.confirm('Remove this artwork from the story?')) return
     runAction(
-      `delete-artwork-${artwork.id}`,
+      `delete-${id}`,
       () => deleteShadowMysteryArtwork(artwork.id, artwork.storagePath),
       'Artwork removed.'
     )
@@ -143,32 +180,33 @@ function ArtworkEditor({
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <label className={labelClass}>
           Alt text
-          <input className={fieldClass} value={alt} onChange={event => setAlt(event.target.value)} maxLength={300} />
+          <input className={fieldClass} value={alt} onChange={event => change('alt', event.target.value)} maxLength={300} />
         </label>
         <label className={labelClass}>
           Credit
-          <input className={fieldClass} value={credit} onChange={event => setCredit(event.target.value)} maxLength={240} />
+          <input className={fieldClass} value={credit} onChange={event => change('credit', event.target.value)} maxLength={240} />
         </label>
         <label className={`${labelClass} sm:col-span-2`}>
           Caption
-          <textarea className={`${fieldClass} min-h-20 resize-y`} value={caption} onChange={event => setCaption(event.target.value)} maxLength={2000} />
+          <textarea className={`${fieldClass} min-h-20 resize-y`} value={caption} onChange={event => change('caption', event.target.value)} maxLength={2000} />
         </label>
         <label className={labelClass}>
           Source label
-          <input className={fieldClass} value={sourceLabel} onChange={event => setSourceLabel(event.target.value)} maxLength={240} />
+          <input className={fieldClass} value={sourceLabel} onChange={event => change('sourceLabel', event.target.value)} maxLength={240} />
         </label>
         <label className={labelClass}>
           Source URL (HTTPS)
-          <input className={fieldClass} value={sourceUrl} onChange={event => setSourceUrl(event.target.value)} inputMode="url" />
+          <input className={fieldClass} value={sourceUrl} onChange={event => change('sourceUrl', event.target.value)} inputMode="url" />
         </label>
         <label className={labelClass}>
           License
-          <input className={fieldClass} value={license} onChange={event => setLicense(event.target.value)} maxLength={160} />
+          <input className={fieldClass} value={license} onChange={event => change('license', event.target.value)} maxLength={160} />
         </label>
         <label className={labelClass}>
           Image file
           <input className={`${fieldClass} file:mr-3 file:rounded file:border-0 file:bg-[var(--theme-accent-soft)] file:px-2 file:py-1 file:text-[var(--text-primary)]`} type="file" accept="image/jpeg,image/png,image/webp" onChange={handleFile} />
         </label>
+        {file && <p className="text-sm text-[var(--text-secondary)]">Selected {file.name}</p>}
       </div>
 
       <div className="mt-3 flex flex-wrap gap-2">
@@ -178,7 +216,7 @@ function ArtworkEditor({
         </Button>
         {artwork && (
           <>
-            <Button type="button" size="sm" variant="secondary" onClick={saveCredits} disabled={saving}>
+            <Button type="button" size="sm" variant="secondary" onClick={saveCredits} disabled={saving || !!file}>
               <Save className="mr-2 h-4 w-4" /> Save credits
             </Button>
             <Button type="button" size="sm" variant="danger" onClick={remove} disabled={saving} aria-label={`Remove ${role} artwork`}>
@@ -196,19 +234,11 @@ function ChapterEditor({ chapter, saving, runAction }: {
   saving: boolean
   runAction: StudioAction
 }) {
-  const [chapterKey, setChapterKey] = useState(chapter.chapterKey)
-  const [title, setTitle] = useState(chapter.title)
-  const [kicker, setKicker] = useState(chapter.kicker ?? '')
-  const [body, setBody] = useState(chapter.body.join('\n\n'))
-  const [sortOrder, setSortOrder] = useState(String(chapter.sortOrder))
-
-  useEffect(() => {
-    setChapterKey(chapter.chapterKey)
-    setTitle(chapter.title)
-    setKicker(chapter.kicker ?? '')
-    setBody(chapter.body.join('\n\n'))
-    setSortOrder(String(chapter.sortOrder))
-  }, [chapter])
+  const { values, change } = section(useContext(WorkspaceContext)!, `chapter-${chapter.id}`, `Chapter “${chapter.title}”`, {
+    chapterKey: chapter.chapterKey, title: chapter.title, kicker: chapter.kicker ?? '',
+    body: chapter.body.join('\n\n'), sortOrder: String(chapter.sortOrder),
+  })
+  const { chapterKey, title, kicker, body, sortOrder } = values
 
   const save = () => runAction(
     `chapter-${chapter.id}`,
@@ -234,16 +264,16 @@ function ChapterEditor({ chapter, saving, runAction }: {
       </summary>
       <div className="grid gap-4 border-t border-[var(--border-subtle)] p-4">
         <div className="grid gap-3 sm:grid-cols-[1fr_7rem]">
-          <label className={labelClass}>Chapter title<input className={fieldClass} value={title} onChange={event => setTitle(event.target.value)} maxLength={180} /></label>
-          <label className={labelClass}>Order<input className={fieldClass} type="number" min={0} max={100000} value={sortOrder} onChange={event => setSortOrder(event.target.value)} /></label>
+          <label className={labelClass}>Chapter title<input className={fieldClass} value={title} onChange={event => change('title', event.target.value)} maxLength={180} /></label>
+          <label className={labelClass}>Order<input className={fieldClass} type="number" min={0} max={100000} value={sortOrder} onChange={event => change('sortOrder', event.target.value)} /></label>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className={labelClass}>Chapter key<input className={fieldClass} value={chapterKey} onChange={event => setChapterKey(event.target.value)} maxLength={90} /></label>
-          <label className={labelClass}>Kicker<input className={fieldClass} value={kicker} onChange={event => setKicker(event.target.value)} maxLength={160} /></label>
+          <label className={labelClass}>Chapter key<input className={fieldClass} value={chapterKey} onChange={event => change('chapterKey', event.target.value)} maxLength={90} /></label>
+          <label className={labelClass}>Kicker<input className={fieldClass} value={kicker} onChange={event => change('kicker', event.target.value)} maxLength={160} /></label>
         </div>
         <label className={labelClass}>
           Story text (blank line between paragraphs)
-          <textarea className={`${fieldClass} min-h-72 resize-y font-serif leading-7 normal-case tracking-normal`} value={body} onChange={event => setBody(event.target.value)} />
+          <textarea className={`${fieldClass} min-h-72 resize-y font-serif leading-7 normal-case tracking-normal`} value={body} onChange={event => change('body', event.target.value)} />
         </label>
         <div className="flex flex-wrap gap-2">
           <Button type="button" size="sm" onClick={save} disabled={saving}><Save className="mr-2 h-4 w-4" />Save chapter</Button>
@@ -267,17 +297,10 @@ function SourceEditor({ source, saving, runAction }: {
   saving: boolean
   runAction: StudioAction
 }) {
-  const [label, setLabel] = useState(source.label)
-  const [url, setUrl] = useState(source.url)
-  const [usage, setUsage] = useState(source.usage)
-  const [sortOrder, setSortOrder] = useState(String(source.sortOrder))
-
-  useEffect(() => {
-    setLabel(source.label)
-    setUrl(source.url)
-    setUsage(source.usage)
-    setSortOrder(String(source.sortOrder))
-  }, [source])
+  const { values, change } = section(useContext(WorkspaceContext)!, `source-${source.id}`, `Source “${source.label}”`, {
+    label: source.label, url: source.url, usage: source.usage, sortOrder: String(source.sortOrder),
+  })
+  const { label, url, usage, sortOrder } = values
 
   const save = () => runAction(
     `source-${source.id}`,
@@ -292,11 +315,11 @@ function SourceEditor({ source, saving, runAction }: {
   return (
     <div className="grid gap-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.025)] p-4">
       <div className="grid gap-3 sm:grid-cols-[1fr_7rem]">
-        <label className={labelClass}>Source label<input className={fieldClass} value={label} onChange={event => setLabel(event.target.value)} /></label>
-        <label className={labelClass}>Order<input className={fieldClass} type="number" min={0} max={100000} value={sortOrder} onChange={event => setSortOrder(event.target.value)} /></label>
+        <label className={labelClass}>Source label<input className={fieldClass} value={label} onChange={event => change('label', event.target.value)} /></label>
+        <label className={labelClass}>Order<input className={fieldClass} type="number" min={0} max={100000} value={sortOrder} onChange={event => change('sortOrder', event.target.value)} /></label>
       </div>
-      <label className={labelClass}>HTTPS URL<input className={fieldClass} value={url} onChange={event => setUrl(event.target.value)} inputMode="url" /></label>
-      <label className={labelClass}>How it was used<textarea className={`${fieldClass} min-h-20 resize-y`} value={usage} onChange={event => setUsage(event.target.value)} /></label>
+      <label className={labelClass}>HTTPS URL<input className={fieldClass} value={url} onChange={event => change('url', event.target.value)} inputMode="url" /></label>
+      <label className={labelClass}>How it was used<textarea className={`${fieldClass} min-h-20 resize-y`} value={usage} onChange={event => change('usage', event.target.value)} /></label>
       <div className="flex flex-wrap gap-2">
         <Button type="button" size="sm" variant="secondary" onClick={save} disabled={saving}><Save className="mr-2 h-4 w-4" />Save source</Button>
         <Button type="button" size="sm" variant="danger" onClick={remove} disabled={saving}><Trash2 className="mr-2 h-4 w-4" />Delete source</Button>
@@ -308,17 +331,36 @@ function SourceEditor({ source, saving, runAction }: {
 export function ShadowMysteryStudio() {
   const [stories, setStories] = useState<ShadowMysteryAdminStory[]>([])
   const [selectedStoryId, setSelectedStoryId] = useState('')
-  const [storyValues, setStoryValues] = useState<ShadowMysteryStoryValues>(emptyStoryValues())
+  const [drafts, setDrafts] = useState<Drafts>({})
   const [loading, setLoading] = useState(true)
   const [savingKey, setSavingKey] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
-  const [newSource, setNewSource] = useState({ label: '', url: '', usage: '', sortOrder: '10' })
+
 
   const selectedStory = useMemo(
     () => stories.find(story => story.id === selectedStoryId) ?? null,
     [selectedStoryId, stories]
   )
+
+  const workspace = { drafts, setDrafts, storyId: selectedStoryId }
+  const { values: storyValues, change: setStoryField } = section(workspace, 'save-story', 'Story details', emptyStoryValues(selectedStory))
+  const { values: newSource, change: setSourceField } = section(workspace, 'add-source', 'New source', {
+    label: '', url: '', usage: '', sortOrder: String(Math.max(0, ...(selectedStory?.sources.map(source => source.sortOrder) ?? [])) + 10),
+  })
+  const dirty = Object.entries(drafts).filter(([id]) => id.startsWith(selectedStoryId + ':'))
+  const issue = selectedStory && publishIssue(selectedStory)
+
+  const resetDraft = (key: string) => setDrafts(previous => {
+    const next = { ...previous }
+    const prefix = selectedStoryId + ':'
+    delete next[prefix + key.replace(/^delete-/, '')]
+    if (key.startsWith('delete-chapter-')) delete next[prefix + key.replace('delete-', 'artwork-')]
+    if (key === 'delete-story') {
+      for (const id of Object.keys(next)) if (id.startsWith(prefix)) delete next[id]
+    }
+    return next
+  })
 
   const refresh = useCallback(async (preferredStoryId?: string) => {
     setLoading(true)
@@ -332,8 +374,10 @@ export function ShadowMysteryStudio() {
           ? preferred
           : nextStories[0]?.id ?? ''
       })
+      return true
     } catch (refreshError) {
       setError(refreshError instanceof Error ? refreshError.message : 'Unable to load Shadow Mystery Studio.')
+      return false
     } finally {
       setLoading(false)
     }
@@ -343,21 +387,15 @@ export function ShadowMysteryStudio() {
     void refresh()
   }, [refresh])
 
-  useEffect(() => {
-    setStoryValues(emptyStoryValues(selectedStory))
-  }, [selectedStory])
-
-  useEffect(() => {
-    setNewSource({ label: '', url: '', usage: '', sortOrder: '10' })
-  }, [selectedStoryId])
-
   const runAction: StudioAction = (key, action, success) => {
     setSavingKey(key)
     setError(null)
     setMessage(null)
-    void action()
-      .then(() => refresh(selectedStoryId))
-      .then(() => setMessage(success))
+    void Promise.resolve().then(action)
+      .then(async () => {
+        resetDraft(key)
+        if (await refresh(selectedStoryId)) setMessage(success)
+      })
       .catch(actionError => setError(actionError instanceof Error ? actionError.message : 'Studio action failed.'))
       .finally(() => setSavingKey(null))
   }
@@ -378,7 +416,7 @@ export function ShadowMysteryStudio() {
     setMessage(null)
     void createShadowMysteryStory(values)
       .then(created => refresh(created.id))
-      .then(() => setMessage('Story draft created.'))
+      .then(loaded => { if (loaded) setMessage('Story draft created.') })
       .catch(actionError => setError(actionError instanceof Error ? actionError.message : 'Unable to create story.'))
       .finally(() => setSavingKey(null))
   }
@@ -389,10 +427,13 @@ export function ShadowMysteryStudio() {
   }
 
   const publishStory = () => {
-    if (!selectedStory) return
+    if (!selectedStory || dirty.length || issue || loading || savingKey || selectedStory.status !== 'draft') return
     runAction('publish-story', async () => {
-      await updateShadowMysteryStory(selectedStory.id, storyValues)
-      await setShadowMysteryPublicationStatus(selectedStory.id, 'published', storyValues.publishedAt)
+      const current = (await fetchShadowMysteryAdminStories()).find(row => row.id === selectedStory.id)
+      if (!current || current.status !== 'draft' || revision(current) !== revision(selectedStory) || publishIssue(current)) {
+        throw new Error('This draft changed. Refresh and review it before publishing.')
+      }
+      await setShadowMysteryPublicationStatus(selectedStory.id, 'published', selectedStory.publishedAt, selectedStory.updatedAt)
     }, 'Story published to Shadow Mystery.')
   }
 
@@ -427,12 +468,7 @@ export function ShadowMysteryStudio() {
         usage: newSource.usage,
         sortOrder: Number(newSource.sortOrder),
       })
-      setNewSource({ label: '', url: '', usage: '', sortOrder: String(Number(newSource.sortOrder) + 10) })
     }, 'Source added.')
-  }
-
-  const setStoryField = <Key extends keyof ShadowMysteryStoryValues>(key: Key, value: ShadowMysteryStoryValues[Key]) => {
-    setStoryValues(previous => ({ ...previous, [key]: value }))
   }
 
   return (
@@ -466,6 +502,7 @@ export function ShadowMysteryStudio() {
                 <button
                   key={story.id}
                   type="button"
+                  disabled={loading || Boolean(savingKey)}
                   onClick={() => setSelectedStoryId(story.id)}
                   aria-current={story.id === selectedStoryId ? 'true' : undefined}
                   className={`min-h-14 rounded-[var(--radius-sm)] border p-3 text-left transition ${story.id === selectedStoryId ? 'border-[var(--border-glow)] bg-[var(--theme-accent-soft)]' : 'border-[var(--border-subtle)] bg-[rgba(255,255,255,0.025)] hover:border-[var(--border-panel)]'}`}
@@ -482,7 +519,8 @@ export function ShadowMysteryStudio() {
         </aside>
 
         {selectedStory ? (
-          <div key={selectedStory.id} className="grid min-w-0 gap-5">
+          <WorkspaceContext.Provider value={workspace}>
+          <fieldset key={selectedStory.id} disabled={loading || Boolean(savingKey)} className="grid min-w-0 gap-5">
             <section className="glass-panel rounded-[var(--radius-lg)] p-4 sm:p-5">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
@@ -494,12 +532,19 @@ export function ShadowMysteryStudio() {
                   {selectedStory.status === 'published' ? (
                     <Button type="button" size="sm" variant="secondary" onClick={moveToDraft} disabled={Boolean(savingKey)}><EyeOff className="mr-2 h-4 w-4" />Unpublish</Button>
                   ) : (
-                    <Button type="button" size="sm" onClick={publishStory} disabled={Boolean(savingKey)}><Send className="mr-2 h-4 w-4" />Publish</Button>
+                    <Button type="button" size="sm" onClick={publishStory} disabled={Boolean(savingKey || loading || dirty.length || issue)}><Send className="mr-2 h-4 w-4" />Publish</Button>
                   )}
                   <Button type="button" size="sm" variant="danger" onClick={removeStory} disabled={Boolean(savingKey)}><Trash2 className="mr-2 h-4 w-4" />Delete</Button>
                 </div>
               </div>
 
+              <div className="mt-3 text-sm text-[var(--text-secondary)]" aria-live="polite">
+                {dirty.length > 0 ? (
+                  <p>Save your changes in {dirty.map(([, entry]) => entry.label).join(', ')} before publishing.</p>
+                ) : selectedStory.status === 'draft' ? (
+                  issue ?? <p>Ready to publish “{selectedStory.title}” · Saved {savedTime(selectedStory)} · Publish date {selectedStory.publishedAt}</p>
+                ) : <p>This story is live. Saved edits are visible to readers.</p>}
+              </div>
               <div className="mt-4 grid gap-3 sm:grid-cols-2">
                 <label className={labelClass}>Title<input className={fieldClass} value={storyValues.title} onChange={event => setStoryField('title', event.target.value)} maxLength={140} /></label>
                 <label className={labelClass}>Slug<input className={fieldClass} value={storyValues.slug} onChange={event => setStoryField('slug', slugifyShadowMysteryValue(event.target.value))} maxLength={90} /></label>
@@ -540,16 +585,17 @@ export function ShadowMysteryStudio() {
                 <div className="grid gap-3 rounded-[var(--radius-md)] border border-dashed border-[var(--border-subtle)] p-4">
                   <p className="text-sm font-semibold text-[var(--text-primary)]">Add a source</p>
                   <div className="grid gap-3 sm:grid-cols-[1fr_7rem]">
-                    <label className={labelClass}>Source label<input className={fieldClass} value={newSource.label} onChange={event => setNewSource(previous => ({ ...previous, label: event.target.value }))} /></label>
-                    <label className={labelClass}>Order<input className={fieldClass} type="number" min={0} value={newSource.sortOrder} onChange={event => setNewSource(previous => ({ ...previous, sortOrder: event.target.value }))} /></label>
+                    <label className={labelClass}>Source label<input className={fieldClass} value={newSource.label} onChange={event => setSourceField('label', event.target.value)} /></label>
+                    <label className={labelClass}>Order<input className={fieldClass} type="number" min={0} value={newSource.sortOrder} onChange={event => setSourceField('sortOrder', event.target.value)} /></label>
                   </div>
-                  <label className={labelClass}>HTTPS URL<input className={fieldClass} value={newSource.url} onChange={event => setNewSource(previous => ({ ...previous, url: event.target.value }))} inputMode="url" /></label>
-                  <label className={labelClass}>How it was used<textarea className={`${fieldClass} min-h-20 resize-y`} value={newSource.usage} onChange={event => setNewSource(previous => ({ ...previous, usage: event.target.value }))} /></label>
+                  <label className={labelClass}>HTTPS URL<input className={fieldClass} value={newSource.url} onChange={event => setSourceField('url', event.target.value)} inputMode="url" /></label>
+                  <label className={labelClass}>How it was used<textarea className={`${fieldClass} min-h-20 resize-y`} value={newSource.usage} onChange={event => setSourceField('usage', event.target.value)} /></label>
                   <Button type="button" size="sm" variant="secondary" className="w-fit" onClick={addSource} disabled={Boolean(savingKey)}><Plus className="mr-2 h-4 w-4" />Add source</Button>
                 </div>
               </div>
             </section>
-          </div>
+          </fieldset>
+          </WorkspaceContext.Provider>
         ) : (
           <div className="glass-panel rounded-[var(--radius-lg)] p-8 text-center text-sm leading-6 text-[var(--text-muted)]">
             Create or select a database story. The four bundled V1 stories remain available to readers independently.

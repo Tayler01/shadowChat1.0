@@ -1,5 +1,5 @@
 import { getWorkingClient } from '../../../lib/supabase'
-import { clearCreatorLocalDraft, loadCreatorLocalDraft } from './creatorLocalStore'
+import { listCreatorLocalDrafts } from './creatorLocalStore'
 import type { CreatorLocalDraft } from './creatorModel'
 import type { ShadowPinCreatorDraftState } from './creatorTypes'
 
@@ -16,6 +16,7 @@ const ATTENTION_DRAFT_STATES: ShadowPinCreatorDraftState[] = [
 type RemoteCreatorAttentionDraft = {
   id: string
   state: ShadowPinCreatorDraftState
+  expires_at?: string | null
   category_id?: string | null
   title?: string | null
   description?: string | null
@@ -165,26 +166,64 @@ export const creatorRemoteDraftNeedsAttention = (
   return !metadataMatches || !mediaMatches
 }
 
+export type CreatorAttentionItem = {
+  draftId: string | null
+  targetImageId: string | null
+  title: string
+  thumbnailUrl?: string | null
+  state: ShadowPinCreatorDraftState
+  local?: CreatorLocalDraft
+}
+
+const pendingLocalDrafts = (owner: string) => listCreatorLocalDrafts(owner).filter(draft =>
+  draft.dirtyRevision > draft.savedRevision || (!draft.draftId && creatorLocalDraftNeedsAttention(draft))
+)
+
 export async function hasCreatorDraftsNeedingAttention(userId: string) {
   if (!userId) return false
-  const localDraft = loadCreatorLocalDraft(userId)
-  const localNeedsAttention = creatorLocalDraftNeedsAttention(localDraft)
-  if (localNeedsAttention && !localDraft?.draftId) return true
+  if (pendingLocalDrafts(userId).length) return true
+  return (await listCreatorAttention(userId, true)).length > 0
+}
 
+export async function listCreatorAttention(userId: string, stopAtFirstPageWithWork = false): Promise<CreatorAttentionItem[]> {
+  if (!userId) return []
+  const local = pendingLocalDrafts(userId)
   const client = await getWorkingClient()
-  const { data, error } = await client
-    .from('shadow_pin_creator_drafts')
-    .select('id,state,category_id,title,description,tags,active_asset_id,target_image_id')
-    .eq('creator_id', userId)
-    .in('state', ATTENTION_DRAFT_STATES)
-    .limit(25)
+  const items = new Map<string, CreatorAttentionItem>()
+  const pageSize = 25
+  // Untouched Edit receipts can occupy an entire page. Resolve each page
+  // before limiting the badge query, including old edits with a new upload.
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await client
+      .from('shadow_pin_creator_drafts')
+      .select('id,state,category_id,title,description,tags,active_asset_id,target_image_id,expires_at')
+      .eq('creator_id', userId)
+      .is('creation_workflow', null)
+      .in('state', ATTENTION_DRAFT_STATES)
+      .order('updated_at', { ascending: false })
+      .order('id')
+      .range(offset, offset + pageSize - 1)
+    if (error) throw error
+    const rows = (data ?? []) as RemoteCreatorAttentionDraft[]
+    const active = rows.filter(row => !row.expires_at || Date.parse(row.expires_at) > Date.now())
+    for (const item of await resolveAttentionPage(client, active, offset ? [] : local)) {
+      const key = item.draftId ?? 'local:' + item.local?.clientMutationId
+      if (!items.has(key)) items.set(key, item)
+    }
+    if (rows.length < pageSize || (stopAtFirstPageWithWork && items.size)) return [...items.values()]
+  }
+}
 
-  if (error) throw error
-  const remoteDrafts = (data ?? []) as RemoteCreatorAttentionDraft[]
+async function resolveAttentionPage(
+  client: Awaited<ReturnType<typeof getWorkingClient>>,
+  remoteDrafts: RemoteCreatorAttentionDraft[],
+  local: CreatorLocalDraft[],
+) {
   const editDrafts = remoteDrafts.filter(draft => draft.target_image_id)
-  const targetIds = Array.from(new Set(editDrafts
-    .map(draft => draft.target_image_id)
-    .filter((value): value is string => Boolean(value))))
+  const targetIds = Array.from(new Set([
+    ...editDrafts.map(draft => draft.target_image_id),
+    ...local.map(draft => draft.targetImageId),
+  ].filter((value): value is string => Boolean(value))))
   const assetIds = Array.from(new Set(editDrafts
     .map(draft => draft.active_asset_id)
     .filter((value): value is string => Boolean(value))))
@@ -227,10 +266,29 @@ export async function hasCreatorDraftsNeedingAttention(userId: string) {
     draft.active_asset_id ? assetsById.get(draft.active_asset_id) : undefined,
     draft.target_image_id ? targetsById.get(draft.target_image_id) : undefined
   ))
-  if (localNeedsAttention && localDraft?.draftId) {
-    const localDraftIsActive = activeDrafts.some(draft => draft.id === localDraft.draftId)
-    if (localDraftIsActive) return true
-    clearCreatorLocalDraft(userId)
+  // Local revisions stay visible even if the server row is a pristine copy,
+  // outside the list window, or temporarily missing. This check is read-only.
+  const items: CreatorAttentionItem[] = local.map(draft => {
+    const target = draft.targetImageId ? targetsById.get(draft.targetImageId) : null
+    return {
+      draftId: draft.draftId,
+      targetImageId: draft.targetImageId,
+      title: draft.values.title || target?.title || 'Untitled Pin',
+      thumbnailUrl: target?.thumbnail_url || target?.medium_url,
+      state: 'editing',
+      local: draft,
+    }
+  })
+  for (const draft of activeDrafts) {
+    if (items.some(item => item.draftId === draft.id)) continue
+    const target = draft.target_image_id ? targetsById.get(draft.target_image_id) : null
+    items.push({
+      draftId: draft.id,
+      targetImageId: draft.target_image_id ?? null,
+      title: draft.title || target?.title || 'Untitled Pin',
+      thumbnailUrl: target?.thumbnail_url || target?.medium_url,
+      state: draft.state,
+    })
   }
-  return activeDrafts.length > 0
+  return items
 }

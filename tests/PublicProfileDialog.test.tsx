@@ -216,6 +216,7 @@ test('lets admins save channel ban selections from the profile dialog', async ()
 })
 
 test('lets the full admin grant sub-admin access from the profile dialog', async () => {
+  jest.spyOn(window, 'confirm').mockReturnValueOnce(true)
   const browserUser = userEvent.setup()
   mockUseAuth.mockReturnValue({ profile: adminUser })
   mockUseAdminAccess.mockReturnValue({ role: 'admin', isAdmin: true, isOperator: true })

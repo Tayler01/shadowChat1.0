@@ -107,6 +107,12 @@ function Player({ isCurrent, video, source, trailer, live, position, save, finis
     void media.play().catch(() => setBlocked(true))
   }, [resolved])
 
+  const embedReady = useCallback(() => { setReady(true); setFailure('') }, [])
+  const embedFailed = useCallback(() => {
+    setReady(false)
+    setFailure('Player controls couldn’t connect. Reload the stream to try again.')
+  }, [])
+
   function changeCaption(language: string) {
     const media = stage.current?.querySelector('video')
     if (!media) return
@@ -125,7 +131,6 @@ function Player({ isCurrent, video, source, trailer, live, position, save, finis
       onPlayingCapture={() => setBuffering(false)}
       onPauseCapture={() => setBuffering(false)}
       onCanPlayCapture={() => setBuffering(false)}
-      onLoadCapture={e => { if (resolved && e.target instanceof HTMLIFrameElement && e.target.getAttribute('src')) { setReady(true); setFailure('') } }}
       onErrorCapture={e => {
         if (e.target instanceof HTMLTrackElement) setTrackError(true)
         if (e.target instanceof HTMLVideoElement || e.target instanceof HTMLIFrameElement) setFailure('This stream is unavailable.')
@@ -134,6 +139,7 @@ function Player({ isCurrent, video, source, trailer, live, position, save, finis
       {resolved && ready && buffering && !failure && <span className="tv-buffer" role="status">Buffering…</span>}
       <ShadoTvStreamFrame src={source} title={video.title + (trailer ? ' trailer' : '')}
         video={trailer || video.sourceType === 'external_embed' ? undefined : video}
+        onEmbedReady={embedReady} onEmbedFailure={embedFailed}
         captions={tracks} resumeAt={offset} onPlaybackEvent={onEvent} />
     </div>
     {element && <TvTransport media={element} live={live} />}

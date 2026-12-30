@@ -1,8 +1,9 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner'
 import { useAuth } from '../../hooks/useAuth'
 import { useComfortPreferences } from '../../hooks/useComfortPreferences'
 import { usePushNotifications } from '../../hooks/usePushNotifications'
+import { isInstalledPhoneApp } from '../../lib/phoneInstallOnboarding'
 import { usePwaInstallPrompt } from '../../hooks/usePwaInstallPrompt'
 import type { AppView } from '../../types/navigation'
 import { getMyActivationJourney, updateMyActivationJourney } from './activationApi'
@@ -50,17 +51,16 @@ const ACTION_DESTINATIONS: Record<ActivationJourneyFirstAction, Extract<AppView,
   shadow_pin_heart: 'pins',
 }
 
-const isInstalledApp = () => {
-  if (typeof window === 'undefined') return false
-  const nav = window.navigator as Navigator & { standalone?: boolean }
-  return window.matchMedia?.('(display-mode: standalone)').matches || nav.standalone === true
-}
-
 const browserNotificationPermission = (): NotificationPermission | 'unsupported' => (
   typeof Notification === 'undefined' ? 'unsupported' : Notification.permission
 )
 
-export function FirstRunActivationCoordinator({
+export function FirstRunActivationCoordinator(props: FirstRunActivationCoordinatorProps) {
+  const { profile } = useAuth()
+  return <ActivationForAccount key={profile?.id} {...props} />
+}
+
+function ActivationForAccount({
   currentView,
   onNavigate,
   onEnrollmentStateChange,
@@ -74,10 +74,22 @@ export function FirstRunActivationCoordinator({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [installGuideOpen, setInstallGuideOpen] = useState(false)
+  const [installRetry, setInstallRetry] = useState<ActivationInstallChoice | null>(null)
+  const [dismissedLocally, setDismissedLocally] = useState(false)
+  const savingInstall = useRef(false)
   const journeyRef = useRef<ActivationJourney | null>(null)
   const requestTokenRef = useRef(0)
   const popstateActionRef = useRef<() => void>(() => undefined)
   const selectedPreset = preferences.preset
+
+  const activeRef = useRef(false)
+  useLayoutEffect(() => {
+    activeRef.current = true
+    return () => {
+      activeRef.current = false
+      requestTokenRef.current++
+    }
+  }, [])
 
   const applyJourney = useCallback((next: ActivationJourney | null) => {
     journeyRef.current = next
@@ -85,10 +97,14 @@ export function FirstRunActivationCoordinator({
   }, [])
 
   const refresh = useCallback(async () => {
+    if (!activeRef.current || !profile?.id) return undefined
     const requestToken = ++requestTokenRef.current
     const next = await getMyActivationJourney()
     if (next === undefined) return undefined
-    if (requestToken !== requestTokenRef.current) return next
+    if (!activeRef.current || requestToken !== requestTokenRef.current) return next
+    if (next && next.userId !== profile.id) return undefined
+    const current = journeyRef.current
+    if (current && (!next || next.revision < current.revision)) return current
     applyJourney(next)
     if (profile?.id) setCheckedUserId(profile.id)
     onEnrollmentStateChange?.(next ? 'enrolled' : 'unenrolled')
@@ -124,11 +140,19 @@ export function FirstRunActivationCoordinator({
     choice: Parameters<typeof updateMyActivationJourney>[2] = null
   ) => {
     const current = journeyRef.current
-    if (!current) throw new Error('Activation setup is not available.')
+    if (!activeRef.current || !current || current.userId !== profile?.id) {
+      throw new Error('Activation setup is not available.')
+    }
+    // A pending read started before this write may still carry the old presentation.
+    requestTokenRef.current++
     const updated = await updateMyActivationJourney(current, step, choice)
+    if (!activeRef.current || updated.userId !== current.userId ||
+      updated.revision < (journeyRef.current?.revision ?? current.revision)) {
+      throw new Error('Setup changed on another device. Your latest progress will be shown.')
+    }
     applyJourney(updated)
     return updated
-  }, [applyJourney])
+  }, [applyJourney, profile?.id])
 
   useEffect(() => {
     const current = journey
@@ -142,34 +166,6 @@ export function FirstRunActivationCoordinator({
     window.addEventListener('popstate', handlePopState)
     return () => window.removeEventListener('popstate', handlePopState)
   }, [journey])
-
-  popstateActionRef.current = () => {
-    if (installGuideOpen) {
-      setInstallGuideOpen(false)
-      void (async () => {
-        try {
-          setBusy(true)
-          await updateJourney('install', 'later')
-          await updateJourney('presentation', 'minimized')
-        } catch {
-          await refresh()
-        } finally {
-          setBusy(false)
-        }
-      })()
-      return
-    }
-    if (journeyRef.current?.presentationState === 'expanded') {
-      void (async () => {
-        try {
-          const updated = await updateJourney('presentation', 'minimized')
-          applyJourney(updated)
-        } catch {
-          await refresh()
-        }
-      })()
-    }
-  }
 
   useEffect(() => {
     if (!journey || journey.currentStep !== 'first_action') return
@@ -228,6 +224,7 @@ export function FirstRunActivationCoordinator({
         display_name: input.displayName,
         status_message: input.statusMessage,
       })
+      if (!activeRef.current) return
       if (input.avatarFile) await uploadAvatar(input.avatarFile)
       await updateJourney('identity')
     } catch (cause) {
@@ -319,60 +316,73 @@ export function FirstRunActivationCoordinator({
     void refresh()
   }, [expand, onNavigate, refresh])
 
-  const recordInstallChoice = useCallback(async (choice: ActivationInstallChoice) => {
-    await updateJourney('install', choice)
-    await updateJourney('presentation', 'minimized')
-  }, [updateJourney])
-
-  const completeInstallFlow = useCallback(async (choice: ActivationInstallChoice) => {
-    await recordInstallChoice(choice)
-    setInstallGuideOpen(false)
-    if (isActivationHistoryEntry()) closeActivationHistory(() => undefined)
-  }, [recordInstallChoice])
-
-  const finishInstall = useCallback(async (choice: ActivationInstallChoice) => {
-    if (busy) return
+  // Browser acceptance and saving the setup choice are separate outcomes.
+  // Retrying a failed receipt must never prompt again or overwrite acceptance.
+  const finishInstall = useCallback(async (choice: ActivationInstallChoice | 'prompt') => {
+    if (busy || savingInstall.current || !activeRef.current) return null
+    savingInstall.current = true
     setBusy(true)
     setError(null)
+    let outcome: 'accepted' | 'dismissed' | null = null
     try {
-      await completeInstallFlow(choice)
+      if (choice === 'prompt') {
+        outcome = await promptInstall()
+        if (outcome !== 'accepted' || !activeRef.current) return outcome
+        choice = 'installed'
+      }
+      // Closing an optional guide cannot depend on a network response.
+      setInstallGuideOpen(false)
+      if (journeyRef.current?.installChoice !== choice) await updateJourney('install', choice)
+      if (journeyRef.current?.presentationState !== 'minimized') await updateJourney('presentation', 'minimized')
+      if (!activeRef.current) return outcome
+      setInstallRetry(null)
+      if (isActivationHistoryEntry()) closeActivationHistory(() => undefined)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Unable to save install choice.')
-      await refresh()
+      if (!activeRef.current) return outcome
+      if (choice === 'prompt') {
+        setError(cause instanceof Error ? cause.message : 'Unable to open the install prompt.')
+      } else {
+        replaceActivationHistory()
+        setInstallRetry(choice)
+        setError('Could not save your setup choice. Try again when you’re connected.')
+        await refresh()
+      }
     } finally {
-      setBusy(false)
+      savingInstall.current = false
+      if (activeRef.current) setBusy(false)
     }
-  }, [busy, completeInstallFlow, refresh])
+    return outcome
+  }, [busy, promptInstall, refresh, updateJourney])
 
-  const promptAndRecordInstall = useCallback(async () => {
-    if (busy) return null
-    setBusy(true)
-    setError(null)
-    try {
-      const outcome = await promptInstall()
-      if (outcome === 'accepted') await completeInstallFlow('installed')
-      return outcome
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Unable to open the install prompt.')
-      return null
-    } finally {
-      setBusy(false)
+  popstateActionRef.current = () => {
+    if (installGuideOpen) {
+      setInstallGuideOpen(false)
+      void finishInstall('later')
+      return
     }
-  }, [busy, completeInstallFlow, promptInstall])
+    if (savingInstall.current || installRetry || dismissedLocally) return
+    if (journeyRef.current?.presentationState === 'expanded') {
+      void (async () => {
+        try {
+          await updateJourney('presentation', 'minimized')
+        } catch {
+          await refresh()
+        }
+      })()
+    }
+  }
 
   const startInstall = useCallback(async () => {
-    if (busy) return
-    if (isInstalledApp()) {
-      await finishInstall('installed')
+    if (busy || savingInstall.current) return
+    if (installRetry || isInstalledPhoneApp()) {
+      await finishInstall(installRetry ?? 'installed')
       return
     }
-    if (canInstall) {
-      await promptAndRecordInstall()
-      return
-    }
+    if (canInstall && await finishInstall('prompt') !== null) return
+    if (!activeRef.current) return
     enterActivationHistory()
     setInstallGuideOpen(true)
-  }, [busy, canInstall, finishInstall, promptAndRecordInstall])
+  }, [busy, canInstall, finishInstall, installRetry])
 
   if (!profile || checkedUserId !== profile.id || !journey) return null
 
@@ -402,17 +412,21 @@ export function FirstRunActivationCoordinator({
         </Suspense>
       )}
 
-      {((!isComplete && !expanded) || (isComplete && expanded)) && (
+      {((!isComplete && !expanded) || (isComplete && expanded && !dismissedLocally)) && (
         <Suspense fallback={null}>
           <LazyActivationStatusCard
             currentView={currentView}
             complete={isComplete}
+            retryInstall={Boolean(installRetry)}
             selectedFirstActionKind={journey.selectedFirstActionKind}
             busy={busy}
             error={error}
             onContinue={continueSelectedAction}
             onReview={() => void expand()}
-            onDismiss={() => void finishInstall(journey.installChoice ?? 'later')}
+            onDismiss={() => {
+              if (installRetry) setDismissedLocally(true)
+              else void finishInstall(isInstalledPhoneApp() ? 'installed' : journey.installChoice ?? 'later')
+            }}
             onInstall={() => void startInstall()}
             onLater={() => void finishInstall('later')}
           />
@@ -425,8 +439,8 @@ export function FirstRunActivationCoordinator({
             open
             canInstall={canInstall}
             onClose={() => void finishInstall('later')}
-            onComplete={() => void finishInstall(isInstalledApp() ? 'installed' : 'later')}
-            onInstall={promptAndRecordInstall}
+            onComplete={() => void finishInstall(isInstalledPhoneApp() ? 'installed' : 'later')}
+            onInstall={() => finishInstall('prompt')}
           />
         </Suspense>
       )}

@@ -317,8 +317,28 @@ html[data-comfort-contrast='high'] .shadow-checkers-chat-feed {
   top: max(5dvh, env(safe-area-inset-top));
   padding: .45em;
 }
+/* Match the flat board's 58% / viewport-height limit to keep both controls in its left rail. */
+.shadow-checkers-match-surface:has([data-checkers-return-3d]) {
+  --sc-side-left: max(.5rem, env(safe-area-inset-left));
+  --sc-side-width: max(21%, calc(50% - 50dvh + 8px));
+  --sc-return-height: max(2.75rem, var(--comfort-control-min-size, 44px));
+}
+.shadow-checkers-match-surface [data-checkers-return-3d],
 .shadow-checkers-match-surface:has([data-checkers-return-3d]) .sc-online-turn {
-  top: max(3.5rem, calc(env(safe-area-inset-top) + 3.4rem));
+  left: var(--sc-side-left);
+  max-width: calc(var(--sc-side-width) - var(--sc-side-left) - .5rem);
+  line-height: 1.1;
+}
+.shadow-checkers-match-surface [data-checkers-return-3d] {
+  min-height: var(--sc-return-height);
+  padding-inline: .4rem;
+}
+.shadow-checkers-match-surface:has([data-checkers-return-3d]) .sc-online-turn {
+  top: calc(max(.3rem, env(safe-area-inset-top)) + var(--sc-return-height) + .25rem);
+  padding: .25em .4em;
+}
+.shadow-checkers-match-surface:has([data-checkers-return-3d]) .sc-near {
+  margin-top: clamp(0px, 19rem - 100dvh, 3.5rem);
 }
 .shadow-checkers-match-surface:has(.sc-flat) .shadow-checkers-chat-feed {
   max-width: calc(21% - 1rem);

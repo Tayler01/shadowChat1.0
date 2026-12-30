@@ -1,0 +1,140 @@
+.reactor-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .2rem;
+  min-width: 2rem;
+  min-height: 2rem;
+  border-radius: 999px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-underline-offset: .18em;
+  touch-action: manipulation;
+}
+.reactor-button:is(:hover, :focus-visible) { text-decoration: underline; }
+.chat-heart-stats > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .25rem;
+  min-height: max(2.5rem, var(--comfort-control-min-size, 0px));
+  min-width: max(2.5rem, var(--comfort-control-min-size, 0px));
+  border-radius: 999px;
+}
+.message-reactions:has(.message-reaction-pair) {
+  row-gap: .875rem;
+  margin-block-start: .5rem;
+}
+.message-reaction-pair {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+}
+.message-reaction-pair:has([aria-pressed='true']) {
+  border-color: var(--theme-accent-border, var(--theme-accent-border-soft));
+  background: var(--theme-accent-soft);
+  color: var(--theme-accent-readable);
+}
+.message-reaction-pair > button {
+  min-width: max(clamp(2.25rem, 10.25vw, 2.75rem), var(--comfort-control-min-size, 0px));
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  margin-block: -.375rem;
+}
+.message-reactions:has(.message-reaction-pair) > .message-reaction-chip {
+  margin-block: -.375rem;
+}
+.message-reaction-pair > .message-reaction-chip .message-reaction-chip__face {
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+.message-reaction-pair > .reactor-button {
+  position: relative;
+  padding: 0 .5rem;
+}
+:is(.message-reaction-pair, .chat-heart-stats, .sp-heart) > .reactor-button::before {
+  content: '';
+  position: absolute;
+  height: 1em;
+  left: 0;
+  border-inline-start: 1px solid currentColor;
+  opacity: .3;
+}
+.chat-heart-stats > .reactor-button { position: relative; }
+.reaction-people {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 0;
+  max-width: calc(100vw - 1.5rem);
+  width: 24rem;
+  max-height: none;
+  overflow: visible;
+  color: var(--text-primary);
+  background: transparent;
+  border: 0;
+}
+.reaction-people::backdrop { background: rgb(4 5 8 / 56%); }
+.reaction-people__panel {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-panel-strong);
+  overflow: hidden;
+  max-height: min(34rem, 78dvh);
+}
+.reaction-people header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: .375rem .5rem .375rem 1rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.reaction-people h2 { font-size: 1rem; font-weight: 650; }
+.reaction-people header button {
+  border-radius: 50%;
+  --comfort-focus-offset: -2px;
+}
+.reaction-people button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: max(2.75rem, var(--comfort-control-min-size, 0px));
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  color: var(--theme-accent-readable);
+  font-weight: 600;
+}
+.reaction-people__body {
+  padding: .375rem 1rem .75rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  text-align: center;
+}
+.reaction-people li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(1.5rem, auto);
+  align-items: center;
+  gap: .75rem;
+  padding-block: .625rem;
+  text-align: start;
+}
+.reaction-people li + li { border-top: 1px solid var(--border-subtle); }
+.reaction-people li > span { max-width: 6.5rem; font-size: 1.125rem; text-align: end; overflow-wrap: anywhere; }
+.reaction-people strong, .reaction-people small { display: block; overflow-wrap: anywhere; }
+.reaction-people strong { font-size: .875rem; font-weight: 600; }
+.reaction-people small, .reaction-people p { color: var(--text-secondary); }
+.reaction-people p { padding: .875rem 0; font-size: .875rem; }
+@media (max-width: 36rem) and (orientation: portrait) {
+  .reaction-people { width: 100%; max-width: none; margin-bottom: 0; }
+  .reaction-people__panel {
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}

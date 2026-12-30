@@ -10,6 +10,7 @@ const mockUploadAvatar = jest.fn().mockResolvedValue(undefined)
 const mockApplyPreset = jest.fn()
 const mockEnablePush = jest.fn().mockResolvedValue(undefined)
 const mockPromptInstall = jest.fn().mockResolvedValue(null)
+let mockOwnerId = 'user-1'
 let mockPushSupported = false
 let mockPushSubscribed = false
 let mockCanInstall = false
@@ -24,7 +25,7 @@ jest.mock('../src/features/activation/activationApi', () => ({
 jest.mock('../src/hooks/useAuth', () => ({
   useAuth: () => ({
     profile: {
-      id: 'user-1', username: 'new_member', display_name: 'New Member', status_message: '',
+      id: mockOwnerId, username: 'new_member', display_name: 'New Member', status_message: '',
       avatar_url: null, avatar_thumbnail_url: null, color: '#d7aa46',
     },
     updateProfile: mockUpdateProfile,
@@ -34,6 +35,7 @@ jest.mock('../src/hooks/useAuth', () => ({
 
 jest.mock('../src/hooks/useComfortPreferences', () => ({
   useComfortPreferences: () => ({ preferences: { preset: 'follow-device' }, applyPreset: mockApplyPreset }),
+  useOptionalComfortPreferences: () => null,
 }))
 
 jest.mock('../src/hooks/usePushNotifications', () => ({
@@ -113,6 +115,7 @@ afterAll(() => {
 
 beforeEach(() => {
   jest.clearAllMocks()
+  mockOwnerId = 'user-1'
   mockPushSupported = false
   mockPushSubscribed = false
   mockCanInstall = false
@@ -427,4 +430,92 @@ test('surfaces a rejected native install prompt without recording a false instal
 
   expect(await screen.findByRole('alert')).toHaveTextContent('Install prompt unavailable')
   expect(mockUpdateJourney).not.toHaveBeenCalledWith(expect.anything(), 'install', 'installed')
+})
+
+test('a delayed avatar receipt after an account change cannot submit identity as the new owner', async () => {
+  let finish!: () => void
+  mockUploadAvatar.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve }))
+  mockGetJourney.mockResolvedValueOnce(journey())
+  const view = render(<FirstRunActivationCoordinator currentView="chat" onNavigate={jest.fn()} />)
+  fireEvent.change(await screen.findByLabelText(/add a photo/i), {
+    target: { files: [new File(['avatar'], 'avatar.png', { type: 'image/png' })] },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+  await waitFor(() => expect(mockUploadAvatar).toHaveBeenCalledTimes(1))
+  mockOwnerId = 'user-2'
+  await act(async () => { view.rerender(<FirstRunActivationCoordinator currentView="chat" onNavigate={jest.fn()} />) })
+  await act(async () => { finish() })
+  expect(mockUpdateJourney).not.toHaveBeenCalled()
+  expect(screen.queryByTestId('first-run-activation-journey')).not.toBeInTheDocument()
+})
+
+test('late first-action write cannot replace a newer completion or reopen a destination', async () => {
+  const pending = journey({ currentStep: 'first_action' })
+  let finish!: (value: ActivationJourney) => void
+  mockGetJourney.mockResolvedValueOnce(pending)
+  mockUpdateJourney.mockImplementationOnce(() => new Promise<ActivationJourney>(resolve => { finish = resolve }))
+  const onNavigate = jest.fn()
+  render(<FirstRunActivationCoordinator currentView="chat" onNavigate={onNavigate} />)
+  fireEvent.click(await screen.findByRole('button', { name: /Say hello/i }))
+  mockGetJourney.mockResolvedValue(journey({ currentStep: 'complete', revision: 4 }))
+  fireEvent.focus(window)
+  expect(await screen.findByText("You're in.")).toBeInTheDocument()
+  await act(async () => { finish({ ...pending, revision: 2 }) })
+  expect(screen.getByText("You're in.")).toBeInTheDocument()
+  expect(onNavigate).not.toHaveBeenCalled()
+  expect(mockUpdateJourney).toHaveBeenCalledTimes(1)
+})
+
+describe('first-run phone installation', () => {
+  const ready = journey({ currentStep: 'complete' })
+
+  test.each(['install', 'presentation'])('acceptance survives a failed %s save without opening another prompt', async failedStep => {
+    mockGetJourney.mockResolvedValue(ready)
+    mockCanInstall = true
+    mockPromptInstall.mockResolvedValueOnce('accepted')
+    if (failedStep === 'presentation') {
+      mockUpdateJourney.mockResolvedValueOnce({ ...ready, revision: 2, installChoice: 'installed' })
+    }
+    mockUpdateJourney.mockRejectedValueOnce(new Error('Network interrupted'))
+    render(<FirstRunActivationCoordinator currentView="chat" onNavigate={jest.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /install app/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/save/i)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    fireEvent.click(await screen.findByRole('button', { name: /retry save/i }))
+    await waitFor(() => expect(screen.queryByLabelText('First-run setup complete')).not.toBeInTheDocument())
+    expect(mockPromptInstall).toHaveBeenCalledTimes(1)
+    expect(mockUpdateJourney).toHaveBeenLastCalledWith(expect.anything(), 'presentation', 'minimized')
+    expect(mockUpdateJourney).not.toHaveBeenCalledWith(expect.anything(), 'install', 'later')
+  })
+
+  test.each(['close', 'back'])('manual guide can %s offline and the member can dismiss the retry', async action => {
+    mockGetJourney.mockResolvedValue(ready)
+    mockUpdateJourney.mockRejectedValueOnce(new Error('Offline'))
+    render(<FirstRunActivationCoordinator currentView="chat" onNavigate={jest.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /install app/i }))
+    const close = await screen.findByRole('button', { name: /close phone setup/i })
+    if (action === 'close') fireEvent.click(close)
+    else fireEvent.popState(window)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent(/save/i)
+    expect(mockUpdateJourney).toHaveBeenCalledWith(expect.anything(), 'install', 'later')
+    fireEvent.click(screen.getByRole('button', { name: /dismiss setup success/i }))
+    expect(screen.queryByLabelText('First-run setup complete')).not.toBeInTheDocument()
+    expect(mockUpdateJourney).toHaveBeenCalledTimes(1)
+  })
+
+  test('switching owner while Android asks for install never saves for the next member', async () => {
+    let settle!: (outcome: 'accepted') => void
+    mockPromptInstall.mockImplementationOnce(() => new Promise(resolve => { settle = resolve }))
+    mockCanInstall = true
+    mockGetJourney.mockResolvedValueOnce(ready)
+    const view = render(<FirstRunActivationCoordinator currentView="chat" onNavigate={jest.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /install app/i }))
+    mockOwnerId = 'user-2'
+    await act(async () => { view.rerender(<FirstRunActivationCoordinator currentView="chat" onNavigate={jest.fn()} />) })
+    await act(async () => { settle('accepted') })
+    expect(mockUpdateJourney).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
 })

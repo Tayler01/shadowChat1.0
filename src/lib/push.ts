@@ -17,6 +17,8 @@ export interface NotificationPreferences {
   shadow_pin_reply_enabled: boolean
   connection_notifications_enabled: boolean
   checkers_turn_enabled: boolean
+  // Absent until the community supports targeted Shadow War turn events.
+  war_turn_enabled?: boolean
   shado_live_in_app_enabled: boolean
   presence_in_app_enabled: boolean
   presence_push_enabled: boolean
@@ -170,9 +172,10 @@ export const getPushSupportStatus = (): PushSupportStatus => {
   return { supported: true, canPrompt: true, reason: null }
 }
 
-export const registerPushServiceWorker = async () => {
-  const support = getPushSupportStatus()
-  if (!support.supported) return null
+// Public offline navigation works even when Web Push is unavailable or
+// permission is denied. Registration never asks to enable notifications.
+export const registerAppServiceWorker = async () => {
+  if (typeof window === 'undefined' || !window.isSecureContext || !navigator.serviceWorker?.register) return null
 
   if (!serviceWorkerRegistrationPromise) {
     serviceWorkerRegistrationPromise = navigator.serviceWorker
@@ -185,6 +188,9 @@ export const registerPushServiceWorker = async () => {
 
   return serviceWorkerRegistrationPromise
 }
+
+export const registerPushServiceWorker = async () =>
+  getPushSupportStatus().supported ? registerAppServiceWorker() : null
 
 const urlBase64ToUint8Array = (base64String: string) => {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4)

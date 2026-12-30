@@ -4,6 +4,7 @@ import {
   VITE_APP_DEPLOY_CONTEXT,
   VITE_APP_IS_PROD,
 } from './env'
+import { IOS_FULL } from './iosFull'
 import type { VisibleAppRelease } from './supabase'
 
 export const CURRENT_APP_BUILD_ID = (VITE_APP_BUILD_ID || '').trim()
@@ -18,11 +19,12 @@ export const isIsolatedTrialAppHost = (
   const normalizedHostname = hostname.trim().toLowerCase()
 
   return normalizedHostname === ISOLATED_TRIAL_NETLIFY_HOST ||
-    normalizedHostname.endsWith(`--${ISOLATED_TRIAL_NETLIFY_HOST}`)
+    normalizedHostname.endsWith(`--${ISOLATED_TRIAL_NETLIFY_HOST}`) ||
+    normalizedHostname.endsWith('--shadowchat-streamlined.netlify.app')
 }
 
 export const APP_RELEASE_CHECKS_ENABLED =
-  !isIsolatedTrialAppHost() &&
+  !IOS_FULL && !isIsolatedTrialAppHost() &&
   Boolean(VITE_APP_IS_PROD) &&
   CURRENT_APP_DEPLOY_CONTEXT === 'production' &&
   CURRENT_APP_BUILD_ID.length > 0
@@ -55,13 +57,11 @@ export const getAppReleasePresentation = (
   const requiresCurrentBuild =
     release.restart_policy === 'required_restart' ||
     release.restart_policy === 'critical_force_restart'
-  const hasRestartReceipt = Boolean(release.restarted_at)
-  const autoRestart =
-    !isCurrentBuild &&
-    !hasRestartReceipt &&
-    release.restart_policy === 'critical_force_restart'
-  const wantsRestart = release.restart_policy !== 'notice_only'
-  const blocksDismiss = !isCurrentBuild && !hasRestartReceipt && requiresCurrentBuild
+  // A receipt belongs to an account. Only the running bundle proves this
+  // particular tab has updated. Loop prevention belongs to the local attempt.
+  const autoRestart = !isCurrentBuild && release.restart_policy === 'critical_force_restart'
+  const wantsRestart = !isCurrentBuild && release.restart_policy !== 'notice_only'
+  const blocksDismiss = !isCurrentBuild && requiresCurrentBuild
   const hasReadReceipt = Boolean(
     release.acknowledged_at ||
     release.dismissed_at ||
@@ -74,11 +74,7 @@ export const getAppReleasePresentation = (
     wantsRestart,
     blocksDismiss,
     autoRestart,
-    restartLabel: release.restart_policy === 'critical_force_restart'
-      ? 'Restart Now'
-      : release.restart_policy === 'required_restart'
-        ? 'Restart Now'
-        : 'Restart Now',
+    restartLabel: 'Restart Now',
     closeLabel: isCurrentBuild ? 'Done' : wantsRestart ? 'Later' : 'Got It',
   }
 }
@@ -111,28 +107,53 @@ export const getClientUserAgent = () => {
   return navigator.userAgent || null
 }
 
-const AUTO_RESTART_STORAGE_PREFIX = 'shadowchat:release-auto-restart'
-const AUTO_RESTART_COOLDOWN_MS = 2 * 60 * 1000
+const RESTART_ATTEMPT_PREFIX = 'shadowchat:release-auto-restart'
 const RELEASE_RESTART_CONTROLLER_TIMEOUT_MS = 2600
 const RELEASE_RESTART_RELOAD_SETTLE_MS = 150
 
-export const canAutoRestartRelease = (releaseId: string, now = Date.now()) => {
-  if (typeof sessionStorage === 'undefined') {
-    return true
-  }
-
+// Read-only until the reload path actually starts. One automated retry per
+// release per tab. Without session storage only a manual reload is safe.
+export const canAutoRestartRelease = (releaseId: string) => {
   try {
-    const storageKey = `${AUTO_RESTART_STORAGE_PREFIX}:${releaseId}`
-    const previousValue = sessionStorage.getItem(storageKey)
-    const previous = previousValue === null ? null : Number(previousValue)
-    if (previous !== null && Number.isFinite(previous) && now - previous < AUTO_RESTART_COOLDOWN_MS) {
-      return false
-    }
+    return sessionStorage.getItem(`${RESTART_ATTEMPT_PREFIX}:${releaseId}`) === null
+  } catch {
+    return false
+  }
+}
 
-    sessionStorage.setItem(storageKey, String(now))
+type RestartTarget = Pick<VisibleAppRelease, 'id' | 'build_id'>
+
+export const rememberReleaseRestart = (release: RestartTarget, memberId: string) => {
+  try {
+    sessionStorage.setItem(`${RESTART_ATTEMPT_PREFIX}:${release.id}`, JSON.stringify({
+      memberId, target: release.build_id,
+    }))
     return true
   } catch {
-    return true
+    return false
+  }
+}
+
+export const didBootRestartTarget = (
+  release: RestartTarget,
+  memberId: string,
+  currentBuildId = CURRENT_APP_BUILD_ID
+) => {
+  if (!isCurrentReleaseBuild(release, currentBuildId)) return false
+  try {
+    const attempt = JSON.parse(sessionStorage.getItem(`${RESTART_ATTEMPT_PREFIX}:${release.id}`) || 'null')
+    return attempt?.memberId === memberId && attempt?.target === currentBuildId
+  } catch {
+    return false
+  }
+}
+
+export const forgetConfirmedRestart = (releaseId: string) => {
+  try {
+    // Keep the tab's cooldown even if navigation restores an old bundle.
+    sessionStorage.setItem(`${RESTART_ATTEMPT_PREFIX}:${releaseId}`, 'true')
+  } catch {
+    // A duplicate confirmation on another boot is safe.
   }
 }
 
@@ -184,7 +205,7 @@ const waitForWorkerActivation = async (
   })
 }
 
-export const restartAppForRelease = async () => {
+export const restartAppForRelease = async (canReload: () => boolean = () => true) => {
   if (typeof window === 'undefined') {
     return
   }
@@ -192,8 +213,14 @@ export const restartAppForRelease = async () => {
   let shouldWaitForServiceWorker = false
 
   try {
-    const registration = await navigator.serviceWorker?.getRegistration?.('/')
-    await registration?.update?.()
+    const registration = await Promise.race([
+      navigator.serviceWorker?.getRegistration?.('/'),
+      wait(RELEASE_RESTART_CONTROLLER_TIMEOUT_MS).then(() => undefined),
+    ])
+    if (registration) await Promise.race([
+      registration.update(),
+      wait(RELEASE_RESTART_CONTROLLER_TIMEOUT_MS),
+    ])
     const installingWorker = registration?.installing
     const waitingWorker = registration?.waiting || installingWorker
 
@@ -213,5 +240,5 @@ export const restartAppForRelease = async () => {
     await wait(RELEASE_RESTART_RELOAD_SETTLE_MS)
   }
 
-  window.location.reload()
+  if (canReload()) window.location.reload()
 }

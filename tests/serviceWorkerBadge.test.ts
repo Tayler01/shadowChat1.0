@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
+import { acceptNotificationClick, foregroundPushEventId } from '../src/lib/webNotificationBridge'
 
 type ListenerMap = Record<string, (event: any) => void>
 
@@ -8,7 +9,7 @@ const flushPromises = async () => {
   await Promise.resolve()
 }
 
-const loadServiceWorker = (options: { caches?: unknown; messageChannel?: unknown } = {}) => {
+const loadServiceWorker = (options: { caches?: unknown; messageChannel?: unknown; origin?: string } = {}) => {
   const listeners: ListenerMap = {}
   const setAppBadge = jest.fn().mockResolvedValue(undefined)
   const clearAppBadge = jest.fn().mockResolvedValue(undefined)
@@ -28,7 +29,7 @@ const loadServiceWorker = (options: { caches?: unknown; messageChannel?: unknown
       openWindow: jest.fn().mockResolvedValue(undefined),
     },
     location: {
-      origin: 'https://shadowchat.test',
+      origin: options.origin ?? 'https://shadowchat.test',
     },
     navigator: {
       setAppBadge,
@@ -202,6 +203,23 @@ describe('service worker app badge handling', () => {
     else expect(options).toHaveProperty('vibrate',[])
   })
 
+  it('groups same-minute Hype pushes while keeping the exact event and destination for each tap', async () => {
+    const { listeners, showNotification } = loadServiceWorker()
+    for (const id of ['one', 'two']) {
+      const pending: Promise<unknown>[] = []
+      listeners.push({
+        data: { json: () => ({ title: 'Hype', tag: 'hype:30102030',
+          data: { type: 'hype_event', eventId: id, messageId: 'message-' + id } }) },
+        waitUntil: (task: Promise<unknown>) => pending.push(task),
+      })
+      await Promise.all(pending)
+      expect(showNotification).toHaveBeenLastCalledWith('Hype', expect.objectContaining({
+        tag: 'hype:30102030', renotify: false, data: expect.objectContaining({ eventId: id, messageId: 'message-' + id }),
+      }))
+    }
+    expect(showNotification).toHaveBeenCalledTimes(2)
+  })
+
   it('renders a current v2 envelope with rich media, grouping, and mark-read action', async () => {
     const { listeners, showNotification } = loadServiceWorker()
     const pending: Promise<unknown>[] = []
@@ -300,7 +318,7 @@ describe('service worker app badge handling', () => {
     expect(showNotification).not.toHaveBeenCalled()
   })
 
-  it('routes v2 mark-read actions with exact event ids through the existing app client', async () => {
+  it('routes v2 mark-read actions through navigation alone when a channel is unavailable', async () => {
     const { clients, listeners } = loadServiceWorker()
     const postMessage = jest.fn()
     const focus = jest.fn().mockResolvedValue(undefined)
@@ -336,12 +354,8 @@ describe('service worker app badge handling', () => {
         'notificationAction=mark_read&notificationEvents=event-a%2Cevent-b',
       ),
     )
-    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
-      type: 'SHADOWCHAT_NOTIFICATION_CLICK',
-      action: 'mark_read',
-      eventId: 'event-a',
-      eventIds: ['event-a', 'event-b'],
-    }))
+    expect(postMessage).not.toHaveBeenCalled()
+    expect(navigate).toHaveBeenCalledTimes(1)
     expect(focus).toHaveBeenCalled()
   })
 
@@ -649,5 +663,97 @@ describe('service worker app badge handling', () => {
     expect(caches.delete).toHaveBeenCalledTimes(2)
     expect(caches.delete).toHaveBeenCalledWith('shadowchat-static-assets-v0')
     expect(caches.delete).toHaveBeenCalledWith('shadowchat-static-assets-v1')
+  })
+})
+
+describe('versioned worker to app handoff', () => {
+  class Channel {
+    port1 = { close() {}, onmessage: null as null | ((receipt: {data: unknown}) => void) }
+    port2 = { close() {}, postMessage: (receipt: unknown) => this.port1.onmessage?.({ data: receipt }) }
+  }
+
+  it('accepts the deployed nested hint, the top-level id and a matching v2 hint only', () => {
+    const type = 'SHADOWCHAT_FOREGROUND_PUSH_SUPPRESSED'
+    expect(foregroundPushEventId({ type, data: { eventId: 'a' } })).toBe('a')
+    expect(foregroundPushEventId({ type, eventId: 'a' })).toBe('a')
+    expect(foregroundPushEventId({ type, version: 2, data: { eventId: 'a' }, eventId: 'a' })).toBe('a')
+    expect(foregroundPushEventId({ type, version: 2, data: { eventId: 'a' }, eventId: 'b' })).toBeNull()
+    expect(foregroundPushEventId({ type, version: 3, eventId: 'a' })).toBeNull()
+  })
+
+  it('routes and applies a warm action once without refreshing the app or replaying URL actions', async () => {
+    const { clients, listeners } = loadServiceWorker({ messageChannel: Channel, origin: window.location.origin })
+    const apply = jest.fn()
+    const postMessage = jest.fn((data, ports) => {
+      const event = { data, ports } as MessageEvent
+      acceptNotificationClick(event, apply)
+      acceptNotificationClick(event, apply)
+    })
+    const navigate = jest.fn()
+    const focus = jest.fn()
+    const otherTab = jest.fn()
+    clients.matchAll.mockResolvedValueOnce([
+      { url:window.location.href,visibilityState:'hidden',postMessage:otherTab },
+      { url:window.location.href,visibilityState:'visible',postMessage,navigate,focus },
+    ])
+    const pending: Promise<unknown>[] = []
+    listeners.notificationclick({
+      action:'mark_read',
+      notification: { close:jest.fn(), data:{
+        envelopeV2:{schemaVersion:2,eventId:'a',eventIds:['a','a','b'],route:'/?view=chat&thread=root&message=reply'},
+      } },
+      waitUntil:(task: Promise<unknown>)=>pending.push(task),
+    })
+    await Promise.all(pending)
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(apply.mock.calls[0][0].search).toBe('?view=chat&message=reply')
+    expect(apply.mock.calls[0][1]).toEqual(['a','b'])
+    expect(focus).toHaveBeenCalledTimes(1)
+    expect(otherTab).not.toHaveBeenCalled()
+    expect(postMessage).toHaveBeenCalledTimes(1)
+    expect(navigate).not.toHaveBeenCalled()
+    expect(clients.openWindow).not.toHaveBeenCalled()
+  })
+
+  it('a suspended tab navigates once and its expired handoff cannot consume the action again', async () => {
+    jest.useFakeTimers()
+    try {
+      const { clients,listeners }=loadServiceWorker({messageChannel:Channel,origin:window.location.origin})
+      const postMessage=jest.fn()
+      const navigate=jest.fn()
+      clients.matchAll.mockResolvedValue([{url:window.location.href,postMessage,navigate,focus:jest.fn()}])
+      const pending:Promise<unknown>[]=[]
+      listeners.notificationclick({
+        action:'mark_read',notification:{close:jest.fn(),data:{type:'dm_message',eventId:'a',conversationId:'c',messageId:'m'}},
+        waitUntil:(p:Promise<unknown>)=>pending.push(p),
+      })
+      await jest.advanceTimersByTimeAsync(1500)
+      await Promise.all(pending)
+      const [data,ports]=postMessage.mock.calls[0]
+      const apply=jest.fn()
+      acceptNotificationClick({data,ports} as MessageEvent,apply)
+      expect(apply).not.toHaveBeenCalled()
+      expect(navigate).toHaveBeenCalledTimes(1)
+      expect(navigate).toHaveBeenCalledWith(expect.stringContaining('?view=dms&conversation=c&message=m&notificationAction=mark_read&notificationEvents=a'))
+    } finally { jest.useRealTimers() }
+  })
+
+  it('matches legacy recovery reply identifiers from a same-origin route without clearing unrelated messages', async () => {
+    const {listeners,notifications}=loadServiceWorker()
+    const pending:Promise<unknown>[]=[]
+    const closeSeen=jest.fn(),closeOther=jest.fn(),closeNew=jest.fn(),closeForeign=jest.fn()
+    notifications.push(
+      {close:closeSeen,data:{type:'reply',route:'/?view=chat&thread=one&message=seen'}},
+      {close:closeOther,data:{type:'reply',route:'/?view=chat&thread=two&message=seen'}},
+      {close:closeNew,data:{type:'reply',route:'/?view=chat&thread=one&message=new'}},
+      {close:closeForeign,data:{type:'reply',route:'https://elsewhere.invalid/?view=chat&thread=one&message=seen'}},
+    )
+    listeners.message({data:{type:'SHADOWCHAT_NOTIFICATIONS_CLEAR',messageIds:['seen'],threadId:'one',notificationType:'group_message'},
+      waitUntil:(p:Promise<unknown>)=>pending.push(p)})
+    await Promise.all(pending)
+    expect(closeSeen).toHaveBeenCalledTimes(1)
+    expect(closeOther).not.toHaveBeenCalled()
+    expect(closeNew).not.toHaveBeenCalled()
+    expect(closeForeign).not.toHaveBeenCalled()
   })
 })

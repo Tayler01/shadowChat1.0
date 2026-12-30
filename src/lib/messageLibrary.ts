@@ -2,6 +2,7 @@ import {
   pickPublicProfile,
 } from '../../supabase/functions/_shared/public-profile'
 import { getWorkingClient } from './supabase'
+import { SAVED_LIBRARY_PAGE_SIZE } from './savedLibraryPaging'
 
 export type MessageLibrarySource = 'general' | 'dm'
 type PublicProfile = ReturnType<typeof pickPublicProfile>
@@ -213,7 +214,7 @@ export async function listSavedMessages(collectionId?: string | null) {
   const { client } = await getAuthenticatedClient()
   const { data, error } = await client.rpc('list_my_saved_messages', {
     collection_filter: collectionId ?? null,
-    result_limit: 200,
+    result_limit: SAVED_LIBRARY_PAGE_SIZE + 1,
   })
   if (error) throw error
   return ((data ?? []) as SavedRow[]).map(mapSavedRow)
@@ -223,7 +224,7 @@ export async function listSavedDiscoveryItems(collectionId?: string | null) {
   const { client } = await getAuthenticatedClient()
   const { data, error } = await client.rpc('list_my_saved_discovery_items', {
     collection_filter: collectionId ?? null,
-    result_limit: 200,
+    result_limit: SAVED_LIBRARY_PAGE_SIZE + 1,
   })
   if (error) throw error
   return ((data ?? []) as SavedDiscoveryRow[]).map(mapSavedDiscoveryRow)
@@ -289,21 +290,38 @@ export async function deleteMessageCollection(collectionId: string) {
   if (error) throw error
 }
 
-export async function saveMessageToLibrary(input: {
-  source: MessageLibrarySource
-  messageId: string
-  collectionId?: string | null
-  note?: string | null
-}) {
-  const { client } = await getAuthenticatedClient()
-  const { data, error } = await client.rpc('save_message_to_library', {
-    target_source: input.source,
-    target_message_id: input.messageId,
-    target_collection_id: input.collectionId ?? null,
-    target_note: input.note?.trim() || null,
-  })
-  if (error) throw error
-  return data as string
+// Partial unique indexes on (owner, target) arbitrate simultaneous saves.
+// An existing bookmark is success, never a request to move it or erase a note.
+async function addBookmark(
+  table: 'saved_messages' | 'saved_discovery_items',
+  targetColumn: string,
+  targetId: string,
+  kind: { message_source: MessageLibrarySource } | { target_kind: DiscoveryLibraryTargetKind },
+) {
+  const { client, userId } = await getAuthenticatedClient()
+  const inserted = await client.from(table)
+    .insert({ user_id: userId, ...kind, [targetColumn]: targetId })
+    .select('id').single()
+  if (!inserted.error && inserted.data?.id) return inserted.data.id as string
+  if (inserted.error?.code !== '23505') throw inserted.error ?? new Error('Save not confirmed')
+  const existing = await client.from(table).select('id')
+    .eq('user_id', userId).eq(targetColumn, targetId).single()
+  if (existing.error || !existing.data?.id) throw existing.error ?? new Error('Save not confirmed')
+  return existing.data.id as string
+}
+
+export async function saveMessageToLibrary(input: { source: MessageLibrarySource; messageId: string }) {
+  const column = input.source === 'general' ? 'general_message_id' : 'dm_message_id'
+  return addBookmark('saved_messages', column, input.messageId, { message_source: input.source })
+}
+
+export async function moveMessageToCollection(savedId: string, collectionId: string | null) {
+  const { client, userId } = await getAuthenticatedClient()
+  const { error, data } = await client.from('saved_messages')
+    .update({ collection_id: collectionId })
+    .eq('id', savedId).eq('user_id', userId)
+    .select('id').single()
+  if (error || data?.id !== savedId) throw error ?? new Error('Move not confirmed')
 }
 
 export async function removeMessageFromLibrary(source: MessageLibrarySource, messageId: string) {
@@ -320,18 +338,13 @@ export async function removeMessageFromLibrary(source: MessageLibrarySource, mes
 export async function saveDiscoveryItemToLibrary(input: {
   targetKind: DiscoveryLibraryTargetKind
   targetId: string
-  collectionId?: string | null
-  note?: string | null
 }) {
-  const { client } = await getAuthenticatedClient()
-  const { data, error } = await client.rpc('save_discovery_item_to_library', {
-    target_kind: input.targetKind,
-    target_id: input.targetId,
-    target_collection_id: input.collectionId ?? null,
-    target_note: input.note?.trim() || null,
-  })
-  if (error) throw error
-  return data as string
+  const column = {
+    shadow_pin: 'shadow_pin_image_id',
+    shado_tv_video: 'shado_tv_video_id',
+    shadow_mystery_story: 'shadow_mystery_story_id',
+  }[input.targetKind]
+  return addBookmark('saved_discovery_items', column, input.targetId, { target_kind: input.targetKind })
 }
 
 export async function moveDiscoveryItemToCollection(savedItemId: string, collectionId?: string | null) {

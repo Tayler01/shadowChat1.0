@@ -36,9 +36,27 @@ export function scrollMessageWithinContainer(container: HTMLElement, target: HTM
   container.scrollTop += rect.top - targetTop
 }
 
+// Lounge rows are in document order and have no overlap. Bound layout reads
+// during a swipe without assuming every chat surface uses the same layout.
+export function firstLoungeRowAt(rows: NodeListOf<HTMLElement>, top: number) {
+  if (rows[0]?.dataset.messageRow !== 'true') return 0
+  let low = 0
+  let high = rows.length
+  while (low < high) {
+    const mid = (low + high) >>> 1
+    const rect = rows[mid].getBoundingClientRect()
+    if (rect.height <= 0) return 0
+    if (rect.bottom > top) high = mid
+    else low = mid + 1
+  }
+  return low
+}
+
 export function captureMessageScrollAnchor(container: HTMLElement): MessageScrollAnchor | null {
   const top = container.getBoundingClientRect().top
-  for (const row of container.querySelectorAll<HTMLElement>('[data-message-id], [data-thread-message-id]')) {
+  const rows = container.querySelectorAll<HTMLElement>('[data-message-id], [data-thread-message-id]')
+  for (let i = firstLoungeRowAt(rows, top + 1); i < rows.length; i++) {
+    const row = rows[i]
     const rect = row.getBoundingClientRect()
     if (rect.height > 0 && rect.bottom > top + 1) {
       const id = row.dataset.messageId ?? row.dataset.threadMessageId

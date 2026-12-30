@@ -42,3 +42,15 @@ it('does not force touch dismissal focus onto the dots, but preserves keyboard f
   fireEvent.keyDown(trigger,{key:'Enter'});fireEvent.click(trigger,{detail:0});await tick(1)
   act(() => closeMessageFocus('dismiss'));expect(focus).toHaveBeenCalledTimes(1)
 })
+
+it('finishes the tap when WebKit retargets pointerup to the row but delivers touchend to the dots', async () => {
+  render(<Example />)
+  const trigger = screen.getByRole('button', { name: 'Message actions' })
+  pointer(trigger, 'pointerdown')
+  pointer(trigger.parentElement!, 'pointerup')
+  fireEvent.touchEnd(trigger)
+  await tick(1)
+  expect(getMessageFocusState()).toMatchObject({ mode: 'actions', source: 'tap' })
+  await tick()
+  expect(getMessageFocusState()).toMatchObject({ mode: 'actions', source: 'tap' })
+})

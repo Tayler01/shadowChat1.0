@@ -23,6 +23,8 @@ export interface MessagesContextValue {
   retryRecovery?: () => void
   loading: boolean
   sending: boolean
+  /** Advances only when this device queues a new local send. */
+  sendRevision?: number
   loadingMore: boolean
   hasOlder: boolean
   hasNewer: boolean
@@ -36,7 +38,7 @@ export interface MessagesContextValue {
     fileUrl?: string,
     replyTo?: string,
     thumbnailUrl?: string | null,
-    options?: { clientMessageId?: string; onQueued?: () => void }
+    options?: { clientMessageId?: string; onQueued?: () => void; uploadPath?: string }
   ) => Promise<Message | null>
   editMessage: (id: string, content: string) => Promise<void>
   deleteMessage: (id: string) => Promise<void>

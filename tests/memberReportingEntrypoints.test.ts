@@ -73,3 +73,10 @@ describe('member reporting entry points', () => {
     expect(content).toContain('filenamePatterns: [/myreportspanel/iu]')
   })
 })
+
+test('both mobile editions resolve the same reporting controls and keep the privacy disclosure', () => {
+  const overrides = JSON.parse(source('apps/streamlined/shared-overrides.json'))
+  expect(overrides['src/features/moderation/MemberReportSheet.tsx']).toBeUndefined()
+  expect(overrides['src/features/moderation/ModerationCaseCenter.tsx']).toBeUndefined()
+  expect(source('src/features/moderation/MemberReportSheet.tsx')).toContain('does not share the surrounding private conversation')
+})

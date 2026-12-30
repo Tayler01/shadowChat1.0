@@ -101,7 +101,7 @@ export async function verifyCatchUpBrowser({ profile, context, baseUrl, artifact
 
     await page.route('**/rest/v1/notification_events*', async route => {
       const query = new URL(route.request().url()).searchParams
-      if (route.request().method() !== 'GET' || !query.get('select')?.includes('actor:users')) {
+      if (route.request().method() !== 'GET' || query.get('select') !== 'id,type,route,payload,created_at') {
         await route.fallback()
         return
       }
@@ -124,6 +124,17 @@ export async function verifyCatchUpBrowser({ profile, context, baseUrl, artifact
           actor: null,
         }]),
       })
+    })
+    await page.route('**/rest/v1/notification_envelopes_v2*', async route => {
+      const query = new URL(route.request().url()).searchParams
+      if (route.request().method() !== 'GET' || !query.get('event_id')?.includes('00000000-0000-4000-8000-000000000123')) return route.fallback()
+      await route.fulfill({ json: [{
+        event_id: '00000000-0000-4000-8000-000000000123',
+        schema_version: 2, category_key: 'shadow_pin', privacy_level: 'full',
+        title: 'Browser proof notification', body: 'Swipe this controlled notification to verify durable dismissal.',
+        private_title: 'Browser proof notification', private_body: 'Open app',
+        route: '/?view=pins&pin=browser-proof-pin',
+      }] })
     })
     await page.route('**/rest/v1/rpc/mark_my_notification_event_read*', async route => {
       if (route.request().method() !== 'POST') return route.fallback()
@@ -212,6 +223,13 @@ export async function verifyCatchUpBrowser({ profile, context, baseUrl, artifact
           targetTouches: { value: toTouches(payload.points) },
           changedTouches: { value: toTouches(payload.changedPoints) },
         })
+        // Include the capture loss that WebKit sends before the finger lifts.
+        if (payload.type === 'touchend') {
+          const source = element.querySelector('[data-catch-up-item-id]') ?? element
+          source.dispatchEvent(new PointerEvent('lostpointercapture', {
+            bubbles: true, pointerType: 'touch', pointerId: payload.changedPoints[0].id,
+          }))
+        }
         element.dispatchEvent(event)
         return event.defaultPrevented
       }, { type, points, changedPoints })

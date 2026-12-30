@@ -25,7 +25,7 @@
   width: fit-content;
   max-width: 100%;
   min-width: 0;
-  min-height: 2.75rem;
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
   align-items: center;
   gap: 0.375rem;
   padding: 0.125rem 0.375rem 0.125rem 0.5rem;
@@ -120,4 +120,48 @@ button.streamlined-reply-quote:focus-visible {
   font-weight: 600;
   text-decoration: underline;
   text-underline-offset: 0.15em;
+}
+
+/* Keep all stationary actions outside the readable text and the composer. */
+.general-conversation-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.375rem;
+  max-width: 100%;
+  overflow-x: auto;
+  flex: none;
+}
+
+.general-conversation-controls > button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-height: max(2.75rem, var(--comfort-control-min-size, 0px));
+  padding: 0 0.625rem;
+  color: var(--theme-accent-readable);
+  font-size: 0.875rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.general-conversation-controls > button:first-child { margin-inline-start: auto; }
+.general-conversation-controls > button:last-child { margin-inline-end: auto; }
+
+.general-conversation-controls + .conversation-status-rail[data-surface="chat"] {
+  position: static;
+  flex: none;
+  height: auto;
+  max-height: 35%;
+  overflow: auto;
+  pointer-events: auto;
+}
+
+.inline-reply-target {
+  border-radius: var(--radius-md);
+  outline: 2px solid var(--theme-accent-readable);
+  outline-offset: 1px;
+  background: var(--theme-accent-softer);
 }

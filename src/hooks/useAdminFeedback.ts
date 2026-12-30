@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   approveFeedbackBuildMerge,
   archiveFeedbackBuildRun,
   createFeedbackBuildRun,
-  deleteAdminFeedbackSubmission,
+  setFeedbackArchive,
   fetchAdminFeedbackSubmissions,
   fetchFeedbackBuildRunLogs,
   fetchFeedbackBuildRuns,
@@ -13,26 +13,37 @@ import {
   type FeedbackBuildRun,
   type FeedbackBuildRunInput,
   type FeedbackBuildRunLog,
+  type FeedbackBuildRunStatus,
+  type FeedbackSubmissionType,
 } from '../lib/feedback'
 
 type UseAdminFeedbackOptions = {
   enabled?: boolean
   buildsEnabled?: boolean
+  type?: FeedbackSubmissionType
+  buildFilter?: FeedbackBuildRunStatus | 'active'
+  selectedRunId?: string | null
 }
 
 export function useAdminFeedback(options: UseAdminFeedbackOptions = {}) {
-  const { enabled = true, buildsEnabled = enabled } = options
+  const { enabled = true, buildsEnabled = enabled, type, buildFilter, selectedRunId } = options
   const [submissions, setSubmissions] = useState<AdminFeedbackSubmission[]>([])
   const [loading, setLoading] = useState(enabled)
   const [error, setError] = useState<string | null>(null)
-  const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [archivingId, setArchivingId] = useState<string | null>(null)
   const [buildRuns, setBuildRuns] = useState<FeedbackBuildRun[]>([])
   const [buildLogsByRunId, setBuildLogsByRunId] = useState<Record<string, FeedbackBuildRunLog[]>>({})
   const [buildLoading, setBuildLoading] = useState(buildsEnabled)
   const [buildError, setBuildError] = useState<string | null>(null)
   const [activeBuildActionId, setActiveBuildActionId] = useState<string | null>(null)
 
+  const submissionsRequest = useRef(0)
+  const buildsRequest = useRef(0)
+  const [linkedSubmission, setLinkedSubmission] = useState<AdminFeedbackSubmission | null>(null)
+  const [linkedError, setLinkedError] = useState<string | null>(null)
+  const [retry, setRetry] = useState(0)
   const refresh = useCallback(async () => {
+    const request = ++submissionsRequest.current
     if (!enabled) {
       setSubmissions([])
       setLoading(false)
@@ -42,21 +53,23 @@ export function useAdminFeedback(options: UseAdminFeedbackOptions = {}) {
 
     setLoading(true)
     try {
-      const nextSubmissions = await fetchAdminFeedbackSubmissions()
+      const nextSubmissions = await fetchAdminFeedbackSubmissions({ type })
+      if (request !== submissionsRequest.current) return
       setSubmissions(nextSubmissions)
       setError(null)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load feedback submissions')
+      if (request === submissionsRequest.current) setError(err instanceof Error ? err.message : 'Unable to load feedback submissions')
     } finally {
-      setLoading(false)
+      if (request === submissionsRequest.current) setLoading(false)
     }
-  }, [enabled])
+  }, [enabled, type])
 
   useEffect(() => {
     void refresh()
   }, [refresh])
 
   const refreshBuildRuns = useCallback(async () => {
+    const request = ++buildsRequest.current
     if (!buildsEnabled) {
       setBuildRuns([])
       setBuildLogsByRunId({})
@@ -67,40 +80,61 @@ export function useAdminFeedback(options: UseAdminFeedbackOptions = {}) {
 
     setBuildLoading(true)
     try {
-      const nextRuns = await fetchFeedbackBuildRuns()
-      const nextLogs = await fetchFeedbackBuildRunLogs(nextRuns.map(run => run.id))
-      const nextLogsByRunId = nextLogs.reduce<Record<string, FeedbackBuildRunLog[]>>((acc, log) => {
-        acc[log.run_id] = [...(acc[log.run_id] ?? []), log]
-        return acc
-      }, {})
-
+      const nextRuns = await fetchFeedbackBuildRuns(buildFilter)
+      if (request !== buildsRequest.current) return
       setBuildRuns(nextRuns)
-      setBuildLogsByRunId(nextLogsByRunId)
       setBuildError(null)
     } catch (err) {
-      setBuildError(err instanceof Error ? err.message : 'Unable to load feedback build runs')
+      if (request === buildsRequest.current) setBuildError(err instanceof Error ? err.message : 'Unable to load feedback build runs')
     } finally {
-      setBuildLoading(false)
+      if (request === buildsRequest.current) setBuildLoading(false)
     }
-  }, [buildsEnabled])
+  }, [buildsEnabled, buildFilter])
 
   useEffect(() => {
     void refreshBuildRuns()
   }, [refreshBuildRuns])
 
-  const deleteSubmission = useCallback(async (submission: AdminFeedbackSubmission) => {
-    setDeletingId(submission.id)
+  const selected = buildsEnabled && selectedRunId ? buildRuns.find(run => run.id === selectedRunId) : undefined
+  useEffect(() => {
+    let active = true
+    setLinkedError(null)
+    setLinkedSubmission(null)
+    if (!selected) return
+    // A closed or older report can be outside the current list filter. Request
+    // the exact parent, along with only the selected run's audit history.
+    void fetchAdminFeedbackSubmissions({ id: selected.feedback_submission_id }).then(rows => {
+      if (!active) return
+      const parent = rows.find(row => row.id === selected.feedback_submission_id)
+      if (parent) setLinkedSubmission(parent)
+      else setLinkedError('The original submission is unavailable.')
+    }).catch(() => {
+      if (active) setLinkedError('Could not reload the original submission.')
+    })
+    void fetchFeedbackBuildRunLogs([selected.id]).then(logs => {
+      if (active) setBuildLogsByRunId({ [selected.id]: logs })
+    }).catch(() => {
+      if (active) setLinkedError('The build history may be out of date.')
+    })
+    return () => { active = false }
+  }, [selected, retry])
+
+  const archiveSubmission = useCallback(async (submission: AdminFeedbackSubmission) => {
+    if (!enabled) throw new Error('Operator access required.')
+    setArchivingId(submission.id)
     try {
-      await deleteAdminFeedbackSubmission(submission)
-      setSubmissions(current => current.filter(item => item.id !== submission.id))
+      const receipt = await setFeedbackArchive(submission)
+      submissionsRequest.current++
+      setLoading(false)
+      setSubmissions(current => current.map(item => item.id === submission.id ? { ...item, ...receipt } : item))
       setError(null)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to delete feedback submission')
+      setError(err instanceof Error ? err.message : 'Unable to update the feedback archive')
       throw err
     } finally {
-      setDeletingId(null)
+      setArchivingId(null)
     }
-  }, [])
+  }, [enabled])
 
   const startBuildRun = useCallback(async (input: FeedbackBuildRunInput) => {
     setActiveBuildActionId(input.feedbackSubmissionId)
@@ -166,7 +200,10 @@ export function useAdminFeedback(options: UseAdminFeedbackOptions = {}) {
     submissions,
     loading,
     error,
-    deletingId,
+    archivingId,
+    linkedSubmission,
+    linkedError,
+    reloadLinked: () => setRetry(value => value + 1),
     buildRuns,
     buildLogsByRunId,
     buildLoading,
@@ -174,7 +211,7 @@ export function useAdminFeedback(options: UseAdminFeedbackOptions = {}) {
     activeBuildActionId,
     refresh,
     refreshBuildRuns,
-    deleteSubmission,
+    archiveSubmission,
     startBuildRun,
     retryBuildRun,
     approveMerge,

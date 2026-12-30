@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, BookOpen, Headphones, Play, RotateCcw, Search, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, BookOpen, Headphones, Play, RotateCcw, Search, Star, X } from 'lucide-react'
 import { useAuth } from '../../../hooks/useAuth'
 import { PrivateMediaImage } from '../../../components/ui/PrivateMediaImage'
 import { WILL_KIRK_ASSETS } from './assets/manifest'
@@ -8,6 +8,7 @@ import { clockTime, featuredChapter, filterChapters, type Chapter, type Shelf } 
 import { useStoryLibrary } from './useStoryLibrary'
 import { ChapterRow, StoryMasthead } from './StoryBinding'
 import { StoryPlayer } from './StoryPlayer'
+import { ChapterFeedback, RatingEditor } from './StoryFeedback'
 import './listener.css'
 
 interface WillKirkScreenProps {
@@ -42,7 +43,12 @@ function Unlock({ date }: { date: string }) {
   </span>
 }
 
-function StoryCover({ chapter, first, open }: { chapter: Chapter; first?: Chapter; open: (chapter: Chapter, start?: number) => void }) {
+function StoryCover({ chapter, first, open, average }: {
+  chapter: Chapter
+  first?: Chapter
+  open: (chapter: Chapter, start?: number) => void
+  average?: number | null
+}) {
   const { story, position, duration, status } = chapter
   const [failed, setFailed] = useState('')
   const [expanded, setExpanded] = useState(false)
@@ -53,7 +59,10 @@ function StoryCover({ chapter, first, open }: { chapter: Chapter; first?: Chapte
     <div className="wk-engraving">
       <div className="wk-media">
         <PrivateMediaImage src={failed === story.posterAsset ? WILL_KIRK_ASSETS.pickerBanner : story.posterAsset}
-          alt="" className="wk-illustration" fetchPriority="high" decoding="async" onError={() => setFailed(story.posterAsset)} />
+          alt="" className="wk-illustration" {...{ fetchpriority: 'high' }} decoding="async" onError={() => setFailed(story.posterAsset)} />
+        {average != null && <span className="wk-cover-rating" aria-hidden="true">
+          <Star fill="currentColor" />{average.toFixed(1)}
+        </span>}
       </div>
       {[0, 1, 2, 3].map(corner => <svg key={corner} aria-hidden="true" className={`wk-corner wk-corner-${corner}`} viewBox="0 0 40 40">
         <path d="M1 39V10Q1 1 10 1H39M5 31V12Q5 5 12 5H31" />
@@ -91,7 +100,8 @@ export function WillKirkScreen({ onExit }: WillKirkScreenProps) {
 }
 
 function ListeningRoom({ onExit, listenerId }: WillKirkScreenProps & { listenerId?: string }) {
-  const { chapters, loading, error, retry, historyUnavailable, unsaved, save } = useStoryLibrary(listenerId)
+  const { chapters, loading, error, retry, historyUnavailable, unsaved, save, feedback } = useStoryLibrary(listenerId)
+  const [editing, setEditing] = useState<{ id: string } | null>(null)
   const [session, setSession] = useState<{ id: string; start: number; key: number } | null>(null)
   const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -106,6 +116,10 @@ function ListeningRoom({ onExit, listenerId }: WillKirkScreenProps & { listenerI
   const index = available.findIndex(row => row.story.id === session?.id)
   const active = available[index]
   const featured = featuredChapter(chapters)
+  const ratingTarget = available.find(row => row.story.id === editing?.id)
+  const showFeedback = (chapter: Chapter) => listenerId && chapter.status !== 'locked'
+    ? <ChapterFeedback chapter={chapter} feedback={feedback} onRate={() => setEditing({ id: chapter.story.id })} />
+    : null
   const first = available.length > 1 && !available.some(row => row.status === 'finished' || row.status === 'listening')
     ? available[available.length - 1] : undefined
   const results = filterChapters(chapters, shelf, query, oldest)
@@ -115,6 +129,10 @@ function ListeningRoom({ onExit, listenerId }: WillKirkScreenProps & { listenerI
   useEffect(() => {
     if (session && !active) setSession(null)
   }, [session, active])
+
+  useEffect(() => {
+    if (editing && (!ratingTarget || !feedback.entries?.has(editing.id))) setEditing(null)
+  }, [editing, ratingTarget, feedback.entries])
 
   useLayoutEffect(() => {
     if (searchOpen) {
@@ -170,6 +188,8 @@ function ListeningRoom({ onExit, listenerId }: WillKirkScreenProps & { listenerI
     </div>}
     <main ref={main} className="wk-scroll">
       {warning && <div className="wk-notice" role="alert">{warning} <button type="button" onClick={retry}>Try again</button></div>}
+      {feedback.failed && <div className="wk-notice" role="alert">Ratings and hearts couldn’t refresh.
+        <button type="button" onClick={feedback.retry}>Reload ratings</button></div>}
       {loading ? <div className="wk-placeholder" role="status"><BookOpen aria-hidden="true" />Opening the storybook…</div>
         : !chapters.length ? <section className="wk-empty">
           <img src={WILL_KIRK_ASSETS.pickerBanner} alt="" width={1920} height={720} />
@@ -180,7 +200,9 @@ function ListeningRoom({ onExit, listenerId }: WillKirkScreenProps & { listenerI
             <div className="wk-stage" ref={stage} tabIndex={-1} hidden={searchOpen || !featured}>
               {session && active ? <StoryPlayer key={session.key} chapter={active} start={session.start}
                 previous={available[index + 1]} next={available[index - 1]} open={open} save={save} close={() => setSession(null)} />
-                : featured && <StoryCover key={featured.story.id} chapter={featured} first={first} open={open} />}
+                : featured && <StoryCover key={featured.story.id} chapter={featured} first={first} open={open}
+                  average={feedback.entries?.get(featured.story.id)?.rating_average} />}
+              {featured && showFeedback(active ?? featured)}
             </div>
             <section className="wk-library" aria-label="Chapter library">
               {active && searchOpen && <button className="wk-return" type="button" onClick={returnToPlayer}>
@@ -207,11 +229,14 @@ function ListeningRoom({ onExit, listenerId }: WillKirkScreenProps & { listenerI
                     time={[row.position && clockTime(row.position), row.duration && clockTime(row.duration)].filter(Boolean).join(' of ')}
                     progress={row.duration ? row.position / row.duration : 0}
                     onPlay={active === row ? returnToPlayer : () => open(row)}
+                    feedback={showFeedback(row)}
                     unlock={row.status === 'locked' ? <Unlock date={row.story.releasedAt!} /> : undefined} />
                 </li>)}
               </ol>}
             </section>
           </div>}
     </main>
+    {ratingTarget && <RatingEditor chapter={ratingTarget} feedback={feedback}
+      close={() => setEditing(current => current === editing ? null : current)} />}
   </div>
 }

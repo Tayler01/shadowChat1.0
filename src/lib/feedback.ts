@@ -1,3 +1,5 @@
+import { feedbackRecovery } from './feedbackRecovery'
+import { readIdBatches, readOperatorPages } from './operatorPages'
 import { getWorkingClient, type User } from './supabase'
 import { PUBLIC_PROFILE_SELECT } from '../../supabase/functions/_shared/public-profile'
 
@@ -82,6 +84,7 @@ export interface AdminFeedbackSubmission {
   description: string
   attachments: AdminFeedbackAttachmentRecord[]
   status: FeedbackSubmissionStatus
+  operator_archived_at?: string | null
   user_agent?: string | null
   created_at: string
   updated_at: string
@@ -260,105 +263,82 @@ const signFeedbackAttachments = async (
   }))
 }
 
-export const fetchAdminFeedbackSubmissions = async (): Promise<AdminFeedbackSubmission[]> => {
+export const fetchAdminFeedbackSubmissions = async (
+  options: { id?: string; type?: FeedbackSubmissionType } = {}
+): Promise<AdminFeedbackSubmission[]> => {
   const workingClient = await getWorkingClient()
-  const { data: feedbackRows, error: feedbackError } = await workingClient
-    .from('feedback_submissions')
-    .select('id, user_id, submission_type, title, description, attachments, status, user_agent, created_at, updated_at')
-    .order('created_at', { ascending: false })
-    .limit(100)
-
-  if (feedbackError) {
-    throw feedbackError
-  }
-
-  const rows = (feedbackRows ?? []) as FeedbackSubmissionRow[]
+  const rows = await readOperatorPages<FeedbackSubmissionRow>(() => {
+    // The archive field is absent on legacy servers. Omitting the column list
+    // lets those servers continue to serve read-only review without a fallback delete.
+    const query = workingClient.from('feedback_submissions').select('*')
+    if (options.id) return query.eq('id', options.id)
+    return options.type ? query.eq('submission_type', options.type) : query
+  })
   const submitterIds = Array.from(new Set(rows.map(row => row.user_id).filter(Boolean)))
-  const submittersById = new Map<string, FeedbackSubmitter>()
-
-  if (submitterIds.length > 0) {
-    const { data: submitters, error: submittersError } = await workingClient
-      .from('users')
-      .select(PUBLIC_PROFILE_SELECT)
-      .in('id', submitterIds)
-
-    if (submittersError) {
-      throw submittersError
-    }
-
-    ;((submitters ?? []) as FeedbackSubmitter[]).forEach(submitter => {
-      submittersById.set(submitter.id, submitter)
-    })
+  const submitters = await readIdBatches<FeedbackSubmitter>(submitterIds, async ids => {
+    const { data, error } = await workingClient.from('users').select(PUBLIC_PROFILE_SELECT).in('id', ids)
+    if (error) throw error
+    return data ?? []
+  })
+  const submittersById = new Map(submitters.map(submitter => [submitter.id, submitter]))
+  const attachments = rows.flatMap(row => normalizeFeedbackAttachments(row.attachments))
+  const signedByPath = new Map<string, AdminFeedbackAttachmentRecord>()
+  for (let start = 0; start < attachments.length; start += 40) {
+    const batch = attachments.slice(start, start + 40)
+    const signed = await signFeedbackAttachments(workingClient, batch)
+      .catch(() => batch.map(image => ({ ...image, signedUrlError: 'Unable to load image' })))
+    signed.forEach(attachment => signedByPath.set(attachment.path, attachment))
   }
-
-  return Promise.all(rows.map(async row => ({
+  return rows.map(row => ({
     ...row,
-    attachments: await signFeedbackAttachments(
-      workingClient,
-      normalizeFeedbackAttachments(row.attachments)
-    ),
+    attachments: normalizeFeedbackAttachments(row.attachments)
+      .map(image => signedByPath.get(image.path) ?? image),
     user: submittersById.get(row.user_id) ?? null,
-  })))
+  }))
 }
 
-export const deleteAdminFeedbackSubmission = async (
-  submission: Pick<AdminFeedbackSubmission, 'id' | 'attachments'>
-): Promise<void> => {
+export const setFeedbackArchive = async (
+  submission: Pick<AdminFeedbackSubmission, 'id' | 'operator_archived_at' | 'updated_at'>
+) => {
+  if (submission.operator_archived_at === undefined) {
+    throw new Error('Archive is unavailable on this server. The submission is unchanged.')
+  }
+  const archived = !submission.operator_archived_at
   const workingClient = await getWorkingClient()
-  const attachmentPaths = submission.attachments
-    .map(attachment => attachment.path)
-    .filter(Boolean)
-
-  const { error } = await workingClient
-    .from('feedback_submissions')
-    .delete()
-    .eq('id', submission.id)
-
-  if (error) {
-    throw error
+  const { data, error } = await workingClient.rpc('set_feedback_archive', {
+    p_submission_id: submission.id,
+    p_archived: archived,
+    p_expected_updated_at: submission.updated_at,
+  })
+  if (error) throw new Error(error.message || 'Feedback archive failed. Reload before trying again.')
+  if (data?.id !== submission.id || !data.updated_at || data.operator_archived_at === undefined ||
+      Boolean(data.operator_archived_at) !== archived) {
+    throw new Error('Could not confirm this change. Reload the feedback list.')
   }
-
-  if (attachmentPaths.length > 0) {
-    try {
-      await workingClient.storage
-        .from(FEEDBACK_ATTACHMENTS_BUCKET)
-        .remove(attachmentPaths)
-    } catch {
-      // The submission is already removed; orphan cleanup can be retried later.
-    }
-  }
+  return { operator_archived_at: data.operator_archived_at as string | null, updated_at: data.updated_at as string }
 }
 
-export const fetchFeedbackBuildRuns = async (): Promise<FeedbackBuildRun[]> => {
+export const fetchFeedbackBuildRuns = async (
+  filter?: FeedbackBuildRunStatus | 'active'
+): Promise<FeedbackBuildRun[]> => {
   const workingClient = await getWorkingClient()
-  const { data, error } = await workingClient
-    .from('feedback_build_runs')
-    .select('*')
-    .order('created_at', { ascending: false })
-    .limit(100)
-
-  if (error) {
-    throw error
-  }
-
-  return ((data ?? []) as FeedbackBuildRunRow[]).map(normalizeBuildRun)
+  const rows = await readOperatorPages<FeedbackBuildRunRow>(() => {
+    const query = workingClient.from('feedback_build_runs').select('*')
+    if (filter === 'active') return query.not('status', 'in', '(merged,archived)')
+    return filter ? query.eq('status', filter) : query
+  })
+  return rows.map(normalizeBuildRun)
 }
 
 export const fetchFeedbackBuildRunLogs = async (runIds: string[]): Promise<FeedbackBuildRunLog[]> => {
   if (runIds.length === 0) return []
-
   const workingClient = await getWorkingClient()
-  const { data, error } = await workingClient
-    .from('feedback_build_run_logs')
-    .select('*')
-    .in('run_id', runIds)
-    .order('created_at', { ascending: true })
-
-  if (error) {
-    throw error
-  }
-
-  return ((data ?? []) as FeedbackBuildRunLogRow[]).map(normalizeBuildRunLog)
+  const rows = await readIdBatches(runIds, ids =>
+    readOperatorPages<FeedbackBuildRunLogRow>(() => workingClient
+      .from('feedback_build_run_logs')
+      .select('*')
+      .in('run_id', ids), true))
+  return rows.map(normalizeBuildRunLog)
 }
 
 export const createFeedbackBuildRun = async (input: FeedbackBuildRunInput): Promise<FeedbackBuildRun> => {
@@ -423,9 +403,10 @@ export const buildFeedbackAttachmentPath = (
   userId: string,
   submissionId: string,
   file: File,
-  index: number
+  index: number,
+  attachmentId = getRandomId(),
 ) => {
-  return `${userId}/${submissionId}/${index + 1}-${getRandomId()}-${sanitizeFileName(file.name)}`
+  return `${userId}/${submissionId}/${index + 1}-${attachmentId}-${sanitizeFileName(file.name)}`
 }
 
 export const validateFeedbackSubmission = (input: FeedbackSubmissionInput) => {
@@ -490,66 +471,93 @@ export const submitFeedback = async (
     throw new Error('Sign in before sending feedback')
   }
 
-  const submissionId = getRandomId()
-  const uploadedAttachments: FeedbackAttachmentRecord[] = []
-
+  const receipt = await feedbackRecovery(user.id, normalized, getRandomId)
+  const submissionId = receipt.id
+  let confirmed = false
+  let writingRow = false
+  const uploaded: string[] = []
   try {
+    const attachments: FeedbackAttachmentRecord[] = normalized.attachments.map((file, index) => ({
+      bucket: FEEDBACK_ATTACHMENTS_BUCKET,
+      path: buildFeedbackAttachmentPath(user.id, submissionId, file, index, submissionId),
+      name: file.name,
+      size: file.size,
+      type: file.type,
+    }))
+    const result = { id: submissionId, attachments }
+    const checkReceipt = async () => {
+      const { data, error } = await workingClient
+        .from('feedback_submissions')
+        .select('id,user_id,title,description,submission_type,attachments')
+        .eq('user_id', user.id)
+        .eq('id', submissionId)
+        .maybeSingle()
+      if (error) throw error
+      if (!data) return false
+      const images = normalizeFeedbackAttachments(data.attachments)
+      if (data.user_id !== user.id || data.id !== submissionId || data.title !== normalized.title ||
+          data.description !== normalized.description || data.submission_type !== normalized.type ||
+          images.length !== attachments.length || images.some((image, i) => image.path !== attachments[i].path)) {
+        throw new Error('The feedback receipt does not match. No files were changed.')
+      }
+      return true
+    }
+
+    if (receipt.retry && await checkReceipt()) {
+      confirmed = true
+      return result
+    }
+
+    const bucket = workingClient.storage.from(FEEDBACK_ATTACHMENTS_BUCKET)
     for (const [index, file] of normalized.attachments.entries()) {
-      const path = buildFeedbackAttachmentPath(user.id, submissionId, file, index)
-      const { error } = await workingClient.storage
-        .from(FEEDBACK_ATTACHMENTS_BUCKET)
-        .upload(path, file, {
-          cacheControl: '3600',
-          contentType: file.type,
-          upsert: false,
+      const { path } = attachments[index]
+      if (receipt.retry && (await bucket.exists(path)).data) continue
+      const { error } = await bucket.upload(path, file, {
+        cacheControl: '3600',
+        contentType: file.type,
+        upsert: false,
+      })
+      if (error) throw error
+      uploaded.push(path)
+    }
+
+    writingRow = true
+    try {
+      const { data, error } = await workingClient
+        .from('feedback_submissions')
+        .insert({
+          id: submissionId,
+          user_id: user.id,
+          submission_type: normalized.type,
+          title: normalized.title,
+          description: normalized.description,
+          attachments,
+          user_agent: typeof navigator === 'undefined' ? null : navigator.userAgent,
         })
-
-      if (error) {
-        throw error
-      }
-
-      uploadedAttachments.push({
-        bucket: FEEDBACK_ATTACHMENTS_BUCKET,
-        path,
-        name: file.name,
-        size: file.size,
-        type: file.type,
-      })
+        .select('id')
+        .single()
+      if (error) throw error
+      if (data?.id !== submissionId) throw new Error('No feedback receipt returned.')
+    } catch (error) {
+      // The transaction may have committed even when its response was lost.
+      // Never remove those files or choose a second ID during reconciliation.
+      if (!await checkReceipt()) throw error
     }
-
-    const { data, error } = await workingClient
-      .from('feedback_submissions')
-      .insert({
-        id: submissionId,
-        user_id: user.id,
-        submission_type: normalized.type,
-        title: normalized.title,
-        description: normalized.description,
-        attachments: uploadedAttachments,
-        user_agent: typeof navigator === 'undefined' ? null : navigator.userAgent,
-      })
-      .select('id')
-      .single()
-
-    if (error) {
-      throw error
-    }
-
-    return {
-      id: data?.id ?? submissionId,
-      attachments: uploadedAttachments,
-    }
+    confirmed = true
+    return result
   } catch (error) {
-    if (uploadedAttachments.length > 0) {
+    // Only the first attempt, interrupted before any insert, has proven orphans.
+    if (!writingRow && !receipt.retry && uploaded.length) {
       try {
-        await workingClient.storage
-          .from(FEEDBACK_ATTACHMENTS_BUCKET)
-          .remove(uploadedAttachments.map((attachment) => attachment.path))
+        const cleanup = await workingClient.storage.from(FEEDBACK_ATTACHMENTS_BUCKET).remove(uploaded)
+        if (cleanup.error) throw cleanup.error
       } catch {
-        // Best-effort cleanup only; private per-user paths are still safe.
+        throw new Error('Upload interrupted. Retry the same feedback to recover your images.')
       }
     }
-
+    if (writingRow) throw new Error('Could not confirm delivery. Retry the same feedback to check it safely.')
     throw error
+  } finally {
+    receipt.release(confirmed)
   }
 }

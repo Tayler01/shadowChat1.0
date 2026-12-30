@@ -141,5 +141,5 @@ export function useInlineReplyParents({
 
   const retryFailedParents = useCallback(() => resolver.retryFailed(), [resolver])
 
-  return { quotes, isReply, threadIdOf, retryFailedParents }
+  return { quotes, isReply, threadIdOf, getMapping: resolver.getMapping, retryFailedParents }
 }

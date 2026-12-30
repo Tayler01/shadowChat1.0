@@ -523,11 +523,12 @@ export async function updateShadowMysteryStory(storyId: string, values: ShadowMy
 export async function setShadowMysteryPublicationStatus(
   storyId: string,
   status: ShadowMysteryPublicationStatus,
-  publishedAt?: string
+  publishedAt?: string,
+  reviewedAt?: string
 ) {
   const { client, userId } = await getAuthenticatedClient('change story publication')
   const publishDate = publishedAt?.trim() || new Date().toISOString().slice(0, 10)
-  const { error } = await client
+  const update = client
     .from('shadow_mystery_stories')
     .update({
       status,
@@ -535,7 +536,13 @@ export async function setShadowMysteryPublicationStatus(
       updated_by: userId,
     })
     .eq('id', storyId)
+  if (status === 'published') {
+    if (!reviewedAt) throw new Error('Review the saved draft before publishing.')
+    update.eq('status', 'draft').eq('updated_at', reviewedAt)
+  }
+  const { data, error } = await update.select('id').maybeSingle()
   if (error) throw error
+  if (!data) throw new Error('This story changed. Refresh and review it before changing visibility.')
 }
 
 export async function deleteShadowMysteryStory(storyId: string) {

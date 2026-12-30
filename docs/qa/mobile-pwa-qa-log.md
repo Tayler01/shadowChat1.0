@@ -1,3 +1,50 @@
+## December 30, 2026 · Web and internal iPhone 48 candidate
+
+Local phone WebKit and Chromium used controlled sessions and simulated
+transport. Opening reaction target 43 of 421 previously stopped at 68.
+After the fix, scrolling reached 421 and new arrivals and sends stayed visible.
+Two profiles exchanged replies, visited a quoted message and returned. Hold,
+drag and release checks covered decorations, text, custom actions and editor
+selection. Catch Up fixtures checked both ledgers, replacement reactions, a
+hidden conversation and swipe without activation. Recheck gestures on a phone.
+
+Verify people lists by tapping counts while keeping writes separate. A heart
+list, a rating and a chapter change must leave ongoing playback intact when
+the selected chapter stays the same. With two authorized listeners check zero,
+five, replacement and removal. Verify an average of 2.5 for the first two
+votes, named hearts and private individual ratings. Recheck when switching
+accounts. Keep live member data out of screenshots.
+
+Local game checks covered a failed first load, retries, a 2D Checkers move,
+3D recovery, switching Runner modes, pause, resume and chapter unlock. Recheck
+the exact Checkers frame and game assets after hosting. These browser checks
+do not establish device performance, push delivery or publication.
+
+## December 22, 2026 · TestFlight 47 candidate
+
+The combined beta preview was served from loopback with synthetic accounts, media and transport.
+In phone WebKit and Chromium, two independent General sessions sent and received nested replies.
+The recipient stayed anchored on arrival. The native destination opened the exact reply, advanced
+its cursor and cleared the corresponding notification. Back from the parent returned to the
+original offset. Both clients returned to 30 seed rows, with no pending test alerts or uploads.
+
+The four policy links returned to sign-in on each engine. An incoming notification stayed pending
+while recording and during review. After discard, the correct DM became visible, one read was
+recorded for the event and Back restored the unsent General text. A duplicate bridge delivery
+produced no second read. Browser tests used simulated microphone input. One sender and one
+receiver also exercised Hype live, interrupted before display, on return and after another reload.
+
+In the fifth combined browser build, both short histories advanced on a live arrival.
+Long General kept the older reader at 119 px. A dropped reply survived close and reopen,
+retry inserted once and stale local replay did not duplicate it. Synthetic DMs returned
+to three seed rows. The voice preview decoded in Chromium. Windows WebKit rejected
+even the control audio on a blank page and showed the recoverable preview in chat.
+Physical capture, decoding, audio routing and APNs remain device tests.
+
+See the local task shado-testflight-polish, with browser evidence under output/playwright in
+flat, integration47, swipe, palette, arcade, shado-testflight-polish-hype and
+shado-testflight-polish-push. No real messages or provider requests were required.
+
 ## December 14, 2026 · Shadow Chess opening
 
 In Chromium and WebKit phone emulation, enter from the Game Room in portrait

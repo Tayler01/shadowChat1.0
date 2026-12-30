@@ -140,14 +140,14 @@ test('ignores late results and distinguishes a lookup failure from an empty sear
   render(<WeatherLocationSettings />)
   const input = screen.getByLabelText(/search city or postal code/i)
   fireEvent.change(input, { target: { value: 'Old city' } })
-  await waitFor(() => expect(searchWeatherLocations).toHaveBeenCalledWith('Old city'))
+  await waitFor(() => expect(searchWeatherLocations).toHaveBeenCalledWith('Old city', expect.any(AbortSignal)))
   fireEvent.change(input, { target: { value: 'New city' } })
   await act(async () => finishSearch([{ id: 1, name: 'Old city', latitude: 10, longitude: 20 }]))
   expect(screen.queryByText('Old city')).not.toBeInTheDocument()
   expect(await screen.findByText('Search unavailable')).toBeVisible()
   fireEvent.change(input, { target: { value: '  90210 ' } })
   expect(await screen.findByText(/No matches/)).toBeVisible()
-  expect(searchWeatherLocations).toHaveBeenLastCalledWith('90210')
+  expect(searchWeatherLocations).toHaveBeenLastCalledWith('90210', expect.any(AbortSignal))
 })
 
 test('retries a failed preference load and preserves a search that failed to save', async () => {

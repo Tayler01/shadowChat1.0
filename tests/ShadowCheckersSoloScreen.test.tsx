@@ -956,7 +956,7 @@ describe('Shadow Checkers solo game', () => {
         fireEvent.click(gateButton(/choose game mode/i))
         expect(screen.queryByTestId('solo-board')).not.toBeInTheDocument()
         // The chooser's own rotate screen takes over, with focus and a way out.
-        expect(gateButtons()).toEqual(['Enter landscape', 'Back to entertainment'])
+        expect(gateButtons()).toEqual(['Enter landscape', 'Back to Play'])
         expect(gateButton(/enter landscape/i)).toHaveFocus()
         rotate(false)
         expect(queryGate()).not.toBeInTheDocument()

@@ -18,7 +18,8 @@ export const shortDate = wallFormat({ weekday: 'short', month: 'short', day: 'nu
 export function isOldObservation(time: string | null, observation: string) {
   if (!time) return true
   const age = Date.parse(time + 'Z') - Date.parse(observation + 'Z')
-  return time.slice(0, 10) !== observation.slice(0, 10) || !Number.isFinite(age) || age >= 60 * 60_000
+  return !observation || time.slice(0, 10) !== observation.slice(0, 10)
+    || !Number.isFinite(age) || age < -15 * 60_000 || age >= 60 * 60_000
 }
 
 export function locationTime(instant: Date, timeZone: string) {

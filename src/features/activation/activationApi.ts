@@ -69,11 +69,15 @@ export async function getMyActivationJourney(): Promise<ActivationJourney | null
 }
 
 export async function updateMyActivationJourney(
-  journey: Pick<ActivationJourney, 'revision'>,
+  journey: Pick<ActivationJourney, 'userId' | 'revision'>,
   step: ActivationJourneyUpdateStep,
   choice: ActivationChoice = null
 ): Promise<ActivationJourney> {
   const client = await getWorkingClient()
+  const session = await client.auth.getSession()
+  if (session.error || !journey.userId || session.data.session?.user.id !== journey.userId) {
+    throw new Error('Please reopen setup for the current account.')
+  }
   const { data, error } = await client.rpc('update_my_activation_journey', {
     target_expected_revision: journey.revision,
     target_step: step,
@@ -81,6 +85,6 @@ export async function updateMyActivationJourney(
   })
   if (error) throw error
   const updated = normalizeActivationJourney(data)
-  if (!updated) throw new Error('Activation journey returned an invalid response.')
+  if (!updated || updated.userId !== journey.userId || updated.revision < journey.revision) throw new Error('Activation journey returned an invalid response.')
   return updated
 }

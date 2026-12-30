@@ -55,4 +55,4 @@ export type ChessVisuals = {
     endFilm?: () => void
   }>
 }
-export type ChessMount = { destroy: () => void; setComfort: (comfort: ChessComfort) => void; snapshot: () => ChessSnapshot }
+export type ChessMount = { destroy: () => void; setComfort: (comfort: ChessComfort) => void; snapshot: () => ChessSnapshot; canSwitchInvite: () => boolean }

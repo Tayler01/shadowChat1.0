@@ -1,3 +1,5 @@
+import { managesForegroundPresentation } from './foregroundArbitration';
+import { requireOptionalNativeModule } from 'expo';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
@@ -54,6 +56,45 @@ const SOUND_CHANNEL_GROUP = 'shadowchat_notification_sounds';
 
 export const getAndroidSoundChannelId = (soundId: NotificationSoundId) =>
   `shadowchat_sound_${soundId}_v${NOTIFICATION_CHANNEL_SCHEMA_VERSION}`;
+
+const channelVariants = Platform.OS === 'android'
+  ? requireOptionalNativeModule<{
+      soundChannelVariant(baseId: string, variantId: string, name: string, vibrate: boolean): string;
+    }>('ShadoChatFeedback')
+  : null;
+
+const createBaseSoundChannel = (soundId: NotificationSoundId) => {
+  const silent = soundId === 'silent';
+  return Notifications.setNotificationChannelAsync(getAndroidSoundChannelId(soundId), {
+    name: soundLabels[soundId],
+    description: 'ShadoChat alerts using ' + soundLabels[soundId],
+    groupId: SOUND_CHANNEL_GROUP,
+    importance: silent ? Notifications.AndroidImportance.LOW : Notifications.AndroidImportance.HIGH,
+    ...(soundId === 'system_default' ? {} : { sound: getNativeSoundFile(soundId) }),
+    enableVibrate: !silent,
+    ...(!silent ? { vibrationPattern: [0, 180, 90, 180] } : {}),
+    lightColor: '#E9C766',
+    lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
+    showBadge: true,
+  });
+};
+
+export function pushVibrationEnabled(soundId: NotificationSoundId, value: unknown) {
+  if (value === true || value === 'true') return true;
+  if (value === false || value === 'false') return false;
+  return soundId !== 'silent';
+}
+
+export async function ensurePushSoundChannel(soundId: NotificationSoundId, vibrate: boolean) {
+  const baseId = getAndroidSoundChannelId(soundId);
+  if (Number(Platform.Version) < 26) return baseId;
+  const existing = await Notifications.getNotificationChannelAsync(baseId);
+  if (!existing) await createBaseSoundChannel(soundId);
+  if (vibrate === (soundId !== 'silent') || !channelVariants) return baseId;
+  const variantId = 'shadowchat_sound_' + soundId + (vibrate ? '_vibrate_v3' : '_quiet_v3');
+  const name = soundLabels[soundId] + (vibrate ? ' · vibration' : ' · no vibration');
+  return channelVariants.soundChannelVariant(baseId, variantId, name, vibrate);
+}
 
 export const androidChannelIds = {
   messages_v1: 'shadowchat_messages_v1',
@@ -143,8 +184,9 @@ export const getNativeCategoryIdentifier = (
   return 'shadowchat_open';
 };
 
-export const configureNativeNotifications = async () => {
-  Notifications.setNotificationHandler({
+const configure = async () => {
+  // Scoped iOS uses its launch-time native delegate as the sole foreground owner.
+  Notifications.setNotificationHandler(managesForegroundPresentation() ? null : {
     handleNotification: async () => ({
       shouldPlaySound: false,
       shouldSetBadge: false,
@@ -153,45 +195,72 @@ export const configureNativeNotifications = async () => {
     }),
   });
 
-  await Promise.all([
-    Notifications.setNotificationCategoryAsync('shadowchat_message', [
+  // Expo replaces the entire iOS category set on each registration.
+  for (const kind of ['view', 'read', 'reply_read'] as const) {
+    await Notifications.setNotificationCategoryAsync('shadowchat_scoped_' + kind + '_v1', [
+      ...(kind === 'reply_read'
+        ? [
+            {
+              identifier: 'reply',
+              buttonTitle: 'Reply',
+              textInput: { submitButtonTitle: 'Send', placeholder: 'Message' },
+              options: { isAuthenticationRequired: true, opensAppToForeground: true },
+            },
+          ]
+        : []),
+      ...(kind !== 'view'
+        ? [
+            {
+              identifier: 'mark_read',
+              buttonTitle: 'Mark Read',
+              options: { isAuthenticationRequired: true, opensAppToForeground: false },
+            },
+          ]
+        : []),
       {
         identifier: 'open',
-        buttonTitle: 'Open',
-        options: { opensAppToForeground: true },
+        buttonTitle: 'View',
+        options: { opensAppToForeground: true, isAuthenticationRequired: true },
       },
-      {
-        identifier: 'mark_read',
-        buttonTitle: 'Mark Read',
-        options: { opensAppToForeground: true },
-      },
-    ]),
-    Notifications.setNotificationCategoryAsync('shadowchat_social', [
-      {
-        identifier: 'open',
-        buttonTitle: 'Open',
-        options: { opensAppToForeground: true },
-      },
-      {
-        identifier: 'mark_read',
-        buttonTitle: 'Mark Read',
-        options: { opensAppToForeground: true },
-      },
-    ]),
-    Notifications.setNotificationCategoryAsync('shadowchat_game_turn', [
-      {
-        identifier: 'open',
-        buttonTitle: 'Play',
-        options: { opensAppToForeground: true },
-      },
-    ]),
-    Notifications.setNotificationCategoryAsync('shadowchat_open', [
-      {
-        identifier: 'open',
-        buttonTitle: 'Open',
-        options: { opensAppToForeground: true },
-      },
-    ]),
+    ]);
+  }
+  await Notifications.setNotificationCategoryAsync('shadowchat_message', [
+    {
+      identifier: 'open',
+      buttonTitle: 'Open',
+      options: { opensAppToForeground: true },
+    },
+    {
+      identifier: 'mark_read',
+      buttonTitle: 'Mark Read',
+      options: { opensAppToForeground: true },
+    },
+  ]);
+  await Notifications.setNotificationCategoryAsync('shadowchat_social', [
+    {
+      identifier: 'open',
+      buttonTitle: 'Open',
+      options: { opensAppToForeground: true },
+    },
+    {
+      identifier: 'mark_read',
+      buttonTitle: 'Mark Read',
+      options: { opensAppToForeground: true },
+    },
+  ]);
+  await Notifications.setNotificationCategoryAsync('shadowchat_game_turn', [
+    {
+      identifier: 'open',
+      buttonTitle: 'Play',
+      options: { opensAppToForeground: true },
+    },
+  ]);
+  await Notifications.setNotificationCategoryAsync('shadowchat_open', [
+    {
+      identifier: 'open',
+      buttonTitle: 'Open',
+      options: { opensAppToForeground: true },
+    },
   ]);
 
   if (Platform.OS === 'android') {
@@ -215,26 +284,13 @@ export const configureNativeNotifications = async () => {
           lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
         })
       ),
-      ...soundIds.map(soundId => {
-        const silent = soundId === 'silent';
-        return Notifications.setNotificationChannelAsync(
-          getAndroidSoundChannelId(soundId),
-          {
-            name: soundLabels[soundId],
-            description: `ShadowChat alerts using ${soundLabels[soundId]}`,
-            groupId: SOUND_CHANNEL_GROUP,
-            importance: silent
-              ? Notifications.AndroidImportance.LOW
-              : Notifications.AndroidImportance.HIGH,
-            sound: getNativeSoundFile(soundId),
-            enableVibrate: !silent,
-            vibrationPattern: silent ? [0] : [0, 180, 90, 180],
-            lightColor: '#E9C766',
-            lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
-            showBadge: true,
-          }
-        );
-      }),
+      ...soundIds.map(createBaseSoundChannel),
     ]);
   }
+};
+
+let configuring: Promise<void> | null = null;
+export const configureNativeNotifications = () => {
+  configuring ??= configure().finally(() => { configuring = null; });
+  return configuring;
 };

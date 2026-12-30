@@ -31,6 +31,24 @@ const makeEvent = (
 })
 
 describe('notification presentation policy', () => {
+  it.each([
+    [null, 'reply', 'reply'],
+    ['/?view=chat&thread=root&message=nested', 'nested', 'nested'],
+    ['/?view=chat&thread=root', 'nested', 'nested'],
+    ['/?view=chat&thread=root', null, 'root'],
+  ])('presents General reply route %s as a single exact message', (route, message_id, expected) => {
+    const item = makeEvent({ type: 'reply', category: 'interactions', route, message_id, payload: { thread_id: 'root' } })
+    const url = new URL(buildNotificationPresentation(item).route, 'https://shadochat.online')
+    expect(url.searchParams.get('view')).toBe('chat')
+    expect(url.searchParams.get('message')).toBe(expected)
+    expect(url.searchParams.has('thread')).toBe(false)
+  })
+
+  it('keeps a relative legacy route on the current host', () => {
+    const item = makeEvent({ type: 'reply', route: '?view=chat&thread=root&message=nested#message' })
+    expect(buildNotificationPresentation(item).route).toBe('?view=chat&message=nested#message')
+  })
+
   it('only presents unclaimed foreground events from the current visible session', () => {
     const now = Date.parse('2026-07-17T16:00:10.000Z')
     const visibleSince = Date.parse('2026-07-17T15:59:59.000Z')

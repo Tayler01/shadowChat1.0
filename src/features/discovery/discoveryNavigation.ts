@@ -2,6 +2,7 @@ import type { MouseEvent } from 'react'
 import type { MessageLibraryItem, SavedDiscoveryItem } from '../../lib/messageLibrary'
 import { DISCOVERY_SCOPES } from './discoveryApi'
 import type { DiscoveryScope, PlayDiscoveryEntry } from './discoveryModel'
+import type { SavedDepth } from './useSavedLibrary'
 
 export type SearchScope = Exclude<DiscoveryScope, 'library'>
 
@@ -10,6 +11,7 @@ interface ReturnPosition {
   top: number
   focus: string
   collection: string
+  depth?: SavedDepth
 }
 
 export function readDiscoveryRoute(ownerId: string) {
@@ -67,9 +69,11 @@ export const savedLink = (item: SavedDiscoveryItem) => item.targetKind === 'shad
   })
 
 function rememberPosition(scroller: HTMLElement, ownerId: string, focus: string, collection: string) {
+  const counts = scroller.querySelector<HTMLElement>('[data-saved-messages]')?.dataset
+  const depth = counts && { messages: Number(counts.savedMessages), media: Number(counts.savedMedia) }
   window.history.replaceState({
     ...window.history.state,
-    discovery: { ownerId, top: scroller.scrollTop, focus, collection },
+    discovery: { ownerId, top: scroller.scrollTop, focus, collection, depth },
   }, '')
 }
 
@@ -107,6 +111,7 @@ export function followResult(event: MouseEvent<HTMLElement>, ownerId: string, co
   const url = new URL(anchor.href)
   const view = url.searchParams.get('view')
   const shadowchatLayer = view === 'pins' ? 'pin-viewer'
+    : view === 'chat' ? 'discover-chat-result'
     : view === 'dms' ? 'dm-thread'
       : view === 'games' ? (url.searchParams.has('item') ? 'play-item' : 'play-experience')
         : null

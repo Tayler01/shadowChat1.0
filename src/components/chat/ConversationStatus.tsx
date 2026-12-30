@@ -24,9 +24,8 @@ function useHeldFor(active: boolean, delayMs: number) {
 }
 
 /**
- * A zero-height layer pinned to the top of a message scroller. Whatever it
- * holds floats over the conversation, so showing or hiding a status never
- * moves a bubble or the reading position.
+ * Keep transient notices together above the log. Each conversation shell
+ * reserves space for the controls so a retry can never obscure a bubble.
  */
 export function ConversationStatusRail({ surface, children }: { surface: 'chat' | 'dm'; children: ReactNode }) {
   return <div className="conversation-status-rail" data-surface={surface} data-testid="conversation-status-rail">

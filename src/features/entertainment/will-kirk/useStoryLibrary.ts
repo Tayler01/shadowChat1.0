@@ -3,6 +3,7 @@ import { fetchShadoTvCatalog, fetchShadoTvWatchProgress, saveShadoTvWatchProgres
 import type { ShadoTvVideo, ShadoTvWatchProgress } from '../shado-tv/data'
 import { getWillKirkStories, WILL_KIRK_SLUG } from './catalog'
 import { buildChapters } from './library'
+import { useStoryFeedback } from './useStoryFeedback'
 
 type Point = Pick<ShadoTvWatchProgress, 'positionSeconds' | 'durationSeconds'> & { complete: boolean }
 type Library = { stories: ShadoTvVideo[]; checked: number }
@@ -162,5 +163,6 @@ export function useStoryLibrary(listenerId?: string) {
   }, [attempt, listenerId, flush])
 
   const chapters = useMemo(() => catalog ? buildChapters(catalog.stories, progress, catalog.checked) : [], [catalog, progress])
-  return { chapters, loading: !catalog && !error, error, historyUnavailable, unsaved, retry, save }
+  const feedback = useStoryFeedback(listenerId, catalog?.stories)
+  return { chapters, loading: !catalog && !error, error, historyUnavailable, unsaved, retry, save, feedback }
 }

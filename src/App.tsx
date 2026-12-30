@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AuthGuard } from './components/auth/AuthGuard'
+import { acceptNotificationClick } from './lib/webNotificationBridge'
 import { Sidebar } from './components/layout/Sidebar'
 import { MessagesProvider } from './hooks/useMessages'
 import { DirectMessagesProvider } from './hooks/useDirectMessages'
@@ -9,6 +10,7 @@ import { useIsDesktop } from './hooks/useIsDesktop'
 import { ClientResetProvider } from './hooks/ClientResetContext'
 import { SoundEffectsProvider } from './hooks/useSoundEffects'
 import { LoadingSpinner } from './components/ui/LoadingSpinner'
+import { deferredFeature } from './components/ui/deferredFeature'
 import { PushSubscriptionSync } from './components/notifications/PushSubscriptionSync'
 import { PhoneInstallOnboarding } from './components/onboarding/PhoneInstallOnboarding'
 import { AppReleaseGate } from './components/releases/AppReleaseGate'
@@ -19,6 +21,7 @@ import { useAdminRoleNotifications } from './hooks/useAdminRoleNotifications'
 import { useChannelBanExpirySweep } from './hooks/useChannelBanExpirySweep'
 import { useTheme } from './hooks/useTheme'
 import { useAuth } from './hooks/useAuth'
+import { NativeNotificationRouter } from './components/native/NativeNotificationRouter'
 import { WeatherProvider } from './hooks/useWeatherForecast'
 import { applyMobileViewportState, computeMobileViewportState } from './lib/mobileViewport'
 import {
@@ -28,7 +31,6 @@ import {
 } from './config/featureFlags'
 import {
   getLocationStateFromUrl,
-  resolveChatThreadRouteMutation,
   resolveDMRouteMutation,
   resolvePlayRouteMutation,
   resolvePinRouteMutation,
@@ -47,8 +49,6 @@ import {
   type PlayExperience,
   type PlayHistoryLayer,
   type PlayRouteAction,
-  type ChatThreadHistoryLayer,
-  type ChatThreadRouteAction,
 } from './lib/appRouting'
 import type { AppView as View } from './types/navigation'
 import type { ActivityTarget } from './features/activity/activityModel'
@@ -102,7 +102,7 @@ const BoardsRuntime = BOARDS_FEATURE_ENABLED
     )
   : null
 
-const GamesHome = lazy(() =>
+const GamesHome = deferredFeature('Play', () =>
   import('./features/games/GamesHome').then(module => ({
     default: module.GamesHome,
   }))
@@ -162,7 +162,6 @@ const getInitialLocationState = (): LocationState => {
       view: 'chat',
       conversation: null,
       message: null,
-      thread: null,
       dmPanel: null,
       pin: null,
       comment: null,
@@ -205,7 +204,6 @@ function App() {
   const mobileAppHeightRef = useRef<number | null>(null)
   const [dmTarget, setDmTarget] = useState<string | null>(() => getInitialLocationState().conversation)
   const [messageTarget, setMessageTarget] = useState<string | null>(() => getInitialLocationState().message)
-  const [threadTarget, setThreadTarget] = useState<string | null>(() => getInitialLocationState().thread ?? null)
   const [dmPanel, setDmPanel] = useState<'details' | 'search' | 'shared' | 'connections' | null>(() => getInitialLocationState().dmPanel)
   const [dmConnectionsSection, setDmConnectionsSection] = useState<'circles' | null>(() => getInitialLocationState().dmConnectionsSection ?? null)
   const [dmCircle, setDmCircle] = useState<string | null>(() => getInitialLocationState().dmCircle ?? null)
@@ -318,7 +316,6 @@ function App() {
     setCurrentView(locationState.view)
     setDmTarget(locationState.conversation)
     setMessageTarget(locationState.message)
-    setThreadTarget(locationState.thread ?? null)
     setDmPanel(locationState.dmPanel)
     setDmConnectionsSection(locationState.dmConnectionsSection ?? null)
     setDmCircle(locationState.dmCircle ?? null)
@@ -329,6 +326,7 @@ function App() {
     setPinCircle(locationState.pinCircle ?? null)
     setPlayExperience(locationState.playExperience)
     setPlayItem(locationState.playItem)
+    window.dispatchEvent(new Event('shadowchat-play-route'))
   }, [])
 
   useEffect(() => {
@@ -339,36 +337,16 @@ function App() {
     }
 
     const applyServiceWorkerNotificationClick = (event: MessageEvent) => {
-      if (event.data?.type !== 'SHADOWCHAT_NOTIFICATION_CLICK') {
-        return
-      }
-
-      const route = event.data.targetHref || event.data.targetUrl || event.data.data?.route || event.data.data?.url
-      if (typeof route !== 'string') {
-        return
-      }
-
-      const nextUrl = new URL(route, window.location.origin)
-      if (nextUrl.origin !== window.location.origin) {
-        return
-      }
-
-      const action = event.data.action
-      const rawEventIds = Array.isArray(event.data.eventIds)
-        ? event.data.eventIds
-        : [event.data.eventId]
-      const eventIds = rawEventIds.filter(
-        (eventId: unknown): eventId is string => typeof eventId === 'string' && eventId.length > 0,
-      )
-      if (action === 'mark_read' && eventIds.length > 0) {
-        void Promise.allSettled(eventIds.map(async (eventId: string) => {
-          await markNotificationEventRead(eventId)
-          await clearNotificationEventFromSystemTray({ eventId })
-        })).finally(() => requestAppBadgeRefresh())
-      }
-
-      window.history.replaceState({}, '', nextUrl)
-      applyLocationState(getLocationStateFromUrl(nextUrl))
+      acceptNotificationClick(event, (nextUrl, eventIds) => {
+        window.history.replaceState(window.history.state, '', nextUrl)
+        applyLocationState(getLocationStateFromUrl(nextUrl))
+        if (eventIds.length > 0) {
+          void Promise.allSettled(eventIds.map(async eventId => {
+            await markNotificationEventRead(eventId)
+            await clearNotificationEventFromSystemTray({ eventId })
+          })).finally(() => requestAppBadgeRefresh())
+        }
+      })
     }
 
     window.addEventListener('popstate', applyUrlState)
@@ -501,37 +479,6 @@ function App() {
     applyLocationState(getLocationStateFromUrl(mutation.url))
   }, [applyLocationState])
 
-  const handleChatThreadRoute = (
-    action: ChatThreadRouteAction,
-    threadRootId?: string,
-    targetMessageId?: string
-  ) => {
-    if (typeof window === 'undefined') return
-
-    const storedLayer = window.history.state?.shadowchatLayer
-    const currentLayer: ChatThreadHistoryLayer = storedLayer === 'chat-thread' ? storedLayer : null
-    const mutation = resolveChatThreadRouteMutation({
-      currentUrl: new URL(window.location.href),
-      currentLayer,
-      action,
-      threadRootId,
-      targetMessageId,
-    })
-    if (!mutation) return
-    if (mutation.method === 'back') {
-      window.history.back()
-      return
-    }
-
-    const nextState = {
-      ...(window.history.state ?? {}),
-      shadowchatLayer: mutation.layer,
-    }
-    if (mutation.method === 'push') window.history.pushState(nextState, '', mutation.url)
-    else window.history.replaceState(nextState, '', mutation.url)
-    applyLocationState(getLocationStateFromUrl(mutation.url))
-  }
-
   const handleDMRoute = (
     action: DMRouteAction,
     conversationId?: string,
@@ -581,7 +528,7 @@ function App() {
     if (typeof window === 'undefined') return
 
     const storedLayer = window.history.state?.shadowchatLayer
-    const currentLayer: PlayHistoryLayer = storedLayer === 'play-experience' || storedLayer === 'play-item'
+    const currentLayer: PlayHistoryLayer = storedLayer === 'play-experience' || storedLayer === 'play-item' || storedLayer === 'catch-up-result'
       ? storedLayer
       : null
     const mutation = resolvePlayRouteMutation({
@@ -639,7 +586,6 @@ function App() {
     }
     if (availableView !== currentView) {
       setMessageTarget(null)
-      setThreadTarget(null)
     }
   }
 
@@ -650,11 +596,7 @@ function App() {
     if (currentView !== 'settings') url.searchParams.delete('settingsSection')
 
     if (currentView === 'chat') {
-      if (threadTarget) {
-        url.searchParams.set('view', 'chat')
-        url.searchParams.set('thread', threadTarget)
-        url.searchParams.set('message', messageTarget || threadTarget)
-      } else if (messageTarget) {
+      if (messageTarget) {
         url.searchParams.set('view', 'chat')
         url.searchParams.set('message', messageTarget)
         url.searchParams.delete('thread')
@@ -733,8 +675,12 @@ function App() {
 
     const state = { ...window.history.state }
     if (currentView !== 'settings') delete state.settingsParent
+    if (state.shadowchatLayer === 'chat-thread' ||
+      (state.shadowchatLayer === 'discover-chat-result' && currentView !== 'chat')) {
+      delete state.shadowchatLayer
+    }
     window.history.replaceState(state, '', url)
-  }, [currentView, dmTarget, dmPanel, dmConnectionsSection, dmCircle, messageTarget, threadTarget, pinTarget, commentTarget, pinPanel, pinFeed, pinCircle, playExperience, playItem])
+  }, [currentView, dmTarget, dmPanel, dmConnectionsSection, dmCircle, messageTarget, pinTarget, commentTarget, pinPanel, pinFeed, pinCircle, playExperience, playItem])
 
   useEffect(() => {
     if (currentView !== 'boards') {
@@ -758,8 +704,6 @@ function App() {
             currentView={currentView}
             onViewChange={handleViewChange}
             initialMessageId={messageTarget || undefined}
-            initialThreadId={threadTarget || undefined}
-            onThreadRoute={handleChatThreadRoute}
           />
         )
       case 'dms':
@@ -790,8 +734,6 @@ function App() {
             currentView="chat"
             onViewChange={handleViewChange}
             initialMessageId={messageTarget || undefined}
-            initialThreadId={threadTarget || undefined}
-            onThreadRoute={handleChatThreadRoute}
           />
         )
       case 'activity':
@@ -817,6 +759,7 @@ function App() {
       case 'games':
         return (
           <GamesHome
+            recovery={{ exitLabel: 'Back to chat', exit: () => handleViewChange('chat'), onFailure: () => setGameImmersive(false) }}
             currentView={currentView}
             onViewChange={handleViewChange}
             onImmersiveChange={setGameImmersive}
@@ -876,8 +819,6 @@ function App() {
             currentView={currentView}
             onViewChange={handleViewChange}
             initialMessageId={messageTarget || undefined}
-            initialThreadId={threadTarget || undefined}
-            onThreadRoute={handleChatThreadRoute}
           />
         )
     }
@@ -885,6 +826,7 @@ function App() {
 
   const renderAppShell = (boardsBadgeCount: number) => (
     <WeatherProvider>
+      <NativeNotificationRouter key={user?.id} userId={user?.id} />
       <PushSubscriptionSync />
       <FirstRunActivationCoordinator
         currentView={currentView}

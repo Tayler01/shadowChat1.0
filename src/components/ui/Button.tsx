@@ -11,7 +11,7 @@ interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
 const variants = {
   primary: `
     border border-[var(--border-glow)]
-    bg-[var(--button-primary-bg)]
+    [background:var(--button-primary-bg)]
     text-[var(--theme-accent-text)]
     shadow-[var(--shadow-cta)]
     hover:-translate-y-0.5 hover:scale-[1.01]
@@ -82,15 +82,15 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
         <>
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute inset-[1px] rounded-[calc(var(--radius-sm)-1px)] bg-[var(--button-primary-inner-bg)]"
+            className="pointer-events-none absolute inset-[1px] rounded-[calc(var(--radius-sm)-1px)] [background:var(--button-primary-inner-bg)]"
           />
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-[18%] top-[1px] h-[42%] rounded-full bg-[var(--button-primary-highlight)] blur-sm"
+            className="pointer-events-none absolute inset-x-[8%] top-[1px] h-[36%] rounded-full opacity-25 [background:var(--button-primary-highlight)] blur-sm"
           />
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute -left-1/3 top-0 h-full w-1/3 -skew-x-12 bg-[var(--button-primary-sheen)] opacity-0 transition-[opacity,transform] duration-500 ease-[var(--ease-premium)] group-hover:translate-x-[230%] group-hover:opacity-100"
+            className="pointer-events-none absolute -left-1/3 top-0 h-full w-1/3 -skew-x-12 [background:var(--button-primary-sheen)] opacity-0 transition-[opacity,transform] duration-500 ease-[var(--ease-premium)] group-hover:translate-x-[230%] group-hover:opacity-100"
           />
         </>
       )}

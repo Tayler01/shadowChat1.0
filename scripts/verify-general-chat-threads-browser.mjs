@@ -7,7 +7,7 @@ import { chromium, webkit } from 'playwright'
 
 const repoRoot = process.cwd()
 const baseUrl = process.env.PLAYWRIGHT_BASE_URL || 'http://127.0.0.1:4174'
-const artifactDir = path.join(repoRoot, 'output', 'playwright', 'wave2-candidate2-threads')
+const artifactDir = path.join(repoRoot, 'output', 'playwright', 'general-inline-replies')
 
 const parseEnvFile = async filePath => {
   const source = await readFile(filePath, 'utf8').catch(() => '')
@@ -42,13 +42,7 @@ const clients = credentials.map(() => createClient(supabaseUrl, supabaseAnonKey,
   auth: { persistSession: false, autoRefreshToken: false },
 }))
 const userIds = []
-for (let index = 0; index < clients.length; index += 1) {
-  const { data, error } = await clients[index].auth.signInWithPassword(credentials[index])
-  if (error || !data.user) throw error || new Error(`Unable to sign in QA account ${index + 1}.`)
-  userIds.push(data.user.id)
-}
-
-const marker = `THREAD-QA-${Date.now()}`
+const marker = `LOUNGE-QA-${Date.now()}`
 const created = []
 const insertMessage = async (clientIndex, values) => {
   const { data, error } = await clients[clientIndex]
@@ -66,9 +60,7 @@ const insertMessage = async (clientIndex, values) => {
   return data
 }
 
-const root = await insertMessage(0, { content: `${marker} root` })
-const reply = await insertMessage(1, { content: `${marker} first reply`, reply_to: root.id })
-const nestedReply = await insertMessage(0, { content: `${marker} nested reply`, reply_to: reply.id })
+let root
 
 const profiles = [
   { name: 'pixel-chromium', engine: chromium, viewport: { width: 412, height: 915 }, userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 Chrome/126 Mobile Safari/537.36' },
@@ -90,6 +82,16 @@ const dismissTransientUi = async page => {
 }
 
 try {
+  for (let index = 0; index < clients.length; index += 1) {
+    const { data, error } = await clients[index].auth.signInWithPassword(credentials[index])
+    if (error || !data.user) throw error || new Error(`Unable to sign in QA account ${index + 1}.`)
+    userIds.push(data.user.id)
+  }
+  if (userIds[0] === userIds[1]) throw new Error('Two distinct QA members are required.')
+  root = await insertMessage(0, { content: marker + ' root' })
+  const reply = await insertMessage(1, { content: marker + ' first reply', reply_to: root.id })
+  const nestedReply = await insertMessage(0, { content: marker + ' nested reply', reply_to: reply.id })
+
   for (const profile of profiles) {
     const browser = await profile.engine.launch({ headless: true })
     const context = await browser.newContext({
@@ -115,6 +117,10 @@ try {
     })
     page.on('pageerror', error => pageErrors.push(error.message))
 
+    // Keep QA sends inside the test chat. Do not send device alerts to members.
+    await page.route('**/functions/v1/send-push*', route => route.fulfill({
+      status: 200, json: { success: true, sent: 0 },
+    }))
     // Cursor semantics are covered by SQL/Jest. Avoid leaving QA cursor rows in
     // the shared project because the legacy cursor table intentionally has no
     // member DELETE policy.
@@ -125,7 +131,7 @@ try {
     }))
 
     try {
-      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' })
+      await page.goto(new URL('/?view=chat', baseUrl).href, { waitUntil: 'domcontentloaded' })
       await page.waitForFunction(rootId => {
         const text = document.body?.innerText || ''
         return text.includes('Sign in') || document.getElementById(`message-${rootId}`) !== null || text.includes('General Chat')
@@ -140,163 +146,99 @@ try {
       await dismissTransientUi(page)
 
       const rootRow = page.getByTestId('message-stack').locator(`[id="message-${root.id}"]`)
-      if (await page.getByText(`${marker} first reply`, { exact: true }).isVisible().catch(() => false)) {
-        throw new Error('A reply leaked into the root-only Lounge feed.')
-      }
       const scroll = page.getByTestId('message-scroll')
+      const linkedRow = id => scroll.locator(`[data-message-id="${id}"]`)
+      for (const [child, parent] of [[reply, 'root'], [nestedReply, 'first reply']]) {
+        const quote = linkedRow(child.id).getByTestId('inline-reply-quote')
+        await quote.filter({ hasText: `${marker} ${parent}` }).waitFor({ timeout: 15_000 })
+        if (await linkedRow(child.id).count() !== 1) throw new Error('Duplicate inline reply')
+      }
+      if (await rootRow.getByTestId('open-message-thread').count()) {
+        throw new Error('Redundant thread summary beside an inline reply')
+      }
       const before = await scroll.evaluate(element => ({
         top: element.scrollTop,
         loaded: element.getAttribute('data-loaded-count'),
       }))
       before.rootTop = await rootRow.evaluate(element => element.getBoundingClientRect().top)
 
-      await rootRow.getByTestId('open-message-thread').click()
-      const sheet = page.getByTestId('general-chat-thread-sheet')
-      await sheet.waitFor({ timeout: 15_000 })
-      await sheet.getByText(`${marker} first reply`, { exact: true }).first().waitFor({ timeout: 15_000 })
-      await sheet.getByText(`${marker} nested reply`, { exact: true }).first().waitFor({ timeout: 15_000 })
-      await page.waitForTimeout(280)
-      const routedUrl = new URL(page.url())
-      if (routedUrl.searchParams.get('thread') !== root.id || routedUrl.searchParams.get('message') !== root.id) {
-        throw new Error(`Unexpected thread route: ${routedUrl.href}`)
-      }
+      const composer = page.locator('textarea[name^="message-composer-"]')
+      if (await composer.count() !== 1) throw new Error('Expected one Lounge composer')
+      await linkedRow(nestedReply.id).getByTestId('inline-reply-quote').tap()
+      await linkedRow(reply.id).locator('.inline-reply-target').waitFor()
+      await page.getByTestId('inline-reply-return').tap()
+      await page.getByTestId('inline-reply-return').waitFor({ state: 'hidden' })
 
-      const geometry = await sheet.evaluate(element => {
-        const rect = element.getBoundingClientRect()
-        const composer = element.querySelector('[data-message-composer-surface="true"]')?.getBoundingClientRect()
-        const footer = element.querySelector('[data-mobile-chat-footer="true"]')?.getBoundingClientRect()
-        const nav = element.querySelector('[aria-label="Primary and utility navigation"]')?.getBoundingClientRect()
-        return {
-          left: rect.left,
-          right: rect.right,
-          top: rect.top,
-          bottom: rect.bottom,
-          viewportWidth: window.innerWidth,
-          viewportHeight: window.visualViewport?.height ?? window.innerHeight,
-          pageScrollWidth: document.documentElement.scrollWidth,
-          composerBottom: composer?.bottom ?? null,
-          footerBottom: footer?.bottom ?? null,
-          navHeight: nav?.height ?? null,
-        }
-      })
-      if (geometry.left < -1 || geometry.right > geometry.viewportWidth + 1 || geometry.top < -1 || geometry.bottom > geometry.viewportHeight + 1 || geometry.pageScrollWidth > geometry.viewportWidth + 1) {
-        throw new Error(`Thread sheet overflow: ${JSON.stringify(geometry)}`)
-      }
-      if (!geometry.footerBottom || geometry.footerBottom > geometry.viewportHeight + 1 || !geometry.navHeight) {
-        throw new Error(`Thread mobile footer or bottom navigation is unavailable: ${JSON.stringify(geometry)}`)
-      }
-
-      const visibleReplyRow = sheet.getByText(`${marker} first reply`, { exact: true }).first().locator('xpath=ancestor::*[@data-thread-message-id][1]')
-      await visibleReplyRow.evaluate(element => element.scrollIntoView({ block: 'center', inline: 'nearest' }))
-      const threadMessageActions = visibleReplyRow.getByRole('button', { name: 'Message actions', exact: true })
-      await threadMessageActions.click()
-      const threadActionsMenu = page.getByTestId('message-actions-menu')
-      await threadActionsMenu.waitFor({ timeout: 10_000 })
-      const actionMenuLayer = await threadActionsMenu.evaluate(element => Number.parseInt(getComputedStyle(element).zIndex, 10))
-      if (!Number.isFinite(actionMenuLayer) || actionMenuLayer < 150) {
-        throw new Error(`Thread message actions rendered below the sheet: ${actionMenuLayer}`)
-      }
-      await threadActionsMenu.getByRole('menuitem', { name: 'Reply', exact: true }).click()
-      await threadActionsMenu.waitFor({ state: 'hidden', timeout: 10_000 })
-
-      const originalViewport = profile.viewport
-      await page.setViewportSize({ width: originalViewport.width, height: Math.max(560, originalViewport.height - 260) })
-      const threadComposer = sheet.getByPlaceholder('Reply in thread')
-      await threadComposer.focus()
+      await linkedRow(nestedReply.id).getByRole('button', { name: 'Message actions', exact: true }).tap()
+      const replyAction = page.getByText('Reply', { exact: true })
+      await replyAction.waitFor()
+      if (await page.getByText('Open thread', { exact: true }).count()) throw new Error('Thread action still offered')
+      // Allow the guard against the original touch firing on the overlay to expire.
+      await page.waitForTimeout(180)
+      await replyAction.tap()
+      await page.locator('[data-message-focus-mode="actions"]').waitFor({ state: 'hidden' })
+      const uiReplyContent = marker + ' ui ' + profile.name
+      await composer.fill(uiReplyContent)
+      await page.setViewportSize({ width: profile.viewport.width, height: profile.viewport.height - 260 })
       await page.waitForTimeout(350)
-      const keyboardGeometry = await sheet.evaluate(element => {
-        const composer = element.querySelector('[data-message-composer-surface="true"]')?.getBoundingClientRect()
-        const footer = element.querySelector('[data-mobile-chat-footer="true"]')?.getBoundingClientRect()
-        return {
-          viewportHeight: window.visualViewport?.height ?? window.innerHeight,
-          composerTop: composer?.top ?? null,
-          composerBottom: composer?.bottom ?? null,
-          footerTop: footer?.top ?? null,
-          footerBottom: footer?.bottom ?? null,
-        }
+      const keyboardGeometry = await composer.evaluate(element => {
+        const { top, bottom } = element.getBoundingClientRect()
+        return { top, bottom, viewport: window.visualViewport?.height ?? window.innerHeight }
       })
-      if (
-        keyboardGeometry.composerTop === null ||
-        keyboardGeometry.composerBottom === null ||
-        keyboardGeometry.footerTop === null ||
-        keyboardGeometry.footerBottom === null ||
-        keyboardGeometry.composerTop < keyboardGeometry.viewportHeight * 0.55 ||
-        keyboardGeometry.composerBottom > keyboardGeometry.footerBottom + 1 ||
-        keyboardGeometry.footerBottom > keyboardGeometry.viewportHeight + 1
-      ) {
-        throw new Error(`Thread composer escaped the keyboard footer: ${JSON.stringify(keyboardGeometry)}`)
+      if (keyboardGeometry.top < 0 || keyboardGeometry.bottom > keyboardGeometry.viewport + 1) {
+        throw new Error('Composer escaped the visual viewport ' + JSON.stringify(keyboardGeometry))
       }
-      await page.setViewportSize(originalViewport)
-      await page.waitForTimeout(250)
-
-      const uiReplyContent = `${marker} ui ${profile.name}`
-      await threadComposer.fill(uiReplyContent)
-      await sheet.getByRole('button', { name: /^Send message/i }).click()
-      await sheet.getByText(uiReplyContent, { exact: true }).first().waitFor({ timeout: 20_000 })
-      let uiReplyId = null
-      for (let attempt = 0; attempt < 20 && !uiReplyId; attempt += 1) {
-        const { data } = await clients[0]
+      await page.setViewportSize({ width: 855, height: 390 })
+      await page.waitForTimeout(300)
+      await page.setViewportSize(profile.viewport)
+      await page.waitForTimeout(300)
+      if (await composer.inputValue() !== uiReplyContent) throw new Error('Draft lost on rotation')
+      await page.getByRole('button', { name: /^Send message/i }).tap()
+      await scroll.getByText(uiReplyContent, { exact: true }).first().waitFor({ timeout: 20_000 })
+      let uiReply
+      for (let attempt = 0; attempt < 20 && !uiReply; attempt += 1) {
+        const { data, error } = await clients[0]
           .from('messages')
-          .select('id')
+          .select('id,reply_to')
           .eq('user_id', userIds[0])
           .eq('content', uiReplyContent)
           .maybeSingle()
-        uiReplyId = data?.id ?? null
-        if (!uiReplyId) await page.waitForTimeout(100)
+        if (error) throw error
+        uiReply = data
+        if (!uiReply) await page.waitForTimeout(200)
       }
-      if (!uiReplyId) throw new Error('UI thread reply was not persisted.')
-      created.push({ id: uiReplyId, clientIndex: 0 })
+      if (!uiReply) throw new Error('Lounge reply was not persisted')
+      created.push({ id: uiReply.id, clientIndex: 0 })
+      if (uiReply.reply_to !== nestedReply.id) throw new Error('Reply linked to the wrong parent')
+      await linkedRow(uiReply.id).getByTestId('inline-reply-quote').filter({ hasText: marker + ' nested reply' }).waitFor()
 
-      await page.waitForTimeout(350)
-      const opened = await scroll.evaluate(element => ({
-        top: element.scrollTop,
-        loaded: element.getAttribute('data-loaded-count'),
-      }))
-      opened.rootTop = await rootRow.evaluate(element => element.getBoundingClientRect().top)
-
-      const liveReply = await insertMessage(1, {
-        content: `${marker} live ${profile.name}`,
-        reply_to: nestedReply.id,
-      })
-      await sheet.getByText(`${marker} live ${profile.name}`, { exact: true }).first().waitFor({ timeout: 20_000 })
-      await page.waitForTimeout(180)
+      const liveReply = await insertMessage(1, { content: marker + ' live ' + profile.name, reply_to: uiReply.id })
+      await linkedRow(liveReply.id).getByTestId('inline-reply-quote').filter({ hasText: uiReplyContent }).waitFor({ timeout: 20_000 })
+      for (const id of [root.id, reply.id, nestedReply.id, uiReply.id, liveReply.id]) {
+        if (await linkedRow(id).count() !== 1) throw new Error('Lost or duplicated a Lounge row')
+      }
       const after = await scroll.evaluate(element => ({
         top: element.scrollTop,
         loaded: element.getAttribute('data-loaded-count'),
       }))
-      after.rootTop = await rootRow.evaluate(element => element.getBoundingClientRect().top)
-      if (Math.abs(opened.rootTop - after.rootTop) > 1 || opened.loaded !== after.loaded) {
-        throw new Error(`Lounge moved during thread realtime: ${JSON.stringify({ opened, after })}`)
+      await page.screenshot({ path: path.join(artifactDir, profile.name + '-inline.png') })
+
+      const legacyLink = new URL('/?view=chat', baseUrl)
+      legacyLink.searchParams.set('thread', root.id)
+      legacyLink.searchParams.set('message', nestedReply.id)
+      await page.goto(legacyLink.href, { waitUntil: 'domcontentloaded' })
+      await linkedRow(nestedReply.id).locator('.inline-reply-target').waitFor({ timeout: 20_000 })
+      const normalizedUrl = new URL(page.url())
+      if (normalizedUrl.searchParams.has('thread') || normalizedUrl.searchParams.get('message') !== nestedReply.id ||
+        await page.getByTestId('general-chat-thread-sheet').count()) {
+        throw new Error('Legacy link did not resolve to an inline reply')
       }
-
-      await page.screenshot({ path: path.join(artifactDir, `${profile.name}-thread.png`) })
-      await page.getByRole('button', { name: 'Back to General Chat' }).click()
-      await page.waitForFunction(() => !new URL(window.location.href).searchParams.has('thread'))
-      await rootRow.waitFor({ state: 'visible' })
-      await page.waitForTimeout(180)
-      const restored = await scroll.evaluate(element => ({
-        top: element.scrollTop,
-        loaded: element.getAttribute('data-loaded-count'),
-      }))
-      restored.rootTop = await rootRow.evaluate(element => element.getBoundingClientRect().top)
-      if (Math.abs(before.rootTop - restored.rootTop) > 1 || before.loaded !== restored.loaded) {
-        throw new Error(`Lounge did not restore after Back: ${JSON.stringify({ before, restored })}`)
-      }
-
-      await page.goto(`${baseUrl}/?view=chat&thread=${root.id}&message=${liveReply.id}`, { waitUntil: 'domcontentloaded' })
-      await page.getByTestId('general-chat-thread-sheet').waitFor({ timeout: 30_000 })
-      const exactTarget = page.locator(`[data-thread-message-id="${liveReply.id}"]`)
-      await exactTarget.waitFor({ timeout: 20_000 })
-      await page.waitForFunction(id => document.activeElement?.getAttribute('data-thread-message-id') === id, liveReply.id)
-      await page.screenshot({ path: path.join(artifactDir, `${profile.name}-exact-target.png`) })
-
-      await page.getByRole('button', { name: 'Back to General Chat' }).click()
-      await page.waitForFunction(() => !new URL(window.location.href).searchParams.has('thread'))
+      await page.screenshot({ path: path.join(artifactDir, profile.name + '-exact-target.png') })
 
       if (consoleErrors.length || pageErrors.length) {
         throw new Error(`Browser errors: ${JSON.stringify({ consoleErrors, pageErrors })}`)
       }
-      results.push({ profile: profile.name, passed: true, geometry, keyboardGeometry, actionMenuLayer, before, opened, after, restored, consoleErrors, browserDiagnostics, pageErrors })
+      results.push({ profile: profile.name, passed: true, keyboardGeometry, before, after, consoleErrors, browserDiagnostics, pageErrors })
     } catch (error) {
       await page.screenshot({ path: path.join(artifactDir, `${profile.name}-failure.png`) }).catch(() => undefined)
       results.push({ profile: profile.name, passed: false, error: error instanceof Error ? error.message : String(error), consoleErrors, browserDiagnostics, pageErrors })
@@ -305,7 +247,18 @@ try {
       await browser.close()
     }
   }
+} catch (error) {
+  results.push({ passed: false, error: error instanceof Error ? error.message : String(error) })
 } finally {
+  // Find committed rows even when the insert receipt or UI check failed.
+  for (const [clientIndex, userId] of userIds.entries()) {
+    const { data, error } = await clients[clientIndex].from('messages').select('id')
+      .eq('user_id', userId).like('content', marker + ' %')
+    if (error) cleanupErrors.push(error.message)
+    for (const row of data ?? []) {
+      if (!created.some(item => item.id === row.id)) created.push({ id: row.id, clientIndex })
+    }
+  }
   for (const item of [...created].reverse()) {
     const { data, error } = await clients[item.clientIndex]
       .from('messages')
@@ -316,20 +269,21 @@ try {
       cleanupErrors.push(error?.message || `Delete not confirmed for ${item.id}`)
     }
   }
-  const { data: remaining, error: remainingError } = await clients[0]
-    .from('messages')
-    .select('id')
-    .in('id', created.map(item => item.id))
-  if (remainingError) cleanupErrors.push(remainingError.message)
-  if (remaining?.length) cleanupErrors.push(`Rows remain: ${remaining.map(row => row.id).join(',')}`)
-  for (const client of clients) await client.auth.signOut()
+  for (const [index, userId] of userIds.entries()) {
+    const { data: remaining, error } = await clients[index].from('messages').select('id')
+      .eq('user_id', userId).like('content', marker + ' %')
+    if (error) cleanupErrors.push(error.message)
+    if (remaining?.length) cleanupErrors.push('Rows remain ' + remaining.map(row => row.id).join(','))
+    const { error: signOutError } = await clients[index].auth.signOut({ scope: 'local' })
+    if (signOutError) cleanupErrors.push(signOutError.message)
+  }
 }
 
 const summary = {
   generatedAt: new Date().toISOString(),
   baseUrl,
-  rootId: root.id,
-  passed: results.every(result => result.passed) && cleanupErrors.length === 0,
+  rootId: root?.id,
+  passed: results.length === profiles.length && results.every(result => result.passed) && cleanupErrors.length === 0,
   cleanup: { attemptedMessageDeletes: created.length, errors: cleanupErrors },
   results,
 }
@@ -338,5 +292,5 @@ if (!summary.passed) {
   console.error(JSON.stringify(summary, null, 2))
   process.exitCode = 1
 } else {
-  console.log(`General Chat threads browser proof passed: ${path.join(artifactDir, 'summary.json')}`)
+  console.log(`General inline reply browser proof passed: ${path.join(artifactDir, 'summary.json')}`)
 }

@@ -14,6 +14,11 @@ import {
 import { getWorkingClient, searchUsersStrict } from '../src/lib/supabase'
 import { searchShadowPinImages } from '../src/features/shadow-pin/api/shadowPinApi'
 import { searchPlayDiscovery } from '../src/features/discovery/playDiscoveryApi'
+import { olderSavedMessages } from '../src/lib/savedLibraryPaging'
+
+jest.mock('../src/lib/savedLibraryPaging', () => ({
+  ...jest.requireActual('../src/lib/savedLibraryPaging'), olderSavedMessages: jest.fn(),
+}))
 
 jest.mock('../src/lib/messageLibrary', () => ({
   createMessageCollection: jest.fn(),
@@ -121,7 +126,6 @@ test('searches visible messages and saves a result to the private Library', asyn
   await waitFor(() => expect(saveMessageToLibrary).toHaveBeenCalledWith({
     source: 'general',
     messageId: 'message-1',
-    collectionId: null,
   }))
   expect(button(/Remove from Library/)).toHaveAttribute('aria-pressed', 'true')
   expect(listMessageCollections).not.toHaveBeenCalled()
@@ -433,4 +437,58 @@ test('opens Discover as an active routed navigation control', () => {
   expect(button).toHaveAttribute('aria-current', 'page')
   fireEvent.click(button)
   expect(onOpen).toHaveBeenCalledTimes(1)
+})
+
+test.each(['messages', 'media'] as const)('a saved %s outage keeps the other source usable and retries only the failed source', async key => {
+  const failed = (key === 'messages' ? listSavedMessages : listSavedDiscoveryItems) as jest.Mock
+  const healthy = (key === 'messages' ? listSavedDiscoveryItems : listSavedMessages) as jest.Mock
+  const media = { targetKind: 'shadow_pin', targetId: 'pin-1', savedId: 'save-1', title: 'Sunset' }
+  const message = { ...searchItem, isSaved: true, savedId: 'save-2' }
+  ;(listSavedMessages as jest.Mock).mockResolvedValue([message])
+  ;(listSavedDiscoveryItems as jest.Mock).mockResolvedValue([media])
+  failed.mockRejectedValueOnce(new Error('private detail'))
+  renderDiscovery('/?view=discover&scope=library')
+  const retry = await screen.findByRole('button', { name: 'Retry saved ' + key })
+  expect(screen.getByText(key === 'messages' ? 'Sunset' : 'The hidden archive clue')).toBeVisible()
+  expect(screen.queryByText('private detail')).toBeNull()
+  fireEvent.click(retry)
+  await screen.findByText(key === 'messages' ? 'The hidden archive clue' : 'Sunset')
+  expect(healthy).toHaveBeenCalledTimes(1)
+  expect(failed).toHaveBeenCalledTimes(2)
+  expect(screen.getAllByText('Sunset')).toHaveLength(1)
+})
+
+test('an older Library page retries in place and Back restores its page, position and focus after fresh reads', async () => {
+  const rows = Array.from({ length: 51 }, (_, index) => ({
+    ...searchItem, isSaved: true, savedId: 'save-' + index, messageId: 'row-' + index,
+    content: 'Text ' + index, savedAt: '2026-01-01T00:00:00Z',
+  }))
+  ;(listSavedMessages as jest.Mock).mockResolvedValue(rows)
+  ;(olderSavedMessages as jest.Mock).mockRejectedValueOnce(new Error('private'))
+    .mockResolvedValue({ items: rows.slice(50), next: null })
+  renderDiscovery('/?view=discover&scope=library')
+  const more = await screen.findByRole('button', { name: 'Load earlier messages' })
+  const scroller = document.getElementById('discover-content')!
+  scroller.scrollTop = 550
+  fireEvent.click(more)
+  const retry = await screen.findByRole('button', { name: 'Retry saved messages' })
+  expect(screen.getByText('Text 0')).toBeVisible()
+  expect(scroller.scrollTop).toBe(550)
+  fireEvent.click(retry)
+  const result = await screen.findByRole('link', { name: /Text 50/ })
+  expect(olderSavedMessages).toHaveBeenCalledWith('caller', '', { savedAt: rows[49].savedAt, savedId: 'save-49' })
+  expect(listSavedMessages).toHaveBeenCalledTimes(1)
+  expect(screen.getAllByText('Text 0')).toHaveLength(1)
+  const remember = jest.spyOn(window.history, 'replaceState')
+  fireEvent.click(result)
+  const state = remember.mock.calls.find(([entry]) => entry?.discovery)?.[0]
+  remember.mockRestore()
+  expect(state.discovery.depth).toEqual({ messages: 2, media: 1 })
+  window.history.replaceState(state, '', '/?view=discover&scope=library')
+  fireEvent(window, new PopStateEvent('popstate'))
+  const returned = await screen.findByRole('link', { name: /Text 50/ })
+  await waitFor(() => expect(returned).toHaveFocus())
+  expect(document.getElementById('discover-content')!.scrollTop).toBe(550)
+  expect(listSavedMessages).toHaveBeenCalledTimes(2)
+  expect(olderSavedMessages).toHaveBeenCalledTimes(3)
 })

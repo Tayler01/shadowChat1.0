@@ -1,5 +1,47 @@
 # Real-Device Mobile Validation
 
+## December 30, 2026 · Internal 1.0.4 (48) device pass pending
+
+Finish pending sends and keep a copy of drafts before switching beta origins.
+The new origin can require sign-in. Keep the earlier installation intact.
+
+1. Open General normally, then via an old reaction. Scroll to today, send a
+   message, background and return. Verify quoted replies, no empty newer
+   prompt and no jumps while deliberately reading older messages.
+2. Hold a medal, text and a photo in chat. Confirm only app actions appear.
+   Edit a draft and check selection and paste still work.
+3. Read some General and DM events, leave others offscreen and inspect Catch Up.
+   Swipe a reaction slowly and quickly, then open a different one. Check Hype
+   on a second phone and during resume, including with motion reduced.
+4. Tap counts on a message, pin, comment and story. Rate a playing chapter,
+   change the rating to zero, remove it and confirm playback continues.
+5. Open Checkers and play a move. Test Runner in 3D and Classic, rotate, pause,
+   resume and return to Play. Compare the same flows on mobile web.
+
+Use this pass before authorizing App Store review.
+
+## December 22, 2026 · Internal iPhone test pending
+
+Before updating, finish queued posts or keep a separate copy of drafts. A new beta WebView
+origin cannot import unsent drafts, sign-in or deletion receipts from the last build. Do not
+delete the app. If necessary, use the earlier build in TestFlight while it remains available.
+
+1. Verify sign-in, the member and demo boundary, setup and intentional device opt-out.
+   Check the locked, expanded and foreground notification text for each privacy option.
+2. Reply to an older General message and to the reply. Tap each quoted parent and return.
+   Try dictation, a long draft, keyboard dismissal, Voice Stop, Discard and rotation.
+3. Swipe Catch Up slowly, quickly and to the edge in both motion modes. Check the exit,
+   restored position, badge and recovery after an interrupted connection.
+4. Use a second member for live Hype and another Hype while the recipient is suspended.
+   Confirm the animation once, no replay after reopening and no unintended preview.
+   Recheck alert permissions, preferred tone, mute, quiet hours and background delivery.
+5. Check all themes, enlarged text, VoiceOver, Weather permission and location privacy,
+   Play startup and return, game alerts where configured, headset/media controls and
+   Circuit heat, pacing, rotation and memory after repeated games.
+
+Physical Apple delivery, hardware keyboard behavior and frame pacing require device evidence.
+Record the iOS version, hardware, build number and observations without private content.
+
 ## December 14, 2026 · Shadow Chess launch
 
 Physical iPhone and Android checks remain open. From a cold start, tap

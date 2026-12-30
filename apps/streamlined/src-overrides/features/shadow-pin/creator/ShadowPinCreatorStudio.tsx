@@ -1,3 +1,4 @@
+import type { CreatorResume } from '../../../../../../src/features/shadow-pin/creator/CreatorDraftPicker'
 import { PrivateMediaVideo } from '../../../../../../src/components/ui/PrivateMediaPlayer'
 import { PrivateMediaImage } from '../../../../../../src/components/ui/PrivateMediaImage'
 import {
@@ -35,6 +36,7 @@ import type { ShadowPinImage } from '../../../../../../src/features/shadow-pin/t
 import {
   createCreatorDraft,
   deleteCreatorDraft,
+  getCreatorDraftForResume,
   listCreatorDrafts,
   publishCreatorDraft,
   inspectCreatorVideoFile,
@@ -77,6 +79,7 @@ export type ShadowPinCreatorStudioProps = {
   initialMediaUrl?: string
   initialTitle?: string
   targetImage?: ShadowPinImage | null
+  resume?: CreatorResume
   onClose: () => void
   onPublished: (image: ShadowPinImage) => void | Promise<void>
 }
@@ -175,6 +178,7 @@ export function ShadowPinCreatorStudio({
   initialMediaUrl = '',
   initialTitle = '',
   targetImage = null,
+  resume,
   onClose,
   onPublished,
 }: ShadowPinCreatorStudioProps) {
@@ -193,7 +197,9 @@ export function ShadowPinCreatorStudio({
   const [mediaInspectionError, setMediaInspectionError] = useState<string | null>(null)
   const [discoveredPreviewUrl, setDiscoveredPreviewUrl] = useState('')
   const [discoveringPreview, setDiscoveringPreview] = useState(false)
-  const [recoveryPending, setRecoveryPending] = useState(false)
+  const [recoveryState, setRecoveryState] = useState<'pending' | 'ready' | 'failed'>('pending')
+  const [recoveryAttempt, setRecoveryAttempt] = useState(0)
+  const recoveryPending = recoveryState !== 'ready'
   const [draftSwitching, setDraftSwitching] = useState(false)
   const closeRef = useRef<HTMLButtonElement>(null)
   const saveTimerRef = useRef<number | null>(null)
@@ -211,6 +217,8 @@ export function ShadowPinCreatorStudio({
   const restoreRequestTokenRef = useRef(0)
   const previewRequestTokenRef = useRef(0)
   const closeInFlightRef = useRef(false)
+  const closeApprovedRef = useRef(false)
+  const [unsafeExit, setUnsafeExit] = useState(false)
   const closeRequestTokenRef = useRef(0)
   const processingSyncRef = useRef<{
     draftId: string
@@ -316,6 +324,8 @@ export function ShadowPinCreatorStudio({
     saveRequestTokenRef.current += 1
     closeRequestTokenRef.current += 1
     closeInFlightRef.current = false
+    closeApprovedRef.current = false
+    setUnsafeExit(false)
     uploadAbortRef.current?.abort()
     uploadAbortRef.current = null
     processingSyncRef.current = null
@@ -331,7 +341,7 @@ export function ShadowPinCreatorStudio({
     setMediaInspectionError(null)
     setDiscoveredPreviewUrl('')
     setDiscoveringPreview(false)
-    setRecoveryPending(false)
+    setRecoveryState('pending')
     setDraftSwitching(false)
     dispatch({ type: 'reset', categoryId: initialCategoryId, targetImageId: targetImage?.id ?? null })
   }, [initialCategoryId, open, targetImage?.id])
@@ -392,9 +402,9 @@ export function ShadowPinCreatorStudio({
     if (!open || !user?.id || restoredRef.current) return
     restoredRef.current = true
     const restoreRequestToken = ++restoreRequestTokenRef.current
-    setRecoveryPending(true)
+    setRecoveryState('pending')
     dispatch({ type: 'restore-started' })
-    const storedLocal = initialMediaUrl ? null : loadCreatorLocalDraft(user.id)
+    const storedLocal = initialMediaUrl ? null : resume ? resume.local : loadCreatorLocalDraft(user.id, targetImage?.id ?? null)
     const local = storedLocal?.targetImageId === (targetImage?.id ?? null) ? storedLocal : null
     const targetValues = targetImage ? {
       categoryId: targetImage.category_id || initialCategoryId,
@@ -413,22 +423,18 @@ export function ShadowPinCreatorStudio({
       sourceUrl: initialMediaUrl,
       keepExistingMedia: false,
     } : null
-    if (local) {
-      applyAsyncAction({
-        type: 'restored',
-        values: local.values,
-        step: local.step,
-        recovered: true,
-        clientMutationId: local.clientMutationId,
-        targetImageId: local.targetImageId,
-        dirtyRevision: local.dirtyRevision,
-        savedRevision: local.savedRevision,
-        updatedAt: local.updatedAt,
-      })
-      setTagsText(local.values.tags.join(', '))
+    // Resolve a dirty local snapshot to its exact server draft before it can
+    // autosave. The RPC list can omit older active drafts.
+    const recovery = async () => {
+      if (resume) return resume.bundle ? [resume.bundle] : []
+      const drafts = await listCreatorDrafts()
+      if (local?.draftId && !drafts.some(row => row.draft.id === local.draftId)) {
+        const matching = await getCreatorDraftForResume(user.id, local.draftId)
+        if (matching) return [matching, ...drafts]
+      }
+      return drafts
     }
-    void listCreatorDrafts()
-      .then(drafts => {
+    void recovery().then(drafts => {
         if (restoreRequestToken !== restoreRequestTokenRef.current) return
         const activeDrafts = drafts.filter(bundle => (
           bundle.draft.state !== 'published' &&
@@ -443,6 +449,9 @@ export function ShadowPinCreatorStudio({
               : local
                 ? undefined
                 : activeDrafts[0])
+        if (!selected && local?.draftId) {
+          throw new Error('This draft is unavailable. Your local copy is still in Drafts.')
+        }
         if (!selected) {
           const values = local?.values ?? targetValues ?? { categoryId: initialCategoryId }
           applyAsyncAction({
@@ -456,7 +465,7 @@ export function ShadowPinCreatorStudio({
             savedRevision: local?.savedRevision,
             updatedAt: local?.updatedAt,
           })
-          if (targetValues) setTagsText(targetValues.tags.join(', '))
+          if (local || targetValues) setTagsText((local?.values.tags ?? targetValues?.tags ?? []).join(', '))
           return
         }
         const serverValues = {
@@ -495,14 +504,15 @@ export function ShadowPinCreatorStudio({
         setAsset(selected.asset)
         if (selected.asset) stagedSourceKeyRef.current = sourceKey({ ...createInitialCreatorState().values, ...restoredValues })
       })
+      .then(() => {
+        if (restoreRequestToken === restoreRequestTokenRef.current) setRecoveryState('ready')
+      })
       .catch(error => {
         if (restoreRequestToken !== restoreRequestTokenRef.current) return
+        setRecoveryState('failed')
         applyAsyncAction({ type: 'operation', operation: 'failed', error: error instanceof Error ? error.message : 'Draft recovery is unavailable.' })
       })
-      .finally(() => {
-        if (restoreRequestToken === restoreRequestTokenRef.current) setRecoveryPending(false)
-      })
-  }, [applyAsyncAction, initialCategoryId, initialMediaUrl, initialTitle, open, targetImage, user?.id])
+  }, [applyAsyncAction, initialCategoryId, initialMediaUrl, initialTitle, open, recoveryAttempt, resume, targetImage, user?.id])
 
   useEffect(() => {
     if (!targetImage || asset) return
@@ -539,9 +549,9 @@ export function ShadowPinCreatorStudio({
   }, [asset, initialCategoryId, targetImage])
 
   useEffect(() => {
-    if (!open || !user?.id) return
+    if (!open || !user?.id || recoveryPending) return
     saveCreatorLocalDraft(user.id, state)
-  }, [open, state, user?.id])
+  }, [open, recoveryPending, state, user?.id])
 
   const saveNow = useCallback(async () => {
     const contextToken = saveContextTokenRef.current
@@ -596,6 +606,7 @@ export function ShadowPinCreatorStudio({
           current.values.sourceUrl.trim() ||
           current.values.fileFingerprint ||
           current.values.keepExistingMedia ||
+          current.values.tags.length ||
           current.values.title.trim() ||
           current.values.description.trim()
         )
@@ -618,6 +629,8 @@ export function ShadowPinCreatorStudio({
 
   useEffect(() => {
     if (!open || recoveryPending || draftSwitching || state.operation === 'restoring' || state.dirtyRevision <= state.savedRevision) return
+    // An unchanged offline revision must not submit itself every 700 ms.
+    if (state.operation === 'failed' && state.error) return
     if (state.values.sourceMode === 'file'
       ? !state.values.fileFingerprint && !state.values.keepExistingMedia
       : !state.values.sourceUrl.trim()) return
@@ -627,7 +640,7 @@ export function ShadowPinCreatorStudio({
       if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current)
       saveTimerRef.current = null
     }
-  }, [draftSwitching, open, recoveryPending, saveNow, state.dirtyRevision, state.operation, state.savedRevision, state.values.categoryId, state.values.fileFingerprint, state.values.keepExistingMedia, state.values.sourceMode, state.values.sourceUrl])
+  }, [draftSwitching, open, recoveryPending, saveNow, state.dirtyRevision, state.error, state.operation, state.savedRevision, state.values.categoryId, state.values.fileFingerprint, state.values.keepExistingMedia, state.values.sourceMode, state.values.sourceUrl])
 
   useEffect(() => {
     if (!open || !state.draft?.id || asset?.state !== 'processing') return
@@ -767,23 +780,38 @@ export function ShadowPinCreatorStudio({
     dispatch({ type: 'set-step', step: nextStep })
   }
 
-  const saveAndExit = useCallback(async () => {
+  const saveAndExit = useCallback(async (alreadyPopped = false) => {
     if (closeInFlightRef.current) return
     closeInFlightRef.current = true
     const closeRequestToken = ++closeRequestTokenRef.current
-    await flushCurrentDraft()
-    if (closeRequestToken !== closeRequestTokenRef.current) return
-    requestCreatorStudioClose(onClose)
-  }, [flushCurrentDraft, onClose])
-
-  popstateCloseRef.current = () => {
-    if (closeInFlightRef.current) {
-      closeRequestTokenRef.current += 1
-      onClose()
+    if (recoveryPending) {
+      // The editor was still locked. Leave the existing snapshot untouched.
+      restoreRequestTokenRef.current += 1
+      closeApprovedRef.current = true
+      if (alreadyPopped) onClose()
+      else requestCreatorStudioClose(onClose)
       return
     }
-    closeInFlightRef.current = true
-    void flushCurrentDraft().finally(onClose)
+    const synced = await flushCurrentDraft()
+    if (closeRequestToken !== closeRequestTokenRef.current) return
+    const current = stateRef.current
+    const safeOnServer = synced && current.dirtyRevision <= current.savedRevision &&
+      (!current.values.fileFingerprint || current.values.keepExistingMedia || Boolean(current.draft?.activeAssetId))
+    if (!safeOnServer && !(user?.id && saveCreatorLocalDraft(user.id, current))) {
+      closeInFlightRef.current = false
+      setUnsafeExit(true)
+      if (alreadyPopped) enterCreatorStudioHistory()
+      return
+    }
+    setUnsafeExit(false)
+    closeApprovedRef.current = true
+    if (alreadyPopped) onClose()
+    else requestCreatorStudioClose(onClose)
+  }, [flushCurrentDraft, onClose, recoveryPending, user?.id])
+
+  popstateCloseRef.current = () => {
+    if (closeApprovedRef.current) onClose()
+    else void saveAndExit(true)
   }
   const dialogRef = useDialogAccessibility<HTMLDivElement>({
     open,
@@ -806,7 +834,7 @@ export function ShadowPinCreatorStudio({
         return
       }
     }
-    if (user?.id) clearCreatorLocalDraft(user.id)
+    if (user?.id) clearCreatorLocalDraft(user.id, stateRef.current)
     dispatch({ type: 'reset', categoryId: initialCategoryId })
     setAsset(null)
     setTagsText('')
@@ -847,7 +875,7 @@ export function ShadowPinCreatorStudio({
       dispatch({ type: 'operation', operation: 'publishing', error: null })
       const result = await publishCreatorDraft(bundle.draft, bundle.asset)
       dispatch({ type: 'operation', operation: 'published', progress: 100 })
-      if (user?.id) clearCreatorLocalDraft(user.id)
+      if (user?.id) clearCreatorLocalDraft(user.id, stateRef.current)
       replaceCreatorStudioHistory()
       await onPublished(result.image)
       onClose()
@@ -889,6 +917,22 @@ export function ShadowPinCreatorStudio({
           </nav>
         </header>
 
+        {recoveryState === 'failed' && (
+          <div role="alert" className="mx-3 rounded-xl border border-[var(--border-panel)] p-3 text-sm text-[var(--text-primary)]">
+            <p>{state.error || 'Draft recovery is unavailable.'}</p>
+            <button type="button" className="min-h-12 font-semibold text-[var(--theme-accent-readable)]"
+              onClick={() => { restoredRef.current = false; setRecoveryAttempt(value => value + 1) }}>Retry loading draft</button>
+          </div>
+        )}
+        {unsafeExit && (
+          <div role="alert" className="mx-3 rounded-xl border border-[var(--border-panel)] p-3 text-sm text-[var(--text-primary)]">
+            <p>Could not save your changes online or on this device. Keep this screen open to protect your work.</p>
+            <div className="flex flex-wrap items-center gap-4">
+              <button type="button" className="min-h-12 font-semibold text-[var(--theme-accent-readable)]" onClick={() => void saveAndExit()}>Retry save</button>
+              <button type="button" className="min-h-12 underline" onClick={() => void discard()}>Discard draft</button>
+            </div>
+          </div>
+        )}
         <main
           ref={scrollRegionRef}
           className="shadow-pin-creator-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 pb-[calc(env(safe-area-inset-bottom)_+_0.75rem)] [scroll-padding-bottom:0.75rem] sm:px-5"
@@ -931,7 +975,7 @@ export function ShadowPinCreatorStudio({
                 </div>
               </section>
             )}
-            {state.recovered && <div className="mb-4 rounded-[var(--radius-md)] border border-[var(--theme-accent-border-soft)] bg-[var(--theme-accent-softer)] px-3 py-2 text-sm text-[var(--text-secondary)]">Recovered your latest draft. Your selected file stays on this device and may need to be reselected.</div>}
+            {state.recovered && <div className="mb-4 rounded-[var(--radius-md)] border border-[var(--theme-accent-border-soft)] bg-[var(--theme-accent-softer)] px-3 py-2 text-sm text-[var(--text-secondary)]">Recovered your draft.{fileNeedsReselection ? ' Select the original file again to continue.' : ''}</div>}
             {state.step === 'media' && (
               <section className="space-y-5" aria-labelledby="creator-media-title">
                 <div><h2 id="creator-media-title" className="text-2xl font-semibold">Choose your media</h2><p className="mt-1 text-sm text-[var(--text-muted)]">Start with an image, short video, or public media URL.</p></div>
@@ -1006,7 +1050,7 @@ export function ShadowPinCreatorStudio({
 
             {state.step === 'publish' && (
               <section className="space-y-5" aria-labelledby="creator-publish-title">
-                <div><h2 id="creator-publish-title" className="text-2xl font-semibold">Ready for the spotlight?</h2><p className="mt-1 text-sm text-[var(--text-muted)]">Publishing makes this Pin visible and may notify members who follow ShadowPin updates.</p></div>
+                <div><h2 id="creator-publish-title" className="text-2xl font-semibold">Ready for the spotlight?</h2><p className="mt-1 text-sm text-[var(--text-muted)]">{state.targetImageId ? 'Saving updates this Pin for members who can see it.' : 'Posts to Discover. Your feed filter does not limit who can see this Pin. Members may be notified.'}</p></div>
                 <div className="grid gap-4 rounded-[var(--radius-xl)] border border-[var(--border-panel)] bg-white/[0.025] p-4 sm:grid-cols-[9rem,1fr]"><MediaPreview objectUrl={objectUrl} sourceUrl={state.values.sourceUrl} fileType={previewFileType} asset={previewAsset} title={state.values.title} discoveredPreviewUrl={discoveredPreviewUrl} discoveringPreview={discoveringPreview} /><div><p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--theme-accent-readable)]">{categoriesState.categories.find(category => category.id === state.values.categoryId)?.title || 'ShadowPin'}</p><h3 className="mt-1 text-xl font-semibold">{state.values.title}</h3><p className="mt-2 text-sm text-[var(--text-secondary)]">{state.values.description || 'No description'}</p></div></div>
                 {asset?.state === 'processing' && (
                   <div className="flex items-start gap-3 rounded-[var(--radius-md)] border border-[var(--theme-accent-border-soft)] bg-[var(--theme-accent-softer)] p-3 text-sm text-[var(--text-secondary)]" role="status">
@@ -1020,7 +1064,7 @@ export function ShadowPinCreatorStudio({
             )}
             </fieldset>
 
-            {state.error && <div className="mt-5 rounded-[var(--radius-md)] border border-red-400/30 bg-red-500/10 p-3 text-sm text-red-100" role="alert">{state.error}</div>}
+            {recoveryState !== 'failed' && state.error && <div className="mt-5 rounded-[var(--radius-md)] border border-red-400/30 bg-red-500/10 p-3 text-sm text-red-100" role="alert">{state.error}</div>}
           </div>
         </main>
 

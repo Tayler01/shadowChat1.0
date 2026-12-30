@@ -79,14 +79,28 @@ function SheetDialog({
   )
 }
 
-export function ShadowWarScreen({ onExit, audio }: { onExit: () => void; audio: WarSound }) {
+interface ShadowWarProps {
+  onExit: () => void
+  audio: WarSound
+  initialSessionId?: string
+  onCloseDuel?: () => void
+}
+
+export function ShadowWarScreen(props: ShadowWarProps) {
   const { user } = useAuth()
+  const owner = user?.id ?? 'guest'
+  // Recreate the complete campaign, settings and audio lifecycle together.
+  // A callback from an outgoing board must never acquire the next owner's key.
+  return <ShadowWarSession key={owner} owner={owner} {...props} />
+}
+
+function ShadowWarSession({ owner, onExit, audio, initialSessionId, onCloseDuel }: ShadowWarProps & { owner: string }) {
   const { effectivePreferences: prefs, updatePreferences } = useComfortPreferences()
   const motion = prefs.motion === 'full' && prefs.contrast !== 'high'
-  const base = 'shadow-chat:war:' + (user?.id ?? 'guest') + ':bannockburn-v2'
+  const base = 'shadow-chat:war:' + owner + ':bannockburn-v2'
   const [films, setFilms] = useState(() => read(base + ':scenes') !== 'off')
   const cinema = films && motion
-  const [page, show] = useState<Page>(() => (cinema && prefs.autoplay !== 'never' ? 'intro' : 'menu'))
+  const [page, show] = useState<Page>(() => initialSessionId ? 'online' : cinema && prefs.autoplay !== 'never' ? 'intro' : 'menu')
   const [sheet, open] = useState<Sheet>(null)
   const [game, setGame] = useState(() => loadCampaign(read(base)))
   const [difficulty, setDifficulty] = useState<Difficulty>('Knight')
@@ -94,6 +108,17 @@ export function ShadowWarScreen({ onExit, audio }: { onExit: () => void; audio: 
   const [target, setTarget] = useState<3 | 5>(3)
   const hasSave = game && !finished(game)
   const [playing, setPlaying] = useState(false)
+  const active = useRef(true)
+  useEffect(() => {
+    active.current = true
+    return () => { active.current = false }
+  }, [])
+  useEffect(() => {
+    if (!initialSessionId) return
+    open(null)
+    show('online')
+    audio.cut()
+  }, [initialSessionId, audio])
 
   useEffect(() => {
     audio.configure(prefs.gameMusic, prefs.gameSfx)
@@ -111,6 +136,7 @@ export function ShadowWarScreen({ onExit, audio }: { onExit: () => void; audio: 
     }
   }, [audio])
   const persist = (next: Campaign) => {
+    if (!active.current) return
     save(base, finished(next) ? null : JSON.stringify(next))
     setGame(next)
   }
@@ -122,6 +148,7 @@ export function ShadowWarScreen({ onExit, audio }: { onExit: () => void; audio: 
     audio.cue('horn')
   }
   const menu = () => {
+    if (initialSessionId) onCloseDuel?.()
     show('menu')
     open(null)
     audio.cut()
@@ -154,7 +181,7 @@ export function ShadowWarScreen({ onExit, audio }: { onExit: () => void; audio: 
             {page !== 'online' && (
               <button
                 className="war-icon war-back"
-                aria-label={page === 'menu' ? 'Exit Shadow War' : 'Back to menu'}
+                aria-label={page === 'menu' ? 'Back to Play' : 'Back to menu'}
                 onClick={page === 'menu' ? onExit : menu}
               >
                 <ArrowLeft />
@@ -242,7 +269,7 @@ export function ShadowWarScreen({ onExit, audio }: { onExit: () => void; audio: 
                 </div>
               </WarBoard>
             )}
-            {page === 'online' && <WarOnline key={user?.id ?? 'guest'} leave={menu} />}
+            {page === 'online' && <WarOnline key={initialSessionId ?? 'lobby'} initialSessionId={initialSessionId} onCloseDuel={onCloseDuel} leave={menu} />}
           </>
         )}
         {sheet && (
@@ -312,6 +339,7 @@ export function ShadowWarScreen({ onExit, audio }: { onExit: () => void; audio: 
             ) : (
               <>
                 <section className="war-settings">
+                  <p>Music and sound effects apply to all games on this device.</p>
                   <button
                     className="war-quiet"
                     aria-pressed={prefs.gameMusic}

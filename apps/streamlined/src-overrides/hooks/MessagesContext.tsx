@@ -22,6 +22,8 @@ export interface MessagesContextValue {
   messages: Message[]
   loading: boolean
   sending: boolean
+  /** Advances only when this device queues a new local send. */
+  sendRevision?: number
   loadingMore: boolean
   hasOlder: boolean
   hasNewer: boolean

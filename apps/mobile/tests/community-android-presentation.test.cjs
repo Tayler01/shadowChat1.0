@@ -24,14 +24,15 @@ function fixture(displayed = []) {
     compilerOptions: { module: ts.ModuleKind.CommonJS },
   }).outputText, { module: transportModule, exports: transportModule.exports });
   const imports = {
+    './richPolicy':{readRichBinding:()=>null,sameBinding:()=>false},
     './transportData': transportModule.exports,
     '@notifee/react-native': { __esModule:true, default: {
       getDisplayedNotifications: async () => displayed,
       displayNotification: async value => { shown.push(value); },
       cancelNotification: async id => { cancelled.push(id); },
       setBadgeCount: async count => { badges.push(count); },
-    }, AndroidCategory: { MESSAGE: 'message' }, AndroidGroupAlertBehavior: { CHILDREN: 'children' }, AndroidStyle: {}, AndroidVisibility: { PRIVATE: 'private' } },
-    './config': { getAndroidSoundChannelId: () => 'default' },
+    }, AndroidDefaults: { LIGHTS: 4, SOUND: 1, VIBRATE: 2 }, AndroidCategory: { MESSAGE: 'message' }, AndroidGroupAlertBehavior: { CHILDREN: 'children' }, AndroidStyle: {}, AndroidVisibility: { PRIVATE: 'private' } },
+    './config': { getAndroidSoundChannelId: () => 'default', ensurePushSoundChannel: async () => 'default', pushVibrationEnabled: () => true },
     '../appRuntime': { appRuntime: { streamlined: true } },
     '../../community/communityBindings': { currentTransportScope: () => null, readTransportScope },
     '@/types/notification-envelope-v2': { parseNotificationEnvelopeV2: value => value },

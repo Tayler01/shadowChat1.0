@@ -4,7 +4,7 @@
     "@netlify/zip-it-and-ship-it": "16.7.0"
   },
   "overrides": {
-    "tar": "8.1.2",
+    "tar": "8.2.3",
     "minimatch": "11.0.10",
     "glob": "14.0.7"
   }

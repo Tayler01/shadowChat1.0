@@ -3,30 +3,15 @@ import toast from 'react-hot-toast'
 import { useAuth } from '../../hooks/useAuth'
 import { usePwaInstallPrompt } from '../../hooks/usePwaInstallPrompt'
 import {
+  isInstalledPhoneApp,
   markPhoneInstallOnboardingSeen,
   shouldShowPhoneInstallOnboarding,
 } from '../../lib/phoneInstallOnboarding'
-import { isNativeAppWebView } from '../../lib/nativeAppBridge'
 import { LoadingSpinner } from '../ui/LoadingSpinner'
 
 const PhoneInstallGuide = lazy(() => import('./PhoneInstallGuide').then(module => ({
   default: module.PhoneInstallGuide,
 })))
-
-const isInstalledApp = () => {
-  if (typeof window === 'undefined') {
-    return false
-  }
-
-  const navigatorWithStandalone = window.navigator as Navigator & {
-    standalone?: boolean
-  }
-
-  return (
-    window.matchMedia('(display-mode: standalone)').matches ||
-    navigatorWithStandalone.standalone === true
-  )
-}
 
 const isPhoneLikeDevice = () => {
   if (typeof window === 'undefined') {
@@ -53,8 +38,7 @@ export function PhoneInstallOnboarding() {
   useEffect(() => {
     if (
       profile &&
-      !isNativeAppWebView() &&
-      shouldShowPhoneInstallOnboarding(profile, isInstalledApp(), isPhoneLikeDevice())
+      shouldShowPhoneInstallOnboarding(profile, isInstalledPhoneApp(), isPhoneLikeDevice())
     ) {
       toast.dismiss()
       setOpen(true)

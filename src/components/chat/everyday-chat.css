@@ -326,6 +326,27 @@ html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .composer
   box-shadow: none;
 }
 
+/* Match General and direct conversations without competing with Hype's
+   distinct frame. Inline member colors and media frames remain untouched. */
+.conversation-run-bubble {
+  box-shadow: none;
+  line-height: 1.42;
+}
+
+html:not([data-comfort-contrast='high']) .conversation-run-bubble--own:not(.hype-message-bubble) {
+  background: linear-gradient(var(--theme-accent-softer), var(--theme-accent-softer)), var(--bg-elevated);
+  border-color: var(--theme-accent-border-soft);
+}
+
+.conversation-run-bubble time,
+.comfort-message-stack [data-message-time='visible'],
+.comfort-message-row time {
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
 /* High contrast keeps every own frame at full strength. */
 html:not([data-comfort-contrast='high']) .conversation-run-bubble--own:is([data-run-position='middle'], [data-run-position='end']) {
   border-color: rgb(var(--theme-accent-rgb) / 0.24);
@@ -368,6 +389,14 @@ html:not([data-comfort-contrast='high']) .conversation-run-bubble--own:is([data-
   border-radius: 999px;
   transform: translateX(-50%);
   -webkit-tap-highlight-color: transparent;
+}
+
+/* General's shortcut stays beside the attachment control, leaving the
+   conversation unobscured and the Send target in its usual position. */
+[data-message-composer-surface] .everyday-jump-latest {
+  position: static;
+  transform: none;
+  height: max(3rem, var(--comfort-control-min-size, 0px));
 }
 
 .everyday-jump-latest__disc {
@@ -449,6 +478,7 @@ html:is([data-comfort-motion='reduced'], [data-comfort-motion='none']) .everyday
 /* Each action is a full touch target; the small chip inside is all that
    shows, so the row stays one line and the two never share a tap. */
 .everyday-failed-row {
+  color: var(--state-danger);
   display: flex;
   flex-wrap: wrap;
   align-items: center;

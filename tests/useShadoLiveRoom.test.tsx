@@ -14,6 +14,8 @@ jest.mock('../src/hooks/useAuth', () => ({
   useAuth: () => ({ user: { id: '00000000-0000-4000-8000-000000000001' } }),
 }))
 
+let mockStatus: (status: string) => void
+
 jest.mock('../src/lib/supabase', () => ({
   getWorkingClient: jest.fn(async () => {
     const channel: {
@@ -25,6 +27,7 @@ jest.mock('../src/lib/supabase', () => ({
     }
     channel.on.mockImplementation(() => channel)
     channel.subscribe.mockImplementation((callback: (status: string) => void) => {
+      mockStatus = callback
       Promise.resolve().then(() => callback('TIMED_OUT'))
       return channel
     })
@@ -131,7 +134,7 @@ test('keeps authoritative controls available when Realtime times out but the can
   })
 
   await waitFor(() => expect(mockGetRoom).toHaveBeenCalled())
-  await waitFor(() => expect(result.current.syncState).toBe('synced'))
+  await waitFor(() => expect(result.current.syncState).toBe('stale'))
   expect(result.current.backendState).toBe('ready')
   expect(result.current.controlsEnabled).toBe(true)
 
@@ -331,4 +334,31 @@ test('a provider outage is retryable but removal is terminal', async () => {
   expect(result.current.terminal?.reason).toBe('removed')
   expect(result.current.mode?.phase).toBe('closed')
   expect(result.current.controlsEnabled).toBe(false)
+})
+
+test('requires both room authority and a live subscription to report synced', async () => {
+  const { result } = renderHook(() => useShadoLiveRoom())
+  await act(async () => { await result.current.createRoom('Radio') })
+  await waitFor(() => expect(result.current.syncState).toBe('stale'))
+  await act(async () => { mockStatus('SUBSCRIBED') })
+  await waitFor(() => expect(result.current.syncState).toBe('synced'))
+  await act(async () => { mockStatus('CHANNEL_ERROR') })
+  await waitFor(() => expect(result.current.syncState).toBe('stale'))
+  expect(result.current.controlsEnabled).toBe(true)
+})
+
+test('lost send responses reuse a request only until confirmation, even if a later read is missing', async () => {
+  const { result } = renderHook(() => useShadoLiveRoom())
+  await act(async () => { await result.current.createRoom('Radio') })
+  await waitFor(() => expect(result.current.controlsEnabled).toBe(true))
+  mockSendCommand.mockRejectedValueOnce(new Error('Network interrupted')).mockResolvedValueOnce(null)
+  await act(async () => { await expect(result.current.sendMessage('Hello')).rejects.toThrow('Network interrupted') })
+  await act(async () => { await result.current.sendMessage('Hello') })
+  await waitFor(() => expect(result.current.controlsEnabled).toBe(true))
+  await act(async () => { await result.current.sendMessage('Hello') })
+  const keys = mockSendCommand.mock.calls.map(([input]) => input.requestId)
+  expect(keys).toHaveLength(3)
+  expect(keys[0]).toBeTruthy()
+  expect(keys[1]).toBe(keys[0])
+  expect(keys[2]).not.toBe(keys[1])
 })

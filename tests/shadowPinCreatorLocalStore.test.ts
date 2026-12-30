@@ -40,3 +40,23 @@ test('a terminal publish receipt cannot repopulate local recovery after cleanup'
   saveCreatorLocalDraft('user-1', { ...state, operation: 'published' })
   expect(loadCreatorLocalDraft('user-1')).toBeNull()
 })
+
+test('keeps local edits separate by account, target and attempt, and discards only the matching copy', () => {
+  window.localStorage.clear()
+  const first = createInitialCreatorState('category', 'one')
+  first.dirtyRevision = 2
+  first.values.title = 'My title'
+  first.values.tags = ['one', 'sunset']
+  first.values.keepExistingMedia = true
+  const second = createInitialCreatorState('category', 'two')
+  second.dirtyRevision = 1
+  second.values.title = 'Another Pin'
+  expect(saveCreatorLocalDraft('owner', first)).toBe(true)
+  expect(saveCreatorLocalDraft('owner', second)).toBe(true)
+  expect(saveCreatorLocalDraft('owner', createInitialCreatorState('category', 'one'))).toBe(false)
+  expect(loadCreatorLocalDraft('another', 'one')).toBeNull()
+  expect(loadCreatorLocalDraft('owner', 'one')?.values).toMatchObject({ title: 'My title', tags: ['one', 'sunset'] })
+  clearCreatorLocalDraft('owner', second)
+  expect(loadCreatorLocalDraft('owner', 'two')).toBeNull()
+  expect(loadCreatorLocalDraft('owner', 'one')?.dirtyRevision).toBe(2)
+})

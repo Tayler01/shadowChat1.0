@@ -10,12 +10,14 @@ import { PresenceRoot } from '../PresenceRoot'
 import { NativeAppBridge } from '../components/native/NativeAppBridge'
 import { ModerationReportProvider } from '../features/moderation/ModerationReportProvider'
 import ErrorBoundary from '../components/ErrorBoundary'
-import { registerPushServiceWorker } from '../lib/push'
+import { registerAppServiceWorker } from '../lib/push'
 import { isNativeAppWebView } from '../lib/nativeAppBridge'
+import { installAppPressGuards } from '../lib/appPressGuards'
 import StreamlinedApp from './StreamlinedApp'
 import '../index.css'
 import './streamlined.css'
 
+installAppPressGuards()
 startupWork.finish('runtime')
 
 createRoot(document.getElementById('root')!).render(
@@ -38,5 +40,5 @@ createRoot(document.getElementById('root')!).render(
 )
 
 window.addEventListener('load', () => {
-  if (!isNativeAppWebView()) void registerPushServiceWorker().catch(() => undefined)
+  if (!isNativeAppWebView()) void registerAppServiceWorker().catch(() => undefined)
 })

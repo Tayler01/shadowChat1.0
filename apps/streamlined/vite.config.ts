@@ -8,7 +8,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 const appRoot = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(appRoot, '../..')
 const publicRoot = resolve(repoRoot, 'public')
-const assetRoots = ['icons', 'medals', 'notification-sounds', 'hype', 'apple-touch-icon.png', 'comfort-bootstrap.js', 'sw.js']
+const assetRoots = ['icons', 'medals', 'notification-sounds', 'web-notification-sounds', 'hype', 'apple-touch-icon.png', 'comfort-bootstrap.js', 'sw.js']
 
 // This resolver is installed ONLY by this edition's config. The full app's
 // imports, entry point, build, and deployment remain untouched.
@@ -62,7 +62,7 @@ function sharedAssets(): Plugin {
         const relativePath = relative(publicRoot, fullPath)
         if (relativePath.startsWith(`..${sep}`) || relativePath === '..') return next()
         try {
-          const mime: Record<string, string> = { '.js': 'text/javascript', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.wav': 'audio/wav' }
+          const mime: Record<string, string> = { '.js': 'text/javascript', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.wav': 'audio/wav', '.flac': 'audio/flac' }
           response.setHeader('Content-Type', mime[extname(fullPath)] ?? 'application/octet-stream')
           response.end(readFileSync(fullPath))
         } catch { next() }

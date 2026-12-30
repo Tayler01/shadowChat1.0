@@ -16,6 +16,8 @@ import {
 import { createLiveKitMediaSession, type ShadoLiveMediaSessionController } from './liveKitMediaSession'
 import {
   EMPTY_SHADO_LIVE_MEDIA_SNAPSHOT,
+  createShadoLiveRequestId,
+  normalizeShadoLiveMessageBody,
   getShadoLiveErrorMessage,
   isShadoLiveTerminalStatus,
   type ShadoLiveBackendState,
@@ -113,6 +115,8 @@ export function useShadoLiveRoom({
   const verificationRef = useRef(0)
   const [verifying, setVerifying] = useState(false)
   const openingRef = useRef<number | null>(null)
+  const subscribedRoomRef = useRef<string | null>(null)
+  const pendingMessageRef = useRef<{ identity: string; requestId: string } | null>(null)
   const commandRef = useRef<number | null>(null)
   const mode = sessionMode({ room, media, backendState, verifying, terminal, commandBusy, userId: user?.id })
   const routeRef = useRef(onRoomRoute)
@@ -201,7 +205,7 @@ export function useShadoLiveRoom({
         setSyncError(null)
         applyRoomSnapshot(nextRoom)
         setBackendState('ready')
-        setSyncState('synced')
+        setSyncState(subscribedRoomRef.current === roomId ? 'synced' : 'stale')
         return roomRef.current
       })
       .catch(caught => {
@@ -282,7 +286,6 @@ export function useShadoLiveRoom({
     mediaSessionRef.current = mediaSession
     mediaSession.setAudioContainer(audioContainerRef.current)
     await mediaSession.connect(mediaCredentials, { allowAudioPlayback: false })
-    if (mountedRef.current && generation === generationRef.current) setSyncState('synced')
   }, [disconnectMedia, onRoomRoute, refreshRoom])
 
   const openSession = useCallback(async (
@@ -346,6 +349,7 @@ export function useShadoLiveRoom({
     leavingRef.current = true
     openingRef.current = null
     commandRef.current = null
+    pendingMessageRef.current = null
     refreshInFlightRef.current = null
     setCommandBusy('leave')
     generationRef.current += 1
@@ -396,6 +400,7 @@ export function useShadoLiveRoom({
     generationRef.current += 1
     openingRef.current = null
     commandRef.current = null
+    pendingMessageRef.current = null
     refreshInFlightRef.current = null
     setCommandBusy(null)
     setSyncError(null)
@@ -430,13 +435,32 @@ export function useShadoLiveRoom({
       if (!activeRoom || mediaRef.current.state !== 'connected' || !canCommand(activeRoom, action, options.targetUserId)) {
         throw new Error('The room changed. Check the current roles and try again.')
       }
+      // The server deduplicates by request id. Preserve it across an unknown
+      // response for the same text and session, never for a later confirmed send.
+      let requestId: string | undefined
+      if (action === 'send_message') {
+        const identity = JSON.stringify([generation, user?.id, activeRoom.id, normalizeShadoLiveMessageBody(options.body ?? '')])
+        if (pendingMessageRef.current?.identity !== identity) {
+          pendingMessageRef.current = { identity, requestId: createShadoLiveRequestId() }
+        }
+        requestId = pendingMessageRef.current.requestId
+      }
       const nextRoom = await sendShadoLiveCommand({
+        requestId,
         action,
         roomId: activeRoom.id,
         expectedVersion: activeRoom.version,
         ...options,
       })
-      if (generation === generationRef.current) applyRoomSnapshot(nextRoom)
+      if (!mountedRef.current || generation !== generationRef.current) return
+      if (action === 'send_message') pendingMessageRef.current = null
+      if (nextRoom) applyRoomSnapshot(nextRoom)
+      else {
+        setSyncError(action === 'send_message' ? 'Message sent. Refreshing the room…' : 'Change confirmed. Refreshing the room…')
+        setSyncState('stale')
+        setBackendState('loading')
+        void refreshRoom()
+      }
     } catch (caught) {
       if (mountedRef.current && generation === generationRef.current) setError(getShadoLiveErrorMessage(caught, 'The room command was not confirmed.'))
       throw caught
@@ -444,7 +468,7 @@ export function useShadoLiveRoom({
       if (commandRef.current === generation) commandRef.current = null
       if (mountedRef.current && generation === generationRef.current) setCommandBusy(null)
     }
-  }, [applyRoomSnapshot, mode.controlsEnabled, mode.startEnabled, refreshRoom, syncState])
+  }, [applyRoomSnapshot, mode.controlsEnabled, mode.startEnabled, refreshRoom, syncState, user?.id])
 
   const startAudio = useCallback(async () => {
     const session = mediaSessionRef.current
@@ -598,6 +622,7 @@ export function useShadoLiveRoom({
       refreshTimer = window.setTimeout(() => void refreshRoom(), 80)
     }
 
+    subscribedRoomRef.current = null
     setSyncState('connecting')
     void getWorkingClient().then(client => {
       if (cancelled) return
@@ -612,9 +637,11 @@ export function useShadoLiveRoom({
         .subscribe((status: string) => {
           if (cancelled) return
           if (status === 'SUBSCRIBED') {
-            setSyncState('synced')
+            subscribedRoomRef.current = roomId
+            setSyncState('connecting')
             void refreshRoom()
           } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            subscribedRoomRef.current = null
             setSyncState('stale')
             void refreshRoom()
           }
@@ -633,6 +660,7 @@ export function useShadoLiveRoom({
 
     return () => {
       cancelled = true
+      subscribedRoomRef.current = null
       if (refreshTimer !== null) window.clearTimeout(refreshTimer)
       window.clearInterval(fallbackInterval)
       window.removeEventListener('focus', refreshVisible)

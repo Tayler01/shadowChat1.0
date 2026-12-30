@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { AlertTriangle, Loader2, RefreshCw, WifiOff } from 'lucide-react'
 import { MobileAppHeader } from '../layout/MobileAppHeader'
 import { Avatar } from '../ui/Avatar'
@@ -33,15 +33,35 @@ interface ActiveUsersViewProps {
 export function ActiveUsersView({ currentView, onViewChange }: ActiveUsersViewProps) {
   const { user, profile } = useAuth()
   const currentUserId = profile?.id ?? user?.id ?? null
-  const { activeUsers, refresh } = usePresence()
+  const { activeUsers, refresh, freshness } = usePresence()
+  const unavailable = freshness?.status === 'unavailable'
+  const pending = freshness?.status === 'pending'
+  const lastUpdate = freshness?.updatedAt
+    ? new Date(freshness.updatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    : null
   const [refreshing, setRefreshing] = useState(false)
   const [announcement, setAnnouncement] = useState('')
   const [selectedProfile, setSelectedProfile] = useState<User | null>(null)
   const [loadingProfileId, setLoadingProfileId] = useState<string | null>(null)
   const [profileError, setProfileError] = useState<string | null>(null)
-  const profileCacheRef = useRef(new Map<string, User>())
   const profileRequestRef = useRef(0)
   const online = useSyncExternalStore(subscribeOnline, getOnline, () => true)
+
+  const closeProfile = useCallback(() => {
+    profileRequestRef.current += 1
+    setSelectedProfile(null)
+    setLoadingProfileId(null)
+    setProfileError(null)
+  }, [])
+
+  useEffect(() => {
+    closeProfile()
+    window.addEventListener('shadowchat:personal-blocks-changed', closeProfile)
+    return () => {
+      profileRequestRef.current += 1
+      window.removeEventListener('shadowchat:personal-blocks-changed', closeProfile)
+    }
+  }, [currentUserId, closeProfile])
 
   const handleRefresh = async () => {
     if (refreshing) return
@@ -52,19 +72,18 @@ export function ActiveUsersView({ currentView, onViewChange }: ActiveUsersViewPr
     }
     setRefreshing(true)
     setAnnouncement('Refreshing active users.')
-    await refresh()
-    setRefreshing(false)
-    setAnnouncement('Active users are current.')
+    try {
+      const loaded = await refresh()
+      setAnnouncement(loaded === false ? 'Refresh failed.' : 'Active users are current.')
+    } catch {
+      setAnnouncement('Unable to refresh active users.')
+    } finally {
+      setRefreshing(false)
+    }
   }
 
   const openProfile = async (userId: string) => {
-    const cached = profileCacheRef.current.get(userId)
-    if (cached) {
-      setProfileError(null)
-      setSelectedProfile(cached)
-      return
-    }
-
+    // Always re-check current visibility instead of reusing a stale profile.
     const requestId = profileRequestRef.current + 1
     profileRequestRef.current = requestId
     setLoadingProfileId(userId)
@@ -73,8 +92,7 @@ export function ActiveUsersView({ currentView, onViewChange }: ActiveUsersViewPr
     try {
       const nextProfile = await getUserProfile(userId)
       if (requestId !== profileRequestRef.current) return
-      if (!nextProfile) throw new Error('This profile is no longer available.')
-      profileCacheRef.current.set(userId, nextProfile)
+      if (!nextProfile || nextProfile.id !== userId) throw new Error('This profile is no longer available.')
       setSelectedProfile(nextProfile)
     } catch (error) {
       if (requestId !== profileRequestRef.current) return
@@ -92,7 +110,7 @@ export function ActiveUsersView({ currentView, onViewChange }: ActiveUsersViewPr
         currentView={currentView}
         onViewChange={onViewChange}
         title="Active Users"
-        eyebrow={`${count} active now`}
+        eyebrow={unavailable || pending || !online ? 'Presence' : `${count} active now`}
         showSearch={false}
         className="hidden md:flex"
       />
@@ -104,7 +122,7 @@ export function ActiveUsersView({ currentView, onViewChange }: ActiveUsersViewPr
           <header className="flex min-h-[3.5rem] items-center gap-3 py-1 pl-4 pr-2">
             <div className="flex min-w-0 flex-1 items-baseline gap-2 md:sr-only">
               <h1 className="min-w-0 text-[1.0625rem] font-semibold leading-snug text-[var(--text-primary)]">Active now</h1>
-              <span className="text-[0.9375rem] font-medium tabular-nums text-[var(--theme-accent-readable)]">{count}</span>
+              <span className="text-[0.9375rem] font-medium tabular-nums text-[var(--theme-accent-readable)]">{pending || (unavailable && !lastUpdate) ? '–' : count}</span>
             </div>
             <button
               type="button"
@@ -127,6 +145,14 @@ export function ActiveUsersView({ currentView, onViewChange }: ActiveUsersViewPr
             </p>
           )}
 
+          {online && (pending || unavailable) && (
+            <p role="status" className="border-t border-[var(--border-subtle)] px-4 py-3 text-sm leading-5 text-[var(--text-secondary)]">
+              {pending ? 'Loading active users…' : lastUpdate
+                ? `Couldn’t refresh. Showing the list from ${lastUpdate}.`
+                : 'Unable to load active users. Tap Refresh to try again.'}
+            </p>
+          )}
+
           {profileError && (
             <p role="alert" className="flex items-center gap-3 border-t border-[var(--border-subtle)] px-4 py-3 text-[0.8125rem] leading-5 text-[var(--text-primary)]">
               <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--state-danger)]" aria-hidden="true" />
@@ -134,12 +160,21 @@ export function ActiveUsersView({ currentView, onViewChange }: ActiveUsersViewPr
             </p>
           )}
 
-          {count === 0 ? (
+          {count === 0 && (pending || unavailable || !online) ? null : count === 0 ? (
             <div className="border-y border-[var(--border-subtle)] px-4 py-10 text-center">
               <h2 className="text-[0.9375rem] font-medium text-[var(--text-primary)]">It is quiet right now</h2>
               <p className="mx-auto mt-1 max-w-xs text-[0.8125rem] leading-5 text-[var(--text-muted)]">
                 People who share their presence appear here while they're active.
               </p>
+              {online && currentUserId && (
+                <button
+                  type="button"
+                  onClick={() => onViewChange('dms')}
+                  className="mt-3 inline-flex min-h-12 items-center justify-center rounded-full bg-[var(--theme-accent-soft)] px-5 font-semibold text-[var(--theme-accent-readable)]"
+                >
+                  Open messages
+                </button>
+              )}
             </div>
           ) : (
             <ul className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]" aria-label="Active users">
@@ -203,7 +238,7 @@ export function ActiveUsersView({ currentView, onViewChange }: ActiveUsersViewPr
           <PublicProfileDialog
             user={selectedProfile}
             open
-            onClose={() => setSelectedProfile(null)}
+            onClose={closeProfile}
           />
         </Suspense>
       )}

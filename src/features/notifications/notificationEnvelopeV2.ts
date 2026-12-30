@@ -1,3 +1,5 @@
+import { IOS_FULL } from '../../lib/iosFull'
+import { iosNotificationOrigins } from '../../lib/iosNotificationOrigins'
 import { NOTIFICATION_SOUND_IDS, type NotificationSoundId } from './notificationSoundIds'
 import type {
   NotificationEventRecord,
@@ -128,7 +130,7 @@ const APPROVED_NOTIFICATION_APP_HOSTS = new Set([
   'shadowchat.app',
   'www.shadowchat.app',
 ])
-const APPROVED_NOTIFICATION_SUPABASE_HOSTS = new Set([
+const APPROVED_NOTIFICATION_SUPABASE_HOSTS = new Set(IOS_FULL ? [] : [
   'shsqqouecvdoifzufkqm.supabase.co',
 ])
 
@@ -197,7 +199,12 @@ export const createCommunityNotificationMediaUrlPolicy = (
   }
 }
 
-const isApprovedNotificationMediaUrl = (url: URL, policy?: NotificationMediaUrlPolicy) => {
+const iosMediaPolicy = iosNotificationOrigins
+  ? createCommunityNotificationMediaUrlPolicy(iosNotificationOrigins.app, iosNotificationOrigins.storage)
+  : undefined
+
+const isApprovedNotificationMediaUrl = (url: URL, requestedPolicy?: NotificationMediaUrlPolicy) => {
+  const policy = iosMediaPolicy ?? requestedPolicy
   const hostname = url.hostname.toLowerCase().replace(/\.$/, '')
   if (
     policy
@@ -516,6 +523,15 @@ const fallbackPolicy: NotificationTypePolicy = {
 
 export const getNotificationTypePolicyV2 = (type: string) =>
   typePolicies[type] ?? fallbackPolicy
+
+// The inbox filters the canonical events before paging. Unknown event types
+// belong to the fallback category, so that filter excludes the known types.
+export const notificationTypeFilter = (category: NotificationPresentationCategory) => ({
+  exclude: category === fallbackPolicy.category,
+  types: Object.keys(typePolicies).filter(type => category === fallbackPolicy.category
+    ? typePolicies[type].category !== category
+    : typePolicies[type].category === category),
+})
 
 export const isNotificationSoundId = (value: unknown): value is NotificationSoundId =>
   typeof value === 'string' && NOTIFICATION_SOUND_IDS.includes(value as NotificationSoundId)

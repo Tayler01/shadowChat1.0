@@ -4,7 +4,7 @@ import {
   approveFeedbackBuildMerge,
   archiveFeedbackBuildRun,
   createFeedbackBuildRun,
-  deleteAdminFeedbackSubmission,
+  setFeedbackArchive,
   fetchAdminFeedbackSubmissions,
   fetchFeedbackBuildRunLogs,
   fetchFeedbackBuildRuns,
@@ -15,6 +15,10 @@ import {
 
 const upload = jest.fn()
 const remove = jest.fn()
+const exists = jest.fn()
+const receipt = jest.fn()
+const after = jest.fn()
+const limitBuildLogs = jest.fn()
 const createSignedUrls = jest.fn()
 const insert = jest.fn()
 const deleteFeedback = jest.fn()
@@ -44,6 +48,7 @@ jest.mock('../src/lib/supabase', () => ({
       from: jest.fn(() => ({
         upload,
         remove,
+        exists,
         createSignedUrls,
       })),
     },
@@ -80,20 +85,24 @@ beforeEach(() => {
   jest.clearAllMocks()
   upload.mockResolvedValue({ error: null })
   remove.mockResolvedValue({ error: null })
-  single.mockResolvedValue({ data: { id: 'feedback-id' }, error: null })
+  exists.mockResolvedValue({ data: true })
+  single.mockImplementation(async () => ({ data: { id: insert.mock.calls[insert.mock.calls.length - 1][0].id }, error: null }))
   select.mockReturnValue({ single })
   insert.mockReturnValue({ select })
-  eqFeedback.mockResolvedValue({ error: null })
-  deleteFeedback.mockReturnValue({ eq: eqFeedback })
+  receipt.mockResolvedValue({ data: null, error: null })
   limitFeedback.mockResolvedValue({ data: [], error: null })
-  orderFeedback.mockReturnValue({ limit: limitFeedback })
-  selectFeedback.mockReturnValue({ order: orderFeedback })
+  const query = { order: orderFeedback, limit: limitFeedback, eq: eqFeedback, or: after, maybeSingle: receipt }
+  orderFeedback.mockReturnValue(query)
+  selectFeedback.mockReturnValue(query)
+  after.mockReturnValue(query)
+  eqFeedback.mockReturnValue(query)
   inUsers.mockResolvedValue({ data: [], error: null })
   selectUsers.mockReturnValue({ in: inUsers })
   limitBuildRuns.mockResolvedValue({ data: [], error: null })
-  orderBuildRuns.mockReturnValue({ limit: limitBuildRuns })
+  orderBuildRuns.mockReturnValue({ order: orderBuildRuns, limit: limitBuildRuns })
   selectBuildRuns.mockReturnValue({ order: orderBuildRuns })
-  orderBuildLogs.mockResolvedValue({ data: [], error: null })
+  orderBuildLogs.mockReturnValue({ order: orderBuildLogs, limit: limitBuildLogs })
+  limitBuildLogs.mockResolvedValue({ data: [], error: null })
   inBuildLogs.mockReturnValue({ order: orderBuildLogs })
   selectBuildLogs.mockReturnValue({ in: inBuildLogs })
   rpc.mockResolvedValue({ data: null, error: null })
@@ -153,23 +162,54 @@ test('uploads images before inserting feedback submission metadata', async () =>
       }),
     ],
   }))
-  expect(result.id).toBe('feedback-id')
+  expect(result.id).toBe(insert.mock.calls[0][0].id)
 })
 
-test('cleans up uploaded images when the database insert fails', async () => {
-  const image = new File(['image'], 'broken.png', { type: 'image/png' })
-  single.mockResolvedValueOnce({ data: null, error: new Error('insert failed') })
+const report = (title: string) => ({
+  type: 'bug' as const,
+  title,
+  description: 'The insert fails after upload in this test.',
+  attachments: [new File(['image'], 'broken.png', { type: 'image/png' })],
+})
 
-  await expect(
-    submitFeedback({
-      type: 'bug',
-      title: 'Broken submit',
-      description: 'The insert fails after upload in this test.',
-      attachments: [image],
-    })
-  ).rejects.toThrow('insert failed')
+test('lost receipt keeps the image and retry recovers the committed owner row without a second insert', async () => {
+  const input = report('Broken submit')
+  single.mockRejectedValueOnce(new Error('network lost'))
+  receipt.mockRejectedValueOnce(new Error('offline'))
+  await expect(submitFeedback(input)).rejects.toThrow(/confirm delivery/)
+  const row = insert.mock.calls[0][0]
+  receipt.mockResolvedValueOnce({ data: row, error: null })
+  await expect(submitFeedback(input)).resolves.toMatchObject({ id: row.id })
+  expect(eqFeedback).toHaveBeenCalledWith('user_id', 'user-id')
+  expect(remove).not.toHaveBeenCalled()
+  expect(insert).toHaveBeenCalledTimes(1)
+  expect(upload).toHaveBeenCalledTimes(1)
+})
 
-  expect(remove).toHaveBeenCalledWith([expect.stringMatching(/^user-id\/.+\/1-.+-broken\.png$/)])
+test('a rejected insert reuses the private image and ID and a changed owner never reuses the receipt', async () => {
+  const input = report('Rejected report')
+  single.mockResolvedValueOnce({ data: null, error: new Error('insert rejected') })
+  await expect(submitFeedback(input)).rejects.toThrow(/confirm delivery/)
+  const row = insert.mock.calls[0][0]
+  getUser.mockResolvedValueOnce({ data: { user: { id: 'other' } }, error: null })
+  expect((await submitFeedback(input)).id).not.toBe(row.id)
+  expect((await submitFeedback(input)).id).toBe(row.id)
+  expect(exists).toHaveBeenCalledWith(row.attachments[0].path)
+  expect(remove).not.toHaveBeenCalled()
+  expect(upload).toHaveBeenCalledTimes(2)
+})
+
+test('an interrupted first upload cleans up only the completed unreferenced object', async () => {
+  const input = report('Interrupted images')
+  input.attachments.push(new File(['second'], 'other.png', { type: 'image/png' }))
+  upload.mockResolvedValueOnce({ error: null }).mockResolvedValueOnce({ error: new Error('interrupted') })
+  await expect(submitFeedback(input)).rejects.toThrow('interrupted')
+  expect(remove).toHaveBeenCalledWith([upload.mock.calls[0][0]])
+  expect(insert).not.toHaveBeenCalled()
+  exists.mockResolvedValueOnce({ data: false }).mockResolvedValueOnce({ data: false })
+  await submitFeedback(input)
+  expect(upload.mock.calls[2][0]).toBe(upload.mock.calls[0][0])
+  expect(insert).toHaveBeenCalledTimes(1)
 })
 
 test('loads admin feedback submissions with signed private attachment URLs', async () => {
@@ -243,23 +283,31 @@ test('loads admin feedback submissions with signed private attachment URLs', asy
   }))
 })
 
-test('deletes admin feedback submissions and attached images', async () => {
-  await deleteAdminFeedbackSubmission({
-    id: 'feedback-1',
-    attachments: [
-      {
-        bucket: FEEDBACK_ATTACHMENTS_BUCKET,
-        path: 'user-id/feedback-1/1-upload.png',
-        name: 'upload.png',
-        size: 1200,
-        type: 'image/png',
-      },
-    ],
+test('archive needs a matching receipt and never attempts destructive table or storage operations', async () => {
+  const input = { id: 'feedback-1', updated_at: '2026-05-01T12:30:00.000Z', operator_archived_at: null }
+  await expect(setFeedbackArchive(input)).rejects.toThrow(/confirm/)
+  rpc.mockResolvedValueOnce({ data: null, error: { message: 'denied' } })
+  await expect(setFeedbackArchive(input)).rejects.toThrow('denied')
+  rpc.mockResolvedValueOnce({ data: { ...input, operator_archived_at: '2026-10-01T12:30:00Z' }, error: null })
+  await expect(setFeedbackArchive(input)).resolves.toMatchObject({ operator_archived_at: '2026-10-01T12:30:00Z' })
+  expect(rpc).toHaveBeenCalledWith('set_feedback_archive', {
+    p_submission_id: 'feedback-1', p_archived: true, p_expected_updated_at: input.updated_at,
   })
+  await expect(setFeedbackArchive({ ...input, operator_archived_at: undefined })).rejects.toThrow(/unavailable/)
+  expect(remove).not.toHaveBeenCalled()
+  expect(deleteFeedback).not.toHaveBeenCalled()
+})
 
-  expect(remove).toHaveBeenCalledWith(['user-id/feedback-1/1-upload.png'])
-  expect(deleteFeedback).toHaveBeenCalled()
-  expect(eqFeedback).toHaveBeenCalledWith('id', 'feedback-1')
+test('100 newer rows cannot hide an older report and selected build retries can request it by ID', async () => {
+  const report = { id: 'old', user_id: 'user-id', created_at: '2026-05-01T12:30:00Z', attachments: [] }
+  limitFeedback.mockResolvedValueOnce({ data: Array.from({ length: 100 }, (_, i) => ({ ...report, id: 'new-' + (100 - i) })) })
+    .mockResolvedValueOnce({ data: [report] })
+  const list = await fetchAdminFeedbackSubmissions()
+  expect(list).toHaveLength(101)
+  expect(list[100].id).toBe('old')
+  expect(after).toHaveBeenCalledWith(expect.stringContaining('id.lt.new-1'))
+  await fetchAdminFeedbackSubmissions({ id: 'old' })
+  expect(eqFeedback).toHaveBeenCalledWith('id', 'old')
 })
 
 test('loads feedback build runs and stage logs', async () => {
@@ -302,7 +350,7 @@ test('loads feedback build runs and stage logs', async () => {
     ],
     error: null,
   })
-  orderBuildLogs.mockResolvedValueOnce({
+  limitBuildLogs.mockResolvedValueOnce({
     data: [
       {
         id: 'log-1',

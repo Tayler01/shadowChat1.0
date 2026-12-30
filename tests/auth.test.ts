@@ -11,6 +11,7 @@ jest.mock('../src/lib/supabase', () => ({
       signInWithPassword: jest.fn(),
       signOut: jest.fn(),
       getUser: jest.fn(),
+      getSession: jest.fn(),
     },
     from: jest.fn(),
     storage: {
@@ -23,6 +24,7 @@ import {
   resendVerificationEmail,
   sendPasswordResetEmail,
   signUp,
+  signOut,
   updatePasswordAfterRecovery,
 } from '../src/lib/auth'
 import { getWorkingClient, supabase } from '../src/lib/supabase'
@@ -152,4 +154,33 @@ test('updatePasswordAfterRecovery delegates the new password to Supabase Auth', 
   expect(supabaseMock.auth.updateUser).toHaveBeenCalledWith({
     password: 'NewPassword!123',
   })
+})
+
+test('profile write checks owner again after refreshing the session', async () => {
+  const { ensureSession } = await import('../src/lib/supabase')
+  const { updateUserProfile } = await import('../src/lib/auth')
+  ;(ensureSession as jest.Mock).mockResolvedValue(true)
+  const client = {
+    auth: { getUser: async () => ({ data: { user: { id: 'b', email: 'b@example.com' } } }) },
+    from: jest.fn(),
+  }
+  ;(getWorkingClient as jest.Mock).mockResolvedValue(client)
+  await expect(updateUserProfile({ display_name: 'old owner' }, { ownerId: 'a', current: () => true }))
+    .rejects.toThrow('profile changed')
+  expect(client.from).not.toHaveBeenCalled()
+})
+
+test('late presence cleanup after a switch cannot sign out the new account', async () => {
+  let finish!: () => void
+  const done = new Promise<void>(resolve => { finish = resolve })
+  const eq = jest.fn(() => done)
+  supabaseMock.from.mockReturnValueOnce({ update: () => ({ eq }) })
+  supabaseMock.auth.getUser.mockResolvedValueOnce({ data: { user: { id: 'a' } } })
+  const pending = signOut('a')
+  await Promise.resolve()
+  expect(eq).toHaveBeenCalledWith('user_id', 'a')
+  supabaseMock.auth.getSession.mockResolvedValueOnce({ data: { session: { user: { id: 'b' } } } })
+  finish()
+  await expect(pending).rejects.toThrow(/account changed/)
+  expect(supabaseMock.auth.signOut).not.toHaveBeenCalled()
 })

@@ -11,8 +11,9 @@ import {
   unblockUser as persistUnblockUser,
 } from '../src/lib/personalBlocking'
 
+let mockViewerId: string | null = 'viewer-1'
 jest.mock('../src/hooks/useAuth', () => ({
-  useAuth: () => ({ user: { id: 'viewer-1' } }),
+  useAuth: () => ({ user: mockViewerId ? { id: mockViewerId } : null }),
 }))
 
 jest.mock('../src/lib/personalBlocking', () => ({
@@ -35,6 +36,7 @@ const blockedEntry = {
 }
 
 beforeEach(() => {
+  mockViewerId = 'viewer-1'
   jest.clearAllMocks()
   ;(fetchMyBlockedUsers as jest.Mock).mockResolvedValue([blockedEntry])
   ;(persistBlockUser as jest.Mock).mockResolvedValue(true)
@@ -82,4 +84,43 @@ test('unblock is explicit and removes the user from the local list', async () =>
   expect(persistUnblockUser).toHaveBeenCalledWith('blocked-1')
   expect(result.current.isBlockedByMe('blocked-1')).toBe(false)
   expect(result.current.entries).toEqual([])
+})
+
+test('direct owner switch hides private rows and old actions immediately, even on refresh failure', async () => {
+  const { result, rerender } = renderHook(() => useBlockedUsers(), { wrapper })
+  await waitFor(() => expect(result.current.entries).toEqual([blockedEntry]))
+  const staleUnblock = result.current.unblockUser
+  ;(fetchMyBlockedUsers as jest.Mock).mockRejectedValueOnce(new Error('offline'))
+  mockViewerId = 'viewer-2'
+  rerender()
+  expect(result.current.entries).toEqual([])
+  expect(result.current.isBlockedByMe('blocked-1')).toBe(false)
+  await waitFor(() => expect(result.current.error).toBeTruthy())
+  await act(async () => { await staleUnblock('blocked-1') })
+  expect(persistUnblockUser).not.toHaveBeenCalled()
+  ;(fetchMyBlockedUsers as jest.Mock).mockResolvedValueOnce([])
+  await act(async () => { await result.current.refresh() })
+  expect(result.current.error).toBeNull()
+})
+
+test('an old block completion and a stale list cannot appear in the next account', async () => {
+  let complete!: () => void
+  ;(persistBlockUser as jest.Mock).mockImplementationOnce(() => new Promise<void>(resolve => { complete = resolve }))
+  ;(fetchMyBlockedUsers as jest.Mock).mockResolvedValue([])
+  const { result, rerender } = renderHook(() => useBlockedUsers(), { wrapper })
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  const changed = jest.fn()
+  window.addEventListener(PERSONAL_BLOCKS_CHANGED_EVENT, changed)
+  let work!: Promise<unknown>
+  act(() => { work = result.current.blockUser('blocked-1') })
+  expect(result.current.savingUserIds.has('blocked-1')).toBe(true)
+  mockViewerId = null
+  rerender()
+  expect(result.current.savingUserIds.has('blocked-1')).toBe(false)
+  mockViewerId = 'viewer-2'
+  rerender()
+  await act(async () => { complete(); await work })
+  expect(result.current.isBlockedByMe('blocked-1')).toBe(false)
+  expect(changed).not.toHaveBeenCalled()
+  window.removeEventListener(PERSONAL_BLOCKS_CHANGED_EVENT, changed)
 })

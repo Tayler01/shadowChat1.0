@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { cn } from '../../lib/utils'
+import { ReactionPeopleDialog } from '../reactions/ReactionPeopleDialog'
 import { HALO_SEAL_STAMP_MS, getHaloSealLevel } from '../../lib/hypePresentation'
 import '../hype/halo-hype.css'
 
@@ -37,17 +38,20 @@ export function HaloSendCharge({ state, remaining }: { state?: HaloSendChargeSta
 }
 
 export function MessageHypeBadge({
+  messageId,
   count = 0,
   users = [],
   className = '',
   placement = 'inline',
 }: {
+  messageId?: string
   count?: number
   users?: Array<{ user_id?: string; display_name?: string; username?: string | null }>
   className?: string
   placement?: 'inline' | 'corner'
 }) {
   const [open, setOpen] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const [stamping, setStamping] = useState(false)
   const previousCountRef = useRef(count)
   const listId = useId()
@@ -66,31 +70,42 @@ export function MessageHypeBadge({
 
   if (count <= 0) return null
 
-  const names = users
+  // The denormalized preview is shared by all readers. Real messages must
+  // use the viewer-filtered list, including for labels and hover text.
+  const names = (messageId ? [] : users)
     .map(user => user.display_name || user.username)
     .filter(Boolean) as string[]
   const hiddenCount = Math.max(0, count - names.length)
-  const title = names.length
+  const title = messageId ? `See who hyped this message (${count})` : names.length
     ? `Hyped by ${names.join(', ')}${hiddenCount > 0 ? ` and ${hiddenCount} more` : ''}`
     : `${count} Hype${count === 1 ? '' : 's'}`
 
   return (
     <span
       className={cn('halo-seal-anchor', placement === 'corner' && 'halo-seal-anchor--corner', className)}
-      onMouseEnter={() => setOpen(true)}
+      onMouseEnter={() => { if (!messageId) setOpen(true) }}
       onMouseLeave={() => setOpen(false)}
     >
       <button
         type="button"
         className="halo-seal"
+        data-hype-message-id={messageId}
+        data-hype-count={count}
         data-halo-level={getHaloSealLevel(count)}
         data-halo-stamp={stamping ? 'true' : undefined}
-        onClick={() => setOpen(true)}
-        onBlur={() => window.setTimeout(() => setOpen(false), 120)}
+        onClick={event => {
+          event.stopPropagation()
+          if (messageId) setExpanded(true)
+          else setOpen(true)
+        }}
+        onBlur={event => {
+          if (!event.currentTarget.parentElement?.contains(event.relatedTarget as Node | null)) setOpen(false)
+        }}
         onKeyDown={event => {
           if (event.key === 'Escape') setOpen(false)
         }}
         aria-label={title}
+        aria-haspopup={messageId ? 'dialog' : undefined}
         aria-expanded={names.length > 0 ? open : undefined}
         aria-controls={open && names.length > 0 ? listId : undefined}
         title={title}
@@ -99,20 +114,21 @@ export function MessageHypeBadge({
         <span className="halo-seal__label">Hype</span>
         <span key={count} className="halo-seal__count">{count}</span>
       </button>
-      {open && names.length > 0 && (
+      {open && !expanded && names.length > 0 && (
         <span
           id={listId}
           className="halo-seal__list glass-panel-strong absolute right-0 top-full z-30 mt-1 min-w-40 rounded-[var(--radius-sm)] px-2.5 py-2 text-left text-xs text-[var(--text-secondary)] shadow-[var(--shadow-panel-strong)]"
         >
           <span className="mb-1 block font-semibold text-[var(--theme-accent-readable)]">Hyped by</span>
-          {names.slice(0, 8).map(name => (
-            <span key={name} className="block truncate">{name}</span>
+          {names.slice(0, 8).map((name, index) => (
+            <span key={index} className="block truncate">{name}</span>
           ))}
           {names.length < count && (
             <span className="mt-1 block text-[var(--text-muted)]">and {count - names.length} more</span>
           )}
         </span>
       )}
+      {expanded && messageId && <ReactionPeopleDialog kind="hype" targetId={messageId} onClose={() => setExpanded(false)} />}
     </span>
   )
 }

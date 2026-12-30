@@ -1,3 +1,4 @@
+import { createHapticController, hapticCapabilityScript } from '@/lib/hapticFeedback';
 import { NATIVE_LOADING_PRESENTATION_SCRIPT } from '@/lib/nativeLoadingPresentation';
 import type { Session } from '@supabase/supabase-js';
 import * as Crypto from 'expo-crypto';
@@ -12,7 +13,9 @@ import React, {
 import {
   ActivityIndicator,
   BackHandler,
+  Keyboard,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -24,10 +27,13 @@ import {
   type WebViewNavigation,
 } from 'react-native-webview';
 
+import { notificationCapabilityScript, supportsRichNotifications } from '@/lib/notifications/richPolicy';
+import { currentForegroundLifecycle, foregroundBootstrapScript, listenForForegroundLifecycleChange, managesForegroundPresentation, type ForegroundLifecycle, type PresentationDecision } from '@/lib/notifications/foregroundArbitration';
 import { useNativeNotifications } from '@/hooks/useNativeNotifications';
 import { useNativeClipboardBridge } from '@/hooks/useNativeClipboardBridge';
 import {
   parseNativeWebMessage,
+  listenForForegroundReceipt,
   publishNativeNotificationEnrollmentChallenge,
   publishNativeNotificationState,
   subscribeToNativeNotificationRoutes,
@@ -35,7 +41,8 @@ import {
   type NativeWebMessage,
 } from '@/lib/nativeAppBridge';
 import { runNotificationStage } from '@/lib/notifications/registrationPipeline';
-import { getNotificationWebUrl, nextNotificationNavigationTarget, type NotificationNavigationTarget } from '@/lib/notifications/routes';
+import { isRunnerRoute } from '@/lib/runnerRoute';
+import { getNotificationWebUrl, type NotificationNavigationTarget } from '@/lib/notifications/routes';
 import {
   getNativeNotificationInstallationCredential,
   getNativeNotificationInstallationKey,
@@ -47,7 +54,7 @@ import {
 } from '@/lib/serializedCommandQueue';
 import { getSupabase, isSupabaseConfigured } from '@/lib/supabase';
 import { appRuntime } from '@/lib/appRuntime';
-import { pageLaunchProgress, parseLaunchProgress, STREAMLINED_LAUNCH_SCRIPT } from '@/lib/nativeLaunch';
+import { failedMainDocument, pageLaunchProgress, parseLaunchProgress, STREAMLINED_LAUNCH_SCRIPT } from '@/lib/nativeLaunch';
 import { decideAppNavigation, NATIVE_MAIN_DOCUMENT_LINK_SCRIPT, type AppNavigationRequest } from '@/lib/webViewNavigation';
 import { useCommunityBinding } from '@/community/NativeCommunityBoundary';
 import { addCommunityCleanup,announceCommunityChange,communityController,isCurrentCommunity,runCommunityOperation } from '@/community/communityBindings';
@@ -94,12 +101,17 @@ export default function ShadowChatAppScreen() {
   useEffect(() => {
     if (!isSupabaseConfigured) reportLaunch(1, 'Configuration required');
   }, [reportLaunch]);
+  const haptics = useMemo(createHapticController, [context]);
   const APP_ORIGIN=context.community.origin;
   const APP_URL=new URL(`/?nativeApp=1&nativeBridge=${appRuntime.streamlined ? 4 : 3}`,APP_ORIGIN).href;
   const isAllowedAppUrl=useCallback((value:string)=>communityController?.acceptsBridge(context,value)===true || (value==='about:blank' && isCurrentCommunity(context)),[context]);
-  // Declarative native navigation survives a cold-start WebView that cannot yet
-  // execute injected JavaScript. This state is discarded with its community.
-  const [notificationTarget, setNotificationTarget] = useState<NotificationNavigationTarget | null>(null);
+  // Cold taps wait for the matching signed-in web router.
+  const [notificationTarget, setNotificationTarget] = useState<(NotificationNavigationTarget & { userId: string; eventId?: string }) | null>(null);
+  const routeRevision = useRef(0);
+  const [routerUserId, setRouterUserId] = useState<string | null>(null);
+  const [documentLoaded, setDocumentLoaded] = useState(false);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const requestedDocument = useRef(APP_URL);
   const webViewRef = useRef<WebView>(null);
   const clipboardBridge = useNativeClipboardBridge(webViewRef, APP_ORIGIN);
   const commandQueueRef = useRef<SerializedCommandQueue | null>(null);
@@ -121,6 +133,7 @@ export default function ShadowChatAppScreen() {
   const nativeNotifications = useNativeNotifications();
   const [webReady, setWebReady] = useState(false);
   const [canGoBack, setCanGoBack] = useState(false);
+  const [runnerActive, setRunnerActive] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [bridgeError, setBridgeError] = useState<string | null>(null);
   const [nativeUserId, setNativeUserId] = useState<string | null>(null);
@@ -136,7 +149,7 @@ export default function ShadowChatAppScreen() {
     requestId: nativeNotifications.requestId,
     stage: nativeNotifications.stage,
     ...(appRuntime.streamlined ? { badgeDiagnostics: nativeNotifications.badgeDiagnostics } : {}),
-    ...(appRuntime.streamlined ? { routeDiagnostics: nativeNotifications.routeDiagnostics } : {}),
+    ...(appRuntime.streamlined ? { routeDiagnostics: nativeNotifications.routeDiagnostics, iosAllowsPreviews: nativeNotifications.iosAllowsPreviews } : {}),
   }), [
     nativeNotifications.busy,
     nativeNotifications.enabled,
@@ -146,6 +159,7 @@ export default function ShadowChatAppScreen() {
     nativeNotifications.stage,
     nativeNotifications.badgeDiagnostics,
     nativeNotifications.routeDiagnostics,
+    nativeNotifications.iosAllowsPreviews,
   ]);
 
   const publishTrackedNotificationState = useCallback((
@@ -172,18 +186,74 @@ export default function ShadowChatAppScreen() {
     publishNotificationState();
   }, [publishNotificationState, webReady]);
 
-  const navigateInsideApp = useCallback((url: string) => {
-    if (!isAllowedAppUrl(url)) return;
-    if (appRuntime.streamlined) {
-      setNotificationTarget(previous => nextNotificationNavigationTarget(previous, url));
-      return;
-    }
-    const serializedUrl = JSON.stringify(url);
-    webViewRef.current?.injectJavaScript(`
-      window.location.assign(${serializedUrl});
+  useEffect(() => {
+    if (!appRuntime.streamlined || !webReady) return;
+    return listenForForegroundReceipt(() => {
+      if (isCurrentCommunity(context))
+        webViewRef.current?.injectJavaScript(
+          "window.dispatchEvent(new Event('shadowchat:native-notification-received'));true;"
+        );
+    });
+  }, [context, webReady]);
+
+  useEffect(() => {
+    if (!webReady || !managesForegroundPresentation()) return;
+    const publish = (state: ForegroundLifecycle) => {
+      if (!isCurrentCommunity(context)) return;
+      webViewRef.current?.injectJavaScript(`
+        if (window === window.top && window.location.origin === ${JSON.stringify(APP_ORIGIN)}) {
+          const state = ${JSON.stringify(state)};
+          const old = window.__SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__;
+          window.__SHADOWCHAT_NATIVE_FOREGROUND_LIFECYCLE__ = state;
+          if (!old || old.generation !== state.generation || old.active !== state.active) {
+            window.dispatchEvent(new CustomEvent('shadowchat:native-notification-lifecycle',{detail:state}));
+          }
+          if (state.active) window.dispatchEvent(new Event('shadowchat:native-notification-received'));
+        } true;`);
+    };
+    const stop = listenForForegroundLifecycleChange(publish);
+    const state = currentForegroundLifecycle();
+    if (state) publish(state);
+    return stop;
+  }, [APP_ORIGIN, context, webReady]);
+
+  const navigateInsideApp = useCallback((url: string, userId?: string, eventId?: string) => {
+    if (!userId || !isAllowedAppUrl(url) || new URL(url).pathname !== '/') return;
+    setNotificationTarget({ url, userId, eventId, revision: ++routeRevision.current });
+    setNotificationPromptDismissed(true);
+  }, [isAllowedAppUrl]);
+
+  useEffect(() => {
+    if (!notificationTarget || !webReady || !nativeUserId || nativeUserId !== routerUserId) return;
+    if (notificationTarget.userId !== nativeUserId) { setNotificationTarget(null); return; }
+    const deliver = () => webViewRef.current?.injectJavaScript(`
+      if (window === window.top && window.location.origin === ${JSON.stringify(APP_ORIGIN)}) {
+        window.dispatchEvent(new CustomEvent('shadowchat:native-open', {detail:${JSON.stringify(notificationTarget)}}));
+      }
       true;
     `);
-  }, [isAllowedAppUrl]);
+    deliver();
+    // WebKit can lose an injection during a process resume. Retries keep
+    // the same revision and stop on acknowledgement or a document change.
+    const retry = setTimeout(deliver, 700);
+    const finalRetry = setTimeout(deliver, 2400);
+    return () => { clearTimeout(retry); clearTimeout(finalRetry); };
+  }, [APP_ORIGIN, nativeUserId, notificationTarget, routerUserId, webReady]);
+
+  useEffect(() => {
+    const show = Keyboard?.addListener('keyboardDidShow', () => setKeyboardVisible(true));
+    const hide = Keyboard?.addListener('keyboardDidHide', () => setKeyboardVisible(false));
+    return () => { show?.remove(); hide?.remove(); };
+  }, []);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !appRuntime.streamlined || documentLoaded || loadError) return;
+    const watchdog = setTimeout(() => {
+      reportLaunch(1, 'Connection interrupted');
+      setLoadError('This page is taking longer than usual. Check your connection or try again.');
+    }, 25000);
+    return () => clearTimeout(watchdog);
+  }, [documentLoaded, loadError, reloadKey, reportLaunch]);
 
   useEffect(
     () => subscribeToNativeNotificationRoutes(navigateInsideApp),
@@ -277,6 +347,21 @@ export default function ShadowChatAppScreen() {
 
   const processNativeMessage = useCallback((message: NativeWebMessage) => {
     if(!isCurrentCommunity(context))return;
+    if (message.type === 'notifications_foreground_authorize') {
+      if (!managesForegroundPresentation()) return;
+      const respond = (decision: PresentationDecision) => {
+        if (!isCurrentCommunity(context)) return;
+        const { requestId, userId, eventId, generation } = message;
+        const detail = { version: 1, requestId, userId, eventId, generation, decision };
+        webViewRef.current?.injectJavaScript(`
+          if(window===window.top && window.location.origin===${JSON.stringify(APP_ORIGIN)}) {
+            window.dispatchEvent(new CustomEvent('shadowchat:native-foreground-decision',{detail:${JSON.stringify(detail)}}));
+          } true;`);
+      };
+      if (!nativeUserId || nativeUserId !== message.userId) respond('wait');
+      else void nativeNotifications.authorizeForeground(message).then(respond, () => respond('wait'));
+      return;
+    }
     if (message.type === 'notifications_enrollment_prepare') {
       void prepareEnrollmentChallenge(message.requestId).catch(caught => {
         const messageText = caught instanceof Error
@@ -287,7 +372,26 @@ export default function ShadowChatAppScreen() {
       return;
     }
 
-    if (message.type === 'notifications_badge_refresh') {
+    if (message.type === 'notifications_clear_events') {
+        if (appRuntime.streamlined && nativeUserId)
+          void nativeNotifications
+            .clearEvents(message.eventIds, nativeUserId)
+            .catch(() => undefined);
+        return;
+      }
+      if (message.type === 'notifications_foreground_displayed') {
+        if (appRuntime.streamlined && nativeUserId)
+          void nativeNotifications
+            .confirmDisplayed(message.eventIds, nativeUserId)
+            .catch(() => undefined);
+        return;
+      }
+      if (message.type === 'notification_preferences_changed') {
+        if (appRuntime.streamlined && nativeUserId === message.userId)
+          nativeNotifications.updatePolicy(message);
+        return;
+      }
+      if (message.type === 'notifications_badge_refresh') {
       if (!appRuntime.streamlined) return;
       void nativeNotifications.refreshBadge().catch(() => undefined);
       return;
@@ -322,7 +426,7 @@ export default function ShadowChatAppScreen() {
         notificationQueue: notificationCommandQueueRef.current!,
         sessionQueue: commandQueueRef.current!,
         isCurrent: () => isCurrentCommunity(context),
-        revoke: () => nativeNotifications.disableThisDevice(`community-change-${Date.now()}`),
+        revoke: () => nativeNotifications.disableThisDevice(`community-change-${Date.now()}`, false),
         clearSession: () => syncNativeSession(null),
         openChooser: requestChooser,
       }).catch(caught => publishMessageError(caught));
@@ -345,7 +449,7 @@ export default function ShadowChatAppScreen() {
           if (shouldDisableInstallation) {
             try {
               await nativeNotifications.disableThisDevice(
-                `identity-change-${Date.now()}`
+                `identity-change-${Date.now()}`, false
               );
             } catch (caught) {
               lifecycleError = caught;
@@ -460,7 +564,9 @@ export default function ShadowChatAppScreen() {
       }
     });
   }, [
+    APP_ORIGIN,
     context,
+    nativeUserId,
     nativeNotifications,
     notificationState,
     prepareEnrollmentChallenge,
@@ -488,28 +594,62 @@ export default function ShadowChatAppScreen() {
   const handleMessage = useCallback((event: WebViewMessageEvent) => {
     if (!communityController?.acceptsBridge(context,event.nativeEvent.url)) return;
     const launch = appRuntime.streamlined ? parseLaunchProgress(event.nativeEvent.data) : null;
-    if (launch) { reportLaunch(launch.progress, launch.stage); return; }
+    if (launch) {
+      if (launch.progress === 1) {
+        const ready = launch.stage === 'Ready';
+        setDocumentLoaded(ready);
+        setLoadError(ready ? null : 'Part of the app could not load. Check your connection and try again.');
+      }
+      reportLaunch(launch.progress, launch.stage);
+      return;
+    }
+    try {
+      const signal = JSON.parse(event.nativeEvent.data);
+      if (signal?.version === 1 && typeof signal.userId === 'string') {
+        if (signal.type === 'native_route_ready') { setRouterUserId(signal.userId); return; }
+        if (signal.type === 'native_route_closed') {
+          setRouterUserId(previous => previous === signal.userId ? null : previous);
+          return;
+        }
+        if (signal.type === 'native_route_received') {
+          setNotificationTarget(previous => previous?.revision === signal.revision && previous?.userId === signal.userId ? null : previous);
+          return;
+        }
+      }
+    } catch { /* Other bridge payloads are validated separately. */ }
     if (clipboardBridge.handle(event.nativeEvent.data, event.nativeEvent.url)) return;
     const message = parseNativeWebMessage(event.nativeEvent.data);
+    if (message?.type === 'haptic_preferences' || message?.type === 'play_haptic') {
+      haptics.handle(message);
+      return;
+    }
     if (message) processNativeMessage(message);
-  }, [clipboardBridge, context, processNativeMessage, reportLaunch]);
+  }, [clipboardBridge, context, haptics, processNativeMessage, reportLaunch]);
 
   const handleNavigationChange = useCallback((navigation: WebViewNavigation) => {
     setCanGoBack(navigation.canGoBack);
-  }, []);
+    setRunnerActive(isRunnerRoute(navigation.url, APP_ORIGIN));
+  }, [APP_ORIGIN]);
 
   // The '*' whitelist below delegates every scheme here; WebView otherwise
   // auto-opens excluded schemes before consulting our frame/gesture policy.
   const handleNavigationRequest = useCallback((request: AppNavigationRequest) => {
     const decision = decideAppNavigation(request, isAllowedAppUrl);
     if (decision === 'external') {
-      void Linking.openURL(request.url);
+      void Linking.openURL(request.url).catch(() => {
+        const help = request.url.startsWith('mailto:') ? request.url.slice(7).split('?')[0] : '';
+        setBridgeError(help ? 'Mail could not open. Copy this address to your mail app. ' + help : 'This link could not open. Check that a compatible app is installed.');
+      });
     }
     return decision === 'allow';
   }, [isAllowedAppUrl]);
 
   const showNotificationPrompt =
-    Boolean(nativeUserId) &&
+    Boolean(nativeUserId) && nativeUserId === routerUserId &&
+    !loadError && !keyboardVisible && webReady &&
+    nativeNotifications.deviceOptOut === false &&
+    nativeNotifications.permission !== 'unknown' &&
+    !nativeNotifications.busy &&
     !nativeNotifications.enabled &&
     !notificationPromptDismissed;
 
@@ -520,10 +660,13 @@ export default function ShadowChatAppScreen() {
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
       <WebView
-        key={appRuntime.streamlined ? `${reloadKey}:${notificationTarget?.revision ?? 0}` : reloadKey}
+        key={reloadKey}
+        accessibilityElementsHidden={Boolean(loadError)}
+        importantForAccessibility={loadError ? 'no-hide-descendants' : 'auto'}
         ref={webViewRef}
-        allowsBackForwardNavigationGestures
+        allowsBackForwardNavigationGestures={!runnerActive}
         allowsInlineMediaPlayback
+        allowsLinkPreview={false}
         applicationNameForUserAgent="ShadoChatNative/1.0"
         automaticallyAdjustContentInsets={false}
         bounces={false}
@@ -532,12 +675,15 @@ export default function ShadowChatAppScreen() {
         hideKeyboardAccessoryView
         contentInsetAdjustmentBehavior="never"
         decelerationRate="normal"
-        injectedJavaScriptBeforeContentLoaded={`window.__SHADOWCHAT_NATIVE_CLIPBOARD__ = ${JSON.stringify(clipboardBridge.available)};${NATIVE_BOOTSTRAP_SCRIPT}${NATIVE_MAIN_DOCUMENT_LINK_SCRIPT}${appRuntime.streamlined ? NATIVE_LOADING_PRESENTATION_SCRIPT + STREAMLINED_LAUNCH_SCRIPT : ''}`}
+        injectedJavaScriptBeforeContentLoaded={`${hapticCapabilityScript(APP_ORIGIN)}${foregroundBootstrapScript(APP_ORIGIN)}${notificationCapabilityScript(APP_ORIGIN, appRuntime.streamlined && supportsRichNotifications())}window.__SHADOWCHAT_NATIVE_CLIPBOARD__ = ${JSON.stringify(clipboardBridge.available)};${NATIVE_BOOTSTRAP_SCRIPT}${NATIVE_MAIN_DOCUMENT_LINK_SCRIPT}${appRuntime.streamlined ? NATIVE_LOADING_PRESENTATION_SCRIPT + STREAMLINED_LAUNCH_SCRIPT : ''}`}
         javaScriptCanOpenWindowsAutomatically={false}
         javaScriptEnabled
         mediaPlaybackRequiresUserAction={false}
         onContentProcessDidTerminate={() => {
           clipboardBridge.reset();
+          setDocumentLoaded(false);
+          setWebReady(false);
+          setRouterUserId(null);
           setReloadKey(value => value + 1);
         }}
         onError={(event) => {
@@ -547,7 +693,7 @@ export default function ShadowChatAppScreen() {
           );
         }}
         onHttpError={(event) => {
-          if (event.nativeEvent.statusCode >= 500) {
+          if (failedMainDocument(event.nativeEvent.statusCode, event.nativeEvent.url, requestedDocument.current)) {
             reportLaunch(1, 'Connection interrupted');
             setLoadError(`ShadoChat returned ${event.nativeEvent.statusCode}.`);
           }
@@ -556,9 +702,13 @@ export default function ShadowChatAppScreen() {
           setWebReady(true);
           publishNotificationState();
         }}
-        onLoadStart={() => {
+        onLoadStart={(event) => {
+          requestedDocument.current = event.nativeEvent.url || APP_URL;
+          setRouterUserId(null);
+          setDocumentLoaded(false);
           setLoadError(null);
           clipboardBridge.reset();
+          haptics.reset();
           setWebReady(false);
           reportLaunch(0.1, 'Loading community page');
         }}
@@ -573,7 +723,7 @@ export default function ShadowChatAppScreen() {
         setSupportMultipleWindows={false}
         sharedCookiesEnabled={!appRuntime.streamlined}
         source={{
-          uri: appRuntime.streamlined ? notificationTarget?.url ?? APP_URL : APP_URL,
+          uri: APP_URL,
           headers: {
             'Cache-Control': 'no-cache',
             Pragma: 'no-cache',
@@ -591,14 +741,18 @@ export default function ShadowChatAppScreen() {
       />
 
       {loadError ? (
-        <SafeAreaView pointerEvents="box-none" style={styles.blockingLayer}>
+        <SafeAreaView accessibilityViewIsModal style={styles.blockingLayer}>
+          <ScrollView keyboardShouldPersistTaps="handled" style={styles.scrollPanel} contentContainerStyle={styles.centerContent}>
           <View style={styles.errorCard}>
             <Text style={styles.cardEyebrow}>Connection interrupted</Text>
-            <Text style={styles.cardTitle}>ShadoChat could not load</Text>
+            <Text accessibilityRole="alert" style={styles.cardTitle}>ShadoChat could not load</Text>
             <Text selectable style={styles.cardBody}>{loadError}</Text>
             <Pressable
               accessibilityRole="button"
               onPress={() => {
+                setDocumentLoaded(false);
+                setWebReady(false);
+                setRouterUserId(null);
                 restartLaunch();
                 setLoadError(null);
                 setReloadKey(value => value + 1);
@@ -611,21 +765,22 @@ export default function ShadowChatAppScreen() {
               <Text style={styles.primaryButtonText}>Try Again</Text>
             </Pressable>
           </View>
+          </ScrollView>
         </SafeAreaView>
       ) : null}
 
       {showNotificationPrompt ? (
         <SafeAreaView pointerEvents="box-none" style={styles.promptLayer}>
-          <View style={styles.promptCard}>
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.promptCard}>
             <View style={styles.promptCopy}>
               <Text style={styles.cardEyebrow}>Native alerts</Text>
               <Text style={styles.promptTitle}>
                 {nativeNotifications.permission === 'denied'
                   ? 'Notifications are off in iPhone Settings'
-                  : 'Turn on the full ShadoChat experience'}
+                  : 'Choose which alerts you want'}
               </Text>
               <Text style={styles.promptBody}>
-                {appRuntime.streamlined ? 'Get alerts, custom sounds, badges, and exact tap-through destinations. New alerts use private lock-screen text.' : 'Get rich messages, ShadowPin previews, game turns, custom sounds, badges, and exact tap-through destinations.'}
+                Choose alerts, sounds and badges. Lock-screen text depends on your preview choices in ShadoChat and iPhone Settings.
               </Text>
               {bridgeError || nativeNotifications.error ? (
                 <Text selectable style={styles.inlineError}>
@@ -639,12 +794,12 @@ export default function ShadowChatAppScreen() {
                 disabled={nativeNotifications.busy}
                 onPress={() => {
                   if (nativeNotifications.permission === 'denied') {
-                    void Linking.openSettings();
+                    void Linking.openSettings().catch(() => setBridgeError('Open iPhone Settings and choose Notifications, then ShadoChat.'));
                   } else {
                     setNotificationPromptDismissed(true);
                     navigateInsideApp(getNotificationWebUrl(
                       '/?nativeApp=1&view=settings&settingsSection=notifications-audio'
-                    ));
+                    ), nativeUserId ?? undefined);
                   }
                 }}
                 style={({ pressed }) => [
@@ -659,7 +814,7 @@ export default function ShadowChatAppScreen() {
                   <Text style={styles.primaryButtonText}>
                     {nativeNotifications.permission === 'denied'
                       ? 'Open Settings'
-                      : 'Enable Notifications'}
+                      : 'Review notification settings'}
                   </Text>
                 )}
               </Pressable>
@@ -674,20 +829,18 @@ export default function ShadowChatAppScreen() {
                 <Text style={styles.secondaryButtonText}>Not Now</Text>
               </Pressable>
             </View>
-          </View>
+          </ScrollView>
         </SafeAreaView>
       ) : null}
 
-      {!showNotificationPrompt && bridgeError ? (
+      {!loadError && !showNotificationPrompt && bridgeError ? (
         <SafeAreaView pointerEvents="box-none" style={styles.noticeLayer}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => setBridgeError(null)}
-            style={styles.notice}
-          >
-            <Text numberOfLines={2} style={styles.noticeText}>{bridgeError}</Text>
-            <Text style={styles.noticeDismiss}>×</Text>
-          </Pressable>
+          <View style={styles.notice}>
+            <ScrollView style={{ flex: 1 }}><Text selectable accessibilityRole="alert" style={styles.noticeText}>{bridgeError}</Text></ScrollView>
+            <Pressable accessibilityRole="button" accessibilityLabel="Dismiss notice" onPress={() => setBridgeError(null)} style={styles.dismissButton}>
+              <Text style={styles.noticeDismiss}>×</Text>
+            </Pressable>
+          </View>
         </SafeAreaView>
       ) : null}
     </SafeAreaView>
@@ -745,6 +898,9 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(5, 5, 5, 0.92)',
     padding: 20,
   },
+  scrollPanel: { width: '100%' },
+  centerContent: { flexGrow: 1, justifyContent: 'center', alignItems: 'center' },
+  dismissButton: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
   errorCard: {
     width: '100%',
     maxWidth: 460,
@@ -773,6 +929,7 @@ const styles = StyleSheet.create({
     lineHeight: 22,
   },
   promptLayer: {
+    maxHeight: '75%',
     position: 'absolute',
     left: 12,
     right: 12,
@@ -807,12 +964,11 @@ const styles = StyleSheet.create({
     lineHeight: 17,
   },
   promptActions: {
-    flexDirection: 'row',
+    flexDirection: 'column',
     gap: 10,
   },
   primaryButton: {
     minHeight: 48,
-    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 16,
@@ -839,6 +995,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   noticeLayer: {
+    maxHeight: '45%',
     position: 'absolute',
     left: 12,
     right: 12,
@@ -857,7 +1014,6 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   noticeText: {
-    flex: 1,
     color: '#F3C4C0',
     fontSize: 12,
     lineHeight: 17,

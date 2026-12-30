@@ -3,7 +3,7 @@ import { Copy, RefreshCw, Ticket, Trash2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useAdminAccess } from '../../hooks/useAdminAccess'
 import { useAdminInvites } from '../../hooks/useAdminInvites'
-import type { AdminInviteRecord, AdminInviteStatus } from '../../lib/adminInvites'
+import { getInviteStatus, type AdminInviteRecord, type AdminInviteStatus } from '../../lib/adminInvites'
 import { Button } from '../ui/Button'
 import './AdminPanels.css'
 
@@ -16,14 +16,6 @@ const formatDateTime = (value: string | null | undefined) => {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return 'Not recorded'
   return date.toLocaleString()
-}
-
-const getInviteStatus = (invite: AdminInviteRecord): AdminInviteStatus => {
-  if (invite.status) return invite.status
-  if (invite.redeemedAt) return 'redeemed'
-  if (invite.revokedAt) return 'revoked'
-  if (invite.expiresAt && new Date(invite.expiresAt).getTime() <= Date.now()) return 'expired'
-  return 'active'
 }
 
 const getStatusClass = (status: AdminInviteStatus) => {
@@ -164,7 +156,12 @@ export function AdminInvitesPanel() {
 
   const handleCopyInvite = async () => {
     const code = lastCreatedInvite?.code
-    if (!code) return
+    if (!code || !lastCreatedInvite || revokingInviteId === lastCreatedInvite.invite.id) return
+    if (getInviteStatus(lastCreatedInvite.invite) !== 'active') {
+      toast.error('This invite is no longer active.')
+      void refresh()
+      return
+    }
 
     try {
       await navigator.clipboard.writeText(code)
@@ -217,7 +214,7 @@ export function AdminInvitesPanel() {
             type="button"
             variant="ghost"
             size="sm"
-            onClick={() => void refresh(true)}
+            onClick={() => void refresh()}
             disabled={loading}
             className="justify-center"
           >
@@ -259,7 +256,7 @@ export function AdminInvitesPanel() {
           </Button>
         </div>
 
-        {lastCreatedInvite?.code && (
+        {lastCreatedInvite?.code && getInviteStatus(lastCreatedInvite.invite) === 'active' && (
           <div className="mt-4 rounded-[var(--radius-md)] border border-[var(--border-glow)] bg-[var(--theme-accent-softer)] p-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
@@ -275,6 +272,7 @@ export function AdminInvitesPanel() {
                 type="button"
                 variant="secondary"
                 size="sm"
+                disabled={revokingInviteId === lastCreatedInvite.invite.id}
                 onClick={() => void handleCopyInvite()}
                 className="w-full justify-center sm:w-auto"
               >

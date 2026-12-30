@@ -56,8 +56,7 @@ const PREVIEW_CHIPS = {
 
 // A touch that opened focus by holding is still down. Nothing in the overlay
 // may act until that touch has ended, so opening can never react or dismiss.
-const HOLD_RELEASE_SETTLE_MS = 80
-const HOLD_ARM_FALLBACK_MS = 900
+const TAP_RELEASE_SETTLE_MS = 80
 
 // These need the tap's own user activation (clipboard) and never navigate, so
 // they run inside the tap. Every other action runs once the overlay's history
@@ -212,26 +211,27 @@ export function MessageFocusOverlay({
 
   useEffect(() => {
     if (armedRef.current) return
-    let settleTimer: number | null = null
     const arm = () => {
       armedRef.current = true
     }
     // Chromium can retarget the opening tap's compatibility click onto the
     // newly mounted scrim or an action. Let that same gesture finish first.
     if (source === 'tap') {
-      const timer = window.setTimeout(arm, HOLD_RELEASE_SETTLE_MS)
+      const timer = window.setTimeout(arm, TAP_RELEASE_SETTLE_MS)
       return () => window.clearTimeout(timer)
     }
-    const handleRelease = () => {
-      if (settleTimer === null) settleTimer = window.setTimeout(arm, HOLD_RELEASE_SETTLE_MS)
+    // A hold can outlast any timer, and pointercancel can arrive while the
+    // finger is still down. An opening release may even land on Copy or
+    // Delete. Only a fresh press or keyboard/assistive activation can act.
+    const activate = (event: MouseEvent) => {
+      if (event.detail === 0) arm()
     }
-    const fallbackTimer = window.setTimeout(arm, HOLD_ARM_FALLBACK_MS)
-    const events = ['pointerup', 'pointercancel', 'touchend', 'touchcancel'] as const
-    events.forEach(name => document.addEventListener(name, handleRelease, true))
+    const events = ['pointerdown', 'touchstart', 'keydown'] as const
+    events.forEach(name => window.addEventListener(name, arm, true))
+    window.addEventListener('click', activate, true)
     return () => {
-      events.forEach(name => document.removeEventListener(name, handleRelease, true))
-      window.clearTimeout(fallbackTimer)
-      if (settleTimer !== null) window.clearTimeout(settleTimer)
+      events.forEach(name => window.removeEventListener(name, arm, true))
+      window.removeEventListener('click', activate, true)
     }
   }, [source])
 

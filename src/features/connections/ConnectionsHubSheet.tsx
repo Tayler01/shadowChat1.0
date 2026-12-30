@@ -8,8 +8,7 @@ import { DMHubBottomSheet } from '../../components/dms/hub/DMHubBottomSheet'
 import { PublicProfileDialog } from '../../components/profile/PublicProfileDialog'
 import { cn } from '../../lib/utils'
 import { PERSONAL_BLOCKS_CHANGED_EVENT } from '../../lib/personalBlocking'
-import { requestAppBadgeRefresh } from '../../lib/appBadge'
-import { getWorkingClient } from '../../lib/supabase'
+import { usePresentedConnections } from './usePresentedConnections'
 import { ConnectionControl } from './ConnectionControl'
 import { listMyConnections, searchConnectionPeople } from './connectionsApi'
 import {
@@ -101,6 +100,7 @@ export function ConnectionsHubSheet({
   const [deleteCircle, setDeleteCircle] = useState<InnerCircle | null>(null)
   const [deletePending, setDeletePending] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
+  const pickerBase = useRef<{ circleId: string; revision: number; memberIds: string[] } | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [pickerQuery, setPickerQuery] = useState('')
   const [pickerConnections, setPickerConnections] = useState<ConnectionProfile[]>([])
@@ -119,19 +119,6 @@ export function ConnectionsHubSheet({
     [circleId, circlesState.circles]
   )
 
-  useEffect(() => {
-    if (!open || !currentUserId) return
-    void (async () => {
-      const client = await getWorkingClient()
-      const { error } = await client
-        .from('notification_events')
-        .update({ read_at: new Date().toISOString() })
-        .eq('user_id', currentUserId)
-        .in('type', ['connection_request', 'connection_accepted'])
-        .is('read_at', null)
-      if (!error) requestAppBadgeRefresh()
-    })()
-  }, [currentUserId, open])
   const membersState = useInnerCircleMembers(
     selectedCircle?.id ?? null,
     open && hubTab === 'circles' && Boolean(selectedCircle)
@@ -194,9 +181,10 @@ export function ConnectionsHubSheet({
     setItems([])
     setHasMore(false)
     void load(false)
+    return () => { requestRef.current += 1 }
   // `load` includes the current list for keyset append; opening/scope changes are the reset boundary.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hubTab, open, scope])
+  }, [currentUserId, hubTab, open, scope])
 
   useEffect(() => {
     if (!open || hubTab !== 'people') return
@@ -369,17 +357,19 @@ export function ConnectionsHubSheet({
   }, [membersState.members])
 
   const openMemberPicker = useCallback(() => {
-    if (membersState.loading || membersState.error) {
+    if (!selectedCircle || membersState.loading || membersState.error) {
       toast.error(membersState.error || 'Wait for the current members to finish loading.')
       return
     }
-    setPickerSelectedIds(new Set(membersState.members.map(member => member.memberId)))
+    const memberIds = membersState.members.map(member => member.memberId)
+    pickerBase.current = { circleId: selectedCircle.id, revision: selectedCircle.revision, memberIds }
+    setPickerSelectedIds(new Set(memberIds))
     setPickerQuery('')
     setPickerError(null)
     setPickerReady(false)
     setPickerOpen(true)
     void loadPickerConnections()
-  }, [loadPickerConnections, membersState.error, membersState.loading, membersState.members])
+  }, [loadPickerConnections, membersState.error, membersState.loading, membersState.members, selectedCircle])
 
   const closeMemberPicker = useCallback(() => {
     if (pickerPending) return
@@ -389,9 +379,25 @@ export function ConnectionsHubSheet({
     setPickerReady(false)
   }, [pickerPending])
 
+  useEffect(() => {
+    if (!pickerOpen) return
+    const reset = () => {
+      pickerRequestRef.current += 1
+      pickerBase.current = null
+      setPickerOpen(false)
+      setPickerConnections([])
+      setPickerReady(false)
+    }
+    if (!open || selectedCircle?.id !== pickerBase.current?.circleId) reset()
+    window.addEventListener(PERSONAL_BLOCKS_CHANGED_EVENT, reset)
+    return () => window.removeEventListener(PERSONAL_BLOCKS_CHANGED_EVENT, reset)
+  }, [open, pickerOpen, selectedCircle?.id])
+
   const saveMemberPicker = useCallback(async () => {
+    const original = pickerBase.current
     if (
       !selectedCircle
+      || !original || selectedCircle.id !== original.circleId
       || pickerPending
       || pickerLoading
       || !pickerReady
@@ -411,17 +417,19 @@ export function ConnectionsHubSheet({
     setPickerPending(true)
     setPickerError(null)
     try {
-      await membersState.setMembers(selectedProfiles as ConnectionProfile[])
+      await membersState.setMembers(selectedProfiles as ConnectionProfile[], original)
       setPickerOpen(false)
       setPickerReady(false)
       toast.success('Inner Circle members updated')
     } catch (caught) {
-      setPickerSelectedIds(new Set(membersState.members.map(member => member.memberId)))
-      setPickerError(caught instanceof Error ? caught.message : 'Unable to update the selected members.')
+      setPickerReady(false)
+      setPickerError(caught instanceof Error ? caught.message : 'Unable to confirm the update. Reopen the picker to review members.')
+      void membersState.refresh()
+      void circlesState.refresh()
     } finally {
       setPickerPending(false)
     }
-  }, [membersState, pickerConnections, pickerError, pickerLoading, pickerPending, pickerReady, pickerSelectedIds, selectedCircle])
+  }, [circlesState, membersState, pickerConnections, pickerError, pickerLoading, pickerPending, pickerReady, pickerSelectedIds, selectedCircle])
 
   const nestedSheetOpen = Boolean(profileUser || editor || deleteCircle || pickerOpen)
 
@@ -432,6 +440,10 @@ export function ConnectionsHubSheet({
   }), [summary])
   const empty = scopeEmptyCopy[scope]
   const showingSearch = debouncedQuery.length >= 2
+  const peopleList = usePresentedConnections(
+    currentUserId, items,
+    open && hubTab === 'people' && !showingSearch && !nestedSheetOpen && !loading && !error && scope !== 'outgoing',
+  )
 
   return (
     <>
@@ -439,8 +451,6 @@ export function ConnectionsHubSheet({
         open={open}
         onClose={onClose}
         title="Connections"
-        eyebrow="Private network"
-        description="Build a trusted network without changing who can message you."
         testId="connections-hub"
         className="sm:max-w-2xl"
         suspended={nestedSheetOpen}
@@ -454,7 +464,7 @@ export function ConnectionsHubSheet({
 
         {hubTab === 'people' ? (
           <div id="connections-hub-panel-people" role="tabpanel" aria-labelledby="connections-hub-tab-people">
-        <div className="grid grid-cols-3 gap-1 rounded-2xl border border-[var(--border-subtle)] bg-[rgba(0,0,0,0.2)] p-1" role="tablist" aria-label="Connection lists">
+        <div className="sc-list-filters mt-2" role="tablist" aria-label="Connection lists">
           {tabs.map(tab => {
             const selected = scope === tab.id
             return (
@@ -463,8 +473,10 @@ export function ConnectionsHubSheet({
                 type="button"
                 role="tab"
                 aria-selected={selected}
+                aria-label={`${tab.label}, ${countByScope[tab.id]}`}
+                tabIndex={selected ? 0 : -1}
                 id={`connections-tab-${tab.id}`}
-                aria-controls={`connections-panel-${tab.id}`}
+                aria-controls={selected ? `connections-panel-${tab.id}` : undefined}
                 onClick={() => setScope(tab.id)}
                 onKeyDown={event => {
                   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
@@ -481,16 +493,16 @@ export function ConnectionsHubSheet({
                 }}
                 data-testid={`connections-tab-${tab.id}`}
                 className={cn(
-                  'inline-flex min-h-12 min-w-0 items-center justify-center gap-1.5 rounded-xl border px-1.5 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--theme-focus-ring)]',
+                  'inline-flex min-h-12 items-center justify-center gap-1.5 rounded-xl border text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--theme-focus-ring)]',
                   selected
                     ? 'border-[var(--border-glow)] bg-[var(--theme-accent-soft)] text-[var(--theme-accent-readable)]'
                     : 'border-transparent text-[var(--text-muted)] hover:bg-[rgba(255,255,255,0.04)] hover:text-[var(--text-primary)]'
                 )}
               >
-                <span className="truncate">{tab.label}</span>
-                <span aria-hidden="true" className="min-w-5 rounded-full bg-[rgba(255,255,255,0.07)] px-1 text-center text-[0.65rem] leading-5">
+                <span>{tab.label}</span>
+                {countByScope[tab.id] > 0 && <span aria-hidden="true" className="min-w-5 rounded-full bg-[var(--bg-panel-soft)] px-1 text-center text-[0.65rem] leading-5">
                   {countByScope[tab.id] > 99 ? '99+' : countByScope[tab.id]}
-                </span>
+                </span>}
               </button>
             )
           })}
@@ -508,7 +520,10 @@ export function ConnectionsHubSheet({
             autoComplete="off"
             maxLength={100}
             data-testid="connections-search-input"
-            className="obsidian-input h-12 w-full rounded-2xl pl-11 pr-12 text-base text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+            className={cn(
+              'obsidian-input h-12 w-full rounded-2xl pl-11 text-base text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none',
+              query ? 'pr-12' : 'pr-2'
+            )}
           />
           {query && (
             <button type="button" onClick={() => setQuery('')} aria-label="Clear people search" className="absolute right-0 top-0 inline-flex h-12 w-12 items-center justify-center rounded-2xl text-[var(--text-muted)] hover:text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[var(--theme-focus-ring)]">
@@ -565,9 +580,9 @@ export function ConnectionsHubSheet({
           ) : (
             <>
               {error && <div role="status" className="mb-2 flex items-center justify-between gap-3 rounded-[var(--radius-md)] border border-amber-300/20 bg-amber-950/15 px-3 py-2 text-xs text-amber-100"><span>Couldn’t refresh. Showing the last loaded list.</span><button type="button" onClick={() => void load(false)} className="min-h-11 font-semibold underline">Retry</button></div>}
-              <div className="space-y-2" role="list" aria-label={tabs.find(tab => tab.id === scope)?.label}>
+              <div ref={peopleList} className="space-y-2" role="list" aria-label={tabs.find(tab => tab.id === scope)?.label}>
                 {items.map(item => (
-                  <article key={item.connectionId} role="listitem" data-testid={`connection-row-${item.profile.id}`} className="flex min-w-0 flex-wrap items-center gap-3 rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.025)] p-3">
+                  <article key={item.connectionId} data-connection-id={item.connectionId} role="listitem" data-testid={`connection-row-${item.profile.id}`} className="flex min-w-0 flex-wrap items-center gap-3 rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[rgba(255,255,255,0.025)] p-3">
                     <button type="button" onClick={() => setProfileUser(toProfileUser(item.profile))} className="flex min-w-[10rem] flex-1 items-center gap-3 rounded-[var(--radius-md)] text-left focus:outline-none focus:ring-2 focus:ring-[var(--theme-focus-ring)]" aria-label={`Open ${item.profile.display_name}'s profile`}>
                       <Avatar src={item.profile.avatar_thumbnail_url || item.profile.avatar_url} alt={item.profile.display_name} fallback={item.profile.display_name} color={item.profile.color} size="md" />
                       <span className="min-w-0"><span className="block truncate font-semibold text-[var(--text-primary)]">{item.profile.display_name}</span><span className="block truncate text-xs text-[var(--text-muted)]">@{item.profile.username}</span></span>

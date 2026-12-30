@@ -1098,6 +1098,7 @@ export function mountChessUI(root, handlers = {}) {
         btn("Solo", "mode", "", { "data-id": "solo", "aria-pressed": String(!online()) }),
         btn("Online", "mode", "", { "data-id": "online", "aria-pressed": String(online()) }));
       kids = [title(atMenu ? "Settings" : "Game"), h("div", { class: "sc-mode-view" }, seg, cameraOptions())];
+      if (online() && model.canReturnToMatch) kids.push(btn("Return to previous match", "previous-match", "sc-wide"));
       if (!online()) {
         kids.push(h("div", { class: "sc-diffs", role: "group", "aria-label": "Opponent strength" }, ...DIFFS.map((d, i) =>
           h("button", { class: "sc-btn sc-diff", type: "button", "data-act": "difficulty", "data-id": d.id, "aria-pressed": String(d.id === diff().id) },
@@ -1422,6 +1423,7 @@ export function mountChessUI(root, handlers = {}) {
         call("onMode", id);
         if (atMenu && id === "online") leaveMenu();
         break;
+      case "previous-match": localSheet = null; call("onReturnToMatch"); break;
       case "difficulty": call("onDifficulty", id); break;
       case "new-game": localSheet = null; dismissedResult = model.snapshot ? model.snapshot.revision : 0; call("onNewGame"); if (atMenu) leaveMenu(); break;
       case "promote": call("onPromotion", id); break;

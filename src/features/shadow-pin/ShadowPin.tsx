@@ -1,3 +1,5 @@
+import type { CreatorResume } from './creator/CreatorDraftPicker'
+import { syncIframeAudio } from './iframeAudio'
 import { isNativeAppWebView } from '../../lib/nativeAppBridge'
 import { PrivateMediaVideo } from '../../components/ui/PrivateMediaPlayer'
 import { PrivateMediaFrame } from '../../components/ui/PrivateMediaFrame'
@@ -80,7 +82,6 @@ import {
   fetchMyShadowPinConnectionFeedWindow,
   fetchShadowPinImage,
   fetchShadowPinImageNeighbors,
-  searchShadowPinImages,
 } from './api/shadowPinApi'
 import { ShadowPinCommentsDialog } from './components/ShadowPinCommentsDialog'
 import { showShadowPinDeletionNotice } from './components/shadowPinDeletionNotice'
@@ -89,7 +90,8 @@ import { buildViewerSequence, createShadowPinPermalink } from './immersiveViewer
 import { useModerationReport } from '../moderation/useModerationReport'
 import { MEMBER_REPORTING_FEATURE_ENABLED } from '../../config/featureFlags'
 import { markNotificationDestinationRead } from '../notifications/notificationApi'
-import { rankShadowPinCategories } from './categorySearch'
+import { ShadowPinHomeSearch, type ShadowPinSearchAnchor } from './components/ShadowPinHomeSearch'
+import { useShadowPinSearch } from './hooks/useShadowPinSearch'
 import { ShadowPinFeedModeTabs } from './components/ShadowPinFeedModeTabs'
 import { ShadowPinHeartButton } from './components/ShadowPinHeartButton'
 import { ShadowPinMediaControls } from './components/ShadowPinMediaControls'
@@ -118,6 +120,7 @@ import type {
 } from './types'
 
 const LazyNewPinComposer = lazy(() => import('./creator/NewPinComposer').then(module => ({ default: module.ShadowPinCreatorStudio })))
+const LazyCreatorDraftPicker = lazy(() => import('./creator/CreatorDraftPicker'))
 const LazyShadowPinCreatorStudio = lazy(() => import('./creator').then(module => ({
   default: module.ShadowPinCreatorStudio,
 })))
@@ -151,6 +154,7 @@ type ShadowPinHomeScrollMemory = {
   discover: number
   connections: number
   restoreMode: ShadowPinFeedMode | null
+  search?: ShadowPinSearchAnchor
 }
 
 const getDisplayName = (item: { creator?: ShadowPinCategory['creator'] }) =>
@@ -531,7 +535,7 @@ const getYoutubeAutoplayUrl = (
   try {
     const url = new URL(image.video_embed_url)
     url.searchParams.set('autoplay', autoplay ? '1' : '0')
-    url.searchParams.set('mute', '1')
+    url.searchParams.set('mute', autoplay ? '1' : '0')
     url.searchParams.set('playsinline', '1')
     url.searchParams.set('controls', mode === 'viewer' ? '1' : '0')
     url.searchParams.set('enablejsapi', '1')
@@ -564,7 +568,8 @@ const getVideoIframeUrl = (
       url.hostname = BUNNY_PLAYER_HOST
     }
     url.searchParams.set('autoplay', autoplay ? 'true' : 'false')
-    url.searchParams.set('muted', 'true')
+    url.searchParams.set('muted', autoplay ? 'true' : 'false')
+    if (mode === 'viewer') url.searchParams.delete('controls')
     url.searchParams.set('loop', 'true')
     url.searchParams.set('preload', 'true')
     return url.toString()
@@ -625,99 +630,6 @@ const getNextOrderedVisibleVideoId = (
   }
 
   return null
-}
-
-type BunnyPlayer = {
-  play?: () => void
-  mute?: () => void
-  unmute?: () => void
-  on?: (eventName: 'ready', callback: () => void) => void
-}
-
-type BunnyPlayerWindow = Window & {
-  playerjs?: {
-    Player?: new (iframe: HTMLIFrameElement) => BunnyPlayer
-  }
-}
-
-let bunnyPlayerJsPromise: Promise<void> | null = null
-
-const loadBunnyPlayerJs = () => {
-  if (typeof window === 'undefined' || typeof document === 'undefined') {
-    return Promise.resolve()
-  }
-
-  const playerWindow = window as BunnyPlayerWindow
-  if (playerWindow.playerjs?.Player) {
-    return Promise.resolve()
-  }
-
-  if (!bunnyPlayerJsPromise) {
-    bunnyPlayerJsPromise = new Promise((resolve, reject) => {
-      const existing = document.querySelector<HTMLScriptElement>('script[data-shadow-pin-bunny-playerjs="true"]')
-      if (existing) {
-        existing.addEventListener('load', () => resolve(), { once: true })
-        existing.addEventListener('error', () => reject(new Error('Unable to load Bunny player controls.')), { once: true })
-        return
-      }
-
-      const script = document.createElement('script')
-      script.src = 'https://assets.mediadelivery.net/playerjs/playerjs-latest.min.js'
-      script.async = true
-      script.dataset.shadowPinBunnyPlayerjs = 'true'
-      script.onload = () => resolve()
-      script.onerror = () => reject(new Error('Unable to load Bunny player controls.'))
-      document.head.appendChild(script)
-    })
-  }
-
-  return bunnyPlayerJsPromise
-}
-
-const sendYouTubePlayerCommand = (iframe: HTMLIFrameElement, command: 'mute' | 'unMute' | 'playVideo') => {
-  try {
-    const origin = new URL(iframe.src).origin
-    iframe.contentWindow?.postMessage(JSON.stringify({
-      event: 'command',
-      func: command,
-      args: [],
-    }), origin)
-  } catch {
-    iframe.contentWindow?.postMessage(JSON.stringify({
-      event: 'command',
-      func: command,
-      args: [],
-    }), '*')
-  }
-}
-
-const syncIframeAudio = (iframe: HTMLIFrameElement | null, provider: ShadowPinImage['provider'], muted: boolean) => {
-  if (!iframe) return
-
-  if (provider === 'youtube') {
-    sendYouTubePlayerCommand(iframe, muted ? 'mute' : 'unMute')
-    sendYouTubePlayerCommand(iframe, 'playVideo')
-    return
-  }
-
-  if (provider === 'bunny_stream') {
-    void loadBunnyPlayerJs()
-      .then(() => {
-        const Player = (window as BunnyPlayerWindow).playerjs?.Player
-        if (!Player) return
-        const player = new Player(iframe)
-        const applyAudioState = () => {
-          if (muted) player.mute?.()
-          else player.unmute?.()
-          player.play?.()
-        }
-        applyAudioState()
-        player.on?.('ready', applyAudioState)
-        window.setTimeout(applyAudioState, 250)
-        window.setTimeout(applyAudioState, 900)
-      })
-      .catch(() => undefined)
-  }
 }
 
 const prepareInlineAutoplayVideo = (video: HTMLVideoElement, muted: boolean) => {
@@ -1245,6 +1157,7 @@ function CategoryCard({
         <div className="flex items-start justify-between gap-2">
           <h3 className="sp-collection-card__title min-w-0 text-sm font-semibold leading-tight text-[var(--text-primary)]">{category.title}</h3>
           <ShadowPinHeartButton
+            target={{ kind: 'category', targetId: category.id }}
             active={category.viewer_has_hearted}
             count={category.heart_count}
             itemLabel={category.title}
@@ -1679,7 +1592,7 @@ function CategoryDetailsModal({
             </button>
           </div>
           {category.description && <p className="whitespace-pre-line text-sm leading-relaxed text-[var(--text-secondary)]">{category.description}</p>}
-          <ShadowPinHeartButton active={category.viewer_has_hearted} count={category.heart_count} itemLabel={category.title} onToggle={onHeart} tone="page" className="-ml-1.5" />
+          <ShadowPinHeartButton target={{ kind: 'category', targetId: category.id }} active={category.viewer_has_hearted} count={category.heart_count} itemLabel={category.title} onToggle={onHeart} tone="page" className="-ml-1.5" />
         </div>
       </div>
     </div>
@@ -2749,7 +2662,7 @@ function ImageCard({
           </span>
         )}
         {!overlayOpen && !isProcessingMedia(image.processing_status) && image.processing_status !== 'failed' && (
-          image.heart_count > 0 && <ShadowPinHeartButton placement="tile" count={image.heart_count} active={image.viewer_has_hearted} itemLabel={image.title} onToggle={onHeart} />
+          image.heart_count > 0 && <ShadowPinHeartButton target={{ kind: 'pin', targetId: image.id }} placement="tile" count={image.heart_count} active={image.viewer_has_hearted} itemLabel={image.title} onToggle={onHeart} />
         )}
         <button
           type="button"
@@ -2807,7 +2720,7 @@ function ImageCard({
                     {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
                   </button>
                 )}
-                {image.heart_count > 0 && <ShadowPinHeartButton placement="inline" count={image.heart_count} active={image.viewer_has_hearted} itemLabel={image.title} onToggle={onHeart} />}
+                {image.heart_count > 0 && <ShadowPinHeartButton target={{ kind: 'pin', targetId: image.id }} placement="inline" count={image.heart_count} active={image.viewer_has_hearted} itemLabel={image.title} onToggle={onHeart} />}
               </div>
             </div>
             {image.description && <p className="line-clamp-4 whitespace-pre-line text-xs leading-snug text-white/80">{image.description}</p>}
@@ -3130,7 +3043,6 @@ function ImageViewerMedia({
   onMutedChange,
   onZoomChange,
   onSwipeDown,
-  onAudioControlOwnedChange,
 }: {
   image: ShadowPinImage
   muted: boolean
@@ -3139,19 +3051,15 @@ function ImageViewerMedia({
   onMutedChange: (muted: boolean) => void
   onSwipeDown: () => void
   onZoomChange: (zoomed: boolean) => void
-  onAudioControlOwnedChange?: (owned: boolean) => void
 }) {
   const [nativeVideoFailed, setNativeVideoFailed] = useState(false)
   const [nativeControlsFallback, setNativeControlsFallback] = useState(false)
   const videoShellRef = useRef<HTMLDivElement | null>(null)
-  const audioControlOwnedChangeRef = useRef(onAudioControlOwnedChange)
-  audioControlOwnedChangeRef.current = onAudioControlOwnedChange
   const imageSources = useMemo(() => getPinImageSources(image, 'full'), [image])
   const imageSourcesKey = imageSources.join('\n')
   const [imageSourceIndex, setImageSourceIndex] = useState(0)
   const [imageFailed, setImageFailed] = useState(imageSources.length === 0)
   const [mediaLoading, setMediaLoading] = useState(true)
-  const iframeRef = useRef<HTMLIFrameElement | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const videoPin = isVideoPin(image)
   const nativeVideoSrc = getVideoPlaybackUrl(image)
@@ -3161,15 +3069,6 @@ function ImageViewerMedia({
   const sourceUrl = image.source_url || image.video_embed_url
   const shouldRenderNativeVideo = videoPin && Boolean(nativeVideoSrc) && !nativeVideoFailed
 
-  // A native video always carries its own mute control, in the branded bar or
-  // in the browser's controls once the bar has failed, so the Theater hides its
-  // own. Ownership ends when the video gives way to an iframe, a link or unmounts.
-  useEffect(() => {
-    if (!shouldRenderNativeVideo) return
-    audioControlOwnedChangeRef.current?.(true)
-    return () => audioControlOwnedChangeRef.current?.(false)
-  }, [shouldRenderNativeVideo])
-
   useEffect(() => {
     setNativeVideoFailed(false)
     setNativeControlsFallback(false)
@@ -3177,11 +3076,6 @@ function ImageViewerMedia({
     setImageFailed(imageSources.length === 0)
     setMediaLoading(true)
   }, [image.id, imageSources.length, imageSourcesKey, nativeVideoSrc])
-
-  useEffect(() => {
-    if (!iframeSrc || !autoplayMedia) return
-    syncIframeAudio(iframeRef.current, image.provider, muted)
-  }, [autoplayMedia, iframeSrc, image.provider, muted])
 
   useEffect(() => () => {
     const video = videoRef.current
@@ -3235,7 +3129,6 @@ function ImageViewerMedia({
           </div>
         ) : videoPin && iframeSrc ? (
           <PrivateMediaFrame
-            ref={iframeRef}
             src={iframeSrc}
             referrerPolicy={image.provider === 'youtube' ? 'strict-origin-when-cross-origin' : undefined}
             title={image.title}
@@ -3244,7 +3137,6 @@ function ImageViewerMedia({
             loading="eager"
             onLoad={() => {
               setMediaLoading(false)
-              if (autoplayMedia) syncIframeAudio(iframeRef.current, image.provider, muted)
             }}
             data-viewer-no-swipe="true"
             allowFullScreen
@@ -3401,6 +3293,8 @@ function ShadowPinHome({
   const [creatorTargetImage, setCreatorTargetImage] = useState<ShadowPinImage | null>(null)
   const CreatorSurface = manageDrafts || creatorTargetImage ? LazyShadowPinCreatorStudio : LazyNewPinComposer
   const [creatorAttentionVisible, setCreatorAttentionVisible] = useState(false)
+  const [draftPickerOpen, setDraftPickerOpen] = useState(false)
+  const [resume, setResume] = useState<CreatorResume | null>(null)
   const creatorAttentionRequestRef = useRef(0)
   const refreshCreatorAttention = useCallback(async () => {
     const requestId = ++creatorAttentionRequestRef.current
@@ -3436,11 +3330,10 @@ function ShadowPinHome({
   const [viewerSessionImages, setViewerSessionImages] = useState<ShadowPinImage[]>([])
   const openedInitialTargetRef = useRef<string | null>(null)
   const viewerEligibilityGenerationRef = useRef(0)
-  const [categorySearchVisible, setCategorySearchVisible] = useState(false)
-  const [categorySearchQuery, setCategorySearchQuery] = useState('')
-  const [pinSearchResults, setPinSearchResults] = useState<ShadowPinImage[]>([])
-  const [pinSearchLoading, setPinSearchLoading] = useState(false)
-  const [pinSearchError, setPinSearchError] = useState<string | null>(null)
+  const searchAnchor = homeScrollMemory.current.search
+  const restoreSearch = !!searchAnchor && searchAnchor.owner === user?.id
+  const [categorySearchVisible, setCategorySearchVisible] = useState(restoreSearch)
+  const [categorySearchQuery, setCategorySearchQuery] = useState(restoreSearch ? searchAnchor.query : '')
   const [categorySearchPullDistance, setCategorySearchPullDistance] = useState(0)
   const [circleFilterOpen, setCircleFilterOpen] = useState(false)
   const categoryScrollRef = useRef<HTMLElement | null>(null)
@@ -3903,53 +3796,9 @@ function ShadowPinHome({
     onOpenCategory(category)
   }
 
-  const categorySearchResults = useMemo(
-    () => rankShadowPinCategories(categorySearchQuery, categoriesState.categories, 5),
-    [categorySearchQuery, categoriesState.categories]
-  )
-
-  useEffect(() => {
-    const query = categorySearchQuery.trim()
-    if (!categorySearchVisible || !query) {
-      setPinSearchResults([])
-      setPinSearchLoading(false)
-      setPinSearchError(null)
-      return
-    }
-
-    let cancelled = false
-    const timerId = window.setTimeout(() => {
-      setPinSearchLoading(true)
-      setPinSearchError(null)
-      void searchShadowPinImages(query, 8)
-        .then(results => {
-          if (!cancelled) setPinSearchResults(results)
-        })
-        .catch(error => {
-          if (!cancelled) setPinSearchError(error instanceof Error ? error.message : 'Unable to search pins')
-        })
-        .finally(() => {
-          if (!cancelled) setPinSearchLoading(false)
-        })
-    }, 250)
-
-    return () => {
-      cancelled = true
-      window.clearTimeout(timerId)
-    }
-  }, [categorySearchQuery, categorySearchVisible])
-  const liveSearchQuery = categorySearchVisible ? categorySearchQuery.trim() : ''
-  const liveSearchRef = useRef(liveSearchQuery)
-  liveSearchRef.current = liveSearchQuery
-  useShadowPinLive(liveSearchQuery ? user?.id ?? null : null, null, async current => {
-    const query = liveSearchRef.current
-    if (!query || pinSearchLoading) return
-    const results = await searchShadowPinImages(query, 8)
-    if (current() && liveSearchRef.current === query) {
-      setPinSearchResults(results)
-      setPinSearchError(null)
-    }
-  })
+  const searchQuery = categorySearchVisible ? categorySearchQuery.trim() : ''
+  const pinSearch = useShadowPinSearch(user?.id, searchQuery)
+  useShadowPinLive(searchQuery ? user?.id ?? null : null, null, pinSearch.refresh)
   const categorySearchRevealProgress = categorySearchVisible
     ? 1
     : Math.min(1, categorySearchPullDistance / CATEGORY_SEARCH_PULL_DISTANCE_PX)
@@ -3962,17 +3811,6 @@ function ShadowPinHome({
     !categoriesState.loading &&
     categoriesState.categories.length > 0 &&
     !categorySearchVisible
-  const categorySearchContainerStyle: CSSProperties = {
-    maxHeight: categorySearchVisible
-      ? categorySearchQuery.trim()
-        ? '22rem'
-        : '4.5rem'
-      : `${Math.max(0, Math.round(72 * categorySearchRevealProgress))}px`,
-    opacity: categorySearchRevealProgress,
-    transform: `translate3d(0, ${Math.round((1 - categorySearchRevealProgress) * -10)}px, 0)`,
-    marginBottom: categorySearchRevealProgress > 0 ? undefined : 0,
-  }
-
   useEffect(() => {
     if (homeScrollMemory.current.restoreMode !== feedModeState.mode) return
     if (feedModeState.mode === 'discover' && categoriesState.loading) return
@@ -4114,7 +3952,7 @@ function ShadowPinHome({
         {creatorAttentionVisible && (
           <button
             type="button"
-            onClick={() => { setManageDrafts(true); setCreatorOpen(true) }}
+            onClick={() => setDraftPickerOpen(true)}
             className="mb-3 flex min-h-12 w-full items-center gap-3 rounded-[var(--radius-lg)] border border-[var(--theme-accent-border-soft)] bg-[var(--theme-accent-softer)] px-4 text-left shadow-[var(--shadow-panel)]"
             aria-label="Open ShadowPin drafts and items needing attention"
           >
@@ -4124,115 +3962,21 @@ function ShadowPinHome({
           </button>
         )}
         {shouldRenderCategorySearch && (
-          <div
-            className="mb-3 w-full overflow-hidden transition-[max-height,opacity,transform,margin] duration-200 ease-out will-change-[max-height,opacity,transform]"
-            style={categorySearchContainerStyle}
-            data-testid="shadow-pin-category-search"
-            data-pull-progress={categorySearchRevealProgress.toFixed(2)}
-            aria-hidden={!categorySearchVisible}
-          >
-            <div className="flex min-h-12 items-center gap-2 rounded-full border border-[var(--theme-accent-border-soft)] bg-[rgba(5,6,8,0.82)] px-3 shadow-[var(--shadow-panel)] backdrop-blur-md">
-              <Search className="h-4 w-4 shrink-0 text-[var(--theme-accent-readable)]" aria-hidden="true" />
-              <input
-                ref={categorySearchInputRef}
-                value={categorySearchQuery}
-                onChange={event => setCategorySearchQuery(event.target.value)}
-                className="min-w-0 flex-1 bg-transparent text-base text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] md:text-sm"
-                placeholder="Search pins, tags, people, and categories"
-                type="search"
-                autoComplete="off"
-                aria-label="Search all of ShadowPin"
-                tabIndex={categorySearchVisible ? undefined : -1}
-              />
-              {categorySearchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setCategorySearchQuery('')}
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[rgba(255,255,255,0.06)] hover:text-[var(--text-primary)]"
-                  aria-label="Clear category search"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              )}
-            </div>
-            {categorySearchQuery.trim() && (
-              <div
-                className="mt-2 overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-panel)] bg-[rgba(8,9,12,0.94)] shadow-[var(--shadow-panel)] backdrop-blur-md"
-                role="listbox"
-                aria-label="ShadowPin search results"
-              >
-                {categorySearchResults.length > 0 && (
-                  <div className="border-b border-[var(--border-subtle)] py-1">
-                    <p className="px-3 py-1 text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Categories</p>
-                    {categorySearchResults.map(category => {
-                    const categoryImageUrl = getCategoryImageUrl(category)
-                    return (
-                      <button
-                        key={category.id}
-                        type="button"
-                        onClick={() => openCategory(category)}
-                        className="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-[rgba(255,255,255,0.055)]"
-                        role="option"
-                      >
-                        <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[rgba(255,255,255,0.12)] bg-[rgba(255,255,255,0.06)]">
-                          {categoryImageUrl ? (
-                            <PrivateMediaImage
-                              src={categoryImageUrl}
-                              alt=""
-                              loading="lazy"
-                              decoding="async"
-                              draggable={false}
-                              className="h-full w-full object-cover"
-                            />
-                          ) : (
-                            <Pin className="h-4 w-4 text-[var(--theme-accent-readable)]" aria-hidden="true" />
-                          )}
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-semibold text-[var(--text-primary)]">{category.title}</span>
-                        </span>
-                      </button>
-                    )
-                    })}
-                  </div>
-                )}
-                <div className="max-h-72 overflow-y-auto py-1">
-                  <p className="px-3 py-1 text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Pins</p>
-                  {pinSearchLoading ? (
-                    <div className="flex items-center gap-2 px-3 py-3 text-sm text-[var(--text-muted)]"><Loader2 className="h-4 w-4 animate-spin" /> Searching</div>
-                  ) : pinSearchError ? (
-                    <div className="px-3 py-3 text-sm text-red-200">{pinSearchError}</div>
-                  ) : pinSearchResults.length > 0 ? (
-                    pinSearchResults.map(image => {
-                      const category = categoriesState.categories.find(candidate => candidate.id === image.category_id)
-                      return (
-                        <button
-                          key={image.id}
-                          type="button"
-                          disabled={!category}
-                          onClick={() => category && onOpenPin(image)}
-                          className="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-[rgba(255,255,255,0.055)] disabled:opacity-55"
-                          role="option"
-                        >
-                          <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-[var(--radius-sm)] border border-[rgba(255,255,255,0.12)] bg-[rgba(255,255,255,0.06)]">
-                            <PrivateMediaImage src={getPinImageUrl(image, 'thumb')} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-sm font-semibold text-[var(--text-primary)]">{image.title}</span>
-                            <span className="block truncate text-xs text-[var(--text-muted)]">
-                              {image.tags?.length ? image.tags.map(tag => `#${tag}`).join(' ') : image.category?.title || 'ShadowPin'}
-                            </span>
-                          </span>
-                        </button>
-                      )
-                    })
-                  ) : (
-                    <div className="px-3 py-3 text-sm text-[var(--text-muted)]">No matching pins</div>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
+          <ShadowPinHomeSearch
+            owner={user?.id}
+            memory={homeScrollMemory}
+            inputRef={categorySearchInputRef}
+            visible={categorySearchVisible}
+            progress={categorySearchRevealProgress}
+            query={categorySearchQuery}
+            onQuery={setCategorySearchQuery}
+            categories={categoriesState.categories}
+            search={pinSearch}
+            categoryThumbnail={getCategoryImageUrl}
+            pinThumbnail={getPinImageUrl}
+            openCategory={openCategory}
+            openPin={onOpenPin}
+          />
         )}
         {feedModeState.loading ? (
           <div className="flex min-h-48 items-center justify-center" role="status" aria-label="Loading your preferred ShadowPin feed">
@@ -4253,10 +3997,11 @@ function ShadowPinHome({
             <Button className="mt-3 w-full" variant="secondary" onClick={categoriesState.refresh}>Try again</Button>
           </div>
         ) : categoriesState.categories.length === 0 ? (
-          <div className="mx-auto max-w-md rounded-[var(--radius-lg)] border border-[var(--border-panel)] bg-[rgba(5,6,8,0.58)] p-5 text-center">
+          <div className="mx-auto max-w-md rounded-[var(--radius-lg)] border border-[var(--border-panel)] bg-[var(--bg-panel)] p-5 text-center">
             <Pin className="mx-auto mb-3 h-8 w-8 text-[var(--theme-accent-readable)]" />
             <h2 className="text-lg font-semibold text-[var(--text-primary)]">No categories yet</h2>
-            <p className="mt-1 text-sm text-[var(--text-secondary)]">Use Category above to start the first ShadowPin collection.</p>
+            <p className="mt-1 text-sm text-[var(--text-secondary)]">Choose a topic to start the first collection.</p>
+            <Button className="mt-4 min-h-[max(44px,var(--comfort-control-min-size))]" onClick={() => setModal({ type: 'create-category' })}>Start a category</Button>
           </div>
         ) : (
           <div className="mx-auto grid w-full max-w-6xl grid-cols-2 gap-x-3 gap-y-6 pt-3 md:grid-cols-3 xl:grid-cols-4">
@@ -4331,7 +4076,7 @@ function ShadowPinHome({
                 </div>
               </div>
             ) : activeConnectionsState.images.length === 0 ? (
-              <div className="mx-auto max-w-md rounded-[var(--radius-lg)] border border-[var(--border-panel)] bg-[rgba(5,6,8,0.58)] p-5 text-center" data-testid="shadow-pin-feed-empty">
+              <div className="mx-auto max-w-md rounded-[var(--radius-lg)] border border-[var(--border-panel)] bg-[var(--bg-panel)] p-5 text-center" data-testid="shadow-pin-feed-empty">
                 <Pin className="mx-auto mb-3 h-8 w-8 text-[var(--theme-accent-readable)]" />
                 <h2 className="text-lg font-semibold text-[var(--text-primary)]">
                   {selectedCircle?.memberCount === 0
@@ -4398,15 +4143,35 @@ function ShadowPinHome({
           </section>
         )}
       </main>
+      {draftPickerOpen && user && (
+        <Suspense fallback={<LoadingSpinner />}>
+          <LazyCreatorDraftPicker
+            key={user.id}
+            owner={user.id}
+            canEdit={image => canManage(image, user.id, adminRole)}
+            onClose={() => { setDraftPickerOpen(false); void refreshCreatorAttention() }}
+            onResume={(target, request) => {
+              setDraftPickerOpen(false)
+              setCreatorTargetImage(target)
+              setResume(request)
+              setManageDrafts(true)
+              setCreatorOpen(true)
+            }}
+          />
+        </Suspense>
+      )}
       {creatorOpen && (
         <Suspense fallback={<div className="fixed inset-0 z-[138] flex items-center justify-center bg-[var(--bg-app)]"><LoadingSpinner /></div>}>
           <CreatorSurface
             open
+            key={user?.id}
             targetImage={creatorTargetImage}
+            {...(resume ? { resume } : {})}
             onClose={() => {
               setCreatorOpen(false)
               setManageDrafts(false)
               setCreatorTargetImage(null)
+              setResume(null)
               void refreshCreatorAttention()
             }}
             onPublished={async (image, session) => {
@@ -4476,6 +4241,7 @@ function ShadowPinHome({
           categoryTitle={selectedCircle?.name || 'Connections'}
           hasMore={activeConnectionsState.hasMore}
           loadingMore={activeConnectionsState.loading}
+          loadMoreError={activeConnectionsState.error}
           commentsOpen={Boolean(commentsImage)}
           canManageImage={image => canManage(image, user?.id, adminRole)}
           getPosterUrl={image => getPinImageUrl(image, 'medium')}
@@ -4494,7 +4260,6 @@ function ShadowPinHome({
               onMutedChange={controls.onMutedChange}
               onSwipeDown={closeConnectionImageViewer}
               onZoomChange={controls.onZoomChange}
-              onAudioControlOwnedChange={controls.onAudioControlOwnedChange}
             />
           )}
           onActiveImageChange={image => {
@@ -4836,8 +4601,11 @@ function ShadowPinCategoryScreen({
               }}
             />
             {imagesState.hasMore && (
-              <div className="mt-4 flex justify-center">
-                <Button variant="secondary" onClick={imagesState.loadMore} loading={imagesState.loading}>Load More</Button>
+              <div className="mt-4 flex flex-col items-center gap-2">
+                {imagesState.loadMoreError && <p role="status" className="text-sm text-[var(--text-secondary)]">{imagesState.loadMoreError}</p>}
+                <Button variant="secondary" onClick={imagesState.loadMore} loading={imagesState.loadingMore}>
+                  {imagesState.loadMoreError ? 'Retry' : 'Load More'}
+                </Button>
               </div>
             )}
           </>
@@ -4847,6 +4615,7 @@ function ShadowPinCategoryScreen({
         <Suspense fallback={<div className="fixed inset-0 z-[138] flex items-center justify-center bg-[var(--bg-app)]"><LoadingSpinner /></div>}>
           <CreatorSurface
             open
+            key={user?.id}
             initialCategoryId={categoryId}
             targetImage={creatorTargetImage}
             onClose={() => { setCreatorOpen(false); setCreatorTargetImage(null) }}
@@ -4880,7 +4649,8 @@ function ShadowPinCategoryScreen({
           activeImageId={viewerImage.id}
           categoryTitle={title}
           hasMore={!coldExactViewer && imagesState.hasMore}
-          loadingMore={imagesState.loading}
+          loadingMore={imagesState.loadingMore}
+          loadMoreError={imagesState.loadMoreError}
           commentsOpen={Boolean(commentsImage)}
           canManageImage={image => canManage(image, user?.id, adminRole)}
           getPosterUrl={image => getPinImageUrl(image, 'medium')}
@@ -4899,7 +4669,6 @@ function ShadowPinCategoryScreen({
               onMutedChange={controls.onMutedChange}
               onSwipeDown={closeImageViewer}
               onZoomChange={controls.onZoomChange}
-              onAudioControlOwnedChange={controls.onAudioControlOwnedChange}
             />
           )}
           onActiveImageChange={image => {
@@ -5213,7 +4982,7 @@ export function ShadowPin({
       }}
       onOpenPin={image => {
         if (!image.category_id) return
-        setReturnHomeAfterViewerClose(initialFeedMode === 'connections')
+        setReturnHomeAfterViewerClose(!!homeScrollMemory.current.search || initialFeedMode === 'connections')
         routedViewerImagesRef.current.set(image.id, image)
         setInitialImage(image)
         setInitialNeighbors([])

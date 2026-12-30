@@ -1,15 +1,5 @@
-import { ensureSession, getWorkingClient, supabase, updateUserPresence, SUPABASE_URL, SUPABASE_ANON_KEY, localStorageKey } from './supabase'
-import {
-  beginAccountDeletionAttempt, confirmAccountDeletion, discardUnstartedAccountDeletion,
-  finishAccountDeletionAttempt, getPendingAccountDeletion, prepareAccountDeletion,
-  getConfirmedAccountDeletionReloadUrl,
-  withAccountDeletionLock,
-  type AccountDeletionReceipt,
-} from '../../../../src/lib/accountDeletionReceipt'
-import { clearLocalOutboxForSender } from './localMessageOutbox'
-import { invalidatePrivateMediaUrls } from '../../../../src/lib/privateMediaUrls'
-import { cleanupDeletedAccountLocalState, replaceDeletedAccountPage } from '../../../../src/lib/accountDeletionCleanup'
-import { requireAccountDeletionProtocol } from '../../../../src/lib/accountDeletionProtocol'
+import { ensureSession, getWorkingClient, supabase, updateUserPresence } from './supabase'
+import { ensureProfileOwner, type ProfileEdit } from '../../../../src/lib/profileEdits'
 import type { User as SupabaseAuthUser } from '@supabase/supabase-js'
 import type { AuthenticatedUser, User as PublicUser } from './supabase'
 import {
@@ -32,11 +22,6 @@ const PROFILE_RETRY_DELAY_MS = 250
 const PROFILE_RETRY_ATTEMPTS = 8
 const AUTH_USER_LOOKUP_TIMEOUT_MS = 5000
 const PROFILE_LOOKUP_TIMEOUT_MS = 6000
-type DeletionSessionResponse = {
-  data: { session: { user: { id: string }; access_token?: string } | null }
-  error: unknown
-}
-
 export interface AuthUser extends SupabaseAuthUser {
   user_metadata: {
     username?: string
@@ -247,8 +232,10 @@ export const signIn = async ({ email, password }: SignInData) => {
   return data
 }
 
-export const signOut = async () => {
+export const signOut = async (expectedOwnerId?: string) => {
   const { data: { user } } = await supabase.auth.getUser()
+  const owner = expectedOwnerId ?? user?.id
+  if (expectedOwnerId && user && user.id !== expectedOwnerId) throw new Error('The active account changed.')
 
   if (user) {
     await supabase
@@ -263,117 +250,19 @@ export const signOut = async () => {
       .eq('user_id', user.id)
   }
 
+  if (owner) {
+    const { data, error } = await supabase.auth.getSession()
+    if (error || (data.session && data.session.user.id !== owner)) throw new Error('The active account changed.')
+    if (!data.session) return
+  }
   const { error } = await supabase.auth.signOut()
   if (error) throw error
 }
 
-async function requireDeletionConfirmation(data: unknown, error: any, pending: AccountDeletionReceipt) {
-  if (error) {
-    // FunctionsHttpError keeps the server's useful retry/partial-cleanup detail
-    // on its Response. Preserve that message instead of a generic HTTP failure.
-    let detail: unknown
-    const response = error.context as Response | undefined
-    if (response && typeof response.json === 'function') {
-      try {
-        detail = await (typeof response.clone === 'function' ? response.clone() : response).json()
-      } catch {
-        // Network/proxy errors may have no JSON body.
-      }
-    }
-    const message = detail && typeof detail === 'object' && 'error' in detail
-      ? detail.error
-      : null
-    // Only an explicit server statement may discard a request. A timeout or
-    // generic 401/403 may occur after the durable job was created.
-    if (detail && typeof detail === 'object' && 'deletionStarted' in detail && detail.deletionStarted === false) {
-      discardUnstartedAccountDeletion(pending.receipt)
-    }
-    throw new Error(typeof message === 'string' && message.length <= 1000
-      ? message
-      : error.message || 'Account deletion failed. Try again.')
-  }
-
-  if (data && typeof data === 'object' && 'error' in data && typeof data.error === 'string') {
-    throw new Error(data.error)
-  }
-
-  if (!data || typeof data !== 'object' || !('ok' in data) || data.ok !== true) {
-    throw new Error('Account deletion was not confirmed. Try again before signing out.')
-  }
-
-  confirmAccountDeletion(pending.receipt)
-  const sessionResult = await withTimeout<DeletionSessionResponse>(supabase.auth.getSession(), 2000, 'Session lookup timed out').catch(() => null)
-  const current = sessionResult?.error === null ? sessionResult.data : undefined
-  clearLocalOutboxForSender(pending.userId)
-  const cleanup = cleanupDeletedAccountLocalState(pending.userId, current ? current.session?.user.id ?? null : undefined, localStorageKey)
-  if (cleanup.clearedSharedCaches) invalidatePrivateMediaUrls()
-  if (cleanup.reloadDeletedSession) {
-    const url = getConfirmedAccountDeletionReloadUrl(pending.receipt)
-    if (url) replaceDeletedAccountPage(url)
-  }
+export const deleteCurrentAccount = async (expectedOwnerId: string) => {
+  const deletion = await import('../../../../src/lib/accountDeletionClient')
+  return deletion.deleteCurrentAccount(expectedOwnerId)
 }
-
-export const deleteCurrentAccount = () => withAccountDeletionLock(async () => {
-  if (!await withTimeout(ensureSession(true), 20_000, 'Session check timed out. Try again.')) throw new Error('Sign in again before deleting your account.')
-  const workingClient = await getWorkingClient()
-  const { data: auth, error: authError } = await withTimeout<{ data: { user: { id: string } | null }; error: unknown }>(workingClient.auth.getUser(), 5000, 'Sign-in check timed out. Try again.')
-  if (authError || !auth.user?.id) throw new Error('Sign in again before deleting your account.')
-  // Never create a recovery receipt or send DELETE to a legacy handler that
-  // cannot honor it. The probe contains no deletion confirmation or identity.
-  await requireAccountDeletionProtocol(SUPABASE_URL, SUPABASE_ANON_KEY)
-  const pending = prepareAccountDeletion(auth.user.id)
-  beginAccountDeletionAttempt(pending.receipt)
-  try {
-    const { data, error } = await withTimeout<{ data: unknown; error: any }>(workingClient.functions.invoke('delete-account', {
-      body: { confirm: 'DELETE', receipt: pending.receipt, expectedUserId: pending.userId },
-      timeout: 120_000,
-    }), 125_000, 'The deletion request timed out. Your saved request can be retried safely.')
-    await requireDeletionConfirmation(data, error, pending)
-    finishAccountDeletionAttempt(undefined, pending.receipt)
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Account deletion could not be confirmed. Retry to finish.'
-    finishAccountDeletionAttempt(message, pending.receipt)
-    throw error
-  }
-})
-
-/** Continues only the account-deletion intent that the member already confirmed. */
-export const retryPendingAccountDeletion = () => withAccountDeletionLock(async () => {
-  const pending = getPendingAccountDeletion()
-  if (!pending) throw new Error('No pending deletion was found in this browser. Contact privacy@shadochat.online if you need help.')
-  beginAccountDeletionAttempt(pending.receipt)
-  const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), 120_000)
-  try {
-    // Preserve the existing receipt if the backend is unavailable or has rolled
-    // back. In particular, do not send a matching account JWT with DELETE first.
-    await requireAccountDeletionProtocol(SUPABASE_URL, SUPABASE_ANON_KEY)
-    // If the first request never reached the server, the same account may
-    // authorize that saved request now. Never attach another account's JWT.
-    const sessionResult = await withTimeout<DeletionSessionResponse>(supabase.auth.getSession(), 2000, 'Session lookup timed out').catch(() => null)
-    const current = sessionResult?.error === null ? sessionResult.data : undefined
-    const headers: Record<string, string> = { apikey: SUPABASE_ANON_KEY, 'Content-Type': 'application/json' }
-    if (current?.session?.user.id === pending.userId && current.session.access_token) {
-      headers.Authorization = `Bearer ${current.session.access_token}`
-    }
-    const response = await fetch(`${SUPABASE_URL}/functions/v1/delete-account`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ confirm: 'DELETE', receipt: pending.receipt, expectedUserId: pending.userId }),
-      credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
-      signal: controller.signal,
-    })
-    const data = await response.clone().json().catch(() => null)
-    await requireDeletionConfirmation(data, response.ok ? null : { context: response, message: 'Account deletion could not be confirmed. Retry to finish.' }, pending)
-    finishAccountDeletionAttempt(undefined, pending.receipt)
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Account deletion could not be confirmed. Retry to finish.'
-    finishAccountDeletionAttempt(message, pending.receipt)
-    throw error
-  } finally {
-    clearTimeout(timeout)
-  }
-})
 
 export const getCurrentUser = async (): Promise<AuthenticatedUser | null> => {
   try {
@@ -439,13 +328,14 @@ export const updateUserProfile = async (updates: Partial<{
   banner_url: string;
   banner_thumbnail_url: string | null;
   banner_thumbnail_path: string | null;
-}>): Promise<AuthenticatedUser> => {
+}>, edit?: ProfileEdit): Promise<AuthenticatedUser> => {
   const sessionValid = await ensureSession(true)
   if (!sessionValid) throw new Error('Not authenticated')
 
   const workingClient = await getWorkingClient()
   const { data: { user } } = await workingClient.auth.getUser()
   if (!user?.email) throw new Error('Not authenticated')
+  ensureProfileOwner(edit, user.id)
 
   const { data, error } = await workingClient
     .from('users')
@@ -461,7 +351,7 @@ export const updateUserProfile = async (updates: Partial<{
   } as unknown as AuthenticatedUser
 }
 
-export const uploadUserAvatar = async (file: File) => {
+export const uploadUserAvatar = async (file: File, edit?: ProfileEdit) => {
   validateUpload(file, AVATAR_UPLOAD_RULE)
 
   const sessionValid = await ensureSession(true)
@@ -470,6 +360,7 @@ export const uploadUserAvatar = async (file: File) => {
   const workingClient = await getWorkingClient()
   const { data: { user } } = await workingClient.auth.getUser()
   if (!user) throw new Error('Not authenticated')
+  ensureProfileOwner(edit, user.id)
 
   const uploadFile = await optimizeImageFile(file, {
     maxWidth: 512,
@@ -479,25 +370,31 @@ export const uploadUserAvatar = async (file: File) => {
     fileNamePrefix: 'avatar',
   })
   const contentType = validateUpload(uploadFile, AVATAR_UPLOAD_RULE)
+  ensureProfileOwner(edit, user.id)
   const safeName = sanitizeUploadFileName(uploadFile.name, 'avatar')
-  const filePath = `${user.id}/${Date.now()}_${safeName}`
+  const filePath = `${user.id}/${crypto.randomUUID()}_${safeName}`
   const { error } = await workingClient.storage.from(AVATAR_BUCKET).upload(filePath, uploadFile, {
-    upsert: true,
+    upsert: false,
     contentType,
     cacheControl: '31536000',
   })
   if (error) throw error
 
+  if (edit && !edit.current()) {
+    // No profile write was attempted. Clean up only this newly created object.
+    await workingClient.storage.from(AVATAR_BUCKET).remove([filePath]).catch(() => undefined)
+    throw new Error('This upload is no longer current.')
+  }
   const { data } = workingClient.storage.from(AVATAR_BUCKET).getPublicUrl(filePath)
   const asset = createStoredImageAsset(filePath, data.publicUrl, 'avatar')
   return updateUserProfile({
     avatar_url: asset.publicUrl,
     avatar_thumbnail_url: asset.thumbnailUrl,
     avatar_thumbnail_path: asset.thumbnailPath,
-  })
+  }, edit ?? { ownerId: user.id, current: () => true })
 }
 
-export const uploadUserBanner = async (file: File) => {
+export const uploadUserBanner = async (file: File, edit?: ProfileEdit) => {
   validateUpload(file, BANNER_UPLOAD_RULE)
 
   const sessionValid = await ensureSession(true)
@@ -506,6 +403,7 @@ export const uploadUserBanner = async (file: File) => {
   const workingClient = await getWorkingClient()
   const { data: { user } } = await workingClient.auth.getUser()
   if (!user) throw new Error('Not authenticated')
+  ensureProfileOwner(edit, user.id)
 
   const uploadFile = await optimizeImageFile(file, {
     maxWidth: 1600,
@@ -514,20 +412,26 @@ export const uploadUserBanner = async (file: File) => {
     fileNamePrefix: 'banner',
   })
   const contentType = validateUpload(uploadFile, BANNER_UPLOAD_RULE)
+  ensureProfileOwner(edit, user.id)
   const safeName = sanitizeUploadFileName(uploadFile.name, 'banner')
-  const filePath = `${user.id}/${Date.now()}_${safeName}`
+  const filePath = `${user.id}/${crypto.randomUUID()}_${safeName}`
   const { error } = await workingClient.storage.from(BANNER_BUCKET).upload(filePath, uploadFile, {
-    upsert: true,
+    upsert: false,
     contentType,
     cacheControl: '31536000',
   })
   if (error) throw error
 
+  if (edit && !edit.current()) {
+    // No profile write was attempted. Clean up only this newly created object.
+    await workingClient.storage.from(BANNER_BUCKET).remove([filePath]).catch(() => undefined)
+    throw new Error('This upload is no longer current.')
+  }
   const { data } = workingClient.storage.from(BANNER_BUCKET).getPublicUrl(filePath)
   const asset = createStoredImageAsset(filePath, data.publicUrl, 'banner')
   return updateUserProfile({
     banner_url: asset.publicUrl,
     banner_thumbnail_url: asset.thumbnailUrl,
     banner_thumbnail_path: asset.thumbnailPath,
-  })
+  }, edit ?? { ownerId: user.id, current: () => true })
 }

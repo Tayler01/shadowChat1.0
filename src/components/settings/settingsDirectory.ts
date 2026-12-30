@@ -54,7 +54,7 @@ export const sections: SettingsSection[] = [
   ...(MEMBER_REPORTING_FEATURE_ENABLED ? [{
     id: 'safety-reports', title: 'Safety Reports', description: 'Private reports and updates', icon: ShieldAlert,
   } as const] : []),
-  { id: 'app-setup-guide', title: 'App Setup & User Guide', description: 'Install on your phone', keywords: 'tutorial video iPhone Android home screen help', icon: BookOpen },
+  { id: 'app-setup-guide', title: 'App Setup & User Guide', description: 'Phone setup and tips', keywords: 'install tutorial video iPhone Android home screen help', icon: BookOpen },
   { id: 'feedback', title: 'Feedback', description: 'Report a bug or suggest a feature', keywords: 'idea screenshots keyboard comparison help', icon: MessageSquarePlus },
   { id: 'admin', title: 'Admin', description: 'Operator tools', icon: KeyRound },
 ]

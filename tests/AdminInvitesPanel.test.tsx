@@ -118,7 +118,7 @@ test('invalid addresses cannot generate a code and cancelling a revoke keeps the
   fireEvent.click(screen.getByRole('button', { name: /revoke invite/i }))
   expect(mockRevokeInvite).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
-  expect(mockRefresh).toHaveBeenCalledWith(true)
+  expect(mockRefresh).toHaveBeenCalledTimes(1)
 })
 
 test('copies only the new code to a mocked clipboard', () => {

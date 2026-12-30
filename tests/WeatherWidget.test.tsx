@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { WeatherWidget } from '../src/components/chat/WeatherWidget'
 
 const mockUseWeatherForecast = jest.fn()
@@ -12,7 +12,9 @@ beforeEach(() => {
   mockUseWeatherForecast.mockReturnValue({
     preference: { location_name: 'Nashville, Tennessee, US' },
     forecast: {
+      timezone: 'UTC',
       current: {
+        time: new Date().toISOString().slice(0, 16),
         temperature: 72.4,
         condition: { kind: 'partly-cloudy', label: 'Partly cloudy' },
         isDay: true,
@@ -47,4 +49,25 @@ test('weather control still opens the full page before a location is chosen', ()
 
   fireEvent.click(screen.getByRole('button', { name: 'Open weather' }))
   expect(onOpen).toHaveBeenCalledTimes(1)
+})
+
+test('a genuine zero is visible only while the reading is valid, even across midnight', () => {
+  jest.useFakeTimers({ now: new Date('2026-12-22T23:59:40Z') })
+  try {
+    const state = mockUseWeatherForecast()
+    state.forecast.current.temperature = 0
+    state.forecast.current.time = '2026-12-22T23:30'
+    render(<WeatherWidget onOpen={jest.fn()} />)
+    expect(screen.getByRole('button')).toHaveAccessibleName(/0° and Partly cloudy/)
+    act(() => { jest.advanceTimersByTime(30_000) })
+    expect(screen.getByRole('button')).toHaveAccessibleName('Open weather')
+    expect(screen.queryByText('0°')).toBeNull()
+  } finally { jest.useRealTimers() }
+})
+
+test('a failed reconnect drops the city and retained conditions from both labels', () => {
+  mockUseWeatherForecast.mockReturnValue({ ...mockUseWeatherForecast(), error: 'Offline' })
+  render(<WeatherWidget onOpen={jest.fn()} />)
+  expect(screen.getByRole('button')).toHaveAccessibleName('Open weather')
+  expect(screen.getByRole('button')).toHaveTextContent('Weather')
 })

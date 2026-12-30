@@ -1,4 +1,5 @@
 import {
+  markMessageSendFailed,
   mergeRealtimeMessageUpdate,
   upsertMessageIntoState,
 } from '../src/lib/optimisticMessages'
@@ -105,4 +106,19 @@ test('upsertMessageIntoState still reconciles optimistic messages by client id',
   expect(next).toHaveLength(1)
   expect(next[0].id).toBe('server-1')
   expect(next[0].delivery_status).toBe('sent')
+})
+
+test('matching text and timestamps cannot conflate senders, nested replies or explicit client IDs', () => {
+  const first: TestMessage & { user_id: string; reply_to: string } = { ...baseMessage(), user_id: 'alice', client_message_id: 'first', reply_to: 'parent' }
+  const second = { ...first, id: 'm2', client_message_id: 'second' }
+  expect(upsertMessageIntoState([first], second)).toHaveLength(2)
+  expect(upsertMessageIntoState([first], { ...second, user_id: 'bob', client_message_id: 'first' })).toHaveLength(2)
+  expect(upsertMessageIntoState([first], { ...second, optimistic: false, client_message_id: null, reply_to: 'other' })).toHaveLength(2)
+})
+
+test('failed receipt and stale local replay cannot replace a confirmed row', () => {
+  const local = { ...baseMessage(), id: 'c', client_message_id: 'c', user_id: 'alice' }
+  const sent = { ...local, id: 's', optimistic: false, delivery_status: 'sent' as const }
+  expect(upsertMessageIntoState([sent], local)).toEqual([sent])
+  expect(markMessageSendFailed([sent], 'c')).toEqual([sent])
 })

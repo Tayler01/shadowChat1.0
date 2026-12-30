@@ -139,7 +139,7 @@ export function ShadoLiveExperience({
     <div className="sl-app theme-app-surface flex h-[var(--shadowchat-app-height,var(--shadowchat-visual-viewport-height,100dvh))] min-h-0 flex-col overflow-hidden bg-[var(--bg-app)] text-sm">
       {!controller.room && (
         <header className="sl-nav">
-          <button type="button" onClick={onExit} aria-label="Back to Entertainment">
+          <button type="button" onClick={onExit} aria-label="Back to Play">
             <ArrowLeft size={18} aria-hidden /> Play
           </button>
           <button type="button" id="sl-host" onClick={() => document.getElementById('sl-title')?.focus()}>

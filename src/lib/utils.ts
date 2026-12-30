@@ -1,7 +1,6 @@
 import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
 import type { ChatMessage } from './supabase'
-import { summarizeConversation } from './ai'
 
 export function getReadableTextColor(hexColor: string) {
   if (!hexColor) return '#000'
@@ -121,14 +120,12 @@ export const slashCommands: SlashCommand[] = [
   {
     command: '/giphy',
     description: 'Search for a GIF',
-    handler: (args: string) => `🎬 *Searching for "${args}" GIF...*`
+    handler: () => { throw new Error('Use the GIF picker to choose a GIF.') }
   },
   {
     command: '/summary',
     description: 'Summarize recent messages',
-    handler: async (_args: string, messages: ChatMessage[]) => {
-      return summarizeConversation(messages.slice(-20))
-    }
+    handler: () => { throw new Error('Review the text before sharing it with AI.') }
   }
 ]
 

@@ -154,11 +154,11 @@ export function DMHubConversationRow({
   return (
     <article
       className={cn(
-        'relative rounded-[var(--radius-lg)] border transition-[background-color,border-color,box-shadow]',
+        'sc-dm-row relative rounded-[var(--radius-lg)] border transition-[background-color,border-color,box-shadow]',
         selected
           ? 'border-[var(--border-glow)] bg-[var(--theme-accent-soft)] shadow-[var(--shadow-panel)]'
           : isUnread
-            ? 'border-[rgba(var(--theme-accent-rgb),0.2)] bg-[rgba(var(--theme-accent-rgb),0.055)]'
+            ? 'border-[var(--theme-accent-border-soft)] bg-[var(--theme-accent-softer)]'
             : 'border-transparent hover:border-[var(--border-subtle)] hover:bg-[rgba(255,255,255,0.025)]'
       )}
       data-testid={`dm-hub-row-${conversation.id}`}
@@ -168,7 +168,7 @@ export function DMHubConversationRow({
         onClick={() => onOpen(conversation.id)}
         aria-current={selected ? 'true' : undefined}
         aria-label={`${conversation.displayName}${conversation.username ? `, @${conversation.username}` : ''}. ${senderLabel} ${preview}. ${accessibleState}${conversation.timestampLabel ? `, ${conversation.timestampLabel}` : ''}`}
-        className="flex min-h-[5.25rem] w-full items-center gap-3 rounded-[var(--radius-lg)] py-3 pl-3 pr-14 text-left focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[var(--theme-focus-ring)]"
+        className="sc-dm-row__open flex min-h-[5.25rem] w-full items-center gap-3 rounded-[var(--radius-lg)] py-3 pl-3 pr-14 text-left focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[var(--theme-focus-ring)]"
       >
         <div className="relative shrink-0">
           <Avatar
@@ -181,7 +181,7 @@ export function DMHubConversationRow({
             showStatus
           />
           {conversation.pinned && (
-            <span className="absolute -left-1 -top-1 inline-flex h-5 w-5 items-center justify-center rounded-full border border-[var(--border-glow)] bg-[rgba(12,13,14,0.96)] text-[var(--text-gold)]" aria-hidden="true">
+            <span className="absolute -left-1 -top-1 inline-flex h-5 w-5 items-center justify-center rounded-full border border-[var(--border-glow)] bg-[var(--bg-elevated)] text-[var(--text-gold)]" aria-hidden="true">
               <Pin className="h-2.5 w-2.5 fill-current" />
             </span>
           )}
@@ -194,31 +194,30 @@ export function DMHubConversationRow({
             </span>
             {conversation.muted && <BellOff className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />}
             {conversation.blocked && (
-              <span className="shrink-0 rounded-full border border-[rgba(215,170,70,0.2)] bg-[rgba(215,170,70,0.07)] px-1.5 py-0.5 text-[0.58rem] font-semibold uppercase tracking-[0.1em] text-[var(--text-gold)]" aria-hidden="true">Blocked</span>
+              <span className="shrink-0 rounded-full border border-[var(--theme-accent-border-soft)] bg-[var(--theme-accent-softer)] px-1.5 py-0.5 text-[0.58rem] font-semibold uppercase tracking-[0.1em] text-[var(--text-gold)]" aria-hidden="true">Blocked</span>
             )}
           </div>
-          <div className="mt-1 flex min-w-0 items-center gap-1 text-sm">
-            <span className={cn(
-              'max-w-[40%] shrink-0 truncate font-semibold',
+          <div className="sc-dm-row__preview mt-1 min-w-0 truncate text-sm">
+            {(conversation.draftPreview || conversation.lastMessageFromCurrentUser) && <span className={cn(
+              'font-semibold',
               conversation.draftPreview ? 'text-[var(--theme-accent-readable)]' : 'text-[var(--text-secondary)]'
             )}>
-              {senderLabel}
-            </span>
+              {senderLabel}{' '}
+            </span>}
             <span className={cn(
-              'min-w-0 flex-1 truncate',
-              deliveryLabel === 'Failed to send' ? 'text-red-300' : isUnread ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
+              deliveryLabel === 'Failed to send' ? 'text-[var(--state-danger)]' : isUnread ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
             )}>
               {preview}
             </span>
           </div>
           {deliveryLabel && (
-            <span className={cn('mt-1 block text-[0.68rem] font-medium', conversation.deliveryState === 'failed' ? 'text-red-300' : 'text-[var(--text-muted)]')}>
+            <span className={cn('mt-1 block text-[0.68rem] font-medium', conversation.deliveryState === 'failed' ? 'text-[var(--state-danger)]' : 'text-[var(--text-muted)]')}>
               {deliveryLabel}
             </span>
           )}
         </div>
 
-        <div className="flex min-w-[3rem] shrink-0 flex-col items-end gap-2 self-stretch py-0.5 text-right">
+        <div className="sc-dm-row__meta flex min-w-[3rem] shrink-0 flex-col items-end gap-2 self-stretch py-0.5 text-right">
           {conversation.timestampLabel && (
             <time dateTime={conversation.timestamp} className="text-[0.68rem] text-[var(--text-muted)]">
               {conversation.timestampLabel}

@@ -1,4 +1,7 @@
+import { NativeNotificationRouter } from '../components/native/NativeNotificationRouter'
+import { useAuth } from '../../apps/streamlined/src-overrides/hooks/useAuth'
 import { StartupViewReady } from './loading/StartupLoadingScreen'
+import { acceptNotificationClick } from '../lib/webNotificationBridge'
 import { startupWork } from './loading/startupWork'
 import { lazy, Suspense, useCallback, useEffect, useState, useTransition } from 'react'
 import { Toaster } from 'react-hot-toast'
@@ -19,9 +22,9 @@ import { MobileNav } from './components/StreamlinedMobileNav'
 import { StreamlinedLoadingView } from './components/StreamlinedLoadingView'
 import { normalizeStreamlinedUrl, readStreamlinedLocation, streamlinedSearchUrl, streamlinedViewUrl } from './routing'
 import {
-  resolveChatThreadRouteMutation, resolveDMRouteMutation, resolvePinRouteMutation,
+  resolveDMRouteMutation, resolvePinRouteMutation,
   resolvePinFeedModeMutation, resolvePinCircleFilterMutation, resolveInnerCircleRouteMutation,
-  type ChatThreadRouteAction, type DMRouteAction, type PinRouteAction, type PinFeedMode,
+  type DMRouteAction, type PinRouteAction, type PinFeedMode,
   type InnerCircleRouteAction, type DMHistoryLayer, type PinHistoryLayer, type InnerCircleHistoryLayer,
 } from '../lib/appRouting'
 import { markNotificationEventRead, clearNotificationEventFromSystemTray } from '../features/notifications/notificationApi'
@@ -47,6 +50,7 @@ function LoadingView({ fullscreen = false }: { fullscreen?: boolean }) {
 }
 
 function StreamlinedShell() {
+  const { user } = useAuth()
   const [route, setRoute] = useState(readLocation)
   const [, startTabTransition] = useTransition()
   const isDesktop = useIsDesktop()
@@ -81,17 +85,10 @@ function StreamlinedShell() {
       })).finally(() => requestAppBadgeRefresh())
     }
     const onNotification = (event: MessageEvent) => {
-      if (event.data?.type !== 'SHADOWCHAT_NOTIFICATION_CLICK') return
-      const target = event.data.targetHref || event.data.targetUrl || event.data.data?.route || event.data.data?.url
-      if (typeof target !== 'string') return
-      let url: URL
-      try { url = new URL(target, window.location.origin) } catch { return }
-      if (url.origin !== window.location.origin) return
-      if (event.data.action === 'mark_read') {
-        const ids = Array.isArray(event.data.eventIds) ? event.data.eventIds : [event.data.eventId]
-        markRead(ids.filter((id: unknown): id is string => typeof id === 'string' && id.length > 0))
-      }
-      applyMutation({ method: 'replace', url })
+      acceptNotificationClick(event, (url, ids) => {
+        applyMutation({ method: 'replace', url })
+        if (ids.length) markRead(ids)
+      })
     }
     const url = new URL(window.location.href)
     if (url.searchParams.get('notificationAction') === 'mark_read') {
@@ -119,9 +116,6 @@ function StreamlinedShell() {
   const search = useCallback((query: string, scope: 'messages' | 'all') => {
     applyMutation({ method: 'push', url: streamlinedSearchUrl(new URL(window.location.href), query, scope) })
   }, [applyMutation])
-  const routeChat = useCallback((action: ChatThreadRouteAction, threadRootId?: string, targetMessageId?: string) => {
-    applyMutation(resolveChatThreadRouteMutation({ currentUrl: new URL(window.location.href), currentLayer: window.history.state?.shadowchatLayer === 'chat-thread' ? 'chat-thread' : null, action, threadRootId, targetMessageId }))
-  }, [applyMutation])
   const routeDM = useCallback((action: DMRouteAction, conversationId?: string, messageId?: string) => {
     applyMutation(resolveDMRouteMutation({ currentUrl: new URL(window.location.href), currentLayer: window.history.state?.shadowchatLayer as DMHistoryLayer ?? null, action, conversationId, messageId }))
   }, [applyMutation])
@@ -139,6 +133,7 @@ function StreamlinedShell() {
   }, [applyMutation])
 
   return <>
+    <NativeNotificationRouter key={user?.id} userId={user?.id} />
     <PushSubscriptionSync />
     <HypeCelebrationController />
     <div className="app-viewport streamlined-shell flex flex-col overflow-hidden md:flex-row">
@@ -149,7 +144,7 @@ function StreamlinedShell() {
       <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <Suspense fallback={null}>
           <StartupViewReady view={route.view} />
-          {route.view === 'chat' && <ChatView currentView="chat" onViewChange={navigate} onSearch={search} initialMessageId={route.message ?? undefined} initialThreadId={route.thread ?? undefined} onThreadRoute={routeChat} />}
+          {route.view === 'chat' && <ChatView currentView="chat" onViewChange={navigate} onSearch={search} initialMessageId={route.message ?? undefined} />}
           {route.view === 'dms' && <DirectMessagesView currentView="dms" onViewChange={navigate} onToggleSidebar={() => navigate('chat')} initialConversation={route.conversation ?? undefined} initialMessageId={route.message ?? undefined} initialPanel={route.dmPanel} initialConnectionsSection={route.dmConnectionsSection} initialCircleId={route.dmCircle ?? undefined} onRoute={routeDM} onConnectionsRoute={routeCircles} />}
           {route.view === 'pins' && <ShadowPin currentView="pins" onViewChange={navigate} initialImageId={route.pin ?? undefined} initialCommentId={route.comment ?? undefined} initialPanel={route.pinPanel ?? undefined} initialFeedMode={route.pinFeed ?? undefined} initialCircleId={route.pinCircle ?? undefined} onPinRoute={routePin} onFeedModeChange={changeFeed} onCircleChange={changeCircle} />}
           {route.view === 'settings' && <Settings currentView="settings" onViewChange={navigate} fullAppUrl="https://shadochat.online" privacyUrl={import.meta.env.VITE_PRIVACY_POLICY_URL} termsUrl={import.meta.env.VITE_TERMS_URL} />}

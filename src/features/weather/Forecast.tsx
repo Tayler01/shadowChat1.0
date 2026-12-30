@@ -29,10 +29,11 @@ function HourDetail({ hour, forecast }: { hour: WeatherHourlyForecast; forecast:
   )
 }
 
-export function Hourly({ forecast }: { forecast: WeatherForecast }) {
-  const { hourly } = forecast
+export function Hourly({ forecast, now }: { forecast: WeatherForecast; now: string | null }) {
+  const hourly = forecast.hourly.filter(hour => !now || hour.time >= now).slice(0, 24)
   const [selected, setSelected] = useState('')
-  const [cursor, setCursor] = useState(0)
+  const [cursor, setCursor] = useState('')
+  const currentIndex = Math.max(0, hourly.findIndex(hour => hour.time === cursor))
   const track = useRef<HTMLDivElement>(null)
   const temperatures = hourly.map(hour => hour.temperature).filter(Number.isFinite)
   const low = Math.min(...temperatures)
@@ -51,7 +52,8 @@ export function Hourly({ forecast }: { forecast: WeatherForecast }) {
   return (
     <section className="weather-hours" aria-labelledby="hourly-forecast-title">
       <div className="weather-heading">
-        <h2 id="hourly-forecast-title">Next 24 hours</h2>
+        <h2 id="hourly-forecast-title">{!now ? 'Hourly snapshot' : !hourly.length ? 'Hourly forecast'
+          : hourly.length === 24 ? 'Next 24 hours' : `${hourly.length} ${hourly.length === 1 ? 'hour' : 'hours'} available`}</h2>
         {hourly.length > 1 && <div className="weather-arrows">
           <button type="button" className="weather-icon" aria-label="Earlier hours" onClick={() => move(-1)}><ChevronLeft size={19} /></button>
           <button type="button" className="weather-icon" aria-label="Later hours" onClick={() => move(1)}><ChevronRight size={19} /></button>
@@ -71,10 +73,10 @@ export function Hourly({ forecast }: { forecast: WeatherForecast }) {
               const pressed = active === hour
               return (
                 <button
-                  key={time} type="button" aria-pressed={pressed} tabIndex={i === Math.min(cursor, hourly.length - 1) ? 0 : -1}
+                  key={time} type="button" aria-pressed={pressed} tabIndex={i === currentIndex ? 0 : -1}
                   aria-label={`${weekday(time)} ${hourLabel(time)}, ${condition.label}, ${formatTemperature(temperature)}${precipitationProbability == null ? '' : `, ${precipitationProbability}% chance of precipitation`}`}
                   onClick={() => {
-                    setCursor(i)
+                    setCursor(time)
                     setSelected(pressed ? '' : time)
                   }}
                   onKeyDown={event => {
@@ -83,7 +85,7 @@ export function Hourly({ forecast }: { forecast: WeatherForecast }) {
                     event.preventDefault()
                     const button = track.current.children[next]
                     if (!(button instanceof HTMLButtonElement)) return
-                    setCursor(next)
+                    setCursor(hourly[next].time)
                     button.focus()
                     if (active) setSelected(hourly[next].time)
                   }}

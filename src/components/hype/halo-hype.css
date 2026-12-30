@@ -895,6 +895,26 @@
   overflow-wrap: anywhere;
 }
 
+.halo-wave__eyebrow,
+.halo-wave__title {
+  margin: 0;
+}
+
+/* Leave the celebration readable in short landscape and split-screen views. */
+@media (max-height: 480px) {
+  .halo-wave__banner-slot {
+    top: max(calc(env(safe-area-inset-top) + 0.75rem), 8vh);
+  }
+  .halo-wave__banner {
+    gap: 0.2rem;
+    max-width: min(100%, 32rem);
+    padding: 0.6rem 0.9rem;
+  }
+  .halo-wave__avatars {
+    display: none;
+  }
+}
+
 /* ---------- Quiet catch-up card and off-screen pill ---------- */
 
 .halo-card-slot,

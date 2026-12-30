@@ -486,6 +486,7 @@ export function ShadowCheckersSoloScreen({
                     <div role="group" aria-labelledby="shadow-checkers-solo-menu-sound">
                       <p id="shadow-checkers-solo-menu-sound" className={MENU_GROUP_TITLE}>Sound</p>
                       <button type="button" aria-pressed={masterSoundEnabled} onClick={onToggleMasterSound} className={MENU_ROW}>{masterSoundEnabled ? <Volume2 className={MENU_ICON} /> : <VolumeX className={MENU_ICON} />}Master Sound: {masterSoundEnabled ? 'On' : 'Off'}</button>
+                      <p className="px-3 text-xs text-[#d9c79f]">Music and piece sounds change audio for all games.</p>
                       <button type="button" aria-pressed={effectivePreferences.gameSfx} onClick={() => updatePreferences({ gameSfx: !effectivePreferences.gameSfx })} className={MENU_ROW}><Volume2 className={MENU_ICON} />Piece Sounds: {effectivePreferences.gameSfx ? 'On' : 'Off'}</button>
                       <button type="button" aria-pressed={musicEnabled} onClick={onToggleMusic} className={MENU_ROW}><Music className={MENU_ICON} />Music: {musicEnabled ? 'On' : 'Off'}{musicPlaying && masterSoundEnabled ? ' · Playing' : audioBlocked && musicEnabled ? ' · Tap to retry' : ''}</button>
                     </div>

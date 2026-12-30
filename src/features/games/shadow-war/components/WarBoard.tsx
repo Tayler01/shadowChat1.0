@@ -24,6 +24,7 @@ import { ShadowWarBattleCinematic } from './ShadowWarBattleCinematic'
 import { WarFilm } from './WarFilm'
 
 interface Props {
+  sessionId?: string
   hand: Card[]
   seat: Seat
   mine: number
@@ -133,7 +134,7 @@ export function WarBoard(props: Props) {
     )
   return (
     <>
-      <div className="war-board" style={overlay ? { display: 'none' } : undefined}>
+      <div className="war-board" data-war-session-id={props.sessionId} style={overlay ? { display: 'none' } : undefined}>
         <div className="war-score">
           <div data-side={side}>
             {props.selfArt && <img alt="" src={props.selfArt} />}

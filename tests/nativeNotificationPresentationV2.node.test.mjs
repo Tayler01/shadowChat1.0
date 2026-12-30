@@ -254,7 +254,9 @@ test('signed mobile client contains the full production app and ticketed native 
   assert.match(nativeAppSource, /}, 2_000\)/)
   assert.match(nativeAppSource, /identity-change-\$\{Date\.now\(\)\}/)
   assert.match(nativeAppSource, /installation\.userId !== message\.session\.userId/)
-  assert.match(nativeAppSource, /Enable Notifications/)
+  assert.match(nativeAppSource, /Review notification settings/)
+  assert.match(nativeAppSource, /nativeNotifications\.deviceOptOut === false/)
+  assert.match(nativeAppSource, /settingsSection=notifications-audio/)
   assert.match(nativeAppSource, /<SafeAreaView edges=\{\['top', 'bottom'\]\}/)
   assert.match(nativeAppSource, /message\.type === 'notifications_open_settings'/)
   assert.match(nativeAppSource, /subscribeToNativeNotificationRoutes/)
@@ -342,6 +344,6 @@ test('signed mobile client contains the full production app and ticketed native 
   )
   assert.match(
     nativeNotificationHookSource,
-    /publishNativeNotificationRoute\(normalizeNotificationRoute\(envelope\.route\)\)/,
+    /publishNativeNotificationRoute\(route, userId, route === envelope\.route \? envelope\.eventId : undefined\)/,
   )
 })

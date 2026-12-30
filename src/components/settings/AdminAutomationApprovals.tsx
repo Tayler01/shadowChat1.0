@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Archive, Check, ExternalLink, RefreshCw, XCircle } from 'lucide-react'
 import { Button } from '../ui/Button'
 import './AdminPanels.css'
@@ -113,6 +113,9 @@ const PacketEventList = ({ events }: { events: AutomationApprovalPacketEvent[] }
 const PacketDetail = ({
   packet,
   events,
+  historyLoading,
+  historyError,
+  refreshHistory,
   activeActionId,
   onApprove,
   onReject,
@@ -120,12 +123,15 @@ const PacketDetail = ({
 }: {
   packet: AutomationApprovalPacket
   events: AutomationApprovalPacketEvent[]
+  historyLoading: boolean
+  historyError: string | null
+  refreshHistory: () => void
   activeActionId: string | null
   onApprove: (packet: AutomationApprovalPacket) => void
   onReject: (packet: AutomationApprovalPacket) => void
   onArchive: (packet: AutomationApprovalPacket) => void
 }) => {
-  const actionBusy = activeActionId === packet.id
+  const actionBusy = Boolean(activeActionId)
   const canApproveOrReject = openStatuses.has(packet.status)
   const canArchive = packet.status !== 'archived'
 
@@ -141,7 +147,7 @@ const PacketDetail = ({
               {packet.packet_type.replace(/_/g, ' ')}
             </span>
           </div>
-          <h3 className="mt-3 text-lg font-semibold text-[var(--text-primary)]">{packet.title}</h3>
+          <h3 tabIndex={-1} className="mt-3 break-words text-lg font-semibold text-[var(--text-primary)]">{packet.title}</h3>
           <p className="mt-2 text-sm leading-6 text-[var(--text-muted)]">
             {[packet.candidate_id, packet.category].filter(Boolean).join(' / ') || 'Uncategorized packet'}
           </p>
@@ -225,7 +231,12 @@ const PacketDetail = ({
         </section>
         <section>
           <h4 className="text-sm font-semibold text-[var(--text-primary)]">Audit Events</h4>
-          <div className="mt-2"><PacketEventList events={events} /></div>
+          {historyLoading ? <p role="status">Loading event history.</p> : historyError ? (
+            <div className="mt-2 text-sm">
+              <p role="alert">{historyError}</p>
+              <Button variant="secondary" onClick={refreshHistory}>Retry history</Button>
+            </div>
+          ) : <div className="mt-2"><PacketEventList events={events} /></div>}
         </section>
       </div>
 
@@ -242,6 +253,26 @@ const PacketDetail = ({
 }
 
 export function AdminAutomationApprovals() {
+  const [filter, setFilter] = useState<PacketStatusFilter>('open')
+  const [selectedPacketId, setSelectedPacketId] = useState<string | null>(null)
+  const detail = useRef<HTMLDivElement>(null)
+  const selectedRow = useRef<HTMLButtonElement | null>(null)
+  const filterGroup = useRef<HTMLDivElement>(null)
+  const [focusRequest, focusDetail] = useState(0)
+  useLayoutEffect(() => {
+    if (!focusRequest) return
+    const heading = detail.current?.querySelector('h3')
+    heading?.focus({ preventScroll: true })
+    detail.current?.scrollIntoView?.({ block: 'start' })
+  }, [focusRequest])
+
+  const backToQueue = () => {
+    const target = selectedRow.current?.isConnected
+      ? selectedRow.current
+      : filterGroup.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView?.({ block: 'center' })
+  }
   const {
     packets,
     eventsByPacketId,
@@ -252,9 +283,10 @@ export function AdminAutomationApprovals() {
     approvePacket,
     rejectPacket,
     archivePacket,
-  } = useAutomationApprovals()
-  const [filter, setFilter] = useState<PacketStatusFilter>('open')
-  const [selectedPacketId, setSelectedPacketId] = useState<string | null>(null)
+    historyError,
+    historyLoading,
+    refreshHistory,
+  } = useAutomationApprovals({ filter, selectedPacketId })
 
   const visiblePackets = useMemo(() => (
     filter === 'open'
@@ -262,13 +294,10 @@ export function AdminAutomationApprovals() {
       : packets
   ), [filter, packets])
 
-  const selectedPacket = useMemo(() => (
-    visiblePackets.length > 0
-      ? visiblePackets.find(packet => packet.id === selectedPacketId) ?? visiblePackets[0]
-      : null
-  ), [selectedPacketId, visiblePackets])
+  const selectedPacket = packets.find(packet => packet.id === selectedPacketId) ?? visiblePackets[0]
 
   const handleApprove = (packet: AutomationApprovalPacket) => {
+    setSelectedPacketId(packet.id)
     void approvePacket(packet.id)
   }
 
@@ -276,12 +305,14 @@ export function AdminAutomationApprovals() {
     const reason = window.prompt(`Reason to reject "${packet.title}"?`)?.trim()
     if (reason === undefined) return
 
+    setSelectedPacketId(packet.id)
     void rejectPacket(packet.id, reason)
   }
 
   const handleArchive = (packet: AutomationApprovalPacket) => {
     if (!window.confirm(`Archive "${packet.title}"?`)) return
 
+    setSelectedPacketId(packet.id)
     void archivePacket(packet.id)
   }
 
@@ -299,7 +330,7 @@ export function AdminAutomationApprovals() {
           size="sm"
           variant="secondary"
           onClick={() => void refresh()}
-          disabled={loading}
+          disabled={loading || Boolean(activeActionId)}
           aria-label="Refresh automation approvals"
         >
           <RefreshCw className="mr-2 h-4 w-4" />
@@ -313,10 +344,12 @@ export function AdminAutomationApprovals() {
         </div>
       )}
 
-      <div className="sc-admin-tabs mt-4 sm:w-fit" role="group" aria-label="Show packets">
-        <button type="button" aria-pressed={filter === 'open'} onClick={() => setFilter('open')}>Open</button>
-        <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>All</button>
+      <div ref={filterGroup} className="sc-admin-tabs mt-4 sm:w-fit" role="group" aria-label="Show packets">
+        <button type="button" aria-pressed={filter === 'open'} disabled={Boolean(activeActionId)} onClick={() => { setSelectedPacketId(null); setFilter('open') }}>Open</button>
+        <button type="button" aria-pressed={filter === 'all'} disabled={Boolean(activeActionId)} onClick={() => { setSelectedPacketId(null); setFilter('all') }}>All</button>
       </div>
+
+      {!loading && !error && <p className="mt-2 text-sm text-[var(--text-secondary)]">{visiblePackets.length} {visiblePackets.length === 1 ? 'packet' : 'packets'}</p>}
 
       {loading ? (
         <div role="status" className="mt-4 text-sm text-[var(--text-muted)]">
@@ -338,8 +371,14 @@ export function AdminAutomationApprovals() {
                 <button
                   key={packet.id}
                   type="button"
+                  aria-label={[packet.title, statusLabel[packet.status], packet.candidate_id, formatDateTime(packet.created_at)].filter(Boolean).join(', ')}
                   aria-pressed={selectedPacket?.id === packet.id}
-                  onClick={() => setSelectedPacketId(packet.id)}
+                  disabled={Boolean(activeActionId)}
+                  onClick={event => {
+                    selectedRow.current = event.currentTarget
+                    setSelectedPacketId(packet.id)
+                    focusDetail(value => value + 1)
+                  }}
                   className={`w-full rounded-[var(--radius-md)] border p-3 text-left transition-colors ${
                     selectedPacket?.id === packet.id
                       ? 'border-[var(--border-glow)] bg-[rgba(215,170,70,0.08)]'
@@ -362,14 +401,20 @@ export function AdminAutomationApprovals() {
           </div>
 
           {selectedPacket && (
-            <PacketDetail
-              packet={selectedPacket}
-              events={eventsByPacketId[selectedPacket.id] ?? []}
-              activeActionId={activeActionId}
-              onApprove={handleApprove}
-              onReject={handleReject}
-              onArchive={handleArchive}
-            />
+            <div ref={detail} className="min-w-0 scroll-mt-4">
+              <Button variant="ghost" className="mb-2" onClick={backToQueue}>Back to queue</Button>
+              <PacketDetail
+                packet={selectedPacket}
+                events={eventsByPacketId[selectedPacket.id] ?? []}
+                historyError={historyError}
+                historyLoading={historyLoading}
+                refreshHistory={() => void refreshHistory()}
+                activeActionId={activeActionId}
+                onApprove={handleApprove}
+                onReject={handleReject}
+                onArchive={handleArchive}
+              />
+            </div>
           )}
         </div>
       )}

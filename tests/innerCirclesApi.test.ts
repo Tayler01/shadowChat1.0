@@ -108,8 +108,17 @@ test('preserves a client circle UUID for idempotent create retries', async () =>
   })
 })
 
+const liveMember = {
+  circle_id: 'circle-1', member_id: 'member-1', added_at: '2026-07-13T21:00:00Z',
+  profile: { id: 'member-1', username: 'shadow', display_name: 'Shadow' },
+}
+const originalSelection = { revision: 2, memberIds: ['member-1'] }
+
 test('sets the complete member selection through the exact atomic RPC', async () => {
-  const rpc = jest.fn().mockResolvedValue({
+  const rpc = jest.fn()
+    .mockResolvedValueOnce({ data: [circleRow], error: null })
+    .mockResolvedValueOnce({ data: [liveMember], error: null })
+    .mockResolvedValue({
     data: [{
       circle_id: 'circle-1',
       revision: 4,
@@ -126,7 +135,7 @@ test('sets the complete member selection through the exact atomic RPC', async ()
     'member-2',
     'member-1',
     'member-2',
-  ])).resolves.toEqual({
+  ], originalSelection)).resolves.toEqual({
     circleId: 'circle-1',
     revision: 4,
     memberCount: 2,
@@ -134,7 +143,8 @@ test('sets the complete member selection through the exact atomic RPC', async ()
     updatedAt: '2026-07-13T22:00:00Z',
     changed: true,
   })
-  expect(rpc).toHaveBeenCalledWith('set_my_inner_circle_members', {
+  expect(rpc).toHaveBeenCalledWith('set_my_inner_circle_members_if_current', {
+    expected_revision: 2,
     target_circle_id: 'circle-1',
     target_member_ids: ['member-2', 'member-1'],
   })
@@ -194,4 +204,43 @@ test('hydrates the exact circle-scoped Theater target and ordered window', async
     target_circle_id: 'circle-1',
     target_image_id: 'target',
   })
+})
+
+test('a stale selection shows the new member and never submits a replacement', async () => {
+  const rpc = jest.fn()
+    .mockResolvedValueOnce({ data: [{ ...circleRow, revision: 3, member_count: 2 }], error: null })
+    .mockResolvedValueOnce({ data: [liveMember, {
+      ...liveMember, member_id: 'other', profile: { id: 'other', username: 'jade', display_name: 'Jade' },
+    }], error: null })
+  workingClient.mockResolvedValue({ rpc } as never)
+  await expect(setMyInnerCircleMembers('circle-1', ['member-1', 'member-2'], originalSelection)).rejects.toThrow(/Added Jade/)
+  expect(rpc).toHaveBeenCalledTimes(2)
+})
+
+test('a guarded write timeout never retries against the legacy handler', async () => {
+  const rpc = jest.fn()
+    .mockResolvedValueOnce({ data: [circleRow], error: null })
+    .mockResolvedValueOnce({ data: [liveMember], error: null })
+    .mockResolvedValueOnce({ data: null, error: new Error('timeout') })
+  workingClient.mockResolvedValue({ rpc } as never)
+  await expect(setMyInnerCircleMembers('circle-1', [], originalSelection)).rejects.toThrow('timeout')
+  expect(rpc).toHaveBeenCalledTimes(3)
+})
+
+test('an older server rechecks membership after a missing RPC and stops if a block removed a member', async () => {
+  const rpc = jest.fn()
+    .mockResolvedValueOnce({ data: [circleRow], error: null })
+    .mockResolvedValueOnce({ data: [liveMember], error: null })
+    .mockResolvedValueOnce({ data: null, error: { code: 'PGRST202' } })
+    .mockResolvedValueOnce({ data: [{ ...circleRow, revision: 3, member_count: 0 }], error: null })
+    .mockResolvedValueOnce({ data: [], error: null })
+  workingClient.mockResolvedValue({ rpc } as never)
+  await expect(setMyInnerCircleMembers('circle-1', ['member-1', 'member-2'], originalSelection)).rejects.toThrow(/1 removed/)
+  expect(rpc).toHaveBeenCalledTimes(5)
+})
+
+test('a picker cannot select more than 50 members', async () => {
+  await expect(setMyInnerCircleMembers('circle-1', Array.from({ length: 51 }, (_, i) => String(i)), originalSelection))
+    .rejects.toThrow('at most 50')
+  expect(workingClient).not.toHaveBeenCalled()
 })

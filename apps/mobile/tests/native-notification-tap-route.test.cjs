@@ -70,7 +70,7 @@ test('an explicit late tap retains navigation while expired presentation stays s
 });
 
 
-test('repeated identical DM tap advances the native WebView key even after SPA navigation away', () => {
+test('repeated identical DM tap advances the navigation intent revision even after SPA navigation away', () => {
   const routes = load('src/lib/notifications/routes.ts', { '../appRuntime': { appRuntime: { origin: 'https://demo.example.com', streamlined: true } } });
   const url = 'https://demo.example.com' + route;
   const first = routes.nextNotificationNavigationTarget(null, url);

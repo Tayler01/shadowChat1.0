@@ -1,3 +1,5 @@
+import { cpSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { privateCircuitPreview } from './scripts/shadow-circuit/private-preview';
@@ -6,6 +8,7 @@ import { privateCircuitPreview } from './scripts/shadow-circuit/private-preview'
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const isEnabled = (name: string) => (process.env[name] ?? env[name] ?? '').trim().toLowerCase() === 'true'
+  const iosFull = isEnabled('VITE_IOS_FULL')
   const shadoLiveRealEnabled = isEnabled('VITE_FEATURE_SHADO_LIVE_REAL')
   const shadowCircuitEnabled = (process.env.VITE_FEATURE_SHADOW_CIRCUIT ?? env.VITE_FEATURE_SHADOW_CIRCUIT ?? 'true').trim().toLowerCase() === 'true'
 
@@ -23,6 +26,7 @@ export default defineConfig(({ mode }) => {
     define: {
       ...privateDefaults,
       __SHADOWCHAT_STREAMLINED_EDITION__: 'false',
+      __SHADO_IOS_FULL__: JSON.stringify(iosFull),
       __SHADOWCHAT_BOARDS_ENABLED__: JSON.stringify(isEnabled('VITE_FEATURE_BOARDS')),
       __SHADOWCHAT_ESP_ADMIN_ENABLED__: JSON.stringify(isEnabled('VITE_FEATURE_ESP_ADMIN')),
       __SHADOWCHAT_ACTIVITY_ENABLED__: JSON.stringify(isEnabled('VITE_FEATURE_ACTIVITY')),
@@ -33,12 +37,61 @@ export default defineConfig(({ mode }) => {
       __SHADOWCHAT_SHADOW_CIRCUIT_ENABLED__: JSON.stringify(shadowCircuitEnabled),
     },
     plugins: [react(), privateCircuitPreview(), {
+      name: 'full-web-public-assets',
+      apply: 'build',
+      writeBundle({ dir }) {
+        // The full app plays web-notification-sounds/*.flac. Keep the separate
+        // legacy WAV mirrors for the streamlined edition and parity tests.
+        if (!dir) throw new Error('Expected a build output directory')
+        const publicRoot = resolve('public')
+        cpSync(publicRoot, dir, {
+          recursive: true,
+          filter: source => source !== resolve(publicRoot, 'notification-sounds'),
+        })
+      },
+    }, iosFull && {
+      // Share the signed-in full client's single provider with the existing
+      // iOS membership gate. Do not create an independent Auth session.
+      name: 'ios-membership-client',
+      enforce: 'pre',
+      resolveId(source, importer) {
+        const owner = importer?.replaceAll('\\', '/')
+        if (owner?.endsWith('/apps/streamlined/src-overrides/lib/auth.ts') && source === './supabase') {
+          return this.resolve('../../../../src/lib/supabase', importer)
+        }
+        if (!owner?.includes('/src/streamlined/')) return null
+        if (source === '../../apps/streamlined/src-overrides/hooks/useAuth') return this.resolve('../hooks/useAuth', importer)
+        if (source === '../../apps/streamlined/src-overrides/lib/supabase') return this.resolve('../lib/supabase', importer)
+        return null
+      },
+    }, {
       name: 'full-app-edition-isolation',
-      generateBundle() {
-        for (const id of this.getModuleIds()) {
-          const file = id.replace(/\\/g, '/');
-          if (file.includes('/apps/streamlined/') || file.includes('/src/streamlined/')) {
-            this.error('A streamlined-only module entered the full app: ' + file);
+      generateBundle(_options, bundle) {
+        // Check the modules actually shipped. Rollup also visits the dynamic
+        // imports of account controls that are eliminated in the web build.
+        const storeModules = [
+          'apps/streamlined/src-overrides/lib/auth.ts',
+          'apps/streamlined/src-overrides/lib/localMessageOutbox.ts',
+          'src/streamlined/StreamlinedMembershipGate.tsx',
+          'src/streamlined/StreamlinedPolicies.tsx',
+          'src/streamlined/streamlinedPolicyVersion.ts',
+          'src/streamlined/membershipAcknowledgement.ts',
+          'src/streamlined/nativeCommunity.ts',
+          'src/streamlined/localFeaturePreview.ts',
+          'src/streamlined/loading/startupHooks.ts',
+          'src/streamlined/loading/startupWork.ts',
+          'src/streamlined/components/StreamlinedLoadingView.tsx',
+          'src/streamlined/components/SignInSettings.tsx',
+          'src/streamlined/brand.ts',
+          'src/streamlined/assets/shado-round-mark.webp',
+        ]
+        for (const chunk of Object.values(bundle)) {
+          if (chunk.type !== 'chunk') continue
+          for (const id of Object.keys(chunk.modules)) {
+            const file = id.replace(/\\/g, '/')
+            if (!file.includes('/apps/streamlined/') && !file.includes('/src/streamlined/')) continue
+            if (iosFull && storeModules.some(name => file.endsWith('/' + name))) continue
+            this.error('A streamlined-only module entered the full app: ' + file)
           }
         }
       },
@@ -49,6 +102,7 @@ export default defineConfig(({ mode }) => {
       exclude: ['lucide-react'],
     },
     build: {
+      copyPublicDir: false,
       manifest: true,
       // Phaser is loaded only after the user enters Shadow Runner. The build
       // budget verifier below applies a tighter, explicit lazy-chunk exception

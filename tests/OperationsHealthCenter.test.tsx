@@ -1,13 +1,14 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { OperationsHealthCenter } from '../src/components/settings/OperationsHealthCenter'
 import type { OperationsHealthSnapshot } from '../src/lib/operationsHealth'
 
 const mockFetchHealth = jest.fn()
 
+jest.mock('../src/lib/supabase', () => ({}))
 jest.mock('../src/lib/operationsHealth', () => ({
+  ...jest.requireActual('../src/lib/operationsHealth'),
   fetchOperationsHealthSnapshot: () => mockFetchHealth(),
-  isOperationsSmokeFresh: () => true,
 }))
 
 jest.mock('../src/lib/appReleases', () => ({
@@ -104,4 +105,26 @@ test('an unknown deployment SHA stays unverified and a manual refresh replaces s
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
   expect(await screen.findByText('Aligned')).toBeInTheDocument()
   expect(screen.queryByText('Needs attention')).not.toBeInTheDocument()
+})
+
+test('Ready expires without navigation, failed resume stays stale and a future observation is rejected', async () => {
+  jest.useFakeTimers()
+  try {
+    mockFetchHealth.mockResolvedValueOnce(buildSnapshot()).mockRejectedValueOnce(new Error('offline'))
+    await act(async () => { render(<OperationsHealthCenter />) })
+    act(() => { jest.advanceTimersByTime(35 * 60_000 - 1) })
+    expect(screen.getByText('Ready', { selector: '.sc-admin-title + div span' })).toBeInTheDocument()
+    act(() => { jest.advanceTimersByTime(1) })
+    expect(screen.getByText('Needs attention')).toBeInTheDocument()
+    expect(screen.getByText('Stale')).toBeInTheDocument()
+    await act(async () => { fireEvent.focus(window) })
+    expect(screen.getByText(/Showing the last loaded snapshot/i)).toBeInTheDocument()
+    mockFetchHealth.mockResolvedValueOnce(buildSnapshot({ smoke_checked_at: new Date(Date.now() + 86_400_000).toISOString() }))
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(screen.getByText('Needs attention')).toBeInTheDocument()
+    expect(screen.getByText('Stale')).toBeInTheDocument()
+    expect(mockFetchHealth).toHaveBeenCalledTimes(3)
+  } finally {
+    jest.useRealTimers()
+  }
 })

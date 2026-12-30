@@ -1,5 +1,31 @@
 # Mobile Viewport Audit
 
+## December 30, 2026 · Mobile web and internal iPhone 48
+
+- Keep the history control in the composer so it cannot cover the final line
+  of a message. Check keyboard compression, live sends and scroll while reading.
+- Test the heart and its adjacent count independently on a photo, a narrow
+  pin and a story cover. Confirm the list stays above a parent dialog, scrolls
+  inside the safe area and closes without dismissing the underlying viewer.
+- Inspect 320px portrait and 568×320 landscape with enlarged type. The compact
+  Checkers fallback must remain actionable. Runner controls, pause and exit
+  must stay clear of the movement and attack targets.
+- With an editor open, verify copy and selection inside the field. Outside an
+  editor, hold medals and text, including in modal and fullscreen surfaces.
+
+## December 22, 2026 · Combined mobile candidate
+
+- At 390 × 844, the synthetic software keyboard reduced WebKit's viewport to 502 px.
+  The ten-line caret initially sat below the visible field. After correction it scrolled
+  to 198 of 198 px. At 320 px and 130% text it reached 468 of 468 px. Short keyboard
+  layout retained 100 px of DM context, up from 51 px.
+- Check the 47 px top and 34 px bottom simulated insets and the 130% text setting.
+  Exercise all nine themes, solid backgrounds and high visibility. Check the secondary
+  navigation group, Play return focus, DM panes, public policy Back and login recovery.
+- Regress Catch Up with a short drag, full-width swipe, reversal, vertical scroll,
+  delayed or failed write, unavailable canvas and Comfort reduced motion. Review a
+  mid-exit frame for actual visible grains, as well as the settled list.
+
 ## December 14, 2026 · Shadow Chess menu
 
 Check 390 × 844 portrait followed by 844 × 390 and 667 × 320 landscape.

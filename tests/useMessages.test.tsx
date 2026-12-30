@@ -15,6 +15,7 @@ import * as messagesModule from '../src/hooks/useMessages';
 import { useAuth } from '../src/hooks/useAuth';
 import {
   supabase,
+  removeUnusedChatUploadAsset,
   ensureSession,
   fetchGeneralChatMessageWindow,
   fetchGeneralChatThreadedWindow,
@@ -34,7 +35,9 @@ const mockPrivateDelivery = { enabled: false };
 const mockPrivateRealtime = { enabled: false };
 jest.mock('../src/lib/privateRealtimeChannels', () => ({ get PRIVATE_REALTIME_ENABLED() { return mockPrivateRealtime.enabled; } }));
 const mockPrepareMessageMedia = jest.fn();
-jest.mock('../src/lib/privateMediaUrls', () => ({ get PRIVATE_MEDIA_ENABLED() { return mockPrivateDelivery.enabled; } }));
+jest.mock('../src/lib/privateMediaUrls', () => ({
+  parsePrivateMediaUrl: jest.requireActual('../src/lib/privateMediaUrls').parsePrivateMediaUrl,
+  get PRIVATE_MEDIA_ENABLED() { return mockPrivateDelivery.enabled; } }));
 jest.mock('../src/lib/privateMediaCopies', () => ({ prepareMessageMedia: (...args: unknown[]) => mockPrepareMessageMedia(...args) }));
 jest.mock('../src/hooks/useAuth');
 jest.mock('../src/hooks/useRealtimeRecovery', () => ({
@@ -65,6 +68,7 @@ jest.mock('../src/lib/supabase', () => {
       auth: { getSession: jest.fn(), refreshSession: jest.fn() },
     },
     getWorkingClient: jest.fn(),
+    removeUnusedChatUploadAsset: jest.fn().mockResolvedValue(undefined),
     getRealtimeClient: jest.fn(),
     fetchGeneralChatMessageWindow: jest.fn(),
     fetchGeneralChatThreadedWindow: jest.fn(),
@@ -374,7 +378,7 @@ describe('message fetching windows', () => {
     (ensureSession as jest.Mock).mockResolvedValue(true);
   });
 
-  const renderWithLatestWindow = async (latestWindow = makeLatestWindow()) => {
+  const renderWithLatestWindow = async (latestWindow = makeLatestWindow(), expectedRows = latestWindow.length) => {
     const pinnedQuery = createThenableQuery({ data: [], error: null });
     const latestQuery = createThenableQuery({
       data: [...latestWindow].reverse(),
@@ -388,7 +392,7 @@ describe('message fetching windows', () => {
 
     await waitFor(() => expect(hook.result.current.loading).toBe(false));
     await waitFor(() => expect(hook.result.current.messages).toHaveLength(
-      latestWindow.filter(message => !message.reply_to).length
+      expectedRows
     ));
 
     return {
@@ -405,18 +409,18 @@ describe('message fetching windows', () => {
     expect(fetchGeneralChatThreadedWindow).not.toHaveBeenCalled();
     expect(latestQuery.order).toHaveBeenCalledWith('created_at', { ascending: false });
     expect(latestQuery.order).toHaveBeenCalledWith('id', { ascending: false });
-    expect(latestQuery.is).toHaveBeenCalledWith('reply_to', null);
+    expect(latestQuery.is).not.toHaveBeenCalledWith('reply_to', null);
   });
 
-  it('keeps reply rows out of the root-only Lounge window', async () => {
+  it('retains the root and its inline replies in chronological order', async () => {
     const root = makeDbMessage('root', '2026-05-03T12:00:00.000Z')
     const reply = { ...makeDbMessage('reply', '2026-05-03T12:01:00.000Z'), reply_to: root.id }
     const { result } = await renderWithLatestWindow([root, reply])
 
-    expect(result.current.messages.map(message => message.id)).toEqual(['root'])
+    expect(result.current.messages.map(message => message.id)).toEqual(['root', 'reply'])
   })
 
-  it('does not merge realtime replies into the Lounge root window', async () => {
+  it('merges realtime replies into the Lounge without leaving the feed', async () => {
     let broadcastHandler: ((payload: any) => void) | undefined
     workingClient.channel.mockImplementation(() => {
       const channel: any = {
@@ -444,10 +448,10 @@ describe('message fetching windows', () => {
       })
     })
 
-    expect(result.current.messages.map(message => message.id)).toEqual(['root'])
+    expect(result.current.messages.map(message => message.id)).toEqual(['root', 'reply'])
   })
 
-  it('refreshes the canonical root summary when a realtime reply arrives', async () => {
+  it('keeps duplicate realtime reply events inline without thread calls or second subscriptions', async () => {
     let messageInsertHandler: ((payload: any) => void) | undefined
     workingClient.channel.mockImplementation(() => {
       const channel: any = {
@@ -477,80 +481,102 @@ describe('message fetching windows', () => {
       user_id: 'other-user',
       reply_to: root.id,
     } as Message
-    const summary = {
-      reply_count: 1,
-      unread_count: 1,
-      latest_reply_id: reply.id,
-    }
     workingClient.from.mockReturnValue(createQuery({
       maybeSingle: jest.fn().mockResolvedValue({ data: reply, error: null }),
     }) as any)
-    ;(resolveGeneralChatThreadId as jest.Mock).mockResolvedValue(root.id)
-    ;(fetchGeneralChatThreadSummaries as jest.Mock).mockResolvedValue(new Map([[root.id, summary]]))
-
-    act(() => {
+    await act(async () => {
+      messageInsertHandler?.({ new: { id: reply.id } })
       messageInsertHandler?.({ new: { id: reply.id } })
     })
-
-    await waitFor(() => expect(resolveGeneralChatThreadId).toHaveBeenCalledWith(reply.id))
-    await waitFor(() => expect(fetchGeneralChatThreadSummaries).toHaveBeenCalledWith([root.id]))
-    await waitFor(() => expect(result.current.messages[0].thread_summary).toEqual(summary))
-    expect(result.current.messages.map(message => message.id)).toEqual([root.id])
+    await waitFor(() => expect(result.current.messages.map(message => message.id)).toEqual([root.id, reply.id]))
+    expect(resolveGeneralChatThreadId).not.toHaveBeenCalled()
+    expect(fetchGeneralChatThreadSummaries).not.toHaveBeenCalled()
+    expect(workingClient.channel.mock.results[0].value.on).not.toHaveBeenCalledWith(
+      'postgres_changes', expect.objectContaining({ table: 'general_chat_thread_replies' }), expect.any(Function)
+    )
   })
 
-  it('regression: retains unrelated thread summaries after a scoped realtime refresh', async () => {
-    let messageInsertHandler: ((payload: any) => void) | undefined
-    workingClient.channel.mockImplementation(() => {
-      const channel: any = {
-        on: jest.fn((event: string, filter: any, handler: any) => {
-          if (
-            event === 'postgres_changes' &&
-            filter?.event === 'INSERT' &&
-            filter?.table === 'messages'
-          ) {
-            messageInsertHandler = handler
-          }
-          return channel
-        }),
-        subscribe: jest.fn(() => channel),
-        send: jest.fn(),
-        state: 'joined',
-      }
-      return channel
-    })
+  it('keeps a server receipt instead of restoring a duplicate failed inline reply', async () => {
+    const confirmed = { ...makeDbMessage('receipt', '2026-05-03T12:00:00.000Z'), client_message_id: 'reply-client',
+      user_id: 'user1', reply_to: 'parent', content: 'Confirmed reply' } as Message
+    const entry = { id: 'reply-client', clientMessageId: 'reply-client', senderId: 'user1', createdAt: confirmed.created_at,
+      content: 'Stale local preview', messageType: 'text', replyTo: 'parent' }
+    const other = { ...entry, senderId: 'other-member' }
+    localStorage.setItem('shadowchat:outbox:general', JSON.stringify([entry, other]))
+    const { result } = await renderWithLatestWindow([confirmed])
+    expect(result.current.messages[0]).toMatchObject({ id: 'receipt', content: 'Confirmed reply', delivery_status: 'sent' })
+    expect(JSON.parse(localStorage.getItem('shadowchat:outbox:general')!)).toMatchObject([other])
+    act(() => result.current.discardFailedMessage('reply-client'))
+    expect(result.current.messages[0].id).toBe('receipt')
+  })
 
-    const root = makeDbMessage('root', '2026-05-03T12:00:00.000Z')
-    const otherRoot = makeDbMessage('other-root', '2026-05-03T11:00:00.000Z')
-    const otherSummary = { reply_count: 5, unread_count: 2, latest_reply_id: 'other-reply' }
-    ;(fetchGeneralChatThreadSummaries as jest.Mock).mockResolvedValueOnce(new Map([[otherRoot.id, otherSummary]]))
-    const { result } = await renderWithLatestWindow([otherRoot, root])
-    expect(result.current.messages.find(message => message.id === otherRoot.id)?.thread_summary).toEqual(otherSummary)
-    await waitFor(() => expect(messageInsertHandler).toBeDefined())
-
-    const reply = {
-      ...makeDbMessage('reply', '2026-05-03T12:01:00.000Z'),
-      user_id: 'other-user',
-      reply_to: root.id,
-    } as Message
-    const summary = {
-      reply_count: 1,
-      unread_count: 1,
-      latest_reply_id: reply.id,
+  it('restores a failed nested reply when the parent is outside the window and retries the same intent', async () => {
+    const entry = { id: 'send-id', clientMessageId: 'send-id', senderId: 'user1', createdAt: '2026-05-03T12:01:00Z',
+      content: 'Still here', messageType: 'text', replyTo: 'older-parent' }
+    localStorage.setItem('shadowchat:outbox:general', JSON.stringify([entry]))
+    ;(triggerGroupPushNotification as jest.Mock).mockResolvedValue(undefined)
+    const { result } = await renderWithLatestWindow([], 1)
+    expect(result.current.messages[0]).toMatchObject({ reply_to: 'older-parent', delivery_status: 'failed' })
+    const insert = jest.spyOn(messagesModule, 'insertMessage').mockImplementation(async payload =>
+      ({ data: { ...makeDbMessage('receipt', '2026-05-03T12:02:00Z'), ...payload }, error: null }) as any)
+    try {
+      await act(async () => { await result.current.retryFailedMessage(entry.id) })
+      expect(insert).toHaveBeenCalledWith(expect.objectContaining({ client_message_id: 'send-id', reply_to: 'older-parent' }))
+      expect(result.current.messages).toMatchObject([{ id: 'receipt', delivery_status: 'sent' }])
+      expect(localStorage.getItem('shadowchat:outbox:general')).toBeNull()
+    } finally {
+      insert.mockRestore()
     }
+  })
+
+  it.each([false, true])('checks the upload send receipt before discarding, committed %s', async committed => {
+    const entry = {
+      id: 'weather-id', clientMessageId: 'weather-id', senderId: 'user1', createdAt: '2026-05-03T12:01:00Z',
+      content: 'Weather', messageType: 'image', uploadPath: 'user1/weather.png',
+      fileUrl: 'https://example.supabase.co/storage/v1/object/public/chat-uploads/user1/weather.png',
+    }
+    localStorage.setItem('shadowchat:outbox:general', JSON.stringify([entry]))
+    const { result } = await renderWithLatestWindow([], 1)
+    const receipt = committed ? { ...makeDbMessage('receipt', entry.createdAt), client_message_id: entry.id,
+      user_id: entry.senderId, file_url: entry.fileUrl } : null
     workingClient.from.mockReturnValue(createQuery({
-      maybeSingle: jest.fn().mockResolvedValue({ data: reply, error: null }),
-    }) as any)
-    ;(resolveGeneralChatThreadId as jest.Mock).mockResolvedValue(root.id)
-    ;(fetchGeneralChatThreadSummaries as jest.Mock).mockResolvedValue(new Map([[root.id, summary]]))
-
+      maybeSingle: jest.fn().mockResolvedValue({ data: receipt, error: null }),
+    }))
     act(() => {
-      messageInsertHandler?.({ new: { id: reply.id } })
+      result.current.discardFailedMessage(entry.id)
+      result.current.discardFailedMessage(entry.id)
     })
+    await waitFor(() => expect(localStorage.getItem('shadowchat:outbox:general')).toBeNull())
+    if (committed) {
+      expect(result.current.messages).toMatchObject([{ id: 'receipt', delivery_status: 'sent' }])
+      expect(removeUnusedChatUploadAsset).not.toHaveBeenCalled()
+    } else {
+      expect(result.current.messages).toHaveLength(0)
+      expect(removeUnusedChatUploadAsset).toHaveBeenCalledTimes(1)
+      expect(removeUnusedChatUploadAsset).toHaveBeenCalledWith(entry.uploadPath)
+    }
+  })
 
-    await waitFor(() => expect(resolveGeneralChatThreadId).toHaveBeenCalledWith(reply.id))
-    await waitFor(() => expect(fetchGeneralChatThreadSummaries).toHaveBeenCalledWith([root.id]))
-    await waitFor(() => expect(result.current.messages.find(message => message.id === root.id)?.thread_summary).toEqual(summary))
-    expect(result.current.messages.find(message => message.id === otherRoot.id)?.thread_summary).toEqual(otherSummary)
+  it('never requests an addition push if the confirmed toggle removed an already existing reaction', async () => {
+    const nested = { ...makeDbMessage('nested', '2026-05-03T12:00:00Z'), reply_to: 'reply' }
+    const { result } = await renderWithLatestWindow([nested])
+    workingClient.rpc.mockResolvedValueOnce({ data: null, error: null })
+    workingClient.from.mockReturnValueOnce(createQuery({
+      maybeSingle: jest.fn().mockResolvedValue({ data: { reactions: {} }, error: null }),
+    }))
+    await act(async () => { await result.current.toggleReaction('nested', 'heart') })
+    expect(result.current.messages[0].reactions.heart).toBeUndefined()
+    expect(triggerReactionPushNotification).not.toHaveBeenCalled()
+  })
+
+  it('removes a reaction on a nested reply without requesting an addition push', async () => {
+    const nested = { ...makeDbMessage('nested', '2026-05-03T12:00:00Z'), reply_to: 'reply',
+      reactions: { heart: { count: 2, users: ['user1', 'other'] } } } as Message
+    const { result } = await renderWithLatestWindow([nested])
+    workingClient.rpc.mockResolvedValueOnce({ data: null, error: null })
+    await act(async () => { await result.current.toggleReaction('nested', 'heart') })
+    expect(result.current.messages[0].reactions.heart.users).toEqual(['other'])
+    expect(triggerReactionPushNotification).not.toHaveBeenCalled()
   })
 
   it('regression: keeps a realtime root that arrives while the latest snapshot is in flight', async () => {
@@ -584,6 +610,141 @@ describe('message fetching windows', () => {
     });
     expect(result.current.messages.some(m => m.id === arriving.id)).toBe(true);
   });
+  it('loads the exact quoted reply through the flat window even when its parent is another reply', async () => {
+    const { result } = await renderWithLatestWindow()
+    const target = { ...makeDbMessage('reply', '2026-05-02T13:00:00.000Z'), reply_to: 'parent-reply' }
+    ;(fetchGeneralChatMessageWindow as jest.Mock).mockResolvedValueOnce({
+      messages: [target], pinnedMessages: [], hasOlder: true, hasNewer: true,
+      windowMode: 'target', targetStatus: 'found', anchorStatus: 'not_requested',
+    })
+    await act(async () => {
+      expect(await result.current.ensureMessageWindow(target.id)).toMatchObject(target)
+    })
+    expect(result.current.messages).toMatchObject([target])
+    expect(fetchGeneralChatThreadedWindow).not.toHaveBeenCalled()
+  })
+
+  it('shows a pending reply in the Lounge and replaces it once on acknowledgement', async () => {
+    const root = makeDbMessage('root', '2026-05-03T12:00:00.000Z')
+    ;(triggerGroupPushNotification as jest.Mock).mockResolvedValue(undefined)
+    const { result } = await renderWithLatestWindow([root])
+    let finish!: () => void
+    const hold = new Promise<void>(resolve => { finish = resolve })
+    const insert = jest.spyOn(messagesModule, 'insertMessage').mockImplementationOnce(async payload => {
+      await hold
+      return { data: { ...makeDbMessage('reply', '2026-05-03T12:01:00.000Z'), ...payload }, error: null } as any
+    })
+    try {
+      let sent!: Promise<unknown>
+      act(() => { sent = result.current.sendMessage('A reply', 'text', undefined, root.id) })
+      await waitFor(() => expect(insert).toHaveBeenCalled())
+      expect(result.current.messages.find(row => row.reply_to === root.id)).toMatchObject({ delivery_status: 'sending' })
+      await act(async () => { finish(); await sent })
+      expect(result.current.messages.filter(row => row.reply_to === root.id)).toMatchObject([{ id: 'reply', delivery_status: 'sent' }])
+    } finally {
+      finish()
+      insert.mockRestore()
+    }
+  })
+
+  it('ignores an older page that finishes after a jump to latest', async () => {
+    const { result } = await renderWithLatestWindow()
+    let finish!: (value: unknown) => void
+    const delayed = new Promise(resolve => { finish = resolve })
+    const latest = makeDbMessage('latest', '2026-05-03T14:01:00.000Z')
+    workingClient.from
+      .mockReturnValueOnce(createThenableQuery({ data: [], error: null }) as any)
+      .mockReturnValueOnce(createQuery({ then: (ok: any, fail: any) => delayed.then(ok, fail) }) as any)
+      .mockReturnValueOnce(createThenableQuery({ data: [], error: null }) as any)
+      .mockReturnValueOnce(createThenableQuery({ data: [latest], error: null }) as any)
+    let loading!: Promise<void>
+    act(() => { loading = result.current.loadOlderMessages() })
+    await waitFor(() => expect(workingClient.from).toHaveBeenCalledTimes(4))
+    await act(async () => { await result.current.loadLatestMessages() })
+    await act(async () => {
+      finish({ data: [makeDbMessage('old', '2026-05-02T10:00:00.000Z')], error: null })
+      await loading
+    })
+    expect(result.current.messages.map(message => message.id)).toEqual(['latest'])
+    expect(result.current.windowMode).toBe('latest')
+    expect(result.current.loadingMore).toBe(false)
+  })
+
+  it.each([40, 41])('detects the real end of a full forward page with %i newer rows', async count => {
+    const { result } = await renderWithLatestWindow()
+    const old = makeDbMessage('old', '2026-05-01T12:00:00.000Z')
+    ;(fetchGeneralChatMessageWindow as jest.Mock).mockResolvedValueOnce({
+      messages: [old], pinnedMessages: [], hasOlder: false, hasNewer: true, windowMode: 'target', targetStatus: 'found',
+    })
+    await act(async () => { await result.current.ensureMessageWindow(old.id) })
+    const rows = Array.from({ length: count }, (_, i) => makeDbMessage(`z-next-${String(i).padStart(2, '0')}`, old.created_at))
+    const query = createThenableQuery({ data: rows, error: null })
+    workingClient.from
+      .mockReturnValueOnce(createThenableQuery({ data: [], error: null }))
+      .mockReturnValueOnce(query)
+    await act(async () => { await result.current.loadNewerMessages() })
+    expect(query.limit).toHaveBeenCalledWith(41)
+    expect(query.or).toHaveBeenCalledWith(
+      `created_at.gt.${old.created_at},and(created_at.eq.${old.created_at},id.gt.${old.id})`
+    )
+    expect(result.current.messages).toHaveLength(41)
+    expect(result.current.hasNewer).toBe(count > 40)
+  })
+
+  it('preserves a real arrival that races the last forward page and resumes at that page’s boundary', async () => {
+    let deliver!: (payload: unknown) => void
+    workingClient.channel.mockImplementation(() => {
+      const channel: { on: jest.Mock; subscribe: jest.Mock; state: string } = {
+        on: jest.fn((event: string, filter: any, handler: any) => {
+          if (event === 'broadcast' && filter?.event === 'new_message') deliver = handler
+          return channel
+        }), subscribe: jest.fn(() => channel), state: 'joined',
+      }
+      return channel
+    })
+    const { result } = await renderWithLatestWindow()
+    const old = makeDbMessage('old', '2026-05-01T12:00:00.000Z')
+    ;(fetchGeneralChatMessageWindow as jest.Mock).mockResolvedValueOnce({
+      messages: [old], pinnedMessages: [], hasOlder: true, hasNewer: true, windowMode: 'target', targetStatus: 'found',
+    })
+    await act(async () => { await result.current.ensureMessageWindow(old.id) })
+    const first = makeDbMessage('first', '2026-05-02T12:00:00.000Z')
+    const later = makeDbMessage('later', '2026-05-03T12:00:00.000Z')
+    let finish!: (result: unknown) => void
+    const request = new Promise(resolve => { finish = resolve })
+    workingClient.from
+      .mockReturnValueOnce(createThenableQuery({ data: [], error: null }))
+      .mockReturnValueOnce(createQuery({ then: (ok: any, fail: any) => request.then(ok, fail) }))
+    let loading!: Promise<void>
+    act(() => { loading = result.current.loadNewerMessages() })
+    await waitFor(() => expect(workingClient.from).toHaveBeenCalledTimes(4))
+    act(() => { deliver({ payload: later }) })
+    await act(async () => { finish({ data: [first], error: null }); await loading })
+    expect(result.current.hasNewer).toBe(true)
+    workingClient.from
+      .mockReturnValueOnce(createThenableQuery({ data: [], error: null }))
+      .mockReturnValueOnce(createThenableQuery({ data: [later], error: null }))
+    await act(async () => { await result.current.loadNewerMessages() })
+    expect(result.current.messages.map(row => row.id)).toEqual(['old', 'first', 'later'])
+    expect(result.current.hasNewer).toBe(false)
+  })
+
+  it('does not treat repeated pins as a lost tail when history has exactly 300 regular rows', async () => {
+    const { result } = await renderWithLatestWindow()
+    const pins = Array.from({ length: 11 }, (_, i) => makeDbMessage(`pin-${i}`, '2026-05-01T12:00:00Z', true))
+    for (let page = 0; page < 7; page++) {
+      const rows = Array.from({ length: page === 6 ? 20 : 40 }, (_, i) =>
+        makeDbMessage(`history-${page}-${i}`, `2026-05-02T1${9 - page}:00:00Z`))
+      workingClient.from
+        .mockReturnValueOnce(createThenableQuery({ data: pins, error: null }))
+        .mockReturnValueOnce(createThenableQuery({ data: rows, error: null }))
+      await act(async () => { await result.current.loadOlderMessages() })
+    }
+    expect(result.current.messages).toHaveLength(311)
+    expect(result.current.messages.filter(row => row.pinned)).toHaveLength(11)
+    expect(result.current.hasNewer).toBe(false)
+  })
+
   it('loads older history with a created_at and id keyset when timestamps collide', async () => {
     const { result, latestWindow } = await renderWithLatestWindow();
     const anchor = latestWindow[0];
@@ -972,19 +1133,47 @@ describe('message actions', () => {
     ).rejects.toThrow('Message delete was not confirmed by the server.');
   });
 
-  it('toggles reaction', async () => {
-    const rpcFn = jest.fn().mockResolvedValue({ data: null, error: null });
-    workingClient.rpc.mockImplementationOnce(rpcFn);
+  it('toggles a reaction on a visible row and confirms the addition before push', async () => {
+    const row = makeDbMessage('m1', '2026-05-03T12:00:00.000Z')
+    const rpcFn = jest.fn().mockResolvedValue({ data: null, error: null })
+    workingClient.rpc.mockImplementationOnce(rpcFn)
+    workingClient.from
+      .mockReturnValueOnce(createThenableQuery({ data: [], error: null }))
+      .mockReturnValueOnce(createThenableQuery({ data: [row], error: null }))
+      .mockReturnValueOnce(createQuery({ maybeSingle: jest.fn().mockResolvedValue({
+        data: { reactions: { '😀': { users: ['user1'], count: 1 } } }, error: null,
+      }) }))
+    const { result } = renderHook(() => useMessages(), { wrapper: MessagesProvider })
+    await waitFor(() => expect(result.current.messages).toHaveLength(1))
+    await act(async () => { await result.current.toggleReaction('m1', '😀') })
+    expect(rpcFn).toHaveBeenCalledWith('toggle_message_reaction', { message_id: 'm1', emoji: '😀', is_dm: false })
+    expect(triggerReactionPushNotification).toHaveBeenCalledWith('m1', '😀', false)
+  })
 
-    const { result } = renderHook(() => useMessages(), { wrapper: MessagesProvider });
-
+  it('serializes rapid reaction toggles and only sends a push for the addition', async () => {
+    const row = makeDbMessage('m1', '2026-05-03T12:00:00.000Z')
+    let confirm!: (answer: { error: null }) => void
+    workingClient.rpc.mockReturnValueOnce(new Promise(resolve => { confirm = resolve }))
+      .mockResolvedValueOnce({ error: null })
+    workingClient.from
+      .mockReturnValueOnce(createThenableQuery({ data: [], error: null }))
+      .mockReturnValueOnce(createThenableQuery({ data: [row], error: null }))
+      .mockReturnValueOnce(createQuery({ maybeSingle: jest.fn().mockResolvedValue({
+        data: { reactions: { heart: { users: ['user1'], count: 1 } } }, error: null,
+      }) }))
+    const { result } = renderHook(() => useMessages(), { wrapper: MessagesProvider })
+    await waitFor(() => expect(result.current.messages).toHaveLength(1))
     await act(async () => {
-      await result.current.toggleReaction('m1', '😀');
-    });
-
-    expect(rpcFn).toHaveBeenCalledWith('toggle_message_reaction', { message_id: 'm1', emoji: '😀', is_dm: false });
-    expect(triggerReactionPushNotification).toHaveBeenCalledWith('m1', '😀', false);
-  });
+      const first = result.current.toggleReaction('m1', 'heart')
+      const second = result.current.toggleReaction('m1', 'heart')
+      await waitFor(() => expect(workingClient.rpc).toHaveBeenCalledTimes(1))
+      confirm({ error: null })
+      await Promise.all([first, second])
+    })
+    expect(workingClient.rpc).toHaveBeenCalledTimes(2)
+    expect(result.current.messages[0].reactions.heart).toBeUndefined()
+    expect(triggerReactionPushNotification).toHaveBeenCalledTimes(1)
+  })
 
   it('restores pre-optimistic membership when realtime updates before the reaction RPC fails', async () => {
     const emoji = '😀';
@@ -1184,7 +1373,9 @@ describe.each([
       const hook = renderHook(() => useEditionMessages(), {wrapper: EditionProvider});
       await waitFor(() => expect(hook.result.current.loading).toBe(false));
       queueVisible([first]);
-      queueWindow(page);
+      // The forward read includes one lookahead row in ascending tuple order.
+      workingClient.from.mockReturnValueOnce(createThenableQuery({data: [], error: null}))
+        .mockReturnValueOnce(createThenableQuery({data: [...page, last], error: null}));
       const nextQuery = createThenableQuery({data: [last], error: null});
       workingClient.from.mockReturnValueOnce(createThenableQuery({data: [], error: null})).mockReturnValueOnce(nextQuery);
       await act(async () => { await statusHandler('SUBSCRIBED'); });
@@ -1242,7 +1433,7 @@ describe.each([
     if(mode==='older'){
       queueWindow([older]);await act(async()=>{await hook.result.current.loadOlderMessages();});
     }else{
-      (fetchGeneralChatThreadedWindow as jest.Mock).mockResolvedValueOnce({messages:[older],pinnedMessages:[],hasOlder:true,hasNewer:true,windowMode:'target',targetStatus:'found',anchorStatus:'not_requested',targetThreadId:older.id});
+      (fetchGeneralChatMessageWindow as jest.Mock).mockResolvedValueOnce({messages:[older],pinnedMessages:[],hasOlder:true,hasNewer:true,windowMode:'target',targetStatus:'found',anchorStatus:'not_requested',targetThreadId:older.id});
       await act(async()=>{await hook.result.current.ensureMessageWindow(older.id);});
     }
     const before={ids:hook.result.current.messages.map(m=>m.id),mode:hook.result.current.windowMode,hasOlder:hook.result.current.hasOlder,hasNewer:hook.result.current.hasNewer,targetStatus:hook.result.current.targetStatus,anchorStatus:hook.result.current.anchorStatus};

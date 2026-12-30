@@ -142,6 +142,9 @@ export function useShadowPinImages(categoryId: string | null) {
   const [page, setPage] = useState(cached?.page ?? 0)
   const [hasMore, setHasMore] = useState(cached?.hasMore ?? false)
   const [loading, setLoading] = useState(!cached)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null)
+  const pageRequest = useRef<symbol | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -149,6 +152,10 @@ export function useShadowPinImages(categoryId: string | null) {
     if (!categoryId) throw new Error('Category is required.')
 
     const nextCacheKey = getImageCacheKey(cacheUserId, categoryId)
+    if (append && pageRequest.current) return
+    const request = Symbol()
+    pageRequest.current = request
+    setLoadMoreError(null)
     const freshCache = getFreshImageCache(nextCacheKey)
     if (!force && freshCache && targetPage <= freshCache.page) {
       setCategory(freshCache.category)
@@ -157,13 +164,16 @@ export function useShadowPinImages(categoryId: string | null) {
       setHasMore(freshCache.hasMore)
       setLoading(false)
       setError(null)
+      setLoadingMore(false)
+      pageRequest.current = null
       return
     }
 
-    setLoading(!freshCache || force)
+    setLoadingMore(append)
+    setLoading(!append && (!freshCache || force))
     try {
       const result = await loadImagePage(nextCacheKey, categoryId, targetPage, force)
-      if (activeKey.current !== nextCacheKey) return
+      if (activeKey.current !== nextCacheKey || pageRequest.current !== request) return
       const previousEntry = imageCacheByCategoryId.get(nextCacheKey)
       const nextImages = append && previousEntry
         ? dedupeImages([...previousEntry.images, ...result.images])
@@ -180,13 +190,15 @@ export function useShadowPinImages(categoryId: string | null) {
       setPage(targetPage)
       setError(null)
     } catch (err) {
-      if (activeKey.current !== nextCacheKey) return
-      const hasLoadedImages = (imageCacheByCategoryId.get(nextCacheKey)?.images.length ?? 0) > 0
-      if (!append || !hasLoadedImages) {
-        setError(err instanceof Error ? err.message : 'Unable to load images')
-      }
+      if (activeKey.current !== nextCacheKey || pageRequest.current !== request) return
+      if (append) setLoadMoreError('Could not load more Pins.')
+      else setError(err instanceof Error ? err.message : 'Unable to load images')
     } finally {
-      if (activeKey.current === nextCacheKey) setLoading(false)
+      if (activeKey.current === nextCacheKey && pageRequest.current === request) {
+        pageRequest.current = null
+        setLoadingMore(false)
+        setLoading(false)
+      }
     }
   }, [cacheUserId, categoryId])
 
@@ -200,6 +212,9 @@ export function useShadowPinImages(categoryId: string | null) {
   }, [hasMore, loadPage, loading, page])
 
   useEffect(() => {
+    pageRequest.current = null
+    setLoadingMore(false)
+    setLoadMoreError(null)
     if (!categoryId) {
       setCategory(null)
       setImages([])
@@ -228,7 +243,7 @@ export function useShadowPinImages(categoryId: string | null) {
   }, [cacheUserId, categoryId, loadPage])
 
   useShadowPinLive(categoryId ? user?.id ?? null : null, categoryId, async current => {
-    if (!cacheKey || !categoryId || loading || saving) return
+    if (!cacheKey || !categoryId || loading || pageRequest.current || saving) return
     const before = imageCacheByCategoryId.get(cacheKey)
     const lastPage = before?.page ?? 0
     const nextCategory = await fetchShadowPinCategory(categoryId)
@@ -357,43 +372,30 @@ export function useShadowPinImages(categoryId: string | null) {
       .find(image => image.id === imageId) ?? fallbackImage
     if (!currentImage) throw new Error('Pin is not available.')
 
-    let previousImages: ShadowPinImage[] = []
     const nextViewerHasHearted = !currentImage.viewer_has_hearted
-    setImages(prev => {
-      previousImages = prev
-      const nextImages = prev.map(image => image.id === imageId
-        ? {
-            ...image,
-            viewer_has_hearted: nextViewerHasHearted,
-            heart_count: Math.max(0, image.heart_count + (image.viewer_has_hearted ? -1 : 1)),
-          }
-        : image
-      )
-      updateImageCache(currentCacheKey, current => ({
-        ...current,
-        images: nextImages,
-      }))
-      return nextImages
-    })
+    // Update only the heart fields of this Pin, against the latest rows.
+    // Replies, pagination and another Pin's receipt may land in either order.
+    const apply = (hearted: boolean, count?: number) => {
+      const patch = (rows: ShadowPinImage[]) => rows.map(row => {
+        if (row.id !== imageId) return row
+        const difference = Number(hearted) - Number(Boolean(row.viewer_has_hearted))
+        return {
+          ...row,
+          viewer_has_hearted: hearted,
+          heart_count: Math.max(0, count ?? row.heart_count + difference),
+        }
+      })
+      updateImageCache(currentCacheKey, current => ({ ...current, images: patch(current.images) }))
+      if (activeKey.current === currentCacheKey) setImages(patch)
+    }
+    apply(nextViewerHasHearted)
     try {
       const image = await toggleShadowPinImageHeart(imageId)
-      const resolvedViewerHasHearted = typeof image.viewer_has_hearted === 'boolean'
-        ? image.viewer_has_hearted
-        : nextViewerHasHearted
-      const nextEntry = updateImageCache(currentCacheKey, current => ({
-        ...current,
-        images: current.images.map(existing => existing.id === image.id
-          ? { ...existing, ...image, viewer_has_hearted: resolvedViewerHasHearted }
-          : existing),
-      }))
-      if (nextEntry) setImages(nextEntry.images)
-      return { ...currentImage, ...image, viewer_has_hearted: resolvedViewerHasHearted }
+      const resolved = image.viewer_has_hearted ?? nextViewerHasHearted
+      apply(resolved, image.heart_count)
+      return { ...currentImage, ...image, viewer_has_hearted: resolved }
     } catch (err) {
-      setImages(previousImages)
-      updateImageCache(currentCacheKey, current => ({
-        ...current,
-        images: previousImages,
-      }))
+      apply(!nextViewerHasHearted)
       throw err
     }
   }, [cacheUserId, categoryId, images])
@@ -418,6 +420,8 @@ export function useShadowPinImages(categoryId: string | null) {
     category,
     images,
     loading,
+    loadingMore,
+    loadMoreError,
     saving,
     error,
     hasMore,
@@ -428,5 +432,5 @@ export function useShadowPinImages(categoryId: string | null) {
     removeImage,
     toggleHeart,
     setCommentCount,
-  }), [category, createImage, error, hasMore, images, loadMore, loading, refresh, removeImage, saving, setCommentCount, toggleHeart, updateImage])
+  }), [category, createImage, error, hasMore, images, loadMore, loadMoreError, loading, loadingMore, refresh, removeImage, saving, setCommentCount, toggleHeart, updateImage])
 }

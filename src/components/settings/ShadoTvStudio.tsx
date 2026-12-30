@@ -30,6 +30,15 @@ import {
 } from '../../features/entertainment/shado-tv/api'
 import type { ShadoTvChannel, ShadoTvContentItem, ShadoTvContentSection, ShadoTvVideo, ShadoTvWatchAnalytics } from '../../features/entertainment/shado-tv/data'
 
+// A catalog refresh (including artwork, captions or another item) must not
+// erase a newer edit made while this particular save was pending.
+function withoutSavedDraft<T>(drafts: Record<string, T>, id: string, saved: T) {
+  if (drafts[id] !== saved) return drafts
+  const remaining = { ...drafts }
+  delete remaining[id]
+  return remaining
+}
+
 type StudioTab = 'episodes' | ShadoTvContentSection
 
 const DEFAULT_EPISODE_DRAFT = {
@@ -78,8 +87,8 @@ export function ShadoTvStudio() {
   const [activeTab, setActiveTab] = useState<StudioTab>('episodes')
   const [selectedVideoId, setSelectedVideoId] = useState<string>('')
   const [selectedContentId, setSelectedContentId] = useState<string>('')
-  const [editValues, setEditValues] = useState<ShadoTvVideoUpdateValues>(() => makeEmptyEdit())
-  const [contentEditValues, setContentEditValues] = useState<ShadoTvContentItemUpdateValues>(() => makeEmptyContentEdit())
+  const [episodeDrafts, setEpisodeDrafts] = useState<Record<string, ShadoTvVideoUpdateValues>>({})
+  const [contentDrafts, setContentDrafts] = useState<Record<string, ShadoTvContentItemUpdateValues>>({})
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
@@ -115,6 +124,11 @@ export function ShadoTvStudio() {
     [contentItems, selectedContentId]
   )
 
+  const editValues = episodeDrafts[selectedVideoId] ?? makeEmptyEdit(selectedVideo)
+  const contentEditValues = contentDrafts[selectedContentId] ?? makeEmptyContentEdit(selectedContentItem)
+  const episodeDirty = JSON.stringify(editValues) !== JSON.stringify(makeEmptyEdit(selectedVideo))
+  const contentDirty = JSON.stringify(contentEditValues) !== JSON.stringify(makeEmptyContentEdit(selectedContentItem))
+
   const refresh = useCallback(async () => {
     setLoading(true)
     setError(null)
@@ -135,8 +149,10 @@ export function ShadoTvStudio() {
         if (previous && catalog.contentItems.some(item => item.id === previous)) return previous
         return catalog.contentItems[0]?.id ?? ''
       })
+      return true
     } catch (refreshError) {
       setError(refreshError instanceof Error ? refreshError.message : 'Unable to load Shado TV Studio.')
+      return false
     } finally {
       setLoading(false)
     }
@@ -147,10 +163,6 @@ export function ShadoTvStudio() {
   }, [refresh])
 
   useEffect(() => {
-    setEditValues(makeEmptyEdit(selectedVideo))
-  }, [selectedVideo])
-
-  useEffect(() => {
     if (!activeContentSection) return
     setSelectedContentId(previous => {
       if (previous && contentItemsForTab.some(item => item.id === previous)) return previous
@@ -158,17 +170,13 @@ export function ShadoTvStudio() {
     })
   }, [activeContentSection, contentItemsForTab])
 
-  useEffect(() => {
-    setContentEditValues(makeEmptyContentEdit(selectedContentItem))
-  }, [selectedContentItem])
-
-  const runAction = async (key: string, action: () => Promise<void>, success: string) => {
+  const runAction = async (key: string, action: () => Promise<void>, success: string, refreshed?: () => void) => {
     setSaving(key)
     setMessage(null)
     setError(null)
     try {
       await action()
-      await refresh()
+      if (await refresh()) refreshed?.()
       setMessage(success)
     } catch (actionError) {
       setError(actionError instanceof Error ? actionError.message : 'Shado TV Studio action failed.')
@@ -239,7 +247,8 @@ export function ShadoTvStudio() {
     void runAction(
       `save-${selectedVideo.id}`,
       () => updateShadoTvVideoDetails(selectedVideo.id, editValues),
-      'Episode details saved.'
+      'Episode details saved.',
+      () => setEpisodeDrafts(current => withoutSavedDraft(current, selectedVideo.id, editValues))
     )
   }
 
@@ -248,7 +257,8 @@ export function ShadoTvStudio() {
     void runAction(
       `save-content-${selectedContentItem.id}`,
       () => updateShadoTvContentItemDetails(selectedContentItem.id, contentEditValues),
-      `${getSectionLabel(selectedContentItem.section)} item saved.`
+      `${getSectionLabel(selectedContentItem.section)} item saved.`,
+      () => setContentDrafts(current => withoutSavedDraft(current, selectedContentItem.id, contentEditValues))
     )
   }
 
@@ -309,11 +319,11 @@ export function ShadoTvStudio() {
   }
 
   const setEditField = <K extends keyof ShadoTvVideoUpdateValues>(key: K, value: ShadoTvVideoUpdateValues[K]) => {
-    setEditValues(previous => ({ ...previous, [key]: value }))
+    setEpisodeDrafts(current => ({ ...current, [selectedVideoId]: { ...(current[selectedVideoId] ?? editValues), [key]: value } }))
   }
 
   const setContentEditField = <K extends keyof ShadoTvContentItemUpdateValues>(key: K, value: ShadoTvContentItemUpdateValues[K]) => {
-    setContentEditValues(previous => ({ ...previous, [key]: value }))
+    setContentDrafts(current => ({ ...current, [selectedContentId]: { ...(current[selectedContentId] ?? contentEditValues), [key]: value } }))
   }
 
   const renderContentEditor = (section: ShadoTvContentSection) => {
@@ -381,6 +391,7 @@ export function ShadoTvStudio() {
               </div>
 
               <div className="flex flex-wrap gap-2">
+                {contentDirty && <p role="status" className="w-full text-sm text-[var(--text-gold)]">Unsaved changes. Save before publishing.</p>}
                 <Button type="button" onClick={saveContentItem} disabled={Boolean(saving) || Boolean(selectedContentItem.deletedAt)}>
                   <Save className="mr-2 h-4 w-4" />
                   Save {label}
@@ -392,7 +403,7 @@ export function ShadoTvStudio() {
                   </Button>
                 ) : (
                   <>
-                    <Button type="button" variant="secondary" disabled={Boolean(saving)} onClick={() => void runAction(
+                    <Button type="button" variant="secondary" disabled={Boolean(saving) || (contentDirty && selectedContentItem.visibilityStatus !== 'published')} onClick={() => void runAction(
                       `content-visibility-${selectedContentItem.id}`,
                       () => updateShadoTvContentItemVisibility(selectedContentItem.id, selectedContentItem.visibilityStatus === 'published' ? 'hidden' : 'published'),
                       `${label} visibility updated.`
@@ -752,6 +763,7 @@ export function ShadoTvStudio() {
                 </div>
 
                 <div className="flex flex-wrap gap-2">
+                  {episodeDirty && <p role="status" className="w-full text-sm text-[var(--text-gold)]">Unsaved changes. Save before publishing.</p>}
                   <Button type="button" onClick={saveEpisode} disabled={Boolean(saving) || Boolean(selectedVideo.deletedAt)}>
                     <Save className="mr-2 h-4 w-4" />
                     Save Episode
@@ -773,7 +785,7 @@ export function ShadoTvStudio() {
                     </Button>
                   ) : (
                     <>
-                      <Button type="button" variant="secondary" disabled={Boolean(saving)} onClick={() => void runAction(`visibility-${selectedVideo.id}`, () => updateShadoTvVideoVisibility(selectedVideo.id, selectedVideo.visibilityStatus === 'published' ? 'hidden' : 'published'), 'Episode visibility updated.')}>
+                      <Button type="button" variant="secondary" disabled={Boolean(saving) || (episodeDirty && selectedVideo.visibilityStatus !== 'published')} onClick={() => void runAction(`visibility-${selectedVideo.id}`, () => updateShadoTvVideoVisibility(selectedVideo.id, selectedVideo.visibilityStatus === 'published' ? 'hidden' : 'published'), 'Episode visibility updated.')}>
                         {selectedVideo.visibilityStatus === 'published' ? <EyeOff className="mr-2 h-4 w-4" /> : <Eye className="mr-2 h-4 w-4" />}
                         {selectedVideo.visibilityStatus === 'published' ? 'Hide' : 'Publish'}
                       </Button>

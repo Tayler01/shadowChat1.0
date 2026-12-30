@@ -322,6 +322,10 @@ export function ShadowCheckersScreen({
     leaderboard,
     selectedMatchId,
     loading,
+    loadFailed,
+    leaderboardLoading,
+    leaderboardFailed,
+    retry,
     busy,
     error,
     actions,
@@ -805,7 +809,7 @@ export function ShadowCheckersScreen({
               type="button"
               onClick={() => { if (selectedMatchId) handleSelectMatch(null); else onExit?.(); setMenuOpen(false) }}
               className="flex min-h-11 w-full items-center gap-2 px-3 py-2.5 text-left hover:bg-white/[0.08]"
-            ><ArrowLeft className="h-4 w-4 text-[#f0d381]" />{selectedMatchId ? 'Back to Shadow Checkers lobby' : 'Exit to entertainment'}</button>
+            ><ArrowLeft className="h-4 w-4 text-[#f0d381]" />{selectedMatchId ? 'Back to Shadow Checkers lobby' : 'Back to modes'}</button>
             <button
               type="button"
               onClick={() => {
@@ -820,6 +824,7 @@ export function ShadowCheckersScreen({
             {hasActiveBoard && !flat && <button type="button" onClick={() => { boardControls.current?.openCameraHelp(); setMenuOpen(false) }} className="flex min-h-11 w-full items-center gap-2 px-3 py-2.5 text-left hover:bg-white/[0.08]"><HelpCircle className="h-4 w-4 text-[#f0d381]" />Camera help</button>}
             {hasActiveBoard && <button type="button" onClick={() => { boardControls.current?.toggleAccessibleBoard(); setMenuOpen(false) }} className="flex min-h-11 w-full items-center gap-2 px-3 py-2.5 text-left hover:bg-white/[0.08]"><Accessibility className="h-4 w-4 text-[#f0d381]" /> {flat ? 'Return to 3D' : 'Toggle accessible board'}</button>}
             <button type="button" aria-pressed={masterSoundEnabled} onClick={onToggleMasterSound} className="flex min-h-11 w-full items-center gap-2 px-3 py-2.5 text-left hover:bg-white/[0.08]">{masterSoundEnabled ? <Volume2 className="h-4 w-4 text-[#f0d381]" /> : <VolumeX className="h-4 w-4 text-[#f0d381]" />}Master Sound: {masterSoundEnabled ? 'On' : 'Off'}</button>
+            <p className="px-3 text-xs text-[#d9c79f]">Music and piece sounds change audio for all games.</p>
             <button type="button" aria-pressed={effectivePreferences.gameSfx} onClick={() => updatePreferences({ gameSfx: !effectivePreferences.gameSfx })} className="flex min-h-11 w-full items-center gap-2 px-3 py-2.5 text-left hover:bg-white/[0.08]"><Volume2 className="h-4 w-4 text-[#f0d381]" />Piece Sounds: {effectivePreferences.gameSfx ? 'On' : 'Off'}</button>
             {hasActiveBoard && <button type="button" aria-pressed={chatFeedVisible} onClick={() => setChatFeedVisible(value => !value)} className="flex min-h-11 w-full items-center gap-2 px-3 py-2.5 text-left hover:bg-white/[0.08]"><MessageSquare className="h-4 w-4 text-[#f0d381]" />Chat Feed: {chatFeedVisible ? 'Shown' : 'Hidden'}</button>}
             <button
@@ -962,12 +967,26 @@ export function ShadowCheckersScreen({
     )
   }
 
+  const renderReadStatus = (name: string, failed: boolean) => (
+    <div className="flex min-h-full flex-col items-center justify-center gap-2 text-center">
+      {failed ? <>
+        <p role="alert" className="text-sm text-[#f6e0a2]">Couldn’t load {name}. Check your connection and try again.</p>
+        <div className="flex flex-wrap justify-center gap-2">
+          <CheckersButton onClick={retry}>Retry</CheckersButton>
+          {onExit && <CheckersButton variant="secondary" onClick={onExit}>{initialMatchId ? 'Back to Play' : 'Back to modes'}</CheckersButton>}
+        </div>
+      </> : <div role="status" className="flex items-center gap-2 text-sm text-[#f0d381]">
+        <LoadingSpinner /> Loading {name}…
+      </div>}
+    </div>
+  )
+
   const renderLobby = () => (
     <main className="shadow-checkers-lobby relative z-10 flex min-h-0 flex-1 flex-col gap-2 overflow-hidden px-3 pb-[max(.4rem,env(safe-area-inset-bottom))] pt-2">
       <div className="sc-lobby-head flex shrink-0 items-center gap-2 pr-[3rem]">
         <img src={SHADOW_CHECKERS_ASSETS.pickerLogo} alt="Shadow Checkers" className="h-[clamp(2.4rem,14vh,5.5rem)] w-[min(20vw,9rem)] shrink-0 object-contain" />
         <div className="flex min-w-0 gap-2">
-          <CheckersButton aria-label="Create Public Match" loading={busy === 'create'} onClick={() => setBoardModalOpen(true)}><Plus className="mr-1 h-4 w-4" />Create Match</CheckersButton>
+          <CheckersButton aria-label="Create Public Match" disabled={loading || loadFailed} loading={busy === 'create'} onClick={() => setBoardModalOpen(true)}><Plus className="mr-1 h-4 w-4" />Create Match</CheckersButton>
           {myMatch && <CheckersButton aria-label="Continue Current Match" variant="secondary" onClick={() => handleSelectMatch(myMatch.id)}><Swords className="mr-1 h-4 w-4" />Continue Match</CheckersButton>}
         </div>
       </div>
@@ -980,7 +999,7 @@ export function ShadowCheckersScreen({
         </div>}
       </div>
       <section role="tabpanel" className="sc-lobby-panel min-h-0 flex-1 overflow-y-auto rounded-xl border border-[#b9934c]/30 bg-black/60 p-2">
-        {lobbyTab === 'tables' && (loading ? <div className="flex h-full items-center justify-center"><LoadingSpinner size="lg" className="text-[#f0d381]" /></div> : <div className="flex h-full min-h-0 flex-col">
+        {lobbyTab === 'tables' && (loading || loadFailed ? renderReadStatus(selectedMatchId ? 'your table' : 'tables', loadFailed) : <div className="flex h-full min-h-0 flex-col">
           <h2 className="mb-1 text-sm font-semibold text-[#f0d381]">Open Matches &amp; Live Boards</h2>
           <div className="min-h-0 flex-1 overflow-y-auto">{visibleQueuedWaitingSession ? <article data-checkers-queue-session={visibleQueuedWaitingSession} className="flex items-center justify-between gap-2 rounded-[1rem] border border-[#b9934c]/25 bg-black/58 p-2">
             <div className="min-w-0"><p className="text-sm font-semibold text-[#f6e0a2]">Waiting for next match</p>
@@ -993,7 +1012,9 @@ export function ShadowCheckersScreen({
             </div>
           </div>}</div>
         </div>)}
-        {lobbyTab === 'fame' && <HallOfFame leaderboard={visibleLeaders} rankOffset={Math.min(famePage, famePageCount - 1)} />}
+        {lobbyTab === 'fame' && (leaderboardLoading || leaderboardFailed
+          ? renderReadStatus('the Hall of Fame', leaderboardFailed)
+          : <HallOfFame leaderboard={visibleLeaders} rankOffset={Math.min(famePage, famePageCount - 1)} />)}
         {lobbyTab === 'players' && <div className="h-full overflow-hidden"><ShadowCheckersInvitePicker characterKey={selectedCharacter} boardSkin={selectedBoardSkin} /></div>}
       </section>
     </main>
@@ -1024,7 +1045,7 @@ export function ShadowCheckersScreen({
     const totalCrowns = state.stats.player_one.kings + state.stats.player_two.kings
 
     return (
-      <main className="shadow-checkers-match-surface relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]">
+      <main data-checkers-open-match-id={rotateGate ? undefined : activeMatch.id} className="shadow-checkers-match-surface relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]">
         <div className="relative flex min-h-0 flex-1">
           <section className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
             <div className="relative h-full">
@@ -1126,7 +1147,7 @@ export function ShadowCheckersScreen({
           <h2 id={`${gateId}-title`} className="text-2xl font-semibold text-[#f0d381]">Rotate your phone</h2>
           <p id={`${gateId}-detail`} className="text-sm text-[#d9c79f]">{gateDetail}</p>
           <CheckersButton onClick={() => void requestLandscape(true)}>Enter landscape</CheckersButton>
-          <CheckersButton variant="ghost" onClick={onExit}>Back to entertainment</CheckersButton>
+          <CheckersButton variant="ghost" onClick={onExit}>Back to modes</CheckersButton>
         </div>
       </div>}
       <div ref={gatedContentRef} className={cn('relative flex min-h-0 flex-1 flex-col', rotateGate && 'invisible')} aria-hidden={rotateGate || undefined}>
@@ -1137,6 +1158,12 @@ export function ShadowCheckersScreen({
         <div className="pointer-events-auto">{renderHeaderMenu()}</div>
       </div>
       {selectedMatchId && activeMatch ? renderMatch() : renderLobby()}
+      {activeMatch && loadFailed && (
+        <div role="alert" className="relative z-20 flex items-center justify-center gap-3 bg-black px-3 text-sm">
+          Table updates interrupted.
+          <CheckersButton variant="secondary" onClick={retry}>Retry sync</CheckersButton>
+        </div>
+      )}
       {busy && busy !== 'move' && (
         <div className="pointer-events-none fixed right-4 top-[calc(env(safe-area-inset-top)_+_5.2rem)] z-[70] inline-flex items-center gap-2 rounded-full border border-[#b9934c]/35 bg-black/82 px-3 py-2 text-xs text-[#d9c79f] shadow-[0_16px_40px_rgba(0,0,0,0.48)]">
           <Loader2 className="h-3.5 w-3.5 animate-spin text-[#f0d381]" />

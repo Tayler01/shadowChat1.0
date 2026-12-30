@@ -1,4 +1,4 @@
-import { getLocationStateFromUrl } from '../lib/appRouting'
+import { getInlineChatTarget, getLocationStateFromUrl } from '../lib/appRouting'
 import type { AppView } from '../types/navigation'
 
 export const STREAMLINED_VIEWS: readonly AppView[] = ['chat', 'dms', 'pins', 'settings', 'active-users', 'discover']
@@ -11,7 +11,12 @@ export function normalizeStreamlinedUrl(input: URL): URL {
     url.searchParams.set('view', 'chat')
     routeKeys.forEach(key => url.searchParams.delete(key))
   }
-  // Preserve auth callbacks and message/thread/pin deep links; unrelated game
+  if (url.searchParams.has('thread')) {
+    const target = getInlineChatTarget(url.searchParams)
+    if (target && (!requestedView || requestedView === 'chat')) url.searchParams.set('message', target)
+    url.searchParams.delete('thread')
+  }
+  // Preserve auth callbacks and message/pin deep links; unrelated game
   // destinations never cause the full application to load in this edition.
   url.searchParams.delete('experience')
   url.searchParams.delete('item')

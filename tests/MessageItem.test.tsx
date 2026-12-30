@@ -32,6 +32,11 @@ jest.mock('../src/hooks/useHype', () => ({
   useOptionalHype: () => mockHypeContext,
 }))
 
+jest.mock('../src/components/reactions/ReactionPeopleDialog', () => ({
+  ReactionPeopleDialog: ({ kind, targetId }: { kind: string; targetId: string }) =>
+    <div role="dialog" data-kind={kind} data-target={targetId} />,
+}))
+
 jest.mock('../src/hooks/useToneAnalysisEnabled')
 jest.mock('../src/lib/messageLibrary', () => ({
   saveMessageToLibrary: (...args: unknown[]) => mockSaveMessageToLibrary(...args),
@@ -177,6 +182,23 @@ test('adjusts image thumbnail orientation after the image dimensions load', () =
   expect(img).not.toHaveClass('aspect-[9/16]')
 })
 
+test('an unpinned photo keeps inspectable emoji without duplicating either spelling of the radial heart', () => {
+  const photo = {
+    ...baseMessage,
+    reactions: {
+      '❤': { count: 1, users: ['u2'] },
+      '❤️': { count: 2, users: ['u2', 'u3'] },
+      '👍': { count: 1, users: ['u4'] },
+    },
+  } as unknown as Message
+  render(<MessageItem message={photo} onEdit={async () => {}} onDelete={async () => {}}
+    onTogglePin={async () => {}} onToggleReaction={async () => {}} onJumpToMessage={() => {}}
+    containerRef={React.createRef()} />)
+  expect(screen.getByRole('button', { name: 'See who hearted this image (2)' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'See who reacted 👍 (1)' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /See who reacted ❤/ })).not.toBeInTheDocument()
+})
+
 test('shrink-wraps hyped image media frames to the rendered image', () => {
   const hypedImageMessage = {
     ...baseMessage,
@@ -211,7 +233,7 @@ test('shrink-wraps hyped image media frames to the rendered image', () => {
   expect(img).toHaveClass('block', 'w-40')
   expect(mediaFrame?.querySelector('.chat-media-frame__hype')).toBeInTheDocument()
   expect(mediaFrame?.querySelector('.chat-media-frame__reactions')).not.toBeInTheDocument()
-  expect(within(mediaFrame as HTMLElement).getByRole('button', { name: /Hyped by Bob/i })).toBeInTheDocument()
+  expect(within(mediaFrame as HTMLElement).getByRole('button', { name: 'See who hyped this message (2)' })).toBeInTheDocument()
   expect(within(mediaFrame as HTMLElement).getByText('3')).toBeInTheDocument()
 })
 
@@ -844,6 +866,18 @@ test('shows quick reactions when hovering a group message bubble', async () => {
   expect(screen.getByRole('button', { name: `React with ${String.fromCodePoint(0x1F44D)}` })).toBeInTheDocument()
 })
 
+test('a cached root with a legacy summary never offers a thread action', async () => {
+  const root = { ...baseMessage, thread_summary: { reply_count: 1, unread_count: 1 } } as Message
+  render(<MessageItem
+    message={root} onReply={jest.fn()} onEdit={jest.fn()} onDelete={jest.fn()}
+    onTogglePin={jest.fn()} onToggleReaction={jest.fn()}
+  />)
+  expect(screen.queryByTestId('open-message-thread')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Message actions' }))
+  expect(await screen.findByText('Reply')).toBeVisible()
+  expect(screen.queryByText(/open thread|view replies/i)).not.toBeInTheDocument()
+})
+
 test('clicking reply preview triggers jump callback', async () => {
   const parent = { ...baseMessage, id: 'p1', content: 'parent', message_type: 'text' } as Message
   const reply = { ...baseMessage, id: 'c1', content: 'child', message_type: 'text', reply_to: 'p1' } as Message
@@ -1066,16 +1100,15 @@ test('shows Hype count and tap list on celebrated messages', async () => {
     />
   )
 
-  const chip = screen.getByRole('button', { name: /hyped by bob, maya/i })
+  const chip = screen.getByRole('button', { name: 'See who hyped this message (3)' })
   expect(chip).toHaveTextContent('3')
 
   act(() => {
     fireEvent.click(chip)
   })
 
-  expect(screen.getByText('Hyped by')).toBeInTheDocument()
-  expect(screen.getByText('Bob')).toBeInTheDocument()
-  expect(screen.getByText('Maya')).toBeInTheDocument()
+  expect(screen.getByRole('dialog')).toHaveAttribute('data-kind', 'hype')
+  expect(screen.getByRole('dialog')).toHaveAttribute('data-target', 'm1')
 })
 
 test('keeps quick reactions anchored when the mobile footer is mid keyboard transition', async () => {

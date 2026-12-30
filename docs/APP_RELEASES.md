@@ -34,12 +34,19 @@ different policy is chosen explicitly. The supported restart policies are:
   was intentionally ruled out.
 - `optional_restart`: ask users on an older build if they want to restart now,
   but allow the popup to be dismissed.
-- `required_restart`: block users on an older build until one restart attempt is
-  recorded. A recorded restart is never allowed to become a blocking reload
-  loop if release publication or service-worker activation is delayed.
-- `critical_force_restart`: block users on an older build and auto-restart after
-  a short countdown. After that restart is recorded, the same release cannot
-  auto-restart or block that user again.
+- `required_restart` keeps the restart action available until the running
+  bundle matches the target build. Another device's receipt does not prove
+  this tab has updated.
+- `critical_force_restart` adds a 15-second countdown on an older build.
+  The same release can trigger at most one automatic restart per tab session.
+  A cached old bundle keeps a manual retry. If session storage is unavailable,
+  only the manual restart is offered.
+
+An offline client waits for a connection. The app defers restart while a
+composer has unsaved media. It records the local attempt when starting the
+restart. Only the matching member and target build on the next boot can
+confirm a `restarted` receipt. The write times out after three seconds and
+a later release check retries a missed confirmation.
 
 Use `critical_force_restart` only for changes that can break active old clients,
 such as incompatible schema/API behavior or security-sensitive fixes.
@@ -95,9 +102,9 @@ The isolated ShadowChat 2.0 trial must use
 `VITE_APP_DEPLOY_CONTEXT=trial`. As a fail-safe for installed PWA caches and
 mis-stamped preview metadata, the release gate is also disabled directly on
 `shadowchat-2-0-wave-one.netlify.app` and its immutable Netlify deploy
-hostnames. Production release rows target the production frontend only; a
-trial build must never loop on `Restart Now` while comparing itself with the
-production `main` build id.
+hostnames. Full iOS builds and isolated deploy aliases under
+`--shadowchat-streamlined.netlify.app` also skip production restart checks.
+Production release rows target the production frontend only.
 
 ## Required Secrets
 
@@ -118,7 +125,7 @@ Before shipping release-gate changes:
 npm run lint
 npx tsc --noEmit -p tsconfig.app.json
 npm run build
-npx jest --runInBand tests/appReleases.test.ts
+npx jest --runInBand tests/appReleases.test.ts tests/AppReleaseGate.test.tsx tests/AppReleaseDialog.test.tsx
 ```
 
 For UI changes to the popup, run a preview/mobile browser check and inspect the

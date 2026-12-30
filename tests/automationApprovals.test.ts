@@ -12,6 +12,9 @@ const limitPackets = jest.fn()
 const selectEvents = jest.fn()
 const inEvents = jest.fn()
 const orderEvents = jest.fn()
+const limitEvents = jest.fn()
+const filterPackets = jest.fn()
+const after = jest.fn()
 const rpc = jest.fn()
 
 jest.mock('../src/lib/supabase', () => ({
@@ -68,9 +71,13 @@ const packetRow = {
 beforeEach(() => {
   jest.clearAllMocks()
   limitPackets.mockResolvedValue({ data: [], error: null })
-  orderPackets.mockReturnValue({ limit: limitPackets })
-  selectPackets.mockReturnValue({ order: orderPackets })
-  orderEvents.mockResolvedValue({ data: [], error: null })
+  const query = { order: orderPackets, limit: limitPackets, in: filterPackets, or: after }
+  orderPackets.mockReturnValue(query)
+  filterPackets.mockReturnValue(query)
+  after.mockReturnValue(query)
+  selectPackets.mockReturnValue(query)
+  orderEvents.mockReturnValue({ order: orderEvents, limit: limitEvents })
+  limitEvents.mockResolvedValue({ data: [], error: null })
   inEvents.mockReturnValue({ order: orderEvents })
   selectEvents.mockReturnValue({ in: inEvents })
   rpc.mockResolvedValue({ data: packetRow, error: null })
@@ -110,7 +117,7 @@ test('loads automation approval packets and normalizes JSON columns', async () =
 })
 
 test('loads automation approval audit events by packet id', async () => {
-  orderEvents.mockResolvedValueOnce({
+  limitEvents.mockResolvedValueOnce({
     data: [
       {
         id: 'event-1',
@@ -155,4 +162,17 @@ test('calls automation approval transition RPCs', async () => {
   expect(rpc).toHaveBeenNthCalledWith(3, 'archive_automation_approval_packet', {
     p_packet_id: 'packet-1',
   })
+})
+
+test('pages tied timestamps without skipping the oldest pending packet and filters at the server', async () => {
+  limitPackets.mockResolvedValueOnce({
+    data: Array.from({ length: 100 }, (_, i) => ({ ...packetRow, status: 'archived', id: 'packet-' + (101 - i) })), error: null,
+  }).mockResolvedValueOnce({ data: [packetRow], error: null })
+  const all = await fetchAutomationApprovalPackets('all')
+  expect(all).toHaveLength(101)
+  expect(all[100].status).toBe('pending')
+  expect(after).toHaveBeenCalledWith('created_at.lt.' + packetRow.created_at + ',and(created_at.eq.' + packetRow.created_at + ',id.lt.packet-2)')
+  limitPackets.mockResolvedValueOnce({ data: [packetRow], error: null })
+  await expect(fetchAutomationApprovalPackets('open')).resolves.toHaveLength(1)
+  expect(filterPackets).toHaveBeenCalledWith('status', ['pending', 'ready_for_review'])
 })

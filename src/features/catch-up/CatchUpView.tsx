@@ -10,6 +10,7 @@ import { getNotificationTypePolicyV2, type NotificationPresentationCategory } fr
 import { CatchUpCard } from './CatchUpCard'
 import { NotificationRow } from './NotificationRow'
 import { CATCH_UP_SECTION_ORDER, updateCatchUpCache, type CatchUpItem, type CatchUpTab } from './catchUpModel'
+import type { InboxFilter } from './catchUpApi'
 import { useCatchUp } from './useCatchUp'
 import './catchUp.css'
 
@@ -71,7 +72,7 @@ function CatchUpScreen({ userId, currentView, onViewChange, onOpenSource }: Catc
   const data = useCatchUp(userId)
   const { cached, snapshot, page, loadingInbox, loadingSummary, refresh, setDragging } = data
   const [selected, setSelected] = useState<CatchUpTab | undefined>(cached.position?.tab)
-  const [filter, setFilter] = useState(cached.position?.filter ?? '')
+  const [filter, setFilter] = useState<InboxFilter>(cached.position?.filter ?? '')
   const [profileError, setProfileError] = useState('')
   const [profile, setProfile] = useState<User | null>(null)
   const [loadingProfile, setLoadingProfile] = useState<string | null>(null)
@@ -79,18 +80,65 @@ function CatchUpScreen({ userId, currentView, onViewChange, onOpenSource }: Catc
   const scroller = useRef<HTMLDivElement>(null)
   const tabs = useRef<HTMLDivElement>(null)
   const restore = useRef(!!cached.position)
+  const anchor = useRef<{ id: string; top: number } | null>(null)
   const refreshBusy = loadingSummary || loadingInbox
   const sections = snapshot ? CATCH_UP_SECTION_ORDER.map(key => snapshot.sections[key]) : []
   const hasSources = sections.some(section => section.totalCount > 0 || section.olderUnreadExists)
   const items = page?.items ?? []
-  const filtered = filter ? items.filter(item => categoryOf(item) === filter) : items
-  const truncated = !!page && page.totalCount > items.length
+  const filtered = page?.filter && filter !== page.filter ? [] : filter ? items.filter(item => categoryOf(item) === filter) : items
+  const truncated = !!page?.next
   const tab = selected ?? (page?.totalCount === 0 && hasSources && !data.inboxError ? 'summary' : 'inbox')
   const isInbox = tab === 'inbox'
 
   useEffect(() => {
-    if (!selected && page && (page.totalCount || snapshot || data.summaryError)) setSelected(tab)
-  }, [page, selected, snapshot, tab, data.summaryError])
+    if (!selected && page && (page.totalCount || snapshot || data.summaryError)) {
+      setSelected(tab)
+      data.changePanel(tab === 'summary')
+    }
+  }, [page, selected, snapshot, tab, data])
+
+  // Keep a source in place through foreground inserts, including on iPhone
+  // where browser scroll anchoring isn't available. Do no work on pointermove.
+  const rememberAnchor = useCallback(() => {
+    const region = scroller.current
+    anchor.current = null
+    if (!region || region.scrollTop <= 0) return
+    const top = region.getBoundingClientRect().top
+    const sources = region.querySelectorAll<HTMLElement>('[data-catch-up-item-id]')
+    let low = 0
+    let high = sources.length
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2)
+      if (sources[middle].getBoundingClientRect().bottom <= top) low = middle + 1
+      else high = middle
+    }
+    const source = sources[low]
+    if (source) anchor.current = { id: source.dataset.catchUpItemId!, top: source.getBoundingClientRect().top }
+  }, [])
+
+  useLayoutEffect(() => {
+    const region = scroller.current
+    if (!region) return
+    let frame = 0
+    const track = () => {
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; rememberAnchor() })
+    }
+    region.addEventListener('scroll', track, { passive: true })
+    return () => {
+      region.removeEventListener('scroll', track)
+      if (frame) cancelAnimationFrame(frame)
+    }
+  }, [rememberAnchor])
+
+  useLayoutEffect(() => {
+    const region = scroller.current
+    const saved = anchor.current
+    if (!region || !saved || restore.current) return
+    const target = Array.from(region.querySelectorAll<HTMLElement>('[data-catch-up-item-id]'))
+      .find(button => button.dataset.catchUpItemId === saved.id)
+    if (target) region.scrollTop += target.getBoundingClientRect().top - saved.top
+    rememberAnchor()
+  }, [page, snapshot, rememberAnchor])
 
   useLayoutEffect(() => {
     if (!restore.current || (isInbox ? !page : !snapshot)) return
@@ -142,6 +190,7 @@ function CatchUpScreen({ userId, currentView, onViewChange, onOpenSource }: Catc
     setSelected(next)
     restore.current = false
     if (tab !== next) {
+      anchor.current = null
       data.changePanel(next === 'summary')
       profileRequest.current++
       setLoadingProfile(null)
@@ -151,17 +200,25 @@ function CatchUpScreen({ userId, currentView, onViewChange, onOpenSource }: Catc
     if (focus) tabs.current?.querySelector<HTMLElement>(`#cu-tab-${next}`)?.focus()
   }
 
+  function chooseFilter(next: InboxFilter) {
+    anchor.current = null
+    setFilter(next)
+    data.changeFilter(next)
+    if (scroller.current) scroller.current.scrollTop = 0
+  }
+
   function open(item: CatchUpItem, returnTo = item.id) {
     updateCatchUpCache(userId, () => ({
-      position: { tab, filter },
+      position: { tab, filter, pages: page?.pages },
       scrollTop: scroller.current?.scrollTop ?? 0,
       focusItemId: returnTo,
     }))
     onOpenSource(item)
   }
 
-  function moveFocus(index: number) {
+  function moveFocus(id: string) {
     const buttons = scroller.current?.querySelectorAll<HTMLElement>('[data-catch-up-item-id]')
+    const index = Array.from(buttons ?? []).findIndex(button => button.dataset.catchUpItemId === id)
     const target = buttons?.[index + 1] ?? buttons?.[index - 1] ?? tabs.current?.querySelector<HTMLElement>('[aria-selected="true"]')
     target?.focus({ preventScroll: true })
   }
@@ -221,17 +278,17 @@ function CatchUpScreen({ userId, currentView, onViewChange, onOpenSource }: Catc
                     <div className="cu-tools">
                       <label className="cu-filter">
                         <ListFilter size={17} aria-hidden="true" />
-                        <select aria-label="Filter notifications" value={filter}
-                          onChange={event => { setFilter(event.target.value); data.changePanel() }}>
+                        <select aria-label="Filter notifications" value={filter} disabled={data.clearing}
+                          onChange={event => chooseFilter(event.target.value as InboxFilter)}>
                           <option value="">All updates</option>
-                          {categories.filter(key => filter === key || items.some(item => categoryOf(item) === key)).map(key => (
+                          {categories.map(key => (
                             <option key={key} value={key}>{labels[key]}</option>
                           ))}
                         </select>
                         <ChevronDown size={14} aria-hidden="true" />
                       </label>
                       {filter ? (
-                        <button type="button" onClick={() => setFilter('')}>Clear filter</button>
+                        <button type="button" onClick={() => chooseFilter('')}>Clear filter</button>
                       ) : (
                         <button type="button" onClick={() => void data.clearAll()} disabled={data.busy || loadingInbox}
                           aria-label={`Mark all ${page.totalCount.toLocaleString()} notifications as read`}>
@@ -240,25 +297,35 @@ function CatchUpScreen({ userId, currentView, onViewChange, onOpenSource }: Catc
                         </button>
                       )}
                     </div>
-                    {truncated && <p className="cu-bounds">
-                      {filter ? `${filtered.length} ${filtered.length === 1 ? 'match' : 'matches'} in the latest ${items.length}` : `Showing ${items.length} of ${page.totalCount.toLocaleString()} unread`}
-                    </p>}
+                    {data.progress && <p className="cu-bounds" role="status">{data.progress}</p>}
+                    <p className="cu-bounds">
+                      {filter
+                        ? `${filtered.length} ${filtered.length === 1 ? 'match' : 'matches'} shown · ${page.totalCount.toLocaleString()} unread overall`
+                        : truncated ? `Showing ${items.length} of ${page.totalCount.toLocaleString()} unread`
+                          : 'Inbox includes all alerts. The Catch-Up badge counts interactions and connections.'}
+                    </p>
                     {filtered.length ? (
                       <section aria-label="Notification inbox" className="cu-list">
                         {filtered.map((item, index) => (
                           <NotificationRow
                             key={item.id} item={item} category={labels[categoryOf(item)]}
                             onProfile={id => void onProfile(id)} loadingProfile={loadingProfile}
-                            opening={data.opening === item.id} disabled={data.clearing || !!data.opening}
+                            opening={data.opening === item.id} disabled={data.clearing || data.opening === item.id}
                             onLock={lock}
                             onRead={depart => data.read(item, depart)}
-                            onMoveFocus={() => moveFocus(index)}
+                            onMoveFocus={() => moveFocus(item.id)}
                             onOpen={() => void data.openNotification(item, () => open(item, filtered[index + 1]?.id ?? filtered[index - 1]?.id))}
                           />
                         ))}
                       </section>
-                    ) : (
-                      <p className="cu-status">{filter ? 'No matches in these updates.' : 'Refresh to check for more notifications.'}</p>
+                    ) : loadingInbox ? <Loading label="Finding notifications…" /> : (
+                      <p className="cu-status">{filter ? 'No unread alerts in this category.' : 'Refresh to check for more notifications.'}</p>
+                    )}
+                    {truncated && (
+                      <button type="button" className="cu-earlier" onClick={data.loadEarlier}
+                        disabled={data.busy || loadingInbox} aria-busy={data.loadingEarlier}>
+                        {data.loadingEarlier ? 'Loading earlier…' : 'Load earlier'}
+                      </button>
                     )}
                   </>
                 ) : !data.inboxError && empty)}
@@ -268,7 +335,7 @@ function CatchUpScreen({ userId, currentView, onViewChange, onOpenSource }: Catc
           <div role="tabpanel" id="cu-panel-summary" aria-labelledby="cu-tab-summary" hidden={isInbox}>
             {!isInbox && (
               <>
-                {data.summaryError && <Notice text={snapshot ? 'Refresh failed. Showing your last summary.' : data.summaryError} retry={refresh} />}
+                {data.summaryError && <Notice text={data.summaryError} retry={refresh} />}
                 {!snapshot && loadingSummary && <Loading label="Loading summary…" />}
                 {snapshot && (
                   <>
@@ -299,10 +366,16 @@ function CatchUpScreen({ userId, currentView, onViewChange, onOpenSource }: Catc
                         )}
                         {section.items.length > 0 && (
                           <div className="cu-list">
-                            {section.items.map(item => (
+                            {section.items.map(item => item.activityEventIds.length ? (
+                              <NotificationRow key={item.id} item={item} loadingProfile={loadingProfile}
+                                onProfile={id => void onProfile(id)} onLock={lock} disabled={data.clearing}
+                                onRead={depart => data.readActivity(item, depart)}
+                                onMoveFocus={() => moveFocus(item.id)}
+                                onOpen={() => data.openActivity(item, () => open(item))} />
+                            ) : (
                               <CatchUpCard key={item.id} item={item} loadingProfile={loadingProfile}
                                 onProfile={id => void onProfile(id)}
-                                onOpen={() => { data.openActivity(item); open(item) }} />
+                                onOpen={() => data.openActivity(item, () => open(item))} />
                             ))}
                           </div>
                         )}
@@ -316,9 +389,12 @@ function CatchUpScreen({ userId, currentView, onViewChange, onOpenSource }: Catc
           <p className="sr-only" aria-live="polite">{data.announcement}</p>
         </div>
       </div>
-      {isInbox && page && data.inboxError && (
+      {isInbox && page && (data.inboxError || data.bulkRemaining > 0) && (
         <div className="cu-feedback">
-          <Notice text={data.inboxError} retry={refresh} dismiss={data.dismissInboxError} />
+          {data.bulkRemaining > 0 ? (
+            <Notice text={`Couldn’t finish. Retry the remaining ${data.bulkRemaining.toLocaleString()} alerts.`}
+              retry={() => void data.clearAll(true)} dismiss={data.dismissBulkError} />
+          ) : <Notice text={data.inboxError} retry={refresh} dismiss={data.dismissInboxError} />}
         </div>
       )}
       {profile && (

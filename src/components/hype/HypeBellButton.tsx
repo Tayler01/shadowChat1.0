@@ -38,7 +38,7 @@ export function HypeBellButton({ compact = false, className }: HypeBellButtonPro
       loading={ringing}
       onClick={handleClick}
       className={cn(
-        'shrink-0 border-[rgba(var(--theme-accent-strong-rgb),0.28)] bg-[rgba(var(--theme-accent-rgb),0.08)] text-[var(--theme-accent-readable)] hover:border-[rgba(var(--theme-accent-strong-rgb),0.48)]',
+        'shrink-0 border-[rgb(var(--theme-accent-strong-rgb)/0.28)] bg-[rgb(var(--theme-accent-rgb)/0.08)] text-[var(--theme-accent-readable)] hover:border-[rgb(var(--theme-accent-strong-rgb)/0.48)]',
         compact ? 'h-10 w-10 px-0 py-0' : 'h-10 gap-2 px-3',
         className
       )}

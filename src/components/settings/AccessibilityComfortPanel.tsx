@@ -155,6 +155,8 @@ export function AccessibilityComfortPanel() {
     applyPreset,
     updatePreferences,
     resetPreferences,
+    canUndoReset,
+    undoReset,
   } = useComfortPreferences()
 
   const activePresetLabel = preferences.preset === 'custom'
@@ -166,9 +168,9 @@ export function AccessibilityComfortPanel() {
       <section aria-labelledby="comfort-profile-heading">
         <div className="flex items-center justify-between gap-4">
           <h2 id="comfort-profile-heading" className="text-lg font-semibold text-[var(--text-primary)]">Comfort Profiles</h2>
-          <Button type="button" variant="ghost" size="sm" onClick={resetPreferences} className="sc-comfort-reset shrink-0">
+          <Button type="button" variant="ghost" size="sm" onClick={canUndoReset ? undoReset : resetPreferences} className="sc-comfort-reset shrink-0">
             <RotateCcw className="mr-2 h-4 w-4" aria-hidden="true" />
-            Reset
+            {canUndoReset ? 'Undo reset' : 'Reset'}
           </Button>
         </div>
         <p className="mt-1 text-sm leading-5 text-[var(--text-secondary)]">
@@ -196,7 +198,7 @@ export function AccessibilityComfortPanel() {
             )
           })}
         </div>
-        <p className="sr-only" aria-live="polite">Active comfort profile: {activePresetLabel}</p>
+        <p className="sr-only" aria-live="polite">{canUndoReset ? 'Comfort settings reset. Choose Undo to restore them.' : `Active comfort profile: ${activePresetLabel}`}</p>
       </section>
 
       <section className="theme-sent-bubble rounded-[var(--radius-md)] border border-[var(--border-panel)] p-4" aria-labelledby="comfort-preview-heading">

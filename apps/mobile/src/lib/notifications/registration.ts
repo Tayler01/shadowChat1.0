@@ -6,6 +6,8 @@ import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
+import { arbitrateForegroundEvent, managesForegroundPresentation, notificationDisposition, type Installation } from './foregroundArbitration';
+import { supportsRichNotifications, replaceRichBinding } from './richPolicy';
 import { registerNativeNotificationBackgroundTask } from './background';
 import { NOTIFICATION_CHANNEL_SCHEMA_VERSION } from './config';
 import { getFreshDevicePushTokenAsync } from './freshDevicePushToken';
@@ -18,7 +20,7 @@ import {
   requireCommunity,
   isCurrentCommunity,
   runCommunityOperation,
-  rememberInstallation,
+  rememberInstallation, rememberedInstallation,
 } from '../../community/communityBindings';
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const INSTALLATION_CREDENTIAL_PATTERN = /^[0-9a-f]{64}$/i;
@@ -128,6 +130,7 @@ export function createScopedRegistration(
     (await SecureStore.getItemAsync(DEVICE_OPT_OUT_KEY)) === 'true';
 
   const setNativeNotificationDeviceOptOut = async (optedOut: boolean) => {
+    if (optedOut && usesScopedJournal && supportsRichNotifications()) replaceRichBinding(null);
     if (optedOut) {
       await SecureStore.setItemAsync(DEVICE_OPT_OUT_KEY, 'true');
     } else {
@@ -175,6 +178,7 @@ export function createScopedRegistration(
   };
 
   const clearNativeNotificationInstallationCredential = async (confirmedRevocation = false) => {
+    if (usesScopedJournal && supportsRichNotifications()) replaceRichBinding(null);
     const previous = await getNativeNotificationInstallationCredential();
     if ((previous?.enrollmentPending || (await readPendingEnrollment())) && !confirmedRevocation)
       throw new Error('Previous notification enrollment must be resolved before continuing.');
@@ -242,6 +246,12 @@ export function createScopedRegistration(
         headers: {
           apikey: supabaseAnonKey,
           Authorization: `Bearer ${supabaseAnonKey}`,
+          ...(functionName === 'register_native_notification_token_by_credential_v2' &&
+              Application.nativeApplicationVersion && Application.nativeBuildVersion
+            ? {
+                'X-ShadoChat-Native-Version': Application.nativeApplicationVersion,
+                'X-ShadoChat-Native-Build': Application.nativeBuildVersion,
+              } : {}),
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(body),
@@ -379,9 +389,12 @@ export function createScopedRegistration(
     if (baseAppRuntime.streamlined && !scoped)
       throw new Error('This app must be updated before enabling community notifications.');
     const enrollmentRpc = scoped
-      ? 'redeem_scoped_native_notification_enrollment_ticket_v2'
+      ? supportsRichNotifications()
+        ? 'redeem_scoped_native_notification_enrollment_ticket_v3'
+        : 'redeem_scoped_native_notification_enrollment_ticket_v2'
       : 'redeem_native_notification_enrollment_ticket_v2';
     if (scoped) {
+      if (supportsRichNotifications()) replaceRichBinding(null);
       await settleNativeNotificationEnrollmentAttempt();
       await SecureStore.setItemAsync(
         pendingEnrollmentKey,
@@ -651,7 +664,124 @@ export function createScopedRegistration(
     return true;
   };
 
+  let arbitrationProof: string | null = null;
+  let arbitrationEnable: { proof: string; request: Promise<boolean> } | null = null;
+  const enableArbitration = (installation: Installation): Promise<boolean> => {
+    const proof = installation.installationKey + ':' + installation.credential;
+    if (arbitrationProof === proof) return Promise.resolve(true);
+    if (arbitrationEnable?.proof === proof) return arbitrationEnable.request;
+    const request = invokeInstallationCredentialRpc<boolean>(
+      'enable_notification_presentation_arbitration_v1',
+      {
+        target_installation_key: installation.installationKey,
+        target_credential: installation.credential,
+        target_user_id: installation.userId,
+      }
+    )
+      .then((enabled) => {
+        if (enabled === true) arbitrationProof = proof;
+        return enabled === true;
+      })
+      .finally(() => {
+        if (arbitrationEnable?.proof === proof) arbitrationEnable = null;
+      });
+    arbitrationEnable = { proof, request };
+    return request;
+  };
+  const authorizeForegroundPresentation = async (
+    userId: string,
+    eventId: string,
+    requestId: string,
+    current: () => boolean
+  ) => {
+    if (!usesScopedJournal || !managesForegroundPresentation()) return 'unmanaged' as const;
+    let captured: Installation | null = null;
+    return arbitrateForegroundEvent(userId, {
+      current: () =>
+        current() &&
+        isCurrentCommunity(context) &&
+        (!captured || rememberedInstallation(context.community)?.credential === captured.credential),
+      device: async () => {
+        const [identity, pending, optedOut, permission] = await Promise.all([
+          getNativeNotificationInstallationCredential(),
+          readPendingEnrollment(),
+          getNativeNotificationDeviceOptOut(),
+          Notifications.getPermissionsAsync(),
+        ]);
+        captured = identity;
+        const iosStatus = permission.ios?.status;
+        const authorized =
+          permission.status === 'granted' ||
+          iosStatus === Notifications.IosAuthorizationStatus.PROVISIONAL ||
+          iosStatus === Notifications.IosAuthorizationStatus.EPHEMERAL;
+        return { identity, pending: !!pending, enabled: !!identity && !optedOut && authorized };
+      },
+      enable: enableArbitration,
+      observe: (identity) =>
+        notificationDisposition(
+          context.community.projectRef,
+          userId,
+          identity.installationKey,
+          eventId
+        ),
+      claim: (identity, suppressed) =>
+        invokeInstallationCredentialRpc<string>('claim_notification_foreground_by_credential_v1', {
+          target_installation_key: identity.installationKey,
+          target_credential: identity.credential,
+          target_event_id: eventId,
+          target_foreground_suppressed: suppressed,
+          target_request_id: requestId,
+        }),
+    });
+  };
+
+  let confirmedCapability: string | null = null;
+  const confirmRichCapability = async (userId: string) => {
+    const identity = await getNativeNotificationInstallationCredential();
+    if (
+      !usesScopedJournal ||
+      !supportsRichNotifications() ||
+      !identity ||
+      identity.enrollmentPending ||
+      identity.userId !== userId ||
+      (await getNativeNotificationDeviceOptOut())
+    )
+      return false;
+    const binding = identity.installationKey + ':' + identity.credential;
+    if (binding === confirmedCapability) return true;
+    const confirmed = await invokeInstallationCredentialRpc<boolean>(
+      'set_notification_installation_rich_capability_v1',
+      {
+        target_installation_key: identity.installationKey,
+        target_credential: identity.credential,
+        target_user_id: userId,
+      }
+    );
+    if (confirmed === true) confirmedCapability = binding;
+    return confirmed === true;
+  };
+  const confirmForegroundDisplay = async (eventIds: string[], userId: string) => {
+    const identity = await getNativeNotificationInstallationCredential();
+    if (
+      !usesScopedJournal ||
+      !identity ||
+      identity.userId !== userId ||
+      identity.enrollmentPending ||
+      (await getNativeNotificationDeviceOptOut())
+    )
+      return;
+    await invokeInstallationCredentialRpc(
+      'confirm_notification_foreground_display_by_credential_v2',
+      {
+        target_installation_key: identity.installationKey,
+        target_credential: identity.credential,
+        target_event_ids: eventIds,
+      }
+    );
+  };
   return {
+    authorizeForegroundPresentation, confirmRichCapability,
+    confirmForegroundDisplay,
     getNativeNotificationInstallationKey,
     adoptLegacyMemberInstallationKey,
     settleNativeNotificationEnrollmentAttempt,

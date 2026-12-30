@@ -1,3 +1,5 @@
+import type { NotificationPresentationCategory } from '../notifications/notificationEnvelopeV2'
+
 export const CATCH_UP_SECTION_ORDER = ['needs_you', 'direct_messages', 'general_chat', 'shadow_pin'] as const
 
 export type CatchUpSectionId = typeof CATCH_UP_SECTION_ORDER[number]
@@ -246,7 +248,7 @@ type CatchUpCache = {
   scrollTop: number
   fetchedAt: number
   focusItemId: string | null
-  position?: { tab: CatchUpTab; filter: string }
+  position?: { tab: CatchUpTab; filter: NotificationPresentationCategory | ''; pages?: number }
 }
 
 let cache: CatchUpCache = {
@@ -301,4 +303,8 @@ export const updateCatchUpCache = (
 
 export const clearCatchUpCache = () => {
   cache = emptyCache(null)
+}
+
+export const invalidateCatchUpSummary = () => {
+  cache = { ...cache, fetchedAt: 0 }
 }

@@ -110,13 +110,12 @@ describe('send-push unified badge and presence contracts', () => {
     expect(presence).not.toContain('badgecount')
   })
 
-  test('loads foreground leases with subscriptions and filters active leases for every push type', () => {
+  test('returns all enabled endpoints for atomic per-device presentation arbitration', () => {
     const subscriptions = functionBlock('const getactivesubscriptions', 'const getnotificationpreferences')
-    const foreground = functionBlock('const hasactiveforegroundlease', 'const getactivesubscriptions')
-
-    expect(subscriptions).toContain(".select('id, endpoint, p256dh, auth, foreground_until')")
-    expect(subscriptions).toContain('.filter(subscription => !hasactiveforegroundlease(subscription, now))')
-    expect(foreground).toContain('foregrounduntil > now')
+    expect(subscriptions).toContain(".eq('enabled', true)")
+    expect(subscriptions).not.toContain('.filter(')
+    const dispatch = functionBlock('const deliverpushtosubscriptions', 'const getretryablefailurecount')
+    expect(dispatch).toContain("rpc('claim_notification_delivery_targets'")
   })
 
   test('verifies and routes server-authored Shadow Checkers turn pushes', () => {

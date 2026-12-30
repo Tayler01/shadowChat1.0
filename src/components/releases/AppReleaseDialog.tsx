@@ -1,4 +1,5 @@
 import { AlertTriangle, CheckCircle2, RefreshCw, Sparkles, X } from 'lucide-react'
+import { useDialogAccessibility } from '../../hooks/useDialogAccessibility'
 import { Button } from '../ui/Button'
 import type { AppReleaseSection, VisibleAppRelease } from '../../lib/supabase'
 import type { getAppReleasePresentation } from '../../lib/appReleases'
@@ -169,6 +170,7 @@ const formatReleaseDate = (value: string) => {
 }
 
 const getReleaseBadge = (release: VisibleAppRelease, wantsRestart: boolean) => {
+  if (!wantsRestart) return "What's new"
   if (release.restart_policy === 'critical_force_restart') {
     return 'Critical update'
   }
@@ -177,11 +179,7 @@ const getReleaseBadge = (release: VisibleAppRelease, wantsRestart: boolean) => {
     return 'Restart required'
   }
 
-  if (wantsRestart) {
-    return 'Update available'
-  }
-
-  return "What's new"
+  return 'Update available'
 }
 
 const getReleaseSearchContent = (release: VisibleAppRelease) => (
@@ -206,11 +204,17 @@ export interface AppReleaseDialogProps {
   presentation: ReturnType<typeof getAppReleasePresentation>
   loadingRestart: boolean
   criticalCountdown: number | null
+  offline?: boolean
+  restartFailed?: boolean
   restartForRelease: (release: VisibleAppRelease) => Promise<void>
   closeRelease: () => Promise<void>
 }
 
-export function AppReleaseDialog({ release, presentation, loadingRestart, criticalCountdown, restartForRelease, closeRelease }: AppReleaseDialogProps) {
+export function AppReleaseDialog({ release, presentation, loadingRestart, criticalCountdown, offline = false, restartFailed = false, restartForRelease, closeRelease }: AppReleaseDialogProps) {
+  const dialogRef = useDialogAccessibility({
+    open: true, onClose: () => void closeRelease(),
+    dismissible: !presentation.blocksDismiss && !loadingRestart,
+  })
   const themeLaunchAnnouncement = isThemeRelease(release)
   const themeLaunchPreviews = getReleaseThemePreviews(release)
   const releaseDate = formatReleaseDate(release.published_at)
@@ -225,18 +229,20 @@ export function AppReleaseDialog({ release, presentation, loadingRestart, critic
       )}
     >
       <div
+        ref={dialogRef}
         role="dialog"
+        tabIndex={-1}
         aria-modal="true"
         aria-labelledby="app-release-title"
         className={cn(
-          'popup-surface app-release-dialog flex max-h-[calc(100dvh-1.5rem)] w-full max-w-2xl flex-col overflow-hidden rounded-[var(--radius-lg)] sm:max-h-[calc(100dvh-3rem)]',
+          'popup-surface app-release-dialog flex max-h-[calc(100dvh-1.5rem)] w-full max-w-2xl flex-col overflow-y-auto overscroll-contain rounded-[var(--radius-lg)] sm:max-h-[calc(100dvh-3rem)]',
           themeLaunchAnnouncement && 'app-release-dialog--theme-launch'
         )}
       >
-        <div className="p-5 pb-0 sm:p-6 sm:pb-0">
+        <div className="shrink-0 p-5 pb-0 sm:p-6 sm:pb-0">
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
-              <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-[rgba(215,170,70,0.2)] bg-[rgba(215,170,70,0.08)] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-gold)]">
+              <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-[var(--theme-accent-border-soft)] bg-[var(--theme-accent-softer)] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-gold)]">
                 {release.severity === 'critical' || presentation.blocksDismiss ? (
                   <AlertTriangle className="h-3.5 w-3.5" />
                 ) : (
@@ -258,7 +264,8 @@ export function AppReleaseDialog({ release, presentation, loadingRestart, critic
               <button
                 type="button"
                 onClick={() => void closeRelease()}
-                className="popup-close flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-[var(--radius-sm)]"
+                disabled={loadingRestart}
+                className="popup-close flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-[var(--radius-sm)]"
                 aria-label="Close update notes"
               >
                 <X className="h-5 w-5" />
@@ -296,13 +303,15 @@ export function AppReleaseDialog({ release, presentation, loadingRestart, critic
           )}
 
           {(presentation.wantsRestart || criticalCountdown !== null) && (
-            <div className="app-release-restart mt-5 rounded-[var(--radius-md)] border border-[rgba(215,170,70,0.18)] bg-[rgba(215,170,70,0.07)] p-3.5 text-sm leading-5 text-[var(--text-secondary)]">
-              {presentation.autoRestart ? (
-                <p>
-                  This update is critical. Shadow Chat will restart{criticalCountdown !== null ? ` in ${criticalCountdown}s` : ''}.
-                </p>
+            <div className="app-release-restart mt-5 rounded-[var(--radius-md)] border border-[var(--theme-accent-border-soft)] bg-[var(--theme-accent-softer)] p-3.5 text-sm leading-5 text-[var(--text-secondary)]">
+              {offline ? (
+                <p role="status">Reconnect to load this update. Your saved drafts stay on this device.</p>
+              ) : restartFailed ? (
+                <p role="alert">The update could not restart. Try again or reopen ShadoChat.</p>
+              ) : presentation.autoRestart && criticalCountdown !== null ? (
+                <p>This update is critical. ShadoChat will restart in {criticalCountdown}s.</p>
               ) : presentation.blocksDismiss ? (
-                <p>This update needs a restart before Shadow Chat can keep running smoothly.</p>
+                <p>Restart to load the required update. If this screen returns, check your connection and try again.</p>
               ) : (
                 <p>A quick restart will load the newest version now.</p>
               )}
@@ -310,7 +319,7 @@ export function AppReleaseDialog({ release, presentation, loadingRestart, critic
           )}
         </div>
 
-        <div className="mt-5 flex-1 overflow-y-auto px-5 sm:px-6">
+        <div className="mt-5 shrink-0 px-5 sm:px-6">
           <div className="space-y-3">
             {release.sections.length > 0 ? release.sections.map((section, index) => (
               <ReleaseSection
@@ -323,18 +332,19 @@ export function AppReleaseDialog({ release, presentation, loadingRestart, critic
               </div>
             )}
           </div>
-        </div>
-
-        <div className="app-release-footer mt-5 border-t border-[var(--border-subtle)] bg-[rgba(10,11,12,0.82)] p-5 sm:p-6">
-          <div className="mb-4 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--text-muted)]">
+          <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--text-muted)]">
             {releaseDate && <span>{releaseDate}</span>}
             {release.commit_sha && <span>Build {release.commit_sha.slice(0, 7)}</span>}
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
+        </div>
+
+        <div className="app-release-footer sticky bottom-0 mt-5 shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-4 sm:p-5">
+          <div className={cn('grid gap-3', presentation.wantsRestart && 'sm:grid-cols-2')}>
             {presentation.wantsRestart && (
               <Button
                 onClick={() => void restartForRelease(release)}
                 loading={loadingRestart}
+                disabled={offline}
                 className={cn(
                   'app-release-primary-action w-full justify-center',
                   presentation.blocksDismiss && 'sm:col-span-2'
@@ -348,6 +358,7 @@ export function AppReleaseDialog({ release, presentation, loadingRestart, critic
             {!presentation.blocksDismiss && (
               <Button
                 onClick={() => void closeRelease()}
+                disabled={loadingRestart}
                 variant={presentation.wantsRestart ? 'secondary' : 'primary'}
                 className="w-full justify-center"
               >

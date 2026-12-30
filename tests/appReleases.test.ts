@@ -1,5 +1,8 @@
 import {
   canAutoRestartRelease,
+  didBootRestartTarget,
+  rememberReleaseRestart,
+  forgetConfirmedRestart,
   chooseVisibleAppRelease,
   getAppReleasePresentation,
   isIsolatedTrialAppHost,
@@ -41,7 +44,7 @@ describe('app release presentation', () => {
     expect(shouldDeferAppReleaseRefresh('hidden', true)).toBe(false)
   })
 
-  it('shows current-build notes with a restart prompt until acknowledged', () => {
+  it('shows current-build notes without asking for an unnecessary restart', () => {
     const presentation = getAppReleasePresentation(
       release({ build_id: 'test-build' }),
       'test-build'
@@ -49,7 +52,7 @@ describe('app release presentation', () => {
 
     expect(presentation.shouldShow).toBe(true)
     expect(presentation.isCurrentBuild).toBe(true)
-    expect(presentation.wantsRestart).toBe(true)
+    expect(presentation.wantsRestart).toBe(false)
     expect(presentation.blocksDismiss).toBe(false)
     expect(presentation.closeLabel).toBe('Done')
   })
@@ -108,7 +111,7 @@ describe('app release presentation', () => {
   })
 
   it.each(['required_restart', 'critical_force_restart'] as const)(
-    'does not loop a %s release after a restart was recorded',
+    'keeps %s visible when a different device previously recorded a restart',
     restartPolicy => {
       const presentation = getAppReleasePresentation(
         release({
@@ -119,9 +122,9 @@ describe('app release presentation', () => {
         'still-different-build'
       )
 
-      expect(presentation.shouldShow).toBe(false)
-      expect(presentation.blocksDismiss).toBe(false)
-      expect(presentation.autoRestart).toBe(false)
+      expect(presentation.shouldShow).toBe(true)
+      expect(presentation.blocksDismiss).toBe(true)
+      expect(presentation.autoRestart).toBe(restartPolicy === 'critical_force_restart')
     }
   )
 
@@ -173,10 +176,33 @@ describe('app release presentation', () => {
     expect(selected).toBeNull()
   })
 
-  it('throttles automatic critical restarts within a browser session', () => {
-    expect(canAutoRestartRelease('release-1', 1000)).toBe(true)
-    expect(canAutoRestartRelease('release-1', 3000)).toBe(false)
-    expect(canAutoRestartRelease('release-1', 123000)).toBe(true)
+  it('checks repeatedly without recording an attempt, then blocks loops only in this tab', () => {
+    const target = release()
+    expect(canAutoRestartRelease(target.id)).toBe(true)
+    expect(canAutoRestartRelease(target.id)).toBe(true)
+    expect(rememberReleaseRestart(target, 'member')).toBe(true)
+    expect(canAutoRestartRelease(target.id)).toBe(false)
+    expect(canAutoRestartRelease('different-release')).toBe(true)
+    expect(didBootRestartTarget(target, 'member', 'old')).toBe(false)
+    expect(didBootRestartTarget(target, 'other-member', target.build_id)).toBe(false)
+    expect(didBootRestartTarget(target, 'member', target.build_id)).toBe(true)
+    forgetConfirmedRestart(target.id)
+    expect(canAutoRestartRelease(target.id)).toBe(false)
+    expect(didBootRestartTarget(target, 'member', target.build_id)).toBe(false)
+  })
+
+  it('uses manual restart only when session storage is unavailable', () => {
+    const storage = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw Error('unavailable') })
+    try {
+      expect(canAutoRestartRelease('next')).toBe(false)
+    } finally {
+      storage.mockRestore()
+    }
+  })
+
+  it('keeps isolated iPhone aliases clear of production release prompts', () => {
+    expect(isIsolatedTrialAppHost('ios47--shadowchat-streamlined.netlify.app')).toBe(true)
+    expect(isIsolatedTrialAppHost('ios47-demo--shadowchat-streamlined.netlify.app')).toBe(true)
   })
 
   it('disables production release prompts on the isolated trial site and immutable deploys', () => {

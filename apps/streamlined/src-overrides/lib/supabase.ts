@@ -747,7 +747,7 @@ const SHADO_TV_ARTWORK_UPLOAD_CONFIG: Record<ShadoTvArtworkTarget, {
   'video-thumbnail': { maxWidth: 1600, maxHeight: 900, quality: 0.82, prefix: 'shado-tv-thumbnail' },
 }
 
-export const uploadVoiceMessage = async (blob: Blob, mimeType = 'audio/webm') => {
+export const uploadVoiceMessage = async (blob: Blob, mimeType = 'audio/webm', isCurrent: () => boolean = () => true) => {
   const contentType = validateUpload(
     { size: blob.size, type: mimeType },
     VOICE_UPLOAD_RULE
@@ -758,12 +758,19 @@ export const uploadVoiceMessage = async (blob: Blob, mimeType = 'audio/webm') =>
   const ext = contentType === 'audio/mpeg'
     ? 'mp3'
     : contentType.split('/')[1] || 'webm'
-  const filePath = `${user.id}/${Date.now()}.${ext}`
-  const { error } = await workingClient.storage.from(VOICE_BUCKET).upload(filePath, blob, {
-    contentType,
-    cacheControl: '31536000',
+  const filePath = `${user.id}/${Date.now()}-${crypto.randomUUID()}.${ext}`
+  const { uploadUnsentVoice } = await import('../../../../src/lib/voiceUpload')
+  await uploadUnsentVoice({ ownerId: user.id, path: filePath, isCurrent,
+    upload: async () => {
+      const { error } = await workingClient.storage.from(VOICE_BUCKET).upload(filePath, blob, { contentType, cacheControl: '31536000' })
+      if (error) throw error
+    },
+    remove: async path => {
+      if (!path.startsWith(`${user.id}/`) || path.split('/').includes('..')) throw new Error('Invalid recording path')
+      const { error } = await workingClient.storage.from(VOICE_BUCKET).remove([path])
+      if (error) throw error
+    },
   })
-  if (error) throw error
   const { data } = workingClient.storage.from(VOICE_BUCKET).getPublicUrl(filePath)
   return data.publicUrl
 }
@@ -1736,6 +1743,7 @@ export interface DMConversation {
 }
 
 export interface DMMessage {
+  delivery_uncertain?: boolean
   id: string
   client_message_id?: string | null
   conversation_id: string
@@ -1963,10 +1971,9 @@ export const markUserOffline = async () => {
 export const fetchPresenceStates = async () => {
   const workingClient = await getWorkingClient()
   const { data, error } = await workingClient.rpc('list_presence_states')
-  if (error) {
-    return [] as PresenceSnapshot[]
-  }
-  return (data ?? []) as PresenceSnapshot[]
+  if (error) throw error
+  if (!Array.isArray(data)) throw new Error('Presence data is unavailable.')
+  return data as PresenceSnapshot[]
 }
 
 export const fetchActiveUsers = async () => {
@@ -2194,6 +2201,10 @@ export const fetchAdminAccessUsers = async () => {
 }
 
 export const setSubAdminStatus = async (targetUserId: string, enabled: boolean) => {
+  const target = (await fetchAdminAccessUsers()).find(account => account.id === targetUserId)
+  if (!target || target.admin_role === 'admin' || (target.admin_role === 'sub_admin') === enabled) {
+    throw new Error('Access changed. Refresh this member before trying again.')
+  }
   const workingClient = await getWorkingClient()
   const { error } = await workingClient.rpc('set_sub_admin_status', {
     target_user_id: targetUserId,

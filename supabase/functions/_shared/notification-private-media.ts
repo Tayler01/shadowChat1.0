@@ -6,7 +6,7 @@ export class NotificationMediaAccessDeniedError extends Error {
   constructor() { super('Notification target or media preference is no longer available.'); this.name = 'NotificationMediaAccessDeniedError' }
 }
 export const shouldIncludeNotificationMedia = (preferences: { notification_preview_mode?: unknown; notification_media_enabled?: unknown } | null | undefined) =>
-  preferences?.notification_preview_mode === 'full' && preferences.notification_media_enabled !== false
+  preferences?.notification_preview_mode === 'full' && preferences.notification_media_enabled === true
 
 export const NOTIFICATION_STORAGE_MEDIA_TTL_SECONDS = 600
 export type NotificationMediaClient = {

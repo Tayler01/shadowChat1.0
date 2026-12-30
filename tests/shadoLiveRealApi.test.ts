@@ -235,3 +235,13 @@ test('the initial authorized session preserves the already hydrated message reac
   const session = await openShadoLiveSession({ action: 'join', roomId: ROOM_ID, requestId: REQUEST_JOIN })
   expect(session.room.messages[0].reactions['👍']).toEqual({ count: 1, reactedByCurrentUser: false })
 })
+
+test('a missing post-send snapshot does not invalidate the confirmed message', async () => {
+  const invoke = jest.fn().mockResolvedValue({ data: { ok: true, action: 'send_message', roomId: ROOM_ID }, error: null })
+  const rpc = jest.fn().mockRejectedValue(new Error('Offline'))
+  workingClient.mockResolvedValue({ functions: { invoke }, rpc } as never)
+  await expect(sendShadoLiveCommand({
+    action: 'send_message', roomId: ROOM_ID, body: 'Hello', requestId: REQUEST_MESSAGE,
+  })).resolves.toBeNull()
+  expect(invoke).toHaveBeenCalledTimes(1)
+})

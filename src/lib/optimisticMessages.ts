@@ -9,6 +9,10 @@ export interface OptimisticMessageFields {
   delivery_status?: OptimisticMessageStatus
   user_id?: string
   sender_id?: string
+  reply_to?: string | null
+  message_type?: string
+  file_url?: string | null
+  audio_url?: string | null
 }
 
 const createUuidFallback = () => {
@@ -78,13 +82,21 @@ export function findMatchingMessageIndex<TMessage extends OptimisticMessageField
   const incomingAuthorId = getAuthorId(incoming)
 
   return messages.findIndex(message => {
+    // Client IDs are scoped to the sender. Two different sends with the
+    // same text (even in the same second) are still two independent intents.
+    if (getAuthorId(message) !== incomingAuthorId) return false
     if (message.id === incoming.id) return true
-    if (incomingClientId && message.client_message_id === incomingClientId) return true
+    if (incomingClientId && message.client_message_id) return message.client_message_id === incomingClientId
     if (incomingClientId && message.id === incomingClientId) return true
     if (message.client_message_id && message.client_message_id === incoming.id) return true
 
     return Boolean(
-      (message.optimistic || incoming.optimistic) &&
+      // Last-resort match for a pre-client-ID server acknowledgement.
+      Boolean(message.optimistic) !== Boolean(incoming.optimistic) &&
+      (message.reply_to ?? null) === (incoming.reply_to ?? null) &&
+      (message.message_type ?? 'text') === (incoming.message_type ?? 'text') &&
+      (message.file_url ?? null) === (incoming.file_url ?? null) &&
+      (message.audio_url ?? null) === (incoming.audio_url ?? null) &&
       incomingAuthorId &&
       getAuthorId(message) === incomingAuthorId &&
       message.content === incoming.content &&
@@ -103,8 +115,12 @@ export function upsertMessageIntoState<TMessage extends OptimisticMessageFields>
     return [...messages, incoming]
   }
 
+  const existing = messages[existingIndex]
+  // A crash can leave a persisted local send alongside its receipt. Never
+  // replace confirmed identity, edits or reactions with that local preview.
+  if (incoming.optimistic && !existing.optimistic &&
+    existing.delivery_status !== 'failed' && existing.delivery_status !== 'sending') return messages
   const next = [...messages]
-  const existing = next[existingIndex]
   next[existingIndex] = {
     ...existing,
     ...incoming,
@@ -150,6 +166,8 @@ export function markMessageSendFailed<TMessage extends OptimisticMessageFields>(
   clientMessageId: string
 ) {
   return messages.map(message => {
+    // A realtime acknowledgement can win a race with a late network failure.
+    if (!message.optimistic && message.delivery_status !== 'sending') return message
     if (message.client_message_id !== clientMessageId && message.id !== clientMessageId) {
       return message
     }

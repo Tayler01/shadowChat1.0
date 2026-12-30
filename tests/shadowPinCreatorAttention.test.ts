@@ -2,6 +2,7 @@ import {
   creatorLocalDraftNeedsAttention,
   creatorRemoteDraftNeedsAttention,
   hasCreatorDraftsNeedingAttention,
+  listCreatorAttention,
 } from '../src/features/shadow-pin/creator/creatorAttention'
 import type { CreatorLocalDraft } from '../src/features/shadow-pin/creator/creatorModel'
 
@@ -14,7 +15,7 @@ jest.mock('../src/lib/supabase', () => ({
 }))
 
 jest.mock('../src/features/shadow-pin/creator/creatorLocalStore', () => ({
-  loadCreatorLocalDraft: (...args: unknown[]) => mockLoadCreatorLocalDraft(...args),
+  listCreatorLocalDrafts: (...args: unknown[]) => [mockLoadCreatorLocalDraft(...args)].filter(Boolean),
   clearCreatorLocalDraft: (...args: unknown[]) => mockClearCreatorLocalDraft(...args),
 }))
 
@@ -185,7 +186,7 @@ test('ignores an edit draft after its target Pin is no longer available', () => 
   )).toBe(false)
 })
 
-test('clears a stale local receipt when its server draft is no longer active', async () => {
+test('hides a synced local receipt without deleting device storage on a badge read', async () => {
   mockLoadCreatorLocalDraft.mockReturnValue(localDraft({
     draftId: 'published-draft',
     values: {
@@ -195,16 +196,16 @@ test('clears a stale local receipt when its server draft is no longer active', a
       sourceUrl: 'https://example.com/published.jpg',
     },
   }))
-  const limit = jest.fn().mockResolvedValue({ data: [], error: null })
-  const inFilter = jest.fn(() => ({ limit }))
-  const eqCreator = jest.fn(() => ({ in: inFilter }))
+  const range = jest.fn().mockResolvedValue({ data: [], error: null })
+  const inFilter = jest.fn(() => ({ order: () => ({ order: () => ({ range }) }) }))
+  const eqCreator = jest.fn(() => ({ is: () => ({ in: inFilter }) }))
   const select = jest.fn(() => ({ eq: eqCreator }))
   mockGetWorkingClient.mockResolvedValue({
     from: jest.fn(() => ({ select })),
   })
 
   await expect(hasCreatorDraftsNeedingAttention('user-1')).resolves.toBe(false)
-  expect(mockClearCreatorLocalDraft).toHaveBeenCalledWith('user-1')
+  expect(mockClearCreatorLocalDraft).not.toHaveBeenCalled()
 })
 
 test('keeps a matching active server draft visible for recovery', async () => {
@@ -213,9 +214,9 @@ test('keeps a matching active server draft visible for recovery', async () => {
     dirtyRevision: 2,
     savedRevision: 1,
   }))
-  const limit = jest.fn().mockResolvedValue({ data: [{ id: 'draft-1' }], error: null })
-  const inFilter = jest.fn(() => ({ limit }))
-  const eqCreator = jest.fn(() => ({ in: inFilter }))
+  const range = jest.fn().mockResolvedValue({ data: [{ id: 'draft-1' }], error: null })
+  const inFilter = jest.fn(() => ({ order: () => ({ order: () => ({ range }) }) }))
+  const eqCreator = jest.fn(() => ({ is: () => ({ in: inFilter }) }))
   const select = jest.fn(() => ({ eq: eqCreator }))
   mockGetWorkingClient.mockResolvedValue({
     from: jest.fn(() => ({ select })),
@@ -226,7 +227,7 @@ test('keeps a matching active server draft visible for recovery', async () => {
 })
 
 test('does not show the attention pill for an untouched server editing draft', async () => {
-  const limit = jest.fn().mockResolvedValue({
+  const range = jest.fn().mockResolvedValue({
     data: [{
       id: 'blank-draft',
       state: 'editing',
@@ -238,12 +239,37 @@ test('does not show the attention pill for an untouched server editing draft', a
     }],
     error: null,
   })
-  const inFilter = jest.fn(() => ({ limit }))
-  const eqCreator = jest.fn(() => ({ in: inFilter }))
+  const inFilter = jest.fn(() => ({ order: () => ({ order: () => ({ range }) }) }))
+  const eqCreator = jest.fn(() => ({ is: () => ({ in: inFilter }) }))
   const select = jest.fn(() => ({ eq: eqCreator }))
   mockGetWorkingClient.mockResolvedValue({
     from: jest.fn(() => ({ select })),
   })
 
   await expect(hasCreatorDraftsNeedingAttention('user-1')).resolves.toBe(false)
+})
+
+test('a dirty edit survives status checks even when the server copy is unchanged', async () => {
+  mockLoadCreatorLocalDraft.mockReturnValue(localDraft({
+    targetImageId: 'pin-1', draftId: 'draft-1', dirtyRevision: 2, savedRevision: 1,
+    values: { ...localDraft().values, title: 'My new title', keepExistingMedia: true },
+  }))
+  await expect(hasCreatorDraftsNeedingAttention('user-1')).resolves.toBe(true)
+  expect(mockGetWorkingClient).not.toHaveBeenCalled()
+  expect(mockClearCreatorLocalDraft).not.toHaveBeenCalled()
+})
+
+test('finds an older active creation behind a full page of blank receipts and omits expired receipts', async () => {
+  const blank = { state: 'editing', title: '', description: '', tags: [], target_image_id: null }
+  const range = jest.fn()
+    .mockResolvedValueOnce({ data: Array.from({ length: 25 }, (_, i) => ({ ...blank, id: 'blank-' + i })), error: null })
+    .mockResolvedValueOnce({ data: [
+      { ...blank, id: 'expired', title: 'Old', expires_at: '2023-06-12T00:00:00Z' },
+      { ...blank, id: 'active', title: 'Still processing', state: 'processing' },
+    ], error: null })
+  const order = () => ({ order: () => ({ range }) })
+  const select = () => ({ eq: () => ({ is: () => ({ in: () => ({ order }) }) }) })
+  mockGetWorkingClient.mockResolvedValue({ from: () => ({ select }) })
+  await expect(listCreatorAttention('user-1')).resolves.toMatchObject([{ draftId: 'active', state: 'processing' }])
+  expect(range.mock.calls).toEqual([[0, 24], [25, 49]])
 })

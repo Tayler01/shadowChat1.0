@@ -326,7 +326,8 @@ function DiscoveryPage({ currentView, onViewChange, ownerId }: ViewProps & { own
           {!online ? (
             <Notice icon={WifiOff} title="You’re offline"><p>Discover will refresh when you reconnect.</p></Notice>
           ) : library ? (
-            <DiscoveryLibrary ownerId={ownerId} collection={collection} onFilter={filter} onReady={restore} />
+            <DiscoveryLibrary ownerId={ownerId} collection={collection} onFilter={filter} onReady={restore}
+              depth={route.collection === collection ? route.position?.depth : undefined} />
           ) : !normalized ? (
             <Browse scope={scope} onScope={value => {
               changeScope(value)

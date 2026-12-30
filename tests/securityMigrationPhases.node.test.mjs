@@ -257,7 +257,22 @@ test('foundation and activation preserve the complete pre-split SQL catalog', as
     '20261102011356_account_deletion_notification_cleanup.sql': '5bc6b8df2c426fabe9d1b67d1fa0284e304a65bb0031e1903906cf3a96c3628a',
     '20261102020000_streamlined_final_policy_acknowledgement.sql': '5bced30e7d1b1d409f29485ec7ef1171c91efed321f35b931bc87ba5e8b0f66c',
     '20261117204157_shadow_pin_transient_upload_cleanup.sql': '0eef77b29e2d94e0bb63897fb2abdc83de7dd41e08c120cc9afc97c4225441ab',
+    '20261125010000_authenticated_notification_reply.sql': '299ade088ae88208b8b42c13f76f1f493cdac3a5ad26b5d8f25d932d66547caf',
+    '20261125144500_scoped_rich_notification_transport.sql': '7277b043bbf3e19befa025a4b9647d6267dd373b32f9cf95a11528d6c055b1cd',
+    '20261125144600_notification_foreground_delivery_arbitration.sql': '146b2c8bc5f47742df0b38a44470f802cf61dc97a2765e9439903a886f753351',
+    '20261125144700_credential_scoped_notification_read.sql': '814bf749b7f97150f85d4c85d8f8ad367607ea6626b0f1d131947d229082f70a',
+    '20261125150100_confirm_foreground_notification_presentation.sql': '34dd1873f933836abe0e3dc4117ae9bfdca835adf519e532d4fa3e4131d2b17e',
+    '20261125161000_atomic_ios_notification_presentation.sql': '4915dd6b2d11460474a82c8bf62e7b89d11c4d215e6a2f793966b9e7b2a1f5f4',
+    '20261125203000_notification_push_audio_preferences.sql': '6e409c184caeca90d2b0faceb05caabdbef06c0bc585536169ee7c7c804ec48a',
+    '20261201120232_shadow_pin_live_revisions.sql': '70c8831d2d67a95a89d33c19eb828a92ff02ba99799462c8e874013444396f75',
+    '20261201225200_ios43_scoped_notification_read.sql': 'b6d6fb94c987bd091d6cf6fb027c2b804e094665afc4e6350818ddaa6aaa88f6',
+    '20261202210000_ios_message_preview_access.sql': 'f9ab93bfb56796021bbd290effffcfa578a19d14924252d10cd1ce4cb5cfd6e4',
+    '20261202211000_ios_message_preview_captions.sql': '6eea722be2e9130120966bcba5e7ed92a32c89e0a2e2d849f33304dd5a885c19',
+    '20261202212000_ios_upgraded_preview_registration.sql': 'bac79590ba551ab76adf79c61470d25c77c508cf52f1af6a7834daad575a8702',
+    '20261202220000_native_notification_refresh_version.sql': 'be29fad4249e2bc741fc91147de094fae0023d562112c40c45ccf4a7a4df592d',
     '20261214000200_shadow_chess_authority.sql': '8a15c5de563b770353fad43ab7bf3be78b138b62b7009ea34f27d54b95064a77',
+    '20261230015814_story_feedback_and_reactor_lists.sql': '7bcfab39022cfcc46e29ada8b5086736cc5d5317faff2d8ab9e819db595b9f24',
+    '20261230020648_viewed_catch_up_receipts.sql': '26f8ba5b7d61f5254cea655efdd5c0825f0f0d4f28f357c5fec0242130213776',
   }
   for (const [name, digest] of Object.entries(reviewedSubsequentMigrations)) {
     assert.equal(canonicalSha(await readSql(name)), digest, `Reviewed SQL changed: ${name}`)

@@ -51,7 +51,7 @@ async function setup() {
 }
 
 async function switchOwner(view: Awaited<ReturnType<typeof setup>>, profile: AuthenticatedUser) {
-  jest.mocked(signUp).mockResolvedValue({ user: {}, session: {}, profile } as Awaited<ReturnType<typeof signUp>>)
+  jest.mocked(signUp).mockResolvedValue({ user: { id: profile.id }, session: { user: { id: profile.id } }, profile } as Awaited<ReturnType<typeof signUp>>)
   await act(async () => { await view.result.current.auth.signUp(profile.email, 'test-password', { username: profile.username, inviteCode: 'test-invite' }) })
 }
 
@@ -166,8 +166,11 @@ describe('Account-safe refreshProfile', () => {
     const refresh = view.result.current.auth.refreshProfile()
     const callback = jest.mocked(supabase.auth.onAuthStateChange).mock.calls[0][0]
     act(() => callback('SIGNED_IN', { user: { id: 'bob' }, access_token: 'bob-test-token' }))
+    // The old private profile must disappear before Bob's lookup can yield.
+    expect(view.result.current.auth.profile).toBeNull()
+    expect(view.result.current.auth.loading).toBe(true)
     await act(async () => { read.resolve(awarded); expect(await refresh).toBeNull() })
-    expect(view.result.current.auth.profile).toEqual(alice)
+    expect(view.result.current.auth.profile).toBeNull()
   })
 
   it('allows an in-flight profile read across a same-account token refresh', async () => {

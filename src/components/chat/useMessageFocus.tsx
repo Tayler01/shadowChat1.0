@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
-import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react'
+import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, TouchEvent as ReactTouchEvent } from 'react'
 import {
   canStartMessageFocusGesture,
   reduceMessageFocus,
@@ -396,13 +396,14 @@ const HOLD_MOVE_CANCEL_PX = 10
 
 type HoldState = {
   timerId: number
-  pointerId: number
+  pointerId: number | null
+  touching: boolean
   x: number
   y: number
 }
 
-// Touch long-hold and desktop right-click on inert bubble content. Images keep
-// their radial gesture: pass disabled for them.
+// Touch long-hold and desktop right-click on inert bubble content. Links,
+// media controls and the radial image gesture keep their own interactions.
 export function useMessageFocusGestures(key: string, options: { disabled?: boolean; trigger?: boolean } = {}) {
   const disabled = Boolean(options.disabled)
   const isTrigger = Boolean(options.trigger)
@@ -415,19 +416,14 @@ export function useMessageFocusGestures(key: string, options: { disabled?: boole
     holdRef.current = null
   }, [])
 
-  useEffect(() => cancelHold, [cancelHold])
+  useEffect(() => cancelHold, [cancelHold, disabled, key])
 
-  const onPointerDown = useCallback((event: ReactPointerEvent<HTMLElement>) => {
-    cancelHold()
-    consumedClickRef.current = false
-    touchPressRef.current = event.pointerType !== 'mouse'
-    if (disabled || event.pointerType === 'mouse' || event.isPrimary === false) return
-    if (!isTrigger && !canStartMessageFocusGesture(event.target, event.currentTarget)) return
-    const pointerId = event.pointerId
+  const beginHold = useCallback((pointerId: number | null, x: number, y: number) => {
     holdRef.current = {
       pointerId,
-      x: event.clientX,
-      y: event.clientY,
+      touching: false,
+      x,
+      y,
       timerId: window.setTimeout(() => {
         if (holdRef.current?.pointerId !== pointerId) return
         holdRef.current = null
@@ -436,19 +432,41 @@ export function useMessageFocusGestures(key: string, options: { disabled?: boole
         openMessageFocus(key, 'hold')
       }, HOLD_MS),
     }
-  }, [cancelHold, disabled, isTrigger, key])
+  }, [key])
 
-  const onPointerMove = useCallback((event: ReactPointerEvent<HTMLElement>) => {
+  const onPointerDown = useCallback((event: ReactPointerEvent<HTMLElement>) => {
+    cancelHold()
+    consumedClickRef.current = false
+    touchPressRef.current = event.pointerType !== 'mouse'
+    if (disabled || event.pointerType === 'mouse' || event.isPrimary === false) return
+    if (!isTrigger && !canStartMessageFocusGesture(event.target, event.currentTarget)) return
+    beginHold(event.pointerId, event.clientX, event.clientY)
+  }, [beginHold, cancelHold, disabled, isTrigger])
+
+  const onTouchStart = useCallback((event: ReactTouchEvent<HTMLElement>) => {
+    if (event.touches.length !== 1) return cancelHold()
+    if (disabled || (!isTrigger && !canStartMessageFocusGesture(event.target, event.currentTarget))) return
+    // WebKit may cancel a touch pointer while the finger is stationary, or
+    // omit pointerdown. Keep a single timer and follow the real touch until
+    // it travels, ends or is cancelled. Do not block native scrolling.
+    if (!holdRef.current) {
+      consumedClickRef.current = false
+      touchPressRef.current = true
+      beginHold(null, event.touches[0].clientX, event.touches[0].clientY)
+    }
+    if (holdRef.current) holdRef.current.touching = true
+  }, [beginHold, cancelHold, disabled, isTrigger])
+
+  const checkMovement = useCallback((x: number, y: number) => {
     const hold = holdRef.current
-    if (!hold || hold.pointerId !== event.pointerId) return
-    if (Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > HOLD_MOVE_CANCEL_PX) {
+    if (hold && Math.hypot(x - hold.x, y - hold.y) > HOLD_MOVE_CANCEL_PX) {
       if (isTrigger) consumedClickRef.current = true
       cancelHold()
     }
   }, [cancelHold, isTrigger])
 
-  const onPointerUp = useCallback((event: ReactPointerEvent<HTMLElement>) => {
-    const tap = isTrigger && touchPressRef.current && holdRef.current?.pointerId === event.pointerId
+  const finishPress = useCallback((pointerId: number | null) => {
+    const tap = isTrigger && touchPressRef.current && holdRef.current?.pointerId === pointerId
     cancelHold()
     if (!tap) return
     // WebKit can suppress the compatibility click after pointerdown is
@@ -461,24 +479,41 @@ export function useMessageFocusGestures(key: string, options: { disabled?: boole
 
   const onContextMenu = useCallback((event: ReactMouseEvent<HTMLElement>) => {
     if (disabled || (!isTrigger && !canStartMessageFocusGesture(event.target, event.currentTarget))) return
-    // A mouse selection may use the system menu. Touch holds belong to Message Focus.
+    event.preventDefault()
+    if (touchPressRef.current && !holdRef.current) return
     const selection = window.getSelection?.()
     if (!isTrigger && selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) {
-      if (!touchPressRef.current) return
       selection.removeAllRanges()
     }
-    event.preventDefault()
     cancelHold()
-    if (isTrigger && touchPressRef.current) consumedClickRef.current = true
-    openMessageFocus(key, isTrigger && touchPressRef.current ? 'hold' : 'contextmenu')
+    if (touchPressRef.current) consumedClickRef.current = true
+    openMessageFocus(key, touchPressRef.current ? 'hold' : 'contextmenu')
   }, [cancelHold, disabled, isTrigger, key])
 
+  const cancelPointer = () => {
+    if (!holdRef.current?.touching) cancelHold()
+  }
   return {
     onPointerDown,
-    onPointerMove,
-    onPointerUp,
-    onPointerCancel: cancelHold,
-    onPointerLeave: cancelHold,
+    onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
+      if (holdRef.current?.pointerId === event.pointerId) checkMovement(event.clientX, event.clientY)
+    },
+    onPointerUp: (event: ReactPointerEvent<HTMLElement>) => finishPress(event.pointerId),
+    onTouchStart,
+    onTouchMove: (event: ReactTouchEvent<HTMLElement>) => {
+      if (event.touches.length !== 1) return cancelHold()
+      checkMovement(event.touches[0].clientX, event.touches[0].clientY)
+    },
+    // Mobile WebKit can retarget pointerup to the row while touchend
+    // still reaches the bubble or dots. Consume that release once, before
+    // the pending timer can misclassify a quick tap as a held press.
+    onTouchEnd: () => {
+      const hold = holdRef.current
+      if (hold && touchPressRef.current) finishPress(hold.pointerId)
+    },
+    onTouchCancel: cancelHold,
+    onPointerCancel: cancelPointer,
+    onPointerLeave: cancelPointer,
     onContextMenu,
     onClickCapture: (event: ReactMouseEvent<HTMLElement>) => {
       if (!consumedClickRef.current) return

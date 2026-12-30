@@ -167,13 +167,39 @@ export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, 
     let disposed = false
     let loaded = false
     let failed = false
-    const fail = () => { failed = true; setReady(false); setCinematic(''); setFailure(true) }
+    let furthest = 0
+    let stalled: number | undefined
+    let deadline: number | undefined
+    const stopWatching = () => {
+      window.clearTimeout(stalled)
+      window.clearTimeout(deadline)
+      deadline = undefined
+    }
+    const fail = () => {
+      stopWatching()
+      failed = true
+      setReady(false)
+      setCinematic('')
+      setFailure(true)
+    }
+    // A blocked iframe may emit neither an error nor a progress message.
+    // Allow longer for the Unity download and startup once it has responded.
+    const expire = () => {
+      if (!disposed && !loaded && !failed && !document.hidden) fail()
+    }
+    const watchProgress = () => {
+      window.clearTimeout(stalled)
+      if (document.hidden || loaded || failed) return
+      stalled = window.setTimeout(expire, furthest > 0 ? 30_000 : 15_000)
+      deadline ??= window.setTimeout(expire, 120_000)
+    }
     const post = (type: string, value: unknown) => frame.current?.contentWindow?.postMessage({ version: UNITY_BRIDGE_VERSION, type, value }, window.location.origin)
     const receive = (event: MessageEvent) => {
       if (disposed || failed || event.origin !== window.location.origin || event.source !== frame.current?.contentWindow) return
       if (!event.data || event.data.version !== UNITY_BRIDGE_VERSION) return
       if (event.data.type === 'ready') {
         loaded = true
+        stopWatching()
         // Read before the recovery screen unmounts: afterwards focus is already on the page.
         focusReadyTable.current = recoveryFocus.current === 'follow' && Boolean(tableState.current?.contains(document.activeElement))
         recoveryFocus.current = null
@@ -184,8 +210,13 @@ export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, 
         latest.current.onPresentationComplete?.(latest.current.state)
       } else if(event.data.type === 'cinematic' && typeof event.data.busy === 'boolean') {
         setCinematic(event.data.busy && typeof event.data.stage === 'string' ? event.data.stage : '')
-      } else if (event.data.type === 'progress' && typeof event.data.value === 'number') {
-        setProgress(Math.max(0, Math.min(100, Math.round(event.data.value * 100))))
+      } else if (event.data.type === 'progress' && Number.isFinite(event.data.value)) {
+        const progress = Math.min(1, event.data.value)
+        if (!loaded && progress > furthest) {
+          furthest = progress
+          setProgress(Math.round(furthest * 100))
+          watchProgress()
+        }
       } else if (event.data.type === 'error') fail()
       else {
         if (document.hidden || latest.current.paused) return
@@ -205,16 +236,20 @@ export const ShadowCheckersUnityBoard = forwardRef<ShadowCheckersBoardControls, 
         }
       }
     }
-    const visibility = () => post('paused', document.hidden || Boolean(latest.current.paused))
+    const visibility = () => {
+      stopWatching()
+      watchProgress()
+      post('paused', document.hidden || Boolean(latest.current.paused))
+    }
     window.addEventListener('message', receive)
     document.addEventListener('visibilitychange', visibility)
-    const timeout = window.setTimeout(() => { if (!disposed && !loaded && !failed) fail() }, 120_000)
+    watchProgress()
     // Fast Refresh can reattach this effect without replacing the running
     // iframe. Recover its ready state before the startup watchdog expires.
     post('requestReady', null)
     return () => {
       disposed = true
-      window.clearTimeout(timeout)
+      stopWatching()
       window.removeEventListener('message', receive)
       document.removeEventListener('visibilitychange', visibility)
     }

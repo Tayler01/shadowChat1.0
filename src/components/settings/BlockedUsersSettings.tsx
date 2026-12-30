@@ -5,7 +5,7 @@ import { LoadingSpinner } from '../ui/LoadingSpinner'
 import { BlockUserControl } from '../profile/BlockUserControl'
 
 export function BlockedUsersSettings() {
-  const { entries, loading } = useBlockedUsers()
+  const { entries, loading, error, refresh } = useBlockedUsers()
   const titleRef = useRef<HTMLHeadingElement>(null)
 
   return (
@@ -18,7 +18,14 @@ export function BlockedUsersSettings() {
         It stops DMs and alerts between you, but keeps your message history.
       </p>
 
-      {entries.length === 0 ? (
+      {error ? (
+        <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm text-[var(--text-primary)]">
+          <span>{error}</span>
+          <button type="button" className="min-h-11 px-3 font-medium text-[var(--theme-accent-readable)]" disabled={loading} onClick={() => void refresh()}>
+            {loading ? 'Loading…' : 'Retry'}
+          </button>
+        </div>
+      ) : entries.length === 0 ? (
         <p className="mt-3 flex items-center gap-2 text-sm text-[var(--text-primary)]" role="status">
           {loading ? <><LoadingSpinner size="sm" /> Loading blocked users…</> : 'You have not blocked anyone.'}
         </p>

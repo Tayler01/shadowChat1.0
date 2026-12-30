@@ -16,8 +16,9 @@ import {
   findUnreadNotificationEventIds,
   flushPendingNotificationReads,
   queuePendingNotificationRead,
+  snapshotNotificationReads,
 } from '../src/features/catch-up/catchUpApi'
-import { clearAllNotificationsFromSystemTray } from '../src/features/notifications/notificationApi'
+import { clearNotificationEventFromSystemTray } from '../src/features/notifications/notificationApi'
 import { getUserProfile } from '../src/lib/auth'
 import { captureNotificationSandSnapshot } from '../src/features/catch-up/notificationSand'
 import { APP_BADGE_REFRESH_EVENT, requestAppBadgeRefresh } from '../src/lib/appBadge'
@@ -41,10 +42,12 @@ jest.mock('../src/features/catch-up/catchUpApi', () => ({
   flushPendingNotificationReads: jest.fn(),
   getPendingNotificationReadEventIds: () => [],
   queuePendingNotificationRead: jest.fn(),
+  sessionStillOwnsInbox: async (owner: string) => owner === mockUser,
+  snapshotNotificationReads: jest.fn(),
 }))
 
 jest.mock('../src/features/notifications/notificationApi', () => ({
-  clearAllNotificationsFromSystemTray: jest.fn(),
+
   clearNotificationEventFromSystemTray: jest.fn(),
 }))
 
@@ -107,7 +110,8 @@ const fetchInbox = fetchNotificationInbox as jest.MockedFunction<typeof fetchNot
 const findUnreadNotificationIds = findUnreadNotificationEventIds as jest.MockedFunction<typeof findUnreadNotificationEventIds>
 const flushPendingReads = flushPendingNotificationReads as jest.MockedFunction<typeof flushPendingNotificationReads>
 const queuePendingRead = queuePendingNotificationRead as jest.MockedFunction<typeof queuePendingNotificationRead>
-const clearSystemTray = clearAllNotificationsFromSystemTray as jest.MockedFunction<typeof clearAllNotificationsFromSystemTray>
+const clearSystemTray = clearNotificationEventFromSystemTray as jest.MockedFunction<typeof clearNotificationEventFromSystemTray>
+const snapshotReads = snapshotNotificationReads as jest.MockedFunction<typeof snapshotNotificationReads>
 const fetchProfile = getUserProfile as jest.MockedFunction<typeof getUserProfile>
 const captureSandSnapshot = captureNotificationSandSnapshot as jest.MockedFunction<typeof captureNotificationSandSnapshot>
 
@@ -250,7 +254,8 @@ beforeEach(() => {
   mockUser = 'user-1'
   clearCatchUpCache()
   acknowledge.mockResolvedValue(1)
-  acknowledgeAllNotifications.mockResolvedValue(0)
+  snapshotReads.mockResolvedValue(['old'])
+  acknowledgeAllNotifications.mockImplementation(async (ids, onProgress) => { onProgress(ids, ids.length); return [] })
   acknowledgeNotification.mockResolvedValue(true)
   flushPendingReads.mockResolvedValue({ confirmed: [], failed: [] })
   findUnreadNotificationIds.mockResolvedValue([])
@@ -337,8 +342,12 @@ test('shows the canonical unread total and marks the complete backlog read', asy
   const emptySnapshot = snapshot()
   emptySnapshot.sections.needs_you = section('needs_you', 'Needs you')
   fetchSnapshot.mockResolvedValue(emptySnapshot)
-  fetchInbox.mockResolvedValue(inboxPage([notificationItem('event-visible')], 413))
-  acknowledgeAllNotifications.mockResolvedValue(413)
+  fetchInbox.mockResolvedValue({
+    ...inboxPage([notificationItem('event-visible')], 413),
+    next: { id: 'event-visible', created_at: '2026-07-16T00:00:00Z' },
+  })
+  const ids = ['event-visible', ...Array.from({ length: 412 }, (_, i) => 'old-' + i)]
+  snapshotReads.mockResolvedValue(ids)
   const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true)
 
   render(<CatchUpView currentView="catchup" onViewChange={jest.fn()} onOpenSource={jest.fn()} />)
@@ -347,7 +356,9 @@ test('shows the canonical unread total and marks the complete backlog read', asy
   fireEvent.click(screen.getByRole('button', { name: 'Mark all 413 notifications as read' }))
 
   await waitFor(() => expect(acknowledgeAllNotifications).toHaveBeenCalledTimes(1))
-  expect(clearSystemTray).toHaveBeenCalledTimes(1)
+  expect(clearSystemTray).toHaveBeenCalledTimes(413)
+  expect(clearSystemTray).toHaveBeenCalledWith({ eventId: 'event-visible' })
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('413 unread'))
   expect(await screen.findByText('413 notifications marked as read.')).toBeInTheDocument()
   expect(screen.queryByRole('region', { name: 'Notification inbox' })).not.toBeInTheDocument()
   expect(screen.getByRole('tab', { name: /Inbox 0 unread/ })).toBeInTheDocument()
@@ -625,6 +636,78 @@ test('uses native touch once and ignores compatibility touch pointer events', as
   expect(acknowledgeNotification).toHaveBeenCalledWith('event-native-touch')
 })
 
+test('WebKit can lose implicit pointer capture before touchend without cancelling the swipe', async () => {
+  fetchSnapshot.mockResolvedValue(snapshot())
+  const neighbor = notificationItem('neighbor', { title: 'Keep this notification' })
+  fetchInbox.mockResolvedValueOnce(inboxPage([notificationItem('swiped'), neighbor]))
+    .mockResolvedValue(inboxPage([neighbor]))
+  const onOpenSource = jest.fn()
+  const inbox = <CatchUpView currentView="catchup" onViewChange={jest.fn()} onOpenSource={onOpenSource} />
+  const mounted = render(inbox)
+  const face = await screen.findByTestId('notification-swipe-notification:swiped')
+  const source = within(face).getByText('New comment on your Pin')
+  const touch = (x: number) => touchPoint(source, 0, x, 120)
+  dispatchTouch(source, 'touchstart', [touch(280)])
+  dispatchTouch(source, 'touchmove', [touch(110)])
+  // WebKit reuses identifier zero for these two independent event streams.
+  const lost = new Event('lostpointercapture', { bubbles: true })
+  Object.assign(lost, { pointerId: 0, pointerType: 'touch' })
+  fireEvent(source, lost)
+  expect(face.parentElement).toHaveAttribute('data-dismiss-phase', 'dragging')
+  expect(acknowledgeNotification).not.toHaveBeenCalled()
+  dispatchTouch(source, 'touchend', [], [touch(105)])
+  dispatchTouch(source, 'touchend', [], [touch(105)])
+  fireEvent.click(source, { detail: 1 })
+  await waitFor(() => expect(face).not.toBeInTheDocument())
+  expect(acknowledgeNotification).toHaveBeenCalledWith('swiped')
+  expect(onOpenSource).not.toHaveBeenCalled()
+  expect(screen.getByText('Keep this notification')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh Catch-Up' }))
+  await waitFor(() => expect(fetchInbox).toHaveBeenCalledTimes(2))
+  mounted.unmount()
+  render(inbox)
+  await screen.findByText('Keep this notification')
+  expect(screen.queryByTestId('notification-swipe-notification:swiped')).toBeNull()
+  expect(acknowledgeNotification).toHaveBeenCalledTimes(1)
+  expect(acknowledgeAllNotifications).not.toHaveBeenCalled()
+})
+
+test('a horizontal touch survives a non-cancelable move and viewport height changes', async () => {
+  fetchSnapshot.mockResolvedValue(snapshot())
+  fetchInbox.mockResolvedValue(inboxPage([notificationItem('horizontal')]))
+  render(view())
+  const face = await screen.findByTestId('notification-swipe-notification:horizontal')
+  const touch = (x: number) => touchPoint(face, 1, x, 100)
+  dispatchTouch(face, 'touchstart', [touch(255)])
+  const move = new Event('touchmove', { bubbles: true, cancelable: false })
+  Object.assign(move, { touches: [touch(195)] })
+  fireEvent(face, move)
+  expect(face).toHaveAttribute('data-swipe-offset', '-60')
+  fireEvent(window, new Event('resize'))
+  dispatchTouch(face, 'touchmove', [touch(100)])
+  expect(face.parentElement).toHaveAttribute('data-armed', 'true')
+  dispatchTouch(face, 'touchend', [], [touch(100)])
+  await waitFor(() => expect(acknowledgeNotification).toHaveBeenCalledWith('horizontal'))
+})
+
+test('a fast short swipe below the visible threshold never dismisses or opens a card', async () => {
+  fetchSnapshot.mockResolvedValue(snapshot())
+  fetchInbox.mockResolvedValue(inboxPage([notificationItem('short')]))
+  const onOpenSource = jest.fn()
+  render(<CatchUpView currentView="catchup" onViewChange={jest.fn()} onOpenSource={onOpenSource} />)
+  const face = await screen.findByTestId('notification-swipe-notification:short')
+  const touch = (x: number) => touchPoint(face, 1, x, 120)
+  dispatchTouch(face, 'touchstart', [touch(260)])
+  dispatchTouch(face, 'touchmove', [touch(240)])
+  dispatchTouch(face, 'touchmove', [touch(201)])
+  expect(face.parentElement).toHaveAttribute('data-armed', 'false')
+  dispatchTouch(face, 'touchend', [], [touch(201)])
+  fireEvent.click(within(face).getByText('New comment on your Pin'), { detail: 1 })
+  expect(face).toHaveAttribute('data-swipe-offset', '0')
+  expect(onOpenSource).not.toHaveBeenCalled()
+  expect(acknowledgeNotification).not.toHaveBeenCalled()
+})
+
 test('abandons a claimed swipe for multi-touch without blocking pinch zoom', async () => {
   const emptySnapshot = snapshot()
   emptySnapshot.sections.needs_you = section('needs_you', 'Needs you')
@@ -782,7 +865,79 @@ test('loads source-linked sections and acknowledges only the opened Activity eve
     target: { kind: 'chat_message', message_id: 'message-1' },
   }))
   await waitFor(() => expect(acknowledge).toHaveBeenCalledWith(['event-1']))
-  expect(screen.getByRole('heading', { name: 'You are caught up' })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { name: 'You are caught up' })).toBeInTheDocument()
+})
+
+function reactionSummary() {
+  const next = snapshot()
+  const section = next.sections.needs_you
+  section.items = [section.items[0], {
+    ...section.items[0], id: 'activity:reaction-1', kind: 'reaction', title: 'New reaction',
+    activityEventIds: ['reaction-1'],
+    target: { kind: 'dm_message', conversation_id: 'room-1', message_id: 'dm-1' },
+  }]
+  section.shownCount = section.totalCount = 2
+  return next
+}
+
+test('swiping a Summary reaction acknowledges only that source, runs the same exit and never navigates', async () => {
+  mockMotionPreference = 'full'
+  const result = deferred<number>()
+  acknowledge.mockReturnValueOnce(result.promise)
+  fetchSnapshot.mockResolvedValueOnce(reactionSummary()).mockResolvedValue(snapshot())
+  const open = jest.fn()
+  render(view(open))
+  const row = await screen.findByTestId('notification-row-activity:reaction-1')
+  expect(within(row).getByText('Mills', { selector: '.cu-author' })).toBeInTheDocument()
+  const source = within(row).getByRole('button', { name: 'New reaction' })
+  swipeLeft(source)
+  expect(acknowledge).toHaveBeenCalledWith(['reaction-1'])
+  expect(acknowledgeNotification).not.toHaveBeenCalled()
+  expect(row).toHaveAttribute('data-dismiss-phase', 'saving')
+  expect(open).not.toHaveBeenCalled()
+  await act(async () => result.resolve(1))
+  expect(await screen.findByTestId('notification-disintegration-activity:reaction-1')).toBeInTheDocument()
+  fireEvent(window, new Event(APP_BADGE_REFRESH_EVENT))
+  await waitFor(() => expect(screen.queryByText('New reaction')).toBeNull(), { timeout: 2000 })
+  expect(screen.getByText('You were mentioned')).toBeVisible()
+  expect(open).not.toHaveBeenCalled()
+  expect(requestAppBadgeRefresh).toHaveBeenCalled()
+})
+
+test('summary reaction swipe failure restores the row and tapping it still opens the exact DM', async () => {
+  acknowledge.mockRejectedValueOnce(new Error('offline'))
+  fetchSnapshot.mockResolvedValue(reactionSummary())
+  const open = jest.fn()
+  render(view(open))
+  const row = await screen.findByTestId('notification-row-activity:reaction-1')
+  const source = within(row).getByRole('button', { name: 'New reaction' })
+  swipeLeft(source)
+  expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t save that read')
+  await waitFor(() => expect(row).toHaveAttribute('data-dismiss-phase', 'idle'))
+  expect(open).not.toHaveBeenCalled()
+  fireEvent.click(source)
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({
+    target: { kind: 'dm_message', conversation_id: 'room-1', message_id: 'dm-1' },
+  }))
+  await waitFor(() => expect(screen.queryByText('New reaction')).toBeNull())
+  expect(acknowledge).toHaveBeenCalledTimes(2)
+})
+
+test('two simultaneous Summary swipes cannot resurrect the first item on out-of-order completion', async () => {
+  const first = deferred<number>()
+  const second = deferred<number>()
+  acknowledge.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+  const after = snapshot()
+  after.sections.needs_you = section('needs_you', 'Needs you')
+  fetchSnapshot.mockResolvedValueOnce(reactionSummary()).mockResolvedValue(after)
+  render(view())
+  swipeLeft(await screen.findByText('You were mentioned'))
+  swipeLeft(screen.getByText('New reaction'))
+  await act(async () => second.resolve(1))
+  expect(screen.queryByText('New reaction')).toBeNull()
+  await act(async () => first.resolve(1))
+  expect(screen.queryByText('You were mentioned')).toBeNull()
+  expect(await screen.findByText('You are caught up')).toBeVisible()
 })
 
 test('renders the actor PFP and opens the canonical profile without opening the source', async () => {
@@ -885,23 +1040,23 @@ test('a late bulk read cannot clear another account’s tray, badge or inbox', a
   fetchSnapshot.mockResolvedValue(snapshot())
   fetchInbox.mockResolvedValueOnce(inboxPage([notificationItem('old')], 300))
     .mockResolvedValueOnce(inboxPage([notificationItem('new', { title: 'Other account' })]))
-  const all = deferred<number>()
+  const all = deferred<string[]>()
   acknowledgeAllNotifications.mockReturnValueOnce(all.promise)
   const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true)
   const { rerender } = render(view())
   fireEvent.click(await screen.findByRole('button', { name: /Mark all 300/ }))
-  expect(acknowledgeAllNotifications).toHaveBeenCalledTimes(1)
+  await waitFor(() => expect(acknowledgeAllNotifications).toHaveBeenCalledTimes(1))
   mockUser = 'user-2'
   rerender(view())
   await screen.findByText('Other account')
-  await act(async () => { all.resolve(300) })
+  await act(async () => { all.resolve([]) })
   expect(clearSystemTray).not.toHaveBeenCalled()
   expect(requestAppBadgeRefresh).not.toHaveBeenCalled()
   expect(screen.getByText('Other account')).toBeVisible()
   confirm.mockRestore()
 })
 
-test('an old account’s in-flight source read cannot navigate or change a new account', async () => {
+test('opens immediately and an old account’s in-flight read cannot navigate again or change a new account', async () => {
   fetchSnapshot.mockResolvedValue(snapshot())
   fetchInbox.mockResolvedValueOnce(inboxPage([notificationItem('old')]))
     .mockResolvedValueOnce(inboxPage([notificationItem('new', { title: 'Newer' })]))
@@ -910,16 +1065,17 @@ test('an old account’s in-flight source read cannot navigate or change a new a
   const navigate = jest.fn()
   const { rerender } = render(view(navigate))
   fireEvent.click(await screen.findByText('New comment on your Pin'))
+  expect(navigate).toHaveBeenCalledTimes(1)
   mockUser = 'user-2'
   rerender(view(navigate))
   await screen.findByText('Newer')
   await act(async () => { pending.resolve(true) })
-  expect(navigate).not.toHaveBeenCalled()
+  expect(navigate).toHaveBeenCalledTimes(1)
   expect(requestAppBadgeRefresh).not.toHaveBeenCalled()
   expect(screen.getByText('Newer')).toBeVisible()
 })
 
-test('a remount waits for a pending read before replaying the ledger or showing the old row', async () => {
+test('a remount stays usable but waits for an unfinished write before replaying the ledger', async () => {
   fetchSnapshot.mockResolvedValue(snapshot())
   fetchInbox.mockResolvedValueOnce(inboxPage([notificationItem('leaving')]))
   const ack = deferred<boolean>()
@@ -932,7 +1088,7 @@ test('a remount waits for a pending read before replaying the ledger or showing 
   await act(async () => { ack.resolve(true) })
   await screen.findByRole('tab', { name: 'Inbox 0 unread' })
   expect(acknowledgeNotification).toHaveBeenCalledTimes(1)
-  expect(flushPendingReads).toHaveBeenCalledTimes(2)
+  await waitFor(() => expect(flushPendingReads).toHaveBeenCalledTimes(2))
   expect(clearPendingRead).toHaveBeenCalledWith('user-1', 'leaving')
 })
 
@@ -946,7 +1102,7 @@ test('keeps the inbox usable when the summary fails, including filtering, keyboa
   fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'shadow_pin' } })
   expect(screen.queryByText('DM')).toBeNull()
   expect(screen.queryByRole('button', { name: /Mark all/ })).toBeNull()
-  expect(screen.getByText(/2 matches in the latest 3/)).toBeInTheDocument()
+  expect(screen.getByText(/2 matches shown/)).toBeInTheDocument()
   const source = screen.getByRole('button', { name: first.title })
   source.focus()
   fireEvent.keyDown(source, { key: 'Delete' })
@@ -1080,4 +1236,117 @@ test('offers a direct destination for older Chat items without acknowledging the
   fireEvent.click(await screen.findByRole('button', { name: 'Open General Chat' }))
   expect(go).toHaveBeenCalledWith('chat')
   expect(acknowledge).not.toHaveBeenCalled()
+})
+
+test.each(['no canvas', 'full swipe'])('a %s keeps a visible themed exit even without captured pixels', async scenario => {
+  mockMotionPreference = 'full'
+  fetchSnapshot.mockResolvedValue(snapshot())
+  fetchInbox.mockResolvedValue(inboxPage([notificationItem(scenario)]))
+  captureSandSnapshot.mockResolvedValue(null)
+  render(view())
+  const face = await screen.findByTestId('notification-swipe-notification:' + scenario)
+  Object.defineProperty(face, 'offsetWidth', { value: 344 })
+  swipeLeft(face, 1, { x: 300, y: 120 }, { x: scenario === 'full swipe' ? 3 : 150, y: 125 })
+  const row = screen.getByTestId('notification-row-notification:' + scenario)
+  await waitFor(() => expect(row).toHaveAttribute('data-dismiss-phase', 'dismissing'))
+  expect(row.querySelector('[data-notification-sand-trail]')).toBeInTheDocument()
+  expect(captureSandSnapshot).toHaveBeenCalledTimes(scenario === 'full swipe' ? 0 : 1)
+  expect(acknowledgeNotification).toHaveBeenCalledTimes(1)
+})
+
+test('the snapshot excludes events arriving during confirmation or before the reply and only retries failures', async () => {
+  fetchSnapshot.mockResolvedValue(snapshot())
+  const old = notificationItem('old')
+  const retry = notificationItem('failed', { title: 'Still unread' })
+  const a = notificationItem('during', { title: 'During confirmation' })
+  const b = notificationItem('later', { title: 'Before response' })
+  fetchInbox.mockResolvedValueOnce(inboxPage([old, retry])).mockResolvedValue(inboxPage([a, b, retry]))
+  snapshotReads.mockResolvedValue(['old', 'failed'])
+  const confirm = jest.spyOn(window, 'confirm').mockImplementation(() => {
+    fireEvent(window, new Event(APP_BADGE_REFRESH_EVENT))
+    return true
+  })
+  acknowledgeAllNotifications.mockImplementationOnce(async (ids, onProgress) => {
+    onProgress([ids[0]], 1)
+    fireEvent(window, new Event(APP_BADGE_REFRESH_EVENT))
+    return ['failed']
+  })
+  render(view())
+  fireEvent.click(await screen.findByRole('button', { name: /Mark all 2/ }))
+  await screen.findByText('Before response')
+  expect(screen.getByText('During confirmation')).toBeVisible()
+  expect(await screen.findByRole('alert')).toHaveTextContent('remaining 1')
+  expect(clearSystemTray.mock.calls).toEqual([[{ eventId: 'old' }]])
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  await waitFor(() => expect(acknowledgeAllNotifications).toHaveBeenCalledTimes(2))
+  expect(acknowledgeAllNotifications.mock.calls.map(([ids]) => ids)).toEqual([['old', 'failed'], ['failed']])
+  expect(clearSystemTray.mock.calls).toEqual([[{ eventId: 'old' }], [{ eventId: 'failed' }]])
+  expect(snapshotReads).toHaveBeenCalledTimes(1)
+  expect(confirm).toHaveBeenCalledTimes(1)
+  confirm.mockRestore()
+})
+
+test('opens a slow source once, leaves other alerts usable and retains the unread row when the write fails', async () => {
+  fetchSnapshot.mockResolvedValue(snapshot())
+  fetchInbox.mockResolvedValue(inboxPage([notificationItem('slow'), notificationItem('other', { title: 'Other' })]))
+  const write = deferred<boolean>()
+  acknowledgeNotification.mockReturnValueOnce(write.promise)
+  const navigate = jest.fn()
+  render(view(navigate))
+  const button = await screen.findByText('New comment on your Pin')
+  fireEvent.click(button)
+  fireEvent.click(button)
+  expect(navigate).toHaveBeenCalledTimes(1)
+  expect(screen.getByRole('button', { name: 'Other' })).toBeEnabled()
+  expect(queuePendingRead).toHaveBeenCalledWith('user-1', 'slow')
+  expect(clearSystemTray).not.toHaveBeenCalled()
+  await act(async () => write.resolve(false))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Still unread')
+  expect(button).toBeVisible()
+  expect(navigate).toHaveBeenCalledTimes(1)
+  expect(clearSystemTray).not.toHaveBeenCalled()
+})
+
+test('a paged inbox can find an older DM without reading or loading neighboring events first', async () => {
+  fetchSnapshot.mockResolvedValue(snapshot())
+  const first = {
+    ...inboxPage([notificationItem('recent')], 413),
+    next: { id: 'recent', created_at: '2026-07-16T00:00:00Z' },
+  }
+  const dm = notificationItem('dm', { title: 'Oldest DM', kind: 'dm_message' })
+  fetchInbox.mockResolvedValueOnce(first).mockResolvedValueOnce({ ...inboxPage([dm], 413), filter: 'dm' })
+    .mockResolvedValueOnce(first).mockResolvedValueOnce({ ...inboxPage([...first.items, dm], 413), pages: 2 })
+  render(view())
+  const combo = await screen.findByRole('combobox')
+  fireEvent.change(combo, { target: { value: 'dm' } })
+  await screen.findByText('Oldest DM')
+  expect(fetchInbox).toHaveBeenCalledWith('user-1', 'dm', 1, undefined)
+  expect(screen.queryByText('New comment on your Pin')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Load earlier' }))
+  await screen.findByText('Oldest DM')
+  expect(fetchInbox).toHaveBeenCalledWith('user-1', '', 1, first)
+  expect(screen.getAllByRole('article')).toHaveLength(2)
+  expect(acknowledgeNotification).not.toHaveBeenCalled()
+})
+
+test('summary revalidates on selection after TTL and refreshes once on a realtime burst', async () => {
+  const old = snapshot()
+  const newer = snapshot()
+  newer.sections.needs_you.items[0].title = 'New activity'
+  const current = snapshot()
+  current.sections.needs_you.items[0].title = 'Another member replied'
+  writeCatchUpCache('user-1', old, { fetchedAt: Date.now() })
+  fetchSnapshot.mockResolvedValueOnce(newer).mockResolvedValueOnce(current)
+  fetchInbox.mockResolvedValue(inboxPage([notificationItem('unread')]))
+  render(view())
+  await screen.findByText('New comment on your Pin')
+  expect(fetchSnapshot).not.toHaveBeenCalled()
+  writeCatchUpCache('user-1', old, { fetchedAt: Date.now() - 31_000 })
+  fireEvent.click(screen.getByRole('tab', { name: 'Summary' }))
+  await screen.findByText('New activity')
+  fireEvent(window, new Event(APP_BADGE_REFRESH_EVENT))
+  fireEvent(window, new Event(APP_BADGE_REFRESH_EVENT))
+  await screen.findByText('Another member replied')
+  expect(fetchSnapshot).toHaveBeenCalledTimes(2)
 })

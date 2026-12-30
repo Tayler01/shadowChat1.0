@@ -10,6 +10,7 @@ import {
   mutateMyInnerCircle,
   mutateMyInnerCircleMember,
   setMyInnerCircleMembers,
+  type InnerCircleSelection,
 } from './innerCirclesApi'
 import {
   dispatchInnerCirclesChanged,
@@ -453,7 +454,7 @@ export const useInnerCircleMembers = (circleId: string | null, enabled = true) =
     }
   }, [applyMembers, beginMutation, circleId, finishMutation])
 
-  const setCircleMembers = useCallback(async (profiles: ConnectionProfile[]) => {
+  const setCircleMembers = useCallback(async (profiles: ConnectionProfile[], expected: InnerCircleSelection) => {
     if (!circleId) throw new Error('Choose an Inner Circle first.')
     const profilesById = new Map<string, ConnectionProfile>()
     profiles.forEach(profile => {
@@ -480,7 +481,7 @@ export const useInnerCircleMembers = (circleId: string | null, enabled = true) =
     applyMembers(() => optimistic)
     let succeeded = false
     try {
-      const result = await setMyInnerCircleMembers(circleId, Array.from(profilesById.keys()))
+      const result = await setMyInnerCircleMembers(circleId, Array.from(profilesById.keys()), expected)
       if (generationRef.current === token.generation) setError(null)
       succeeded = true
       return result

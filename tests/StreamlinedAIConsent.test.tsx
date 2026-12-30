@@ -82,7 +82,8 @@ test('summary shares only the last 20 loaded content strings after consent', asy
   expect(shareCalls()).toHaveLength(0)
   expect(onSend).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Share with AI' }))
-  await waitFor(() => expect(onSend).toHaveBeenCalledWith('Synthetic AI answer', 'text', undefined, undefined, undefined, undefined, expect.any(Function)))
+  await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('Synthetic AI answer'))
+  expect(onSend).not.toHaveBeenCalled()
   const payload = shareCalls()[0][1] as Body
   expect(payload.postToChat).toBe(false)
   expect(payload.sharingConsent).toEqual({ configurationKey: info.configurationKey, scope: 'summary' })

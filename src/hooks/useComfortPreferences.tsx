@@ -5,7 +5,6 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from 'react'
@@ -20,6 +19,7 @@ import {
   DEFAULT_SYSTEM_COMFORT_PREFERENCES,
   applyComfortAttributes,
   loadComfortPreferences,
+  isDefaultComfortPreferences,
   parseComfortPreferences,
   readSystemComfortPreferences,
   resolveComfortPreferences,
@@ -37,6 +37,8 @@ export type ComfortPreferencesContextValue = {
   updatePreferences: (patch: Partial<ComfortPreferences>) => void
   applyPreset: (preset: ComfortPresetId) => void
   resetPreferences: () => void
+  canUndoReset: boolean
+  undoReset: () => void
   isReducedMotion: boolean
   shouldAutoplayMedia: boolean
 }
@@ -61,11 +63,16 @@ const readInitialSystemPreferences = () => (
 )
 
 export function ComfortPreferencesProvider({ children }: ComfortPreferencesProviderProps) {
-  const [preferences, setPreferences] = useState<ComfortPreferences>(readInitialPreferences)
+  // A single state transition invalidates Undo on *any* later edit, including
+  // one from another tab. The backup is memory-only and stays on this device.
+  const [{ preferences, beforeReset, fromStorage }, setChoice] = useState<{
+    preferences: ComfortPreferences
+    beforeReset?: ComfortPreferences
+    fromStorage?: boolean
+  }>(() => ({ preferences: readInitialPreferences() }))
   const [systemPreferences, setSystemPreferences] = useState<SystemComfortPreferences>(
     readInitialSystemPreferences
   )
-  const skipNextPersistenceRef = useRef(false)
 
   useEffect(() => {
     setNativeHapticPreferences({ enabled: preferences.haptics, style: preferences.hapticStyle })
@@ -77,28 +84,33 @@ export function ComfortPreferencesProvider({ children }: ComfortPreferencesProvi
   )
 
   const updatePreferences = useCallback((patch: Partial<ComfortPreferences>) => {
-    setPreferences(current => parseComfortPreferences({
-      ...current,
-      ...patch,
-      preset: patch.preset ?? 'custom',
+    setChoice(current => ({
+      preferences: parseComfortPreferences({
+        ...current.preferences,
+        ...patch,
+        preset: patch.preset ?? 'custom',
+      }),
     }))
   }, [])
 
   const applyPreset = useCallback((preset: ComfortPresetId) => {
-    setPreferences(parseComfortPreferences(COMFORT_PRESETS[preset]))
+    setChoice({ preferences: parseComfortPreferences(COMFORT_PRESETS[preset]) })
   }, [])
 
   const resetPreferences = useCallback(() => {
-    setPreferences({ ...DEFAULT_COMFORT_PREFERENCES })
+    setChoice(current => isDefaultComfortPreferences(current.preferences) ? current : {
+      preferences: { ...DEFAULT_COMFORT_PREFERENCES },
+      beforeReset: current.preferences,
+    })
+  }, [])
+
+  const undoReset = useCallback(() => {
+    setChoice(current => current.beforeReset ? { preferences: current.beforeReset } : current)
   }, [])
 
   useEffect(() => {
-    if (skipNextPersistenceRef.current) {
-      skipNextPersistenceRef.current = false
-      return
-    }
-    saveComfortPreferences(preferences)
-  }, [preferences])
+    if (!fromStorage) saveComfortPreferences(preferences)
+  }, [fromStorage, preferences])
 
   useEffect(() => {
     if (typeof document === 'undefined') return
@@ -144,8 +156,7 @@ export function ComfortPreferencesProvider({ children }: ComfortPreferencesProvi
 
     const handleStorage = (event: StorageEvent) => {
       if (event.key !== COMFORT_STORAGE_KEY) return
-      skipNextPersistenceRef.current = true
-      setPreferences(parseComfortPreferences(event.newValue))
+      setChoice({ preferences: parseComfortPreferences(event.newValue), fromStorage: true })
     }
 
     window.addEventListener('storage', handleStorage)
@@ -165,12 +176,16 @@ export function ComfortPreferencesProvider({ children }: ComfortPreferencesProvi
     updatePreferences,
     applyPreset,
     resetPreferences,
+    undoReset,
+    canUndoReset: Boolean(beforeReset),
     isReducedMotion: effectivePreferences.motion !== 'full',
     shouldAutoplayMedia: effectivePreferences.autoplay !== 'never',
   }), [
     applyPreset,
+    beforeReset,
     effectivePreferences,
     preferences,
+    undoReset,
     resetPreferences,
     systemPreferences,
     updatePreferences,

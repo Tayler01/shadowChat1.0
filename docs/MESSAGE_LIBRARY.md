@@ -1,6 +1,9 @@
 # Message Library
 
-## Documentation Status - July 17, 2026
+## Documentation Status - December 22, 2026
+
+The repeat-save and paging behavior below describes the local TestFlight
+candidate. This note does not establish deployment to any live client.
 
 Universal message search, private saves, and personal collections shipped in
 the July 10 Release A backend-first deployment, including
@@ -13,7 +16,7 @@ grant correction.
 
 Universal Discovery extends this foundation without changing the shipped
 message contracts. See
-[UNIVERSAL_DISCOVERY_LIBRARY.md](C:/repos/chat2.0/docs/UNIVERSAL_DISCOVERY_LIBRARY.md:1).
+[UNIVERSAL_DISCOVERY_LIBRARY.md](UNIVERSAL_DISCOVERY_LIBRARY.md).
 
 On production `main`, app-header and phone-tool search controls open the
 first-class `?view=discover` page with the standard app backdrop and persistent
@@ -29,9 +32,9 @@ Opening a result routes to General Chat or the correct DM conversation and adds
 the message id to the URL for deep-link positioning.
 
 A member can save one copy of a General Chat or DM message, leave it unfiled, or
-place it in a private collection. Saving the same message again moves/updates
-the existing save. Deleting a collection does not delete its messages; their
-`collection_id` becomes null and they remain under All saved messages.
+place it in a private collection. Repeating Save preserves the existing
+collection and private note. Move changes only the collection. Deleting a
+collection clears `collection_id` and keeps its messages in All saved items.
 
 ## Privacy And Visibility
 
@@ -71,9 +74,18 @@ member APIs are:
 - `save_message_to_library(target_source, target_message_id,
   target_collection_id, target_note)`
 
-The current UI requests up to 40 search results and up to 200 saved results.
-The backend supports notes, collection descriptions/colors, sort order, and a
-search cursor even where the first UI does not yet expose every field.
+The candidate uses owner-scoped inserts and the existing unique indexes for
+quick saves. A duplicate succeeds only after a matching reference is confirmed
+for the caller. The existing save RPC still accepts explicit note and collection
+updates. Older clients using that RPC may still overwrite a filed bookmark.
+
+Library loads messages and media independently in pages of 50, requesting one
+extra row to detect more. First-page RPCs retain their internal 200-row cap.
+Earlier pages seek by descending creation time and saved ID on the caller's own
+references, rejoining visible sources under RLS. The Pins-only edition filters
+the media source before paging. Retry keeps healthy rows and the selected
+filter. Full Discover remembers page depth for Back and rechecks access before
+showing results again.
 
 ## Frontend Source Map
 
@@ -81,6 +93,8 @@ search cursor even where the first UI does not yet expose every field.
 - `src/features/discovery/UniversalDiscoveryDialog.tsx`: discovery scopes,
   collections, save/move/remove actions, and exact result routing
 - `src/lib/messageLibrary.ts`: authenticated search/save/collection client API
+- `src/lib/savedLibraryPaging.ts`: source joins and earlier-page cursors
+- `src/features/discovery/useSavedLibrary.ts`: independent source state and retry
 - `src/components/layout/MobileAppHeader.tsx`: lazy app-header entry point
 
 ## Verification
@@ -89,6 +103,7 @@ Run:
 
 ```powershell
 npx jest --runInBand tests/messageLibrarySql.test.ts tests/discoveryLibrarySql.test.ts tests/GlobalSearchButton.test.tsx
+npx jest --runInBand tests/savedLibraryPaging.test.ts tests/StreamlinedDiscoveryView.test.tsx
 ```
 
 For browser QA, verify General Chat and DM matches, save/move/remove behavior,
