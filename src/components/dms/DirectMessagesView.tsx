@@ -384,6 +384,24 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
     imageSrc: isImageMessage ? imageMessageSrc : undefined,
     caption: mediaCaption,
   })
+  const focusTrigger = !editing && (
+    <MessageFocus
+      focusKey={focusKey}
+      anchorRef={bubbleShellRef}
+      authorName={message.sender?.display_name || message.sender?.username || (isOwn ? 'you' : 'this member')}
+      align={isOwn ? 'end' : 'start'}
+      preview={focusPreview}
+      actions={actions}
+      reactions={canReact ? MESSAGE_FOCUS_QUICK_REACTIONS : undefined}
+      selectedReactions={currentUserReactions}
+      onReact={emoji => void reactToMessage(emoji)}
+      normalizeEmoji={normalizeEmojiValue}
+      replyFocus
+      pickerAriaLabel="DM reaction emoji picker"
+      className={`absolute top-0 ${isOwn ? '-left-11' : '-right-11'}`}
+      buttonClassName="opacity-80 md:opacity-0 md:group-hover:opacity-80"
+    />
+  )
 
   return (
     <div
@@ -463,24 +481,7 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
           {/* One coordinated owner for actions, quick reactions, the full
               picker and reply focus; see MessageFocus. */}
           {!editing && canReact && <DesktopQuickReactions anchorRef={bubbleShellRef} focusKey={focusKey} reactions={MESSAGE_FOCUS_QUICK_REACTIONS} onReact={reactToMessage} normalizeEmoji={normalizeEmojiValue} />}
-          {!editing && (
-            <MessageFocus
-              focusKey={focusKey}
-              anchorRef={bubbleShellRef}
-              authorName={message.sender?.display_name || message.sender?.username || (isOwn ? 'you' : 'this member')}
-              align={isOwn ? 'end' : 'start'}
-              preview={focusPreview}
-              actions={actions}
-              reactions={canReact ? MESSAGE_FOCUS_QUICK_REACTIONS : undefined}
-              selectedReactions={currentUserReactions}
-              onReact={emoji => void reactToMessage(emoji)}
-              normalizeEmoji={normalizeEmojiValue}
-              replyFocus
-              pickerAriaLabel="DM reaction emoji picker"
-              className={`absolute top-0 ${isOwn ? '-left-11' : '-right-11'}`}
-              buttonClassName="opacity-80 md:opacity-0 md:group-hover:opacity-80"
-            />
-          )}
+          {!isImageMessage && focusTrigger}
 
           {parentQuote && !editing && (
             // The same unboxed quote row the streamlined edition uses: a light
@@ -520,30 +521,34 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
               className="mt-1"
             />
           ) : isImageMessage ? (
-            <ChatImageRadialHeart
-              className="chat-media-frame mt-1 max-w-[min(10rem,100%)] sm:max-w-[min(11rem,100%)]"
-              data-message-focus-ignore="true"
-              hearted={imageHeart.hearted}
-              heartCount={imageHeart.count}
-              reactionTarget={{ kind: 'dm', targetId: message.id }}
-              disabled={isLocalDelivery}
-              tiltSide={isOwn ? 'right' : 'left'}
-              onHeart={() => reactToMessage(imageHeart.key)}
-              onOpen={() => setShowImageModal(true)}
-              onShare={() => setShowShadowPinShare(true)}
-            >
-              <PrivateMediaImage
-                src={imageMessageSrc}
-                alt={`Image shared by ${message.sender?.display_name || (isOwn ? 'you' : 'this member')}${message.content.trim() ? `: ${message.content.trim()}` : ''}`}
-                loading="lazy"
-                decoding="async"
-                draggable={false}
-                className="block h-auto max-h-[42vh] max-w-[min(10rem,100%)] cursor-pointer rounded-[var(--radius-md)] object-contain shadow-[0_10px_24px_rgba(0,0,0,0.22)] sm:max-w-[11rem]"
-                onContextMenu={event => event.preventDefault()}
-                onDragStart={event => event.preventDefault()}
-                onClick={() => setShowImageModal(true)}
-              />
-            </ChatImageRadialHeart>
+            // Anchor the menu to the image even when the caption or retry row is wider.
+            <div className={cn('relative mt-1 w-fit max-w-full', isOwn && 'ml-auto')}>
+              {focusTrigger}
+              <ChatImageRadialHeart
+                className="chat-media-frame block max-w-40 sm:max-w-44"
+                data-message-focus-ignore="true"
+                hearted={imageHeart.hearted}
+                heartCount={imageHeart.count}
+                reactionTarget={{ kind: 'dm', targetId: message.id }}
+                disabled={isLocalDelivery}
+                tiltSide={isOwn ? 'right' : 'left'}
+                onHeart={() => reactToMessage(imageHeart.key)}
+                onOpen={() => setShowImageModal(true)}
+                onShare={() => setShowShadowPinShare(true)}
+              >
+                <PrivateMediaImage
+                  src={imageMessageSrc}
+                  alt={`Image shared by ${message.sender?.display_name || (isOwn ? 'you' : 'this member')}${message.content.trim() ? `: ${message.content.trim()}` : ''}`}
+                  loading="lazy"
+                  decoding="async"
+                  draggable={false}
+                  className="block h-auto max-h-[42vh] max-w-full cursor-pointer rounded-[var(--radius-md)] object-contain shadow-[0_10px_24px_rgba(0,0,0,0.22)]"
+                  onContextMenu={event => event.preventDefault()}
+                  onDragStart={event => event.preventDefault()}
+                  onClick={() => setShowImageModal(true)}
+                />
+              </ChatImageRadialHeart>
+            </div>
           ) : isVideoMessage ? (
             <div data-message-focus-ignore="true">
               <VideoAttachment url={videoMessageUrl} meta={message.content} />
@@ -565,7 +570,7 @@ const DirectMessageBubble = React.memo(function DirectMessageBubble({
               <p
                 data-message-time={showTime ? 'visible' : 'assistive'}
                 className={showTime
-                  ? `mt-1 text-xs ${isOwn ? 'text-[var(--theme-accent-readable)]/85' : 'text-[var(--text-muted)]'}`
+                  ? cn('mt-1 text-xs', isOwn ? 'text-[var(--theme-accent-readable)]/85' : 'text-[var(--text-muted)]', isOwn && isImageMessage && 'text-right')
                   : 'sr-only'}
               >
                 <time dateTime={message.created_at}>

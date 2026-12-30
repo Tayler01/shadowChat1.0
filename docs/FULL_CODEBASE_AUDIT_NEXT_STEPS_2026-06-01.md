@@ -4,9 +4,10 @@
 
 General history recovery, gesture ownership, visible-source Catch Up reads,
 reaction names, Will & Kirk feedback and game startup have targeted tests.
-Use the shared web source for the two iPhone origins. The two December 30
-migrations cover only story feedback, filtered people lists and viewed chat
-receipts. Check the linked ledger and function grants on each target. Leave
+Use the shared web source for the two iPhone origins. The December 30
+migrations cover story feedback, filtered people lists and viewed chat
+receipts. The third is a type-only fix for the empty UUID array in the existing
+iOS reservation function. Check the ledger and grants on each target. Leave
 the unrelated December 22 server proposals and notification worker changes
 out of this deployment. Retain the backend hold. The device checklist and
 App Store decision follow internal testing.

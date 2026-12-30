@@ -18,6 +18,13 @@ test('native presentation gives one surface the event per actual iPhone, through
   try {
     await db.exec(await readFile(new URL('./sql/atomic-ios-presentation-harness.sql',import.meta.url),'utf8'))
     await db.exec(await readFile(new URL('../supabase/migrations/20261125161000_atomic_ios_notification_presentation.sql',import.meta.url),'utf8'))
+    const reservation = async () => (await db.query(`select prosrc, proacl, proowner, prosecdef, proconfig
+      from pg_proc where oid='public.begin_native_notification_submissions_v1(uuid,uuid,jsonb)'::regprocedure`)).rows[0]
+    const before = await reservation()
+    await db.exec(await readFile(new URL('../supabase/migrations/20261230025905_native_notification_locked_ids_type.sql',import.meta.url),'utf8'))
+    const expected = before.prosrc.replace("locked_ids uuid[] := '{}';", 'locked_ids uuid[] := array[]::uuid[];')
+    assert.notEqual(expected, before.prosrc)
+    assert.deepEqual(await reservation(), { ...before, prosrc: expected })
     await db.exec("set request.jwt.claim.role='service_role'")
     assert.equal(await enable(11,2),false)
     assert.equal(await enable(17),false)

@@ -24,3 +24,5 @@ e3df2ebcdf44fab9d8c4445079aeb03367d58983:apps/mobile/google-services.json:gcp-ap
 f44f076561a480fdf83a9d16f1a37d92e36b5d4a:tests/fullWebPublisher.node.test.mjs:netlify-access-token:69
 # SHA-256 of the reviewed iPhone preview access migration in the release fixture.
 47ab421035d058a654d3c90a85a4baba6a5e2391:tests/securityMigrationPhases.node.test.mjs:generic-api-key:263
+# Same immutable 20261202210000 migration digest in the full client integration.
+f921712560ab84d1d4df7c38a80cea7499713fae:tests/securityMigrationPhases.node.test.mjs:generic-api-key:269
