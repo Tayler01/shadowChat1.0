@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, BookOpen, Headphones, Play, RotateCcw, Search, Star, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, BookOpen, Headphones, Play, RotateCcw, Search, X } from 'lucide-react'
 import { useAuth } from '../../../hooks/useAuth'
 import { PrivateMediaImage } from '../../../components/ui/PrivateMediaImage'
 import { WILL_KIRK_ASSETS } from './assets/manifest'
 import { canPlayWillKirkStory, getStoryCountdown } from './catalog'
 import { clockTime, featuredChapter, filterChapters, type Chapter, type Shelf } from './library'
 import { useStoryLibrary } from './useStoryLibrary'
-import { ChapterRow, StoryMasthead } from './StoryBinding'
+import { ChapterRow, CoverRating, StoryMasthead } from './StoryBinding'
 import { StoryPlayer } from './StoryPlayer'
 import { ChapterFeedback, RatingEditor } from './StoryFeedback'
 import './listener.css'
@@ -60,9 +60,7 @@ function StoryCover({ chapter, first, open, average }: {
       <div className="wk-media">
         <PrivateMediaImage src={failed === story.posterAsset ? WILL_KIRK_ASSETS.pickerBanner : story.posterAsset}
           alt="" className="wk-illustration" {...{ fetchpriority: 'high' }} decoding="async" onError={() => setFailed(story.posterAsset)} />
-        {average != null && <span className="wk-cover-rating" aria-hidden="true">
-          <Star fill="currentColor" />{average.toFixed(1)}
-        </span>}
+        <CoverRating average={average} />
       </div>
       {[0, 1, 2, 3].map(corner => <svg key={corner} aria-hidden="true" className={`wk-corner wk-corner-${corner}`} viewBox="0 0 40 40">
         <path d="M1 39V10Q1 1 10 1H39M5 31V12Q5 5 12 5H31" />
@@ -229,6 +227,7 @@ function ListeningRoom({ onExit, listenerId }: WillKirkScreenProps & { listenerI
                     time={[row.position && clockTime(row.position), row.duration && clockTime(row.duration)].filter(Boolean).join(' of ')}
                     progress={row.duration ? row.position / row.duration : 0}
                     onPlay={active === row ? returnToPlayer : () => open(row)}
+                    average={feedback.entries?.get(row.story.id)?.rating_average}
                     feedback={showFeedback(row)}
                     unlock={row.status === 'locked' ? <Unlock date={row.story.releasedAt!} /> : undefined} />
                 </li>)}

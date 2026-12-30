@@ -110,6 +110,15 @@
   pointer-events: none;
 }
 .wk-cover-rating svg { color: #ffcd6e; width: 1.04em; height: 1.04em; }
+.wk-bind-row__plate .wk-cover-rating {
+  inset: auto 5px 5px auto;
+  padding: .18em .38em;
+  gap: .2em;
+  font-size: .75rem;
+  background: #08121f;
+  backdrop-filter: none;
+  box-shadow: 0 1px 3px #0008;
+}
 .wk-corner {
   position: absolute;
   width: clamp(2rem, 7%, 3.5rem);

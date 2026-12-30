@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from 'react'
-import { ArrowLeft, CornerLeftUp, LockKeyhole, Play, Search } from 'lucide-react'
+import { ArrowLeft, CornerLeftUp, LockKeyhole, Play, Search, Star } from 'lucide-react'
 import { WILL_KIRK_ASSETS } from './assets/manifest'
 import { PrivateMediaImage } from '../../../components/ui/PrivateMediaImage'
 import type { ShadoTvVideo } from '../shado-tv/data'
@@ -81,6 +81,7 @@ export interface ChapterRowProps {
   time: string
   progress: number
   onPlay: () => void
+  average?: number | null
   unlock?: ReactNode
   feedback?: ReactNode
 }
@@ -99,7 +100,15 @@ function clampRatio(value: number) {
   return Math.min(1, Math.max(0, value))
 }
 
-export function ChapterRow({ story, chapter, status, time, progress, onPlay, unlock, feedback }: ChapterRowProps) {
+// The adjacent rating button supplies the full accessible score and vote count.
+export function CoverRating({ average }: { average?: number | null }) {
+  if (average == null) return null
+  return <span className="wk-cover-rating" aria-hidden="true">
+    <Star fill="currentColor" />{average.toFixed(1)}
+  </span>
+}
+
+export function ChapterRow({ story, chapter, status, time, progress, onPlay, average, unlock, feedback }: ChapterRowProps) {
   const id = useId()
   const [failed, setFailed] = useState('')
   const eyebrowId = `${id}-eyebrow`
@@ -119,6 +128,7 @@ export function ChapterRow({ story, chapter, status, time, progress, onPlay, unl
         decoding="async"
         className="wk-bind-row__cover"
       />
+      {!locked && <CoverRating average={average} />}
     </span>
   )
 
