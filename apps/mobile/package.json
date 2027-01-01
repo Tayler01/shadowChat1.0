@@ -73,11 +73,11 @@
     },
     "deepmerge": "$deepmerge",
     "cross-spawn@^7": "7.1.1",
-    "glob": "14.0.7",
+    "glob": "15.0.14",
     "minimatch@>=9": "11.0.31",
     "node-forge": "1.6.0",
     "terser@^5": "5.51.4",
-    "ws@^7": "7.5.14",
+    "ws@^7": "7.5.16",
     "plist": "5.0.1"
   },
   "expo": {
